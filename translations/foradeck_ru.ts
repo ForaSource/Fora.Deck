@@ -3765,6 +3765,10 @@ Qt: %4
 <context>
     <name>BrowserSet</name>
     <message>
+        <source>Restore captured window layout</source>
+        <translation>Восстановить сохранённое расположение окна</translation>
+    </message>
+    <message>
         <source>Edit browser set</source>
         <translation>Изменить браузерный набор</translation>
     </message>
@@ -3872,8 +3876,20 @@ Qt: %4
         <translation>Выберите ссылки из %1</translation>
     </message>
     <message>
-        <source>Open the Fora.Deck extension in the profile to import from. Paste this code, then choose Open tabs or Bookmarks.</source>
-        <translation>Откройте расширение Fora.Deck в профиле, откуда хотите взять ссылки. Вставьте код и выберите «Открытые вкладки» или «Закладки».</translation>
+        <source>Open the Fora.Deck extension in the profile to import from. Paste this code, then choose tabs or bookmarks.</source>
+        <translation>Откройте расширение Fora.Deck в профиле, откуда хотите взять ссылки. Вставьте код и выберите вкладки или закладки.</translation>
+    </message>
+    <message>
+        <source>Open the Fora.Deck extension in the window you want to save. Paste this code and choose Tabs in this window.</source>
+        <translation>Откройте расширение Fora.Deck в окне, которое хотите сохранить. Вставьте код и выберите «Вкладки этого окна».</translation>
+    </message>
+    <message>
+        <source>Tabs in this window</source>
+        <translation>Вкладки этого окна</translation>
+    </message>
+    <message>
+        <source>Review the tabs to save. Clear any links you want to leave out.</source>
+        <translation>Проверьте вкладки и снимите отметки со ссылок, которые хотите пропустить.</translation>
     </message>
     <message>
         <source>Import code</source>
@@ -3958,6 +3974,18 @@ Qt: %4
 </context>
 <context>
     <name>Workspaces</name>
+    <message>
+        <source>Save window tabs…</source>
+        <translation>Сохранить вкладки окна…</translation>
+    </message>
+    <message>
+        <source>Import window tabs again…</source>
+        <translation>Повторить импорт вкладок окна…</translation>
+    </message>
+    <message>
+        <source>Browser tabs: %1</source>
+        <translation>Вкладок браузера: %1</translation>
+    </message>
     <message>
         <source>Search · @ for workspaces</source>
         <translation>Поиск · @ для рабочих пространств</translation>

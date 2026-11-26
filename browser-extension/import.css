@@ -60,7 +60,7 @@ input, button {
 input { inline-size: 100%; }
 .actions { display: flex; flex-wrap: wrap; gap: .55rem; margin-block-start: .9rem; }
 button { flex: 1; cursor: pointer; white-space: nowrap; }
-button[value="tabs"] { background: var(--accent); border-color: transparent; color: #181a1d; }
+button[value="window_tabs"] { background: var(--accent); border-color: transparent; color: #181a1d; }
 button:hover:not(:disabled) { filter: brightness(1.12); }
 button:active:not(:disabled) { filter: brightness(.92); }
 button:disabled { opacity: .55; cursor: default; }

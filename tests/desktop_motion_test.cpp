@@ -383,8 +383,19 @@ private slots:
         QTRY_VERIFY(!overlay->isVisible());
     }
 
+    void browser_import_requires_review_data() {
+        QTest::addColumn<QString>("family");
+        QTest::addColumn<QString>("source");
+        QTest::newRow("profile-tabs") << QString("chrome") << QString("tabs");
+        QTest::newRow("firefox-window-tabs") << QString("firefox") << QString("window_tabs");
+    }
+
     void browser_import_requires_review() {
+        QFETCH(QString, family);
+        QFETCH(QString, source);
+        const auto capture_window = source == "window_tabs";
         TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
         ui_context context;
         context.settings = &desktop.service->settings;
         QProcess host;
@@ -406,10 +417,12 @@ private slots:
                                    QJsonObject{{"title", "Local"}, {"url", "file:///local"}},
                                    QJsonObject{{"title", "Second"}, {"url", "https://example.org/second"}}};
             const QJsonObject payload{
-                {"version", 1}, {"code", code->text()}, {"browser", "chrome"}, {"source", "tabs"}, {"links", links}};
+                {"version", 1}, {"code", code->text()}, {"browser", family}, {"source", source}, {"links", links}};
             const auto json = QJsonDocument(payload).toJson(QJsonDocument::Compact);
             const auto size = static_cast<quint32>(json.size());
-            host.start(FORADECK_BROWSER_HOST, {browser_import::chromium_origin});
+            host.start(FORADECK_BROWSER_HOST, family == "firefox"
+                                                  ? QStringList{"manifest.json", browser_import::firefox_id}
+                                                  : QStringList{browser_import::chromium_origin});
             QVERIFY(host.waitForStarted());
             host.write(reinterpret_cast<const char *>(&size), sizeof(size));
             host.write(json);
@@ -419,16 +432,41 @@ private slots:
             const auto accept = std::ranges::find_if(
                 candidates, [&](auto *button) { return buttons->buttonRole(button) == QDialogButtonBox::AcceptRole; });
             QVERIFY(accept != candidates.end());
-            QVERIFY(!(*accept)->isEnabled());
+            QCOMPARE((*accept)->isEnabled(), capture_window);
             capture_widget(dialog, "browser-import.png");
-            preview->topLevelItem(1)->setCheckState(0, Qt::Checked);
+            if (!capture_window)
+                preview->topLevelItem(1)->setCheckState(0, Qt::Checked);
             QVERIFY((*accept)->isEnabled());
             (*accept)->click();
         });
-        const auto selected = import_browser_links(context, desktop.window.get(), "chrome", "Chrome", 64);
-        QCOMPARE(selected, QStringList{"https://example.org/second"});
+        const auto selected =
+            import_browser_links(context, desktop.window.get(), family, family, 64,
+                                 capture_window ? browser_import_scope::window : browser_import_scope::profile);
+        const QStringList expected = capture_window
+                                         ? QStringList{"https://example.org/first", "https://example.org/second"}
+                                         : QStringList{"https://example.org/second"};
+        QCOMPARE(selected, expected);
         QTRY_COMPARE(host.state(), QProcess::NotRunning);
         QVERIFY(host.readAllStandardOutput().contains(R"({"status":"ok"})"));
+        const auto browser_path = desktop.application_file(family);
+        QVERIFY(!browser_path.isEmpty());
+        app_record browser;
+        browser.path = browser_path;
+        browser.name = family;
+        desktop.service->save_application(browser);
+        QTRY_COMPARE(desktop.service->catalog().applications.size(), 1);
+        workspace_item item;
+        item.application_id = desktop.service->catalog().applications.front().id;
+        item.reuse_existing = false;
+        item.browser_set = workspace_browser_set{false, selected};
+        if (capture_window)
+            item.placement = workspace_placement{"primary", {0, 0, 0.5, 0.5}, false};
+        desktop.service->save_workspace({0, "Saved tabs", {item}});
+        QTRY_COMPARE(desktop.service->catalog().workspaces.size(), 1);
+        const auto &saved = desktop.service->catalog().workspaces.front().items.front();
+        QVERIFY(saved.browser_set.has_value());
+        QCOMPARE(saved.browser_set->urls, selected);
+        QCOMPARE(saved.placement, item.placement);
     }
 
     void search_hint_tracks_remapped_shortcut() {

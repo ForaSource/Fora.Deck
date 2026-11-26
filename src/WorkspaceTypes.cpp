@@ -66,7 +66,7 @@ QString foradeck::workspace_item_issue(const workspace_item &item) {
     if (item.placement && (!valid_text(item.placement->monitor_id, 256) || !valid_geometry(item.placement->geometry)))
         return QCoreApplication::translate("Workspaces", "Invalid window placement.");
     if (item.browser_set) {
-        if (item.kind != workspace_item_kind::application || item.placement || item.reuse_existing ||
+        if (item.kind != workspace_item_kind::application || item.reuse_existing ||
             (!item.launch_profile.isEmpty() && !item.launch_profile.startsWith("profile:")))
             return QCoreApplication::translate("Workspaces", "Invalid browser set options.");
         return workspace_browser_set_issue(*item.browser_set);

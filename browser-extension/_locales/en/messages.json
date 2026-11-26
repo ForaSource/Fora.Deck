@@ -4,7 +4,8 @@
   "codeLabel": { "message": "Import code" },
   "instructions": { "message": "Copy the code from From browser in the Fora.Deck workspace editor." },
   "filterLabel": { "message": "Filter bookmarks (optional)" },
-  "tabs": { "message": "Open tabs" },
+  "windowTabs": { "message": "Tabs in this window" },
+  "tabs": { "message": "All open tabs" },
   "bookmarks": { "message": "Bookmarks" },
   "reading": { "message": "Preparing links…" },
   "permissionDenied": { "message": "Access was declined. You can paste links directly into the browser set." },
@@ -13,5 +14,6 @@
   "sent": { "message": "Links are ready to review in Fora.Deck." },
   "requestMissing": { "message": "Open From browser in Fora.Deck and copy the current import code." },
   "wrongBrowser": { "message": "Use the extension in the browser named in Fora.Deck." },
+  "wrongSource": { "message": "Choose Tabs in this window to save it with the workspace." },
   "connectionFailed": { "message": "Connection failed. Use Set up extension in Fora.Deck and check the code." }
 }

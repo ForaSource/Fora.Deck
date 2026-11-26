@@ -372,7 +372,7 @@ void WorkspaceCoordinator::launch_finished(const operation_result &result, const
     const auto &entry = entries[index];
     launched_pid = process_id;
     steps[index].opened = true;
-    if (entry.item.browser_set) {
+    if (entry.item.browser_set && !entry.item.placement) {
         complete_step(workspace_step_state::opened,
                       QCoreApplication::translate("Workspaces", "Browser launch request accepted."));
     } else if (!capabilities.can_capture) {

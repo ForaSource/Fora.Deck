@@ -26,6 +26,9 @@ For an interactive check, use two profiles in each supported browser on Windows 
 wrong browser is rejected, then import tabs and bookmarks from the intended profile. Include a private tab,
 a browser settings page and a local file. Check cancellation before preview and before saving, permission
 denial, duplicate URLs, link order, partial selection and the deletion of a selected browser profile.
+In window capture, choose a detected browser and save links from its current window. Keep a second normal
+window open and check that its tabs are excluded. Save, reopen the workspace and check the link order and
+captured placement. Placement can be verified only for a new window with verified process identity.
 Run the saved set after disabling the extension. Check that the report distinguishes an accepted browser
 launch from verified window readiness. See [setup and usage](usage.md#browser-sets).
 

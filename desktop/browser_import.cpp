@@ -80,7 +80,7 @@ bool register_host(const QString &family) {
 }
 
 QStringList import_browser_links(const ui_context &context, QWidget *parent, const QString &family,
-                                 const QString &browser_name, const qsizetype limit) {
+                                 const QString &browser_name, const qsizetype limit, const browser_import_scope scope) {
     using ui_helpers::button;
     using ui_helpers::field;
     using ui_helpers::label;
@@ -92,10 +92,13 @@ QStringList import_browser_links(const ui_context &context, QWidget *parent, con
     auto *layout = new QVBoxLayout(&dialog);
     auto *title = label(tr("Choose links from %1").arg(browser_name), "heading");
     layout->addWidget(title);
-    auto *instructions = label(
-        tr("Open the Fora.Deck extension in the profile to import from. Paste this code, then choose Open tabs or "
-           "Bookmarks."),
-        "muted");
+    const bool window_only = scope == browser_import_scope::window;
+    auto *instructions =
+        label(window_only ? tr("Open the Fora.Deck extension in the window you want to save. Paste this code "
+                               "and choose Tabs in this window.")
+                          : tr("Open the Fora.Deck extension in the profile to import from. Paste this code, "
+                               "then choose tabs or bookmarks."),
+              "muted");
     layout->addWidget(instructions);
     auto *connection_panel = new QWidget;
     auto *connection_form = new QVBoxLayout(connection_panel);
@@ -218,11 +221,17 @@ QStringList import_browser_links(const ui_context &context, QWidget *parent, con
                 }
                 const auto kind = payload.value("source").toString();
                 const auto received = payload.value("links").toArray();
-                if ((kind != "tabs" && kind != "bookmarks") || received.size() > browser_import::result_limit) {
+                if (window_only && kind != "window_tabs") {
+                    respond("{\"status\":\"current_window\"}\n");
+                    return;
+                }
+                if ((kind != "tabs" && kind != "window_tabs" && kind != "bookmarks") ||
+                    received.size() > browser_import::result_limit) {
                     respond("{\"status\":\"invalid\"}\n");
                     return;
                 }
                 const QSignalBlocker blocked(links);
+                QStringList available;
                 for (const auto &entry : received) {
                     const auto link = entry.toObject();
                     const auto url = link.value("url").toString();
@@ -232,20 +241,28 @@ QStringList import_browser_links(const ui_context &context, QWidget *parent, con
                     auto *row = new QTreeWidgetItem(links, {caption.isEmpty() ? QUrl(url).host() : caption, url});
                     row->setToolTip(0, caption.toHtmlEscaped());
                     row->setToolTip(1, url.toHtmlEscaped());
-                    // Require an explicit choice even when a profile has many eligible links.
                     row->setCheckState(0, Qt::Unchecked);
+                    available.append(url);
                 }
                 if (!links->topLevelItemCount()) {
                     status->setText(tr("The browser returned no matching web links. Try another source."));
                     respond("{\"status\":\"empty\"}\n");
                     return;
                 }
-                source = kind == "tabs" ? tr("Open tabs") : tr("Bookmarks");
+                source = kind == "window_tabs" ? tr("Tabs in this window")
+                         : kind == "tabs"      ? tr("Open tabs")
+                                               : tr("Bookmarks");
                 truncated = payload.value("truncated").toBool();
+                if (window_only && !truncated && available.size() <= limit &&
+                    foradeck::workspace_browser_set_issue({false, available}).isEmpty())
+                    for (int index = 0; index < links->topLevelItemCount(); ++index)
+                        links->topLevelItem(index)->setCheckState(0, Qt::Checked);
                 respond("{\"status\":\"ok\"}\n");
                 server.close();
                 connection_panel->hide();
-                instructions->setText(tr("Check the links to add. They will be saved as a snapshot."));
+                instructions->setText(window_only
+                                          ? tr("Review the tabs to save. Clear any links you want to leave out.")
+                                          : tr("Check the links to add. They will be saved as a snapshot."));
                 links->show();
                 links->setCurrentItem(links->topLevelItem(0));
                 links->setFocus();

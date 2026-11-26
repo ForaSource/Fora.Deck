@@ -40,8 +40,9 @@ async function* bookmarkLinks() {
   }
 }
 
-async function* openTabs() {
-  const tabs = await api.tabs.query({ windowType: "normal" });
+async function* openTabs(currentWindow) {
+  const tabs = await api.tabs.query(currentWindow ? { windowType: "normal", currentWindow: true }
+                                                 : { windowType: "normal" });
   tabs.sort((left, right) => left.windowId - right.windowId || left.index - right.index);
   for (const tab of tabs) {
     if (!tab.incognito) yield tab;
@@ -50,7 +51,8 @@ async function* openTabs() {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const source = event.submitter?.value ?? "tabs";
+  const source = event.submitter?.value ?? "window_tabs";
+  const bookmarks = source === "bookmarks";
   const requestCode = code.value.trim().toLowerCase();
   if (!/^[0-9a-f]{16}$/.test(requestCode)) return;
   const query = filter.value.trim().toLowerCase();
@@ -62,7 +64,7 @@ form.addEventListener("submit", async (event) => {
       return;
     }
     // Request permission within the submit gesture, before any other asynchronous operation.
-    if (!await api.permissions.request({ permissions: [source] })) {
+    if (!await api.permissions.request({ permissions: [bookmarks ? "bookmarks" : "tabs"] })) {
       status.textContent = message("permissionDenied");
       return;
     }
@@ -74,10 +76,10 @@ form.addEventListener("submit", async (event) => {
     const links = [];
     let bytes = 0;
     let truncated = false;
-    for await (const entry of source === "tabs" ? openTabs() : bookmarkLinks()) {
+    for await (const entry of bookmarks ? bookmarkLinks() : openTabs(source === "window_tabs")) {
       const url = webAddress(entry.url);
       const title = (entry.title ?? "").slice(0, 256);
-      if (!url || (source === "bookmarks" && query && !`${title} ${url}`.toLowerCase().includes(query))) continue;
+      if (!url || (bookmarks && query && !`${title} ${url}`.toLowerCase().includes(query))) continue;
       const link = { url, title };
       bytes += encoder.encode(JSON.stringify(link)).byteLength + 1;
       if (links.length === 256 || bytes > 450 * 1024) {
@@ -92,7 +94,8 @@ form.addEventListener("submit", async (event) => {
     }
     const reply = await api.runtime.sendNativeMessage("io.github.forasource.foradeck",
       { version: 1, code: requestCode, browser, source, links, truncated });
-    const replies = { ok: "sent", empty: "empty", no_request: "requestMissing", profile: "wrongBrowser" };
+    const replies = { ok: "sent", empty: "empty", no_request: "requestMissing", profile: "wrongBrowser",
+      current_window: "wrongSource" };
     status.textContent = message(replies[reply?.status] ?? "connectionFailed");
   } catch {
     status.textContent = message("connectionFailed");

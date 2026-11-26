@@ -230,6 +230,11 @@ Select **Review workspace** to name the workspace and add other resources before
 your selection. If no windows are selected, **Create manually** opens an empty editor. Window placement is saved
 relative to the monitor's usable area. When a saved monitor is disconnected, Fora.Deck tries the primary monitor.
 
+To include open tabs, select a checked Chrome, Edge or Firefox row and choose **Save window tabs**.
+Open the Fora.Deck extension in that browser window, enter the import code and choose **Tabs in this window**.
+Review the links and approve them, then save the workspace. Fora.Deck saves the chosen links with the browser
+resource and any captured window placement. Plain HTTP(S) links are saved in tab order.
+
 Select a saved workspace and choose **Run workspace**. Review any preflight warnings and confirm. **Last run** shows each
 resource's outcome, including a missing target, an accepted open request, a reused window or verified positioning.
 When multiple windows match the same launch configuration, Fora.Deck skips the item while reuse is enabled.
@@ -256,7 +261,8 @@ the bundled extension folder in the browser's extensions page. Firefox uses **Lo
 Host setup is available in installed builds and the Windows portable package. In AppImage, paste links manually.
 
 Copy the import code, open the Fora.Deck extension from the intended browser profile and paste the code.
-Choose **Open tabs** or **Bookmarks** and grant access if prompted. You can filter bookmarks by title or URL.
+Choose **Tabs in this window**, **All open tabs** or **Bookmarks** and grant access if prompted.
+You can filter bookmarks by title or URL.
 Back in Fora.Deck, check the links to add, then save the browser set and the workspace. The extension reads
 links at your request. Private tabs and non-web addresses are excluded. The saved links remain available without
 the extension. Browser profiles are selected separately for launching the saved set.

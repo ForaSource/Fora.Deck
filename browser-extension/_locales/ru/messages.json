@@ -4,7 +4,8 @@
   "codeLabel": { "message": "Код импорта" },
   "instructions": { "message": "Скопируйте код из окна «Из браузера» в редакторе рабочей среды Fora.Deck." },
   "filterLabel": { "message": "Поиск по закладкам (необязательно)" },
-  "tabs": { "message": "Открытые вкладки" },
+  "windowTabs": { "message": "Вкладки этого окна" },
+  "tabs": { "message": "Все открытые вкладки" },
   "bookmarks": { "message": "Закладки" },
   "reading": { "message": "Подготовка ссылок…" },
   "permissionDenied": { "message": "Доступ отклонён. Ссылки можно вставить прямо в браузерный набор." },
@@ -13,5 +14,6 @@
   "sent": { "message": "Ссылки готовы к просмотру в Fora.Deck." },
   "requestMissing": { "message": "Откройте «Из браузера» в Fora.Deck и скопируйте текущий код импорта." },
   "wrongBrowser": { "message": "Откройте расширение в браузере, указанном в Fora.Deck." },
+  "wrongSource": { "message": "Чтобы сохранить окно, выберите «Вкладки этого окна»." },
   "connectionFailed": { "message": "Связь не установлена. Используйте «Настроить расширение» в Fora.Deck и проверьте код." }
 }
