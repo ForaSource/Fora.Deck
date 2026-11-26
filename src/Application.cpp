@@ -788,12 +788,19 @@ QVector<app_record> Application::discover_steam(const QStringList &roots, QVecto
 #include <QJsonObject>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QUrl>
 
-namespace {
-QString browser_family(const app_record &record) {
+#include "WorkspaceTypes.h"
+
+QString Application::browser_family(const app_record &record) {
     if (!Application::file_target(record))
         return {};
-    const auto filename = QFileInfo(record.path).completeBaseName().toCaseFolded();
+    const QFileInfo target(record.path);
+#ifdef Q_OS_WIN
+    if (target.suffix().compare("exe", Qt::CaseInsensitive) != 0)
+        return {};
+#endif
+    const auto filename = target.completeBaseName().toCaseFolded();
     if (filename == "chrome" || filename.startsWith("google-chrome") || filename == "com.google.chrome")
         return "chrome";
     if (filename == "msedge" || filename.startsWith("microsoft-edge") || filename == "com.microsoft.edge")
@@ -804,6 +811,8 @@ QString browser_family(const app_record &record) {
         return "firefox";
     return {};
 }
+
+namespace {
 QString browser_data_root(const QString &family) {
 #ifdef Q_OS_WIN
     if (family == "firefox")
@@ -953,6 +962,49 @@ app_record Application::with_launch_profile(const app_record &record, const QStr
     } else
         arguments = family == "firefox" ? "-new-window about:blank" : "--new-window";
     result.arguments = arguments + (record.arguments.isEmpty() ? QString{} : ' ' + record.arguments);
+    result.default_launch_profile.clear();
+    return result;
+}
+
+app_record Application::with_workspace_browser_set(const app_record &record, const QString &profile,
+                                                   const workspace_browser_set &set) {
+    if (const auto issue = foradeck::workspace_browser_set_issue(set); !issue.isEmpty())
+        throw std::invalid_argument(issue.toStdString());
+    const auto family = browser_family(record);
+    if (family.isEmpty())
+        throw std::invalid_argument(
+            QCoreApplication::translate("Workspaces", "Choose a supported browser from the library.").toStdString());
+    static const QRegularExpression conflicting_option(
+        "(?:^|\\s)[\"']?(?:--(?:guest|app(?:-id)?|no-startup-window)|--?private|--)(?=[=\\s\"']|$)");
+    if (!record.arguments.trimmed().isEmpty() || requires_fresh_launch(record) ||
+        conflicting_option.match(configured_arguments(record)).hasMatch())
+        throw std::invalid_argument(
+            QCoreApplication::translate("BrowserSet", "Choose a browser entry without custom launch arguments.")
+                .toStdString());
+    auto result = with_launch_profile(record, profile);
+    if (family == "firefox") {
+        // Firefox forwards to the selected profile. The removed no-remote flag can consume the first link.
+        if (profile.startsWith("profile:"))
+            result.arguments = "-profile " + profile_argument(profile.mid(8));
+        if (set.private_window && set.urls.size() != 1)
+            throw std::invalid_argument(
+                QCoreApplication::translate("Workspaces", "Firefox can open one link per private browser set.")
+                    .toStdString());
+        if (set.private_window)
+            result.arguments += " -private-window";
+        else if (set.urls.size() == 1)
+            result.arguments += " -new-window";
+    } else {
+        result.arguments += " --new-window";
+        if (set.private_window)
+            result.arguments += family == "edge" ? " --inprivate" : " --incognito";
+    }
+    for (const auto &address : set.urls)
+        result.arguments += ' ' + profile_argument(QString::fromLatin1(QUrl(address, QUrl::StrictMode).toEncoded()));
+    if (result.arguments.size() + record.path.size() > 30000)
+        throw std::invalid_argument(
+            QCoreApplication::translate("Workspaces", "These links are too long to open together. Split the set.")
+                .toStdString());
     result.default_launch_profile.clear();
     return result;
 }

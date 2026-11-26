@@ -1,0 +1,17 @@
+{
+  "name": { "message": "Fora.Deck Workspace Import" },
+  "description": { "message": "Choose open tabs or bookmarks to save in a Fora.Deck workspace." },
+  "codeLabel": { "message": "Import code" },
+  "instructions": { "message": "Copy the code from From browser in the Fora.Deck workspace editor." },
+  "filterLabel": { "message": "Filter bookmarks (optional)" },
+  "tabs": { "message": "Open tabs" },
+  "bookmarks": { "message": "Bookmarks" },
+  "reading": { "message": "Preparing links…" },
+  "permissionDenied": { "message": "Access was declined. You can paste links directly into the browser set." },
+  "unsupported": { "message": "Open the extension in a regular Chrome, Edge or Firefox window." },
+  "empty": { "message": "No matching HTTP(S) links were found." },
+  "sent": { "message": "Links are ready to review in Fora.Deck." },
+  "requestMissing": { "message": "Open From browser in Fora.Deck and copy the current import code." },
+  "wrongBrowser": { "message": "Use the extension in the browser named in Fora.Deck." },
+  "connectionFailed": { "message": "Connection failed. Use Set up extension in Fora.Deck and check the code." }
+}

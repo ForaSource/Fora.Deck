@@ -58,6 +58,36 @@ private slots:
                                          << operation_error_source::platform;
     }
 
+    void browser_set_launch_arguments() {
+        app_record browser;
+#ifdef Q_OS_WIN
+        browser.path = "C:/Program Files/Browser/msedge.exe";
+#else
+        browser.path = "/usr/bin/microsoft-edge";
+#endif
+        browser.default_launch_profile = "private";
+        const QStringList links{"https://example.org/b?q=one%20two", "https://example.org/a#top"};
+        const auto normal = Application::with_workspace_browser_set(browser, {}, {false, links});
+        QCOMPARE(normal.arguments.trimmed(), QString("--new-window \"https://example.org/b?q=one%20two\" "
+                                                     "\"https://example.org/a#top\""));
+        QVERIFY(normal.default_launch_profile.isEmpty());
+        const auto private_set = Application::with_workspace_browser_set(browser, {}, {true, links});
+        QVERIFY(private_set.arguments.trimmed().startsWith("--new-window --inprivate "));
+        browser.arguments = "--profile-directory=Different";
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,
+                                 Application::with_workspace_browser_set(browser, {}, {false, links}));
+        browser.arguments.clear();
+#ifdef Q_OS_WIN
+        browser.path = "C:/Program Files/Browser/firefox.exe";
+#else
+        browser.path = "/usr/bin/firefox";
+#endif
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,
+                                 Application::with_workspace_browser_set(browser, {}, {true, links}));
+        QCOMPARE(Application::with_workspace_browser_set(browser, {}, {true, {links.front()}}).arguments.trimmed(),
+                 QString("-private-window \"https://example.org/b?q=one%20two\""));
+    }
+
     void workspace_launch() {
         QFETCH(bool, current_generation);
         QFETCH(bool, current_configuration);

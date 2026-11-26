@@ -70,17 +70,19 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
     workspaces = std::make_unique<WorkspaceCoordinator>(
         make_workspace_window_backend(QGuiApplication::platformName()),
         [this](const app_record &app, const QString &selected, const bool fresh, const quint64 generation,
-               const WorkspaceCoordinator::launch_token &token) {
+               const WorkspaceCoordinator::launch_token &token,
+               const std::optional<workspace_browser_set> &browser_set) {
             if (!is_ready() || profile_busy() || restart_pending || launching.contains(app.id))
                 return quint64{0};
             launching.insert(app.id);
             const auto request = enqueue(
                 "workspace_launch",
                 [id = app.id, context = launch_context{launch_origin::workspace, generation, app.configuration_id},
-                 token, profile = selected,
+                 token, profile = selected, browser_set,
                  mode = fresh && Application::file_target(app) ? Application::launch_mode::new_instance
                                                                : Application::launch_mode::launch](Manager &manager) {
-                    manager.launch_record(id, mode, context, token, desktop_platform::launch_application, profile);
+                    manager.launch_record(id, mode, context, token, desktop_platform::launch_application, profile,
+                                          browser_set);
                 },
                 operation_error_source::platform);
             workspace_launches.insert(request, app.id);
@@ -662,7 +664,14 @@ quint64 DesktopService::prepare_workspace(const qint64 id) {
         return 0;
     }
     const auto found = std::ranges::find(snapshot.workspaces, id, &workspace_record::id);
-    return found == snapshot.workspaces.cend() ? 0 : workspaces->prepare(*found, snapshot.applications);
+    if (found == snapshot.workspaces.cend()) {
+        notify(QCoreApplication::translate("Workspaces", "The workspace was removed."));
+        return 0;
+    }
+    const auto run_id = workspaces->prepare(*found, snapshot.applications);
+    if (run_id)
+        emit workspace_prepared(id);
+    return run_id;
 }
 
 quint64 DesktopService::export_workspace_diagnostics(const QString &path) {

@@ -212,9 +212,13 @@ Stopping skips remaining steps and leaves already opened applications running.
 ## Workspaces
 
 Open **Workspaces** next to **Scenarios**. Choose **New workspace**, enter a name and use the resource buttons
-to add up to 32 library applications, files, folders or HTTP(S) links. Use **Application** to search the library.
+to add up to 32 resources, including library applications, files, folders, HTTP(S) links and browser sets.
+Use **Application** to search the library.
 Drag items or use **Move up** and **Move down** to set launch order. Clear an item's checkbox to skip it during
 runs. Use **Launch and window options** to choose a supported browser profile or set a window position.
+
+In quick search, enter `@` to list workspaces or type a name after it, for example `@fora`. Select a result
+and press **Enter** to open Workspaces and run the same preflight and launch as **Run workspace**.
 
 On Windows or a compatible local X11 session, choose **Capture open windows**. Fora.Deck preselects one window per
 unambiguously matched library application. If several launch entries share that executable, choose the one to use.
@@ -239,6 +243,23 @@ The operating system and each application manage the contents of opened windows.
 **Duplicate** opens an editable copy. **Delete** removes the workspace and its layout from the profile.
 Complete backups include workspaces. **Export run diagnostics** writes the last run's status, counts and timing to a
 JSON file you choose. See the [support and pilot matrix](workspaces.md).
+
+### Browser sets
+
+Choose **Browser set** in the workspace editor. Select a library browser, its window mode and a launch profile if
+available. Paste one HTTP(S) address per line in launch order. A set can hold up to 64 links, subject to the
+browser command length. Firefox supports one link in a private set. Use a browser entry without custom launch arguments.
+
+Use **From browser** to import from Chrome, Edge or Firefox. On first use, choose **Set up extension** and load
+the bundled extension folder in the browser's extensions page. Firefox uses **Load Temporary Add-on** in
+`about:debugging` for the bundled development build. The temporary add-on lasts until Firefox restarts.
+Host setup is available in installed builds and the Windows portable package. In AppImage, paste links manually.
+
+Copy the import code, open the Fora.Deck extension from the intended browser profile and paste the code.
+Choose **Open tabs** or **Bookmarks** and grant access if prompted. You can filter bookmarks by title or URL.
+Back in Fora.Deck, check the links to add, then save the browser set and the workspace. The extension reads
+links at your request. Private tabs and non-web addresses are excluded. The saved links remain available without
+the extension. Browser profiles are selected separately for launching the saved set.
 
 ## Linux setup
 

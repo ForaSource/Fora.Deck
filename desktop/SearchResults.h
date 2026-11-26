@@ -23,7 +23,7 @@ class DesktopService;
 class SearchResultModel;
 class QMenu;
 struct search_entry {
-    enum class kind { application, file, working_file, directory, calculation, message, open_folder };
+    enum class kind { application, file, working_file, directory, calculation, message, open_folder, workspace };
     kind type = kind::file;
     QString title;
     QString path;
@@ -43,6 +43,7 @@ struct search_entry {
     bool available = true;
     QString volume_root{};
     QString volume_device{};
+    qint64 workspace_id = 0;
     bool operator==(const search_entry &) const = default;
 };
 
@@ -236,6 +237,7 @@ signals:
     void sort_requested(int mode);
     void height_changed();
     void application_activated();
+    void workspace_activated();
     void dismissed();
 };
 

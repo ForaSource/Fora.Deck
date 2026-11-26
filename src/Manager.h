@@ -116,7 +116,7 @@ public:
     void launch_record(qint64 id, Application::launch_mode mode, launch_context context,
                        const std::shared_ptr<std::atomic<quint64>> &token,
                        const std::function<qint64(const app_record &, Application::launch_mode)> &launch_action,
-                       const QString &profile = {});
+                       const QString &profile = {}, const std::optional<workspace_browser_set> &browser_set = {});
     void execute(quint64 id, const QString &operation, const std::function<void(Manager &)> &task,
                  operation_error_source source);
     void preview_files(const QStringList &paths, const std::shared_ptr<discovery_control> &cancelled);

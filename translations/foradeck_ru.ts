@@ -3763,7 +3763,269 @@ Qt: %4
     </message>
 </context>
 <context>
+    <name>BrowserSet</name>
+    <message>
+        <source>Edit browser set</source>
+        <translation>Изменить браузерный набор</translation>
+    </message>
+    <message>
+        <source>Add browser set</source>
+        <translation>Добавить браузерный набор</translation>
+    </message>
+    <message>
+        <source>Browser</source>
+        <translation>Браузер</translation>
+    </message>
+    <message>
+        <source>Choose a browser</source>
+        <translation>Выберите браузер</translation>
+    </message>
+    <message>
+        <source>Add browser to library…</source>
+        <translation>Добавить браузер в библиотеку…</translation>
+    </message>
+    <message>
+        <source>Launch profile</source>
+        <translation>Профиль для запуска</translation>
+    </message>
+    <message>
+        <source>Normal window</source>
+        <translation>Обычное окно</translation>
+    </message>
+    <message>
+        <source>Private window</source>
+        <translation>Приватное окно</translation>
+    </message>
+    <message>
+        <source>Mode</source>
+        <translation>Режим</translation>
+    </message>
+    <message>
+        <source>Use the browser name</source>
+        <translation>Использовать название браузера</translation>
+    </message>
+    <message>
+        <source>Set name (optional)</source>
+        <translation>Название набора (необязательно)</translation>
+    </message>
+    <message>
+        <source>Paste one web address per line in the order you want to open them.</source>
+        <translation>Вставьте веб-адреса в порядке открытия, по одному на строку.</translation>
+    </message>
+    <message>
+        <source>From browser…</source>
+        <translation>Из браузера…</translation>
+    </message>
+    <message>
+        <source>Web links</source>
+        <translation>Веб-ссылки</translation>
+    </message>
+    <message>
+        <source>Apply</source>
+        <translation>Применить</translation>
+    </message>
+    <message>
+        <source>Add to workspace</source>
+        <translation>Добавить в пространство</translation>
+    </message>
+    <message>
+        <source>Choose a browser from your library. Add it first if it is missing.</source>
+        <translation>Выберите браузер из библиотеки. Если его там нет, сначала добавьте.</translation>
+    </message>
+    <message>
+        <source>Choose a browser entry without custom launch arguments.</source>
+        <translation>Выберите браузер без дополнительных аргументов запуска.</translation>
+    </message>
+    <message>
+        <source>Firefox can open one link per private browser set.</source>
+        <translation>Firefox может открыть одну ссылку из набора в приватном режиме.</translation>
+    </message>
+    <message>
+        <source>%1 / %2 links · one per line</source>
+        <translation>Ссылки: %1 из %2 · по одной на строку</translation>
+    </message>
+    <message>
+        <source>Choose an available browser profile.</source>
+        <translation>Выберите доступный профиль браузера.</translation>
+    </message>
+    <message>
+        <source>Browser default</source>
+        <translation>Профиль по умолчанию</translation>
+    </message>
+    <message>
+        <source>Unavailable profile · %1</source>
+        <translation>Профиль недоступен · %1</translation>
+    </message>
+    <message>
+        <source>Choose the browser application</source>
+        <translation>Выберите исполняемый файл браузера</translation>
+    </message>
+</context>
+<context>
+    <name>BrowserImport</name>
+    <message>
+        <source>From browser</source>
+        <translation>Из браузера</translation>
+    </message>
+    <message>
+        <source>Choose links from %1</source>
+        <translation>Выберите ссылки из %1</translation>
+    </message>
+    <message>
+        <source>Open the Fora.Deck extension in the profile to import from. Paste this code, then choose Open tabs or Bookmarks.</source>
+        <translation>Откройте расширение Fora.Deck в профиле, откуда хотите взять ссылки. Вставьте код и выберите «Открытые вкладки» или «Закладки».</translation>
+    </message>
+    <message>
+        <source>Import code</source>
+        <translation>Код импорта</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <translation>Копировать код</translation>
+    </message>
+    <message>
+        <source>Set up extension…</source>
+        <translation>Настроить расширение…</translation>
+    </message>
+    <message>
+        <source>Waiting for browser…</source>
+        <translation>Ожидание браузера…</translation>
+    </message>
+    <message>
+        <source>Links from browser</source>
+        <translation>Ссылки из браузера</translation>
+    </message>
+    <message>
+        <source>Title</source>
+        <translation>Название</translation>
+    </message>
+    <message>
+        <source>Web address</source>
+        <translation>Веб-адрес</translation>
+    </message>
+    <message>
+        <source>Add selected links</source>
+        <translation>Добавить выбранные ссылки</translation>
+    </message>
+    <message>
+        <source>Browser import setup is available with the installed package. You can paste links here.</source>
+        <translation>Настройка импорта доступна в установленном приложении. Вы можете вставить ссылки вручную.</translation>
+    </message>
+    <message>
+        <source>Could not set up the browser connection. You can still paste links into the set.</source>
+        <translation>Не удалось настроить связь с браузером. Вы можете вставить ссылки в набор вручную.</translation>
+    </message>
+    <message>
+        <source>In %1, choose Load Temporary Add-on and open manifest.json in the extension folder.</source>
+        <translation>На странице %1 нажмите «Загрузить временное дополнение» и откройте manifest.json из папки расширения.</translation>
+    </message>
+    <message>
+        <source>In %1, enable Developer mode, choose Load unpacked and select the extension folder.</source>
+        <translation>На странице %1 включите режим разработчика, нажмите «Загрузить распакованное расширение» и укажите папку расширения.</translation>
+    </message>
+    <message>
+        <source>Could not start the import. You can still paste links into the set.</source>
+        <translation>Не удалось начать импорт. Вы можете вставить ссылки в набор вручную.</translation>
+    </message>
+    <message>
+        <source>Select up to %1 more links for this set.</source>
+        <translation>Для этого набора можно выбрать ещё до %1 ссылок.</translation>
+    </message>
+    <message>
+        <source>%1 · %2 selected</source>
+        <translation>%1 · выбрано %2</translation>
+    </message>
+    <message>
+        <source>This preview reached its limit. Narrow the bookmark search or import another batch.</source>
+        <translation>Показана часть ссылок. Уточните поиск закладок или выполните ещё один импорт.</translation>
+    </message>
+    <message>
+        <source>The browser returned no matching web links. Try another source.</source>
+        <translation>Подходящих веб-ссылок нет. Попробуйте другой источник.</translation>
+    </message>
+    <message>
+        <source>Open tabs</source>
+        <translation>Открытые вкладки</translation>
+    </message>
+    <message>
+        <source>Bookmarks</source>
+        <translation>Закладки</translation>
+    </message>
+    <message>
+        <source>Check the links to add. They will be saved as a snapshot.</source>
+        <translation>Отметьте ссылки для набора. Сохранится их текущий список.</translation>
+    </message>
+</context>
+<context>
     <name>Workspaces</name>
+    <message>
+        <source>Search · @ for workspaces</source>
+        <translation>Поиск · @ для рабочих пространств</translation>
+    </message>
+    <message>
+        <source>Create a workspace in Fora.Deck first.</source>
+        <translation>Сначала создайте рабочее пространство в Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>No workspaces match your search.</source>
+        <translation>Рабочие пространства не найдены.</translation>
+    </message>
+    <message>
+        <source>Browser set</source>
+        <translation>Браузерный набор</translation>
+    </message>
+    <message>
+        <source>Browser launch request accepted.</source>
+        <translation>Запрос на запуск браузера принят.</translation>
+    </message>
+    <message>
+        <source>Choose a supported browser from the library.</source>
+        <translation>Выберите поддерживаемый браузер из библиотеки.</translation>
+    </message>
+    <message>
+        <source>Firefox can open one link per private browser set.</source>
+        <translation>Firefox может открыть одну ссылку из набора в приватном режиме.</translation>
+    </message>
+    <message>
+        <source>Add between 1 and %1 web links.</source>
+        <translation>Добавьте от 1 до %1 ссылок.</translation>
+    </message>
+    <message>
+        <source>Link %1 needs an HTTP or HTTPS URL without credentials.</source>
+        <translation>Укажите для ссылки %1 адрес HTTP или HTTPS без логина и пароля.</translation>
+    </message>
+    <message>
+        <source>These links are too long to open together. Split the set.</source>
+        <translation>Ссылки слишком длинные для совместного запуска. Разделите набор.</translation>
+    </message>
+    <message>
+        <source>Invalid browser set options.</source>
+        <translation>Недопустимые параметры браузерного набора.</translation>
+    </message>
+    <message numerus="yes">
+        <source>Run workspace · %n resources</source>
+        <translation>
+            <numerusform>Запустить пространство · %n ресурс</numerusform>
+            <numerusform>Запустить пространство · %n ресурса</numerusform>
+            <numerusform>Запустить пространство · %n ресурсов</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Run workspace · 1 resource</source>
+        <translation>Запустить пространство · 1 ресурс</translation>
+    </message>
+    <message>
+        <source>%1 · 1 web link</source>
+        <translation>%1 · 1 ссылка</translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 · %n web links</source>
+        <translation>
+            <numerusform>%1 · %n ссылка</numerusform>
+            <numerusform>%1 · %n ссылки</numerusform>
+            <numerusform>%1 · %n ссылок</numerusform>
+        </translation>
+    </message>
     <message>
         <source>Add an application to the library first.</source>
         <translation>Сначала добавьте приложение в библиотеку.</translation>

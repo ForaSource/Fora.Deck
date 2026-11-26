@@ -187,6 +187,7 @@ add_library(foradeck_desktop STATIC
         desktop/WorkspaceCapture.h desktop/WorkspaceCapture.cpp
         desktop/WorkspaceCoordinator.h desktop/WorkspaceCoordinator.cpp
         desktop/WorkspacesView.h desktop/WorkspacesView.cpp
+        desktop/browser_import.h desktop/browser_import.cpp
         desktop/appearance.h desktop/appearance.cpp
         desktop/SelectionButton.h desktop/SelectionButton.cpp
         desktop/LibrarySplitter.h desktop/LibrarySplitter.cpp
@@ -201,6 +202,25 @@ add_library(foradeck_desktop STATIC
 )
 set_target_properties(foradeck_desktop PROPERTIES AUTOMOC ON)
 qt_add_executable(foradeck WIN32 main.cpp)
+add_executable(foradeck-browser-host src/browser_import_host.cpp src/browser_import_protocol.h)
+target_link_libraries(foradeck-browser-host PRIVATE Qt6::Network)
+add_dependencies(foradeck foradeck-browser-host)
+
+set(browser_extension_files manifest.json open_import.js import.html import.css import.js
+        _locales/en/messages.json _locales/ru/messages.json)
+foreach(extension_file IN LISTS browser_extension_files)
+    file(GENERATE OUTPUT "$<TARGET_FILE_DIR:foradeck>/browser-extension/${extension_file}"
+            INPUT "${CMAKE_CURRENT_SOURCE_DIR}/browser-extension/${extension_file}")
+endforeach()
+if(WIN32)
+    set(browser_extension_directory browser-extension)
+else()
+    set(browser_extension_directory "${CMAKE_INSTALL_DATADIR}/foradeck/browser-extension")
+endif()
+file(RELATIVE_PATH browser_extension_relative_path "${CMAKE_INSTALL_FULL_BINDIR}"
+        "${CMAKE_INSTALL_PREFIX}/${browser_extension_directory}")
+target_compile_definitions(foradeck_desktop PRIVATE
+        FORADECK_EXTENSION_INSTALL_PATH="${browser_extension_relative_path}")
 qt_add_lrelease(foradeck TS_FILES translations/foradeck_ru.ts translations/qt_widgets_ru.ts
         QM_FILES_OUTPUT_VARIABLE foradeck_qm_files)
 qt_add_resources(foradeck application_translations
@@ -260,7 +280,7 @@ if(WIN32)
     configure_file(packaging/build_config.json.in packaging-config.json @ONLY)
 endif()
 
-foreach(foradeck_target IN ITEMS foradeck foradeck_desktop foradeck_core)
+foreach(foradeck_target IN ITEMS foradeck foradeck_desktop foradeck_core foradeck-browser-host)
     if(MSVC)
         target_compile_options(${foradeck_target} PRIVATE /utf-8 /W4)
     else()
@@ -300,7 +320,8 @@ if(FORADECK_ENABLE_CLANG_TIDY)
     endforeach()
 endif()
 
-install(TARGETS foradeck RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS foradeck foradeck-browser-host RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY browser-extension/ DESTINATION ${browser_extension_directory})
 if(WIN32)
     install(FILES assets/fonts/OFL.txt DESTINATION licenses/inter)
 else()

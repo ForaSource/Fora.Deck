@@ -132,7 +132,10 @@ WorkspaceCoordinator::Entry WorkspaceCoordinator::preflight(workspace_item item,
     try {
         const auto profile =
             entry.item.launch_profile.isEmpty() ? found->default_launch_profile : entry.item.launch_profile;
-        Application::with_launch_profile(*found, profile);
+        if (entry.item.browser_set)
+            Application::with_workspace_browser_set(*found, entry.item.launch_profile, *entry.item.browser_set);
+        else
+            Application::with_launch_profile(*found, profile);
         if (!Application::target_available(*found))
             entry.issue = QCoreApplication::translate("Workspaces", "Application target is unavailable.");
         else if (!found->working_directory.isEmpty() && !QFileInfo(found->working_directory).isDir())
@@ -340,8 +343,11 @@ void WorkspaceCoordinator::resolve_app(workspace_desktop desktop) {
     request_token = std::make_shared<std::atomic<quint64>>(generation);
     const auto selected =
         entry.item.launch_profile.isEmpty() ? entry.app->default_launch_profile : entry.item.launch_profile;
-    launch_request = launch_app(*entry.app, selected.isEmpty() ? QStringLiteral("configured") : selected,
-                                !entry.item.reuse_existing, generation, request_token);
+    launch_request = launch_app(*entry.app,
+                                entry.item.browser_set ? entry.item.launch_profile
+                                : selected.isEmpty()   ? QStringLiteral("configured")
+                                                       : selected,
+                                !entry.item.reuse_existing, generation, request_token, entry.item.browser_set);
     if (launch_request)
         launch_timer.start(timeout_ms);
     else
@@ -366,7 +372,10 @@ void WorkspaceCoordinator::launch_finished(const operation_result &result, const
     const auto &entry = entries[index];
     launched_pid = process_id;
     steps[index].opened = true;
-    if (!capabilities.can_capture) {
+    if (entry.item.browser_set) {
+        complete_step(workspace_step_state::opened,
+                      QCoreApplication::translate("Workspaces", "Browser launch request accepted."));
+    } else if (!capabilities.can_capture) {
         complete_step(
             workspace_step_state::opened,
             capabilities.limitation.isEmpty()
@@ -551,6 +560,13 @@ QString workspace_item_label(const workspace_item &item, const QVector<app_recor
     if (item.kind != workspace_item_kind::application)
         return item.display_name.isEmpty() ? item.target : item.display_name;
     const auto app = std::ranges::find(applications, item.application_id, &app_record::id);
+    if (item.browser_set) {
+        const auto browser = item.display_name.isEmpty() && app != applications.cend() ? app->name : item.display_name;
+        const auto count = static_cast<int>(item.browser_set->urls.size());
+        return (count == 1 ? QCoreApplication::translate("Workspaces", "%1 · 1 web link")
+                           : QCoreApplication::translate("Workspaces", "%1 · %n web links", nullptr, count))
+            .arg(browser);
+    }
     return app != applications.cend()    ? app->name
            : item.display_name.isEmpty() ? QCoreApplication::translate("Workspaces", "Missing application")
                                          : item.display_name;

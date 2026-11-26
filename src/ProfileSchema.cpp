@@ -202,7 +202,9 @@ void validate_columns(sqlite3 *const connection, const int version) {
         require_reference(connection, "workspace_item", "application_id", "applications", "SET NULL");
         require_reference(connection, "workspace_item", "workspace_id", "workspace", "CASCADE");
         require_reference(connection, "workspace_window", "item_id", "workspace_item", "CASCADE");
-        foradeck::read_workspaces(connection);
+        if (version >= 11)
+            require_reference(connection, "workspace_browser_set", "item_id", "workspace_item", "CASCADE");
+        foradeck::read_workspaces(connection, version >= 11);
     }
     check_integrity(connection);
 }
@@ -471,6 +473,15 @@ void foradeck::migrate_profile(sqlite3 *const connection, const std::filesystem:
                         width REAL NOT NULL CHECK(width>0 AND x+width<=1.000001),
                         height REAL NOT NULL CHECK(height>0 AND y+height<=1.000001),
                         maximized INTEGER NOT NULL CHECK(maximized IN (0,1))
+                    ) STRICT;
+                )");
+                break;
+            case 10:
+                sqlite_execute(connection, R"(
+                    CREATE TABLE workspace_browser_set(
+                        item_id INTEGER PRIMARY KEY REFERENCES workspace_item(id) ON DELETE CASCADE,
+                        private_window INTEGER NOT NULL CHECK(private_window IN (0,1)),
+                        urls TEXT NOT NULL CHECK(length(urls) BETWEEN 4 AND 32768)
                     ) STRICT;
                 )");
                 break;

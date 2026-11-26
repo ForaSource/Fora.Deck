@@ -180,6 +180,10 @@ MainWindow::MainWindow(DesktopService &service)
         if (auto *search = findChild<QLineEdit *>("search_input"))
             search->setText(query);
     });
+    connect(overlay.get(), &SearchOverlay::open_workspaces, this, [this] {
+        show_library();
+        this->service.navigate("workspaces");
+    });
     connect(&service, &DesktopService::selection_changed, this, &MainWindow::refresh_actions);
     connect(&service, &DesktopService::file_selection_changed, this, &MainWindow::refresh_actions);
     connect(&service, &DesktopService::catalog_changed, this, &MainWindow::refresh_actions);

@@ -748,7 +748,7 @@ void Manager::recover_paths(const QVector<path_relocation> &changes) {
 void Manager::launch_record(const qint64 id, const Application::launch_mode mode, const launch_context context,
                             const std::shared_ptr<std::atomic<quint64>> &token,
                             const std::function<qint64(const app_record &, Application::launch_mode)> &launch_action,
-                            const QString &profile) {
+                            const QString &profile, const std::optional<workspace_browser_set> &browser_set) {
     const auto operation = context.origin == launch_origin::workspace ? "workspace_launch" : "launch";
     try {
         if (context.generation && token->load() != context.generation) {
@@ -765,7 +765,8 @@ void Manager::launch_record(const qint64 id, const Application::launch_mode mode
                 QCoreApplication::translate("Workspaces", "Application configuration changed. Run preflight again.")
                     .toStdString());
         const auto selected_profile = profile.isEmpty() ? it->default_launch_profile : profile;
-        const auto record = Application::with_launch_profile(*it, selected_profile);
+        const auto record = browser_set ? Application::with_workspace_browser_set(*it, profile, *browser_set)
+                                        : Application::with_launch_profile(*it, selected_profile);
         const auto effective_mode = mode == Application::launch_mode::activate &&
                                             ((!selected_profile.isEmpty() && selected_profile != "configured") ||
                                              Application::requires_fresh_launch(record))

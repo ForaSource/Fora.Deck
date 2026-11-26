@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fora.Deck</title>
+<link rel="stylesheet" href="import.css">
+<script src="import.js" defer></script>
+<main>
+  <h1>Fora<span>.</span>Deck</h1>
+  <form id="import-form">
+    <label for="code" data-message="codeLabel"></label>
+    <input id="code" name="code" type="text" required pattern="[0-9a-fA-F]{16}" maxlength="16"
+           autocomplete="off" spellcheck="false" aria-describedby="instructions">
+    <p id="instructions" data-message="instructions"></p>
+    <label for="filter" data-message="filterLabel"></label>
+    <input id="filter" type="search" name="filter" maxlength="128" autocomplete="off">
+    <div class="actions">
+      <button type="submit" name="source" value="tabs" data-message="tabs"></button>
+      <button type="submit" name="source" value="bookmarks" data-message="bookmarks"></button>
+    </div>
+  </form>
+  <p id="status" role="status"></p>
+</main>
+</html>

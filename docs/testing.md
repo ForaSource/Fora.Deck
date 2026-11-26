@@ -39,6 +39,10 @@ The interactive checks below cover OS integrations such as installers, mounted d
 `core_test` exercises schema migration, workspace edits, seeding and restoring complete backups and deleted app
 references. `workspaces_test` uses a fake window backend for capture confidence, normalized geometry,
 preflight, typed resource dispatch, ambiguity, PID filtering, cancellation, stale results and readiness timeouts.
+`desktop_motion_test` exercises `@` search through the quick-search keyboard path and sends a test snapshot
+through the native host to the desktop import preview. `launch_test` checks browser set arguments and `core_test`
+checks browser set persistence and profile recovery. Browser installation and tab behavior need the
+[interactive import checks](workspaces.md#browser-set-import).
 Run the [interactive matrix](workspaces.md#interactive-matrix) and [pilot](workspaces.md#five-person-opt-in-pilot)
 for release verification.
 

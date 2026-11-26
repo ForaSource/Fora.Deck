@@ -271,6 +271,7 @@ signals:
     void application_saved(quint64 request_id, qint64 id);
     void application_resolved(quint64 request_id, const QString &requested_path, const app_record &record);
     void workspace_saved(quint64 request_id, qint64 id);
+    void workspace_prepared(qint64 id);
     void scenario_saved(quint64 request_id, qint64 id);
     void discovery_changed();
     void discovery_progress_changed();

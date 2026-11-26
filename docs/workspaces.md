@@ -1,17 +1,33 @@
 # Workspaces 2.0 design and verification
 
-Workspaces save up to 32 ordered catalog applications, files, folders and HTTP(S)
-URLs in the active profile. Scenarios retain their existing sequencing and launch
+Workspaces save up to 32 ordered resources in the active profile. Resources include
+catalog applications, files, folders, HTTP(S) URLs and browser sets. Scenarios retain their sequencing and launch
 behavior. Both use the application launch pipeline and only one automation run
 can be active at a time.
 
 ## Persistence and ownership
 
-The catalog worker performs workspace CRUD. Schema 10 adds workspace, item and
-placement tables through the existing migration, rollback and pre-migration
+The catalog worker performs workspace CRUD. The workspace, item, placement and
+browser set tables use the existing migration, rollback and pre-migration
 backup. Complete profile backups include these tables. A deleted application clears its link and leaves the item and display
 name available for repair. A display name never becomes an executable target.
 Updates preserve assigned item IDs and replace the ordered contents atomically.
+
+## Browser set import
+
+The bundled extension sends a snapshot of regular HTTP(S) tabs or bookmarks through the native host.
+Fora.Deck opens a current-user local endpoint for one import dialog. The import code ties the request to
+that dialog. The browser profile follows the window where the user opens the extension. The browser and
+profile selected for launching the set are saved with the ordered URLs. The import preview keeps titles
+in memory, and saving the workspace stores only the confirmed addresses. The host can only submit a preview.
+It has no workspace launch or management commands.
+
+For an interactive check, use two profiles in each supported browser on Windows and Linux. Confirm the
+wrong browser is rejected, then import tabs and bookmarks from the intended profile. Include a private tab,
+a browser settings page and a local file. Check cancellation before preview and before saving, permission
+denial, duplicate URLs, link order, partial selection and the deletion of a selected browser profile.
+Run the saved set after disabling the extension. Check that the report distinguishes an accepted browser
+launch from verified window readiness. See [setup and usage](usage.md#browser-sets).
 
 ## Capture and execution
 

@@ -1,4 +1,6 @@
 #include <limits>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <stdexcept>
 #include <string>
 
@@ -935,6 +937,8 @@ qint64 Database::save_workspace(const workspace_record &record) {
             display_name = app.qtext(0).left(256);
             display_name.removeIf([](const QChar character) { return character.category() == QChar::Other_Control; });
         }
+        if (item.browser_set && !item.display_name.isEmpty())
+            display_name = item.display_name;
         foradeck::SqliteStatement insert(connection, R"(
             INSERT INTO workspace_item(id,workspace_id,position,kind,application_id,target,display_name,
                                        launch_profile,enabled,reuse_existing)
@@ -951,10 +955,18 @@ qint64 Database::save_workspace(const workspace_record &record) {
         insert.bind(9, item.enabled);
         insert.bind(10, item.reuse_existing);
         insert.next();
+        const auto item_id = sqlite3_last_insert_rowid(connection);
+        if (item.browser_set) {
+            foradeck::SqliteStatement browser(connection, "INSERT INTO workspace_browser_set VALUES(?,?,?);");
+            browser.bind(1, item_id);
+            browser.bind(2, item.browser_set->private_window);
+            const auto urls = QJsonArray::fromStringList(item.browser_set->urls);
+            browser.bind(3, QString::fromUtf8(QJsonDocument(urls).toJson(QJsonDocument::Compact)));
+            browser.next();
+        }
         if (!item.placement)
             continue;
         const auto &placement = *item.placement;
-        const auto item_id = sqlite3_last_insert_rowid(connection);
         foradeck::SqliteStatement window(connection, "INSERT INTO workspace_window VALUES(?,?,?,?,?,?,?);");
         window.bind(1, item_id);
         window.bind(2, placement.monitor_id);

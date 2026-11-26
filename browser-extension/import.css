@@ -1,0 +1,67 @@
+:root {
+  color-scheme: light dark;
+  font: 14px/1.45 system-ui, sans-serif;
+  --surface: #fff;
+  --shell: #f4f5f7;
+  --text: #1e242c;
+  --muted: #566170;
+  --field: #e9edf2;
+  --border: #7a8595;
+  --accent: #f16647;
+  --focus: #b63f2b;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #22262d;
+    --shell: #191b20;
+    --text: #f2f4f7;
+    --muted: #aeb7c4;
+    --field: #2c323b;
+    --border: #768190;
+    --focus: #f16647;
+  }
+}
+
+body {
+  margin: 0;
+  padding: 1rem;
+  background: var(--shell);
+  color: var(--text);
+}
+
+main {
+  box-sizing: border-box;
+  max-inline-size: 30rem;
+  margin: clamp(1rem, 10vh, 6rem) auto;
+  padding: clamp(1rem, 5vw, 2rem);
+  background: var(--surface);
+  border-radius: .85rem;
+}
+
+h1 { font-size: 1.35rem; margin: 0 0 .85rem; }
+h1 span { color: var(--focus); }
+p { margin: .3rem 0 .8rem; color: var(--muted); }
+#status { margin: .8rem 0 0; }
+#status:empty { display: none; }
+label { display: block; margin-block-end: .3rem; font-weight: 600; }
+
+input, button {
+  box-sizing: border-box;
+  font: inherit;
+  min-block-size: 2.5rem;
+  border: 1px solid var(--border);
+  border-radius: .45rem;
+  padding: .45rem .65rem;
+  background: var(--field);
+  color: var(--text);
+}
+
+input { inline-size: 100%; }
+.actions { display: flex; flex-wrap: wrap; gap: .55rem; margin-block-start: .9rem; }
+button { flex: 1; cursor: pointer; white-space: nowrap; }
+button[value="tabs"] { background: var(--accent); border-color: transparent; color: #181a1d; }
+button:hover:not(:disabled) { filter: brightness(1.12); }
+button:active:not(:disabled) { filter: brightness(.92); }
+button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

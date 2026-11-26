@@ -6,9 +6,12 @@
 #include <QDragEnterEvent>
 #include <QFile>
 #include <QFileDialog>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QProcess>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QSlider>
@@ -22,6 +25,8 @@
 #include <QVariantAnimation>
 
 #include "appearance.h"
+#include "browser_import.h"
+#include "browser_import_protocol.h"
 #include "DesktopService.h"
 #include "MainWindow.h"
 #include "PlatformIntegration.h"
@@ -338,6 +343,92 @@ private slots:
         }
         QCOMPARE(favorite->accessibleName(), QString("Remove from favorites"));
         capture_widget(favorite->window(), "application-details.png");
+    }
+
+    void quick_search_runs_selected_workspace() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        workspace_item link;
+        link.kind = workspace_item_kind::url;
+        link.target = "https://example.org/";
+        link.enabled = false;
+        desktop.service->save_workspace({0, "Fora.Deck", {link}});
+        desktop.service->save_workspace({0, "Research", {link}});
+        QTRY_COMPARE(desktop.service->catalog().workspaces.size(), 2);
+        desktop.window->show_overlay();
+        auto *overlay = desktop.window->findChild<QWidget *>("search_overlay");
+        if (!overlay)
+            for (auto *widget : QApplication::topLevelWidgets())
+                if (widget->objectName() == "search_overlay")
+                    overlay = widget;
+        QVERIFY(overlay);
+        auto *input = overlay->findChild<QLineEdit *>("overlay_search_input");
+        auto *results = overlay->findChild<SearchResults *>();
+        QVERIFY(input && results);
+        input->setText("@");
+        QCOMPARE(results->result_count(), 2);
+        QTest::keyClick(input, Qt::Key_Down);
+        QCOMPARE(results->currentIndex().data().toString(), QString("Research"));
+        emit desktop.service->appearance_changed();
+        QCOMPARE(results->currentIndex().data().toString(), QString("Research"));
+        input->setText("@unmatched workspace");
+        QCOMPARE(results->result_count(), 0);
+        input->setText("@fora");
+        QCOMPARE(results->result_count(), 1);
+        QCOMPARE(results->model()->index(0, 0).data().toString(), QString("Fora.Deck"));
+        capture_widget(overlay, "workspace-search.png");
+        QTest::keyClick(input, Qt::Key_Return);
+        QTRY_COMPARE(desktop.service->workspace_runs().name(), QString("Fora.Deck"));
+        QCOMPARE(desktop.service->section(), QString("workspaces"));
+        QTRY_VERIFY(!overlay->isVisible());
+    }
+
+    void browser_import_requires_review() {
+        TestDesktop desktop;
+        ui_context context;
+        context.settings = &desktop.service->settings;
+        QProcess host;
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        connect(&timeout, &QTimer::timeout, this, [&] {
+            if (auto *dialog = desktop.window->findChild<QDialog *>("browser_import_dialog"))
+                dialog->reject();
+        });
+        timeout.start(6000);
+        QTimer::singleShot(0, this, [&] {
+            auto *dialog = desktop.window->findChild<QDialog *>("browser_import_dialog");
+            QVERIFY(dialog);
+            auto *code = dialog->findChild<QLineEdit *>("browser_import_code");
+            auto *preview = dialog->findChild<QTreeWidget *>("browser_import_links");
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            QVERIFY(code && preview && buttons);
+            const QJsonArray links{QJsonObject{{"title", "First"}, {"url", "https://example.org/first"}},
+                                   QJsonObject{{"title", "Local"}, {"url", "file:///local"}},
+                                   QJsonObject{{"title", "Second"}, {"url", "https://example.org/second"}}};
+            const QJsonObject payload{
+                {"version", 1}, {"code", code->text()}, {"browser", "chrome"}, {"source", "tabs"}, {"links", links}};
+            const auto json = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+            const auto size = static_cast<quint32>(json.size());
+            host.start(FORADECK_BROWSER_HOST, {browser_import::chromium_origin});
+            QVERIFY(host.waitForStarted());
+            host.write(reinterpret_cast<const char *>(&size), sizeof(size));
+            host.write(json);
+            host.closeWriteChannel();
+            QTRY_COMPARE(preview->topLevelItemCount(), 2);
+            const auto candidates = buttons->buttons();
+            const auto accept = std::ranges::find_if(
+                candidates, [&](auto *button) { return buttons->buttonRole(button) == QDialogButtonBox::AcceptRole; });
+            QVERIFY(accept != candidates.end());
+            QVERIFY(!(*accept)->isEnabled());
+            capture_widget(dialog, "browser-import.png");
+            preview->topLevelItem(1)->setCheckState(0, Qt::Checked);
+            QVERIFY((*accept)->isEnabled());
+            (*accept)->click();
+        });
+        const auto selected = import_browser_links(context, desktop.window.get(), "chrome", "Chrome", 64);
+        QCOMPARE(selected, QStringList{"https://example.org/second"});
+        QTRY_COMPARE(host.state(), QProcess::NotRunning);
+        QVERIFY(host.readAllStandardOutput().contains(R"({"status":"ok"})"));
     }
 
     void search_hint_tracks_remapped_shortcut() {

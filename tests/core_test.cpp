@@ -180,6 +180,7 @@ private slots:
         {
             Database previous(path);
             foradeck::sqlite_execute(previous.get_connection(), R"(
+                DROP TABLE IF EXISTS workspace_browser_set;
                 DROP TABLE IF EXISTS workspace_window;
                 DROP TABLE IF EXISTS workspace_item;
                 DROP TABLE IF EXISTS workspace;
@@ -189,10 +190,10 @@ private slots:
             previous.save_scenario({0, "Existing scenario", {{id, 0, true, {}}}});
         }
         Database current(path);
-        QCOMPARE(current.schema_version(), 10);
+        QCOMPARE(current.schema_version(), foradeck::profile_schema_version);
         QCOMPARE(current.read().scenarios.size(), 1);
         QCOMPARE(current.read().applications.size(), 1);
-        const auto backups = QDir(temporary.path()).entryList({"v9.db.before-schema-v10.*.bak"}, QDir::Files);
+        const auto backups = QDir(temporary.path()).entryList({"v9.db.before-schema-v11.*.bak"}, QDir::Files);
         QCOMPARE(backups.size(), 1);
         sqlite3 *raw = nullptr;
         QCOMPARE(sqlite3_open_v2(temporary.filePath(backups.front()).toUtf8().constData(), &raw, SQLITE_OPEN_READONLY,
@@ -207,6 +208,7 @@ private slots:
         {
             Database previous(path);
             foradeck::sqlite_execute(previous.get_connection(), R"(
+                DROP TABLE workspace_browser_set;
                 DROP TABLE workspace_window;
                 DROP TABLE workspace_item;
                 DROP TABLE workspace;
@@ -225,7 +227,7 @@ private slots:
         QCOMPARE(marker.qtext(0), QString("original"));
         foradeck::SqliteStatement rolled_back(raw, "SELECT 1 FROM sqlite_master WHERE name='workspace';");
         QVERIFY(!rolled_back.next());
-        QCOMPARE(QDir(temporary.path()).entryList({"v9.db.before-schema-v10.*.bak"}, QDir::Files).size(), 1);
+        QCOMPARE(QDir(temporary.path()).entryList({"v9.db.before-schema-v11.*.bak"}, QDir::Files).size(), 1);
     }
 
     void workspace_persistence() {
@@ -279,6 +281,61 @@ private slots:
         }
         ProfileBackup::restore(archive, path, settings, manifest.fingerprint);
         QCOMPARE(Database(path).read().workspaces.front(), stored);
+    }
+
+    void browser_set_persistence() {
+        QTemporaryDir temporary;
+        const auto path = temporary.filePath("profile.db");
+        const auto archive = temporary.filePath("backup.foradeckprofile");
+        const auto settings = temporary.filePath("settings.ini");
+        workspace_record snapshot;
+        workspace_item browser;
+        browser.launch_profile = "profile:Work";
+        browser.reuse_existing = false;
+        browser.browser_set = workspace_browser_set{true, {"https://example.org/b", "https://example.org/a?a=1"}};
+        {
+            Database db(path);
+            browser.application_id = db.save_application(record());
+            db.save_workspace({0, "Development", {browser}});
+            snapshot = db.read().workspaces.front();
+            QCOMPARE(snapshot.items.front().browser_set, browser.browser_set);
+            QCOMPARE(snapshot.items.front().launch_profile, browser.launch_profile);
+            auto invalid = snapshot;
+            invalid.items.front().browser_set->urls.append("https://someone@example.org/");
+            QVERIFY_THROWS_EXCEPTION(std::exception, db.save_workspace(invalid));
+            QCOMPARE(db.read().workspaces.front(), snapshot);
+        }
+        ProfileBackup::create(archive, path, settings);
+        const auto manifest = ProfileBackup::inspect(archive);
+        QCOMPARE(manifest.counts.value("workspace_browser_set"), 1);
+        {
+            Database db(path);
+            db.remove_application(browser.application_id);
+            const auto missing = db.read().workspaces.front().items.front();
+            QCOMPARE(missing.application_id, 0);
+            QCOMPARE(missing.browser_set, browser.browser_set);
+        }
+        ProfileBackup::restore(archive, path, settings, manifest.fingerprint);
+        QCOMPARE(Database(path).read().workspaces.front(), snapshot);
+    }
+
+    void migration_keeps_version_10_workspace_links() {
+        QTemporaryDir temporary;
+        const auto path = temporary.filePath("v10.db");
+        workspace_item link;
+        link.kind = workspace_item_kind::url;
+        link.target = "https://@example.org/";
+        {
+            Database previous(path);
+            previous.save_workspace({0, "Existing links", {link}});
+            foradeck::sqlite_execute(previous.get_connection(), R"(
+                DROP TABLE workspace_browser_set;
+                PRAGMA user_version=10;
+            )");
+        }
+        Database current(path);
+        QCOMPARE(current.schema_version(), foradeck::profile_schema_version);
+        QCOMPARE(current.read().workspaces.front().items.front().target, link.target);
     }
     void reject_future_and_corrupt() {
         QTemporaryDir temporary;
