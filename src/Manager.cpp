@@ -112,6 +112,7 @@ void Manager::initialize(const quint64 id) {
         emit location_changed(database_path);
         store.reset();
         store = std::make_unique<Database>(database_path);
+        store->consolidate_duplicate_applications();
         emit schema_changed(store->schema_version());
         refresh();
         monitor = new QTimer(this);

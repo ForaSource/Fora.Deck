@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <QHash>
+#include <QSet>
 #include <sqlite3.h>
 #include <vector>
 
@@ -18,6 +19,8 @@ private:
     void write_metadata(qint64 id, const app_record &record);
     void update_filter_tags(const QString &old_name, const QString &new_name);
     void write_source(qint64 configuration_id, const app_record &record);
+    bool merge_duplicate_application(app_record &survivor, const app_record &duplicate, QSet<qint64> &shortcuts);
+    void consolidate_duplicate_applications(catalog_snapshot snapshot);
     void consolidate_discovered_application(qint64 configuration_id, const app_record &record);
 
     bool drop_on_add_error = true;
@@ -56,6 +59,7 @@ public:
     static void validate_application(const app_record &record);
     static QString restore_backup(const QString &source, const QString &destination);
     catalog_snapshot read() const;
+    void consolidate_duplicate_applications();
     qint64 save_application(const app_record &record);
     void remove_application(qint64 id);
     void remove_applications(const QVector<qint64> &ids);

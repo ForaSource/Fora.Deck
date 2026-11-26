@@ -243,6 +243,14 @@ public:
         committed = true;
     }
 };
+
+QSet<qint64> application_shortcut_ids(const catalog_snapshot &snapshot) {
+    QSet<qint64> shortcuts;
+    for (const auto &shortcut : snapshot.target_shortcuts)
+        if (!shortcut.scenario)
+            shortcuts.insert(shortcut.target_id);
+    return shortcuts;
+}
 }
 
 Database::Database(const QString &database_path) : Database(filesystem_path(database_path), false) {
@@ -1025,6 +1033,106 @@ void Database::clear_history() {
     }
 }
 
+bool Database::merge_duplicate_application(app_record &survivor, const app_record &duplicate, QSet<qint64> &shortcuts) {
+    if (survivor.default_launch_profile != duplicate.default_launch_profile ||
+        (shortcuts.contains(survivor.id) && shortcuts.contains(duplicate.id)))
+        return false;
+
+    auto combined = survivor;
+    for (const auto &tag : duplicate.tags)
+        if (!combined.tags.contains(tag))
+            combined.tags.append(tag);
+    QSet<QString> alias_keys{tag_name_key(combined.name.trimmed())};
+    for (const auto &alias : combined.aliases)
+        alias_keys.insert(tag_name_key(alias.trimmed()));
+    const auto add_alias = [&](const QString &alias) {
+        const auto key = tag_name_key(alias.trimmed());
+        if (!alias_keys.contains(key)) {
+            alias_keys.insert(key);
+            combined.aliases.append(alias);
+        }
+    };
+    const auto alternate_name = duplicate.name.trimmed();
+    if (!alternate_name.isEmpty() && !alias_keys.contains(tag_name_key(alternate_name))) {
+        if (alternate_name.size() > 256 || alternate_name.contains(QChar::Null) || alternate_name.contains('\n') ||
+            alternate_name.contains('\r'))
+            return false;
+        add_alias(alternate_name);
+    }
+    for (const auto &alias : duplicate.aliases)
+        add_alias(alias);
+    // Keep both cards when a lossless merge would exceed the catalog limits.
+    if (combined.tags.size() > catalog_limits::tags_per_application || combined.aliases.size() > 32)
+        return false;
+
+    combined.favorite |= duplicate.favorite;
+    combined.last_launch = std::max(combined.last_launch, duplicate.last_launch);
+    combined.launch_count =
+        std::min(combined.launch_count, std::numeric_limits<qint64>::max() - duplicate.launch_count) +
+        duplicate.launch_count;
+    write_metadata(combined.id, combined);
+    auto *connection = get_connection();
+    foradeck::SqliteStatement history(
+        connection, "UPDATE desktop_application SET last_launch=?,launch_count=? WHERE application_id=?;");
+    history.bind(1, combined.last_launch);
+    history.bind(2, combined.launch_count);
+    history.bind(3, combined.id);
+    history.next();
+    if (combined.configuration_id != duplicate.configuration_id) {
+        foradeck::SqliteStatement sources(connection,
+                                          "INSERT OR IGNORE INTO discovery_source(configuration_id,kind,source_key) "
+                                          "SELECT ?,kind,source_key FROM discovery_source WHERE configuration_id=?;");
+        sources.bind(1, combined.configuration_id);
+        sources.bind(2, duplicate.configuration_id);
+        sources.next();
+        foradeck::SqliteStatement location(connection, R"(
+            UPDATE launch_configuration SET installation_directory=coalesce(nullif(installation_directory,''),?),
+                                            executable_path=coalesce(nullif(executable_path,''),?),
+                                            icon_path=coalesce(nullif(icon_path,''),?) WHERE id=?;
+        )");
+        location.bind(1, duplicate.installation_directory);
+        location.bind(2, duplicate.executable_path);
+        location.bind(3, duplicate.icon_path);
+        location.bind(4, combined.configuration_id);
+        location.next();
+    }
+    for (const auto *statement : {"UPDATE desktop_scenario_step SET application_id=? WHERE application_id=?;",
+                                  "UPDATE workspace_item SET application_id=? WHERE application_id=?;",
+                                  "UPDATE target_shortcut SET application_id=? WHERE application_id=?;"}) {
+        foradeck::SqliteStatement reference(connection, statement);
+        reference.bind(1, combined.id);
+        reference.bind(2, duplicate.id);
+        reference.next();
+    }
+    foradeck::SqliteStatement remove(connection, "DELETE FROM applications WHERE id=?;");
+    remove.bind(1, duplicate.id);
+    remove.next();
+    if (shortcuts.remove(duplicate.id))
+        shortcuts.insert(combined.id);
+    survivor = std::move(combined);
+    return true;
+}
+
+void Database::consolidate_duplicate_applications(catalog_snapshot snapshot) {
+    auto shortcuts = application_shortcut_ids(snapshot);
+    QHash<QString, QVector<qsizetype>> survivors_by_launch;
+    for (qsizetype index = 0; index < snapshot.applications.size(); ++index) {
+        auto &card = snapshot.applications[index];
+        auto &survivors = survivors_by_launch[Application::launch_key(card)];
+        const bool merged = std::ranges::any_of(survivors, [&](const qsizetype survivor) {
+            return merge_duplicate_application(snapshot.applications[survivor], card, shortcuts);
+        });
+        if (!merged)
+            survivors.append(index);
+    }
+}
+
+void Database::consolidate_duplicate_applications() {
+    Transaction transaction(get_connection());
+    consolidate_duplicate_applications(read());
+    transaction.commit();
+}
+
 void Database::consolidate_discovered_application(const qint64 configuration_id, const app_record &record) {
 #ifdef Q_OS_WIN
     if (QFileInfo(record.discovery_source).suffix().compare("lnk", Qt::CaseInsensitive) != 0)
@@ -1040,6 +1148,7 @@ void Database::consolidate_discovered_application(const qint64 configuration_id,
     const auto name_key = record.name.normalized(QString::NormalizationForm_C).toCaseFolded();
     app_record merged;
     const auto snapshot = read();
+    auto shortcuts = application_shortcut_ids(snapshot);
     for (const auto &existing : snapshot.applications) {
         if (existing.name.normalized(QString::NormalizationForm_C).toCaseFolded() != name_key ||
             launch_configuration_key(existing.path, existing.arguments, existing.working_directory) != key)
@@ -1048,48 +1157,7 @@ void Database::consolidate_discovered_application(const qint64 configuration_id,
             merged = existing;
             continue;
         }
-        const bool has_shortcut = std::ranges::any_of(snapshot.target_shortcuts, [&](const target_shortcut &shortcut) {
-            return !shortcut.scenario && shortcut.target_id == existing.id;
-        });
-        if (existing.default_launch_profile != merged.default_launch_profile || has_shortcut)
-            continue;
-        auto combined = merged;
-        for (const auto &tag : existing.tags)
-            if (!combined.tags.contains(tag))
-                combined.tags.append(tag);
-        for (const auto &alias : existing.aliases)
-            if (!combined.aliases.contains(alias, Qt::CaseInsensitive))
-                combined.aliases.append(alias);
-        // Keep both cards if a lossless merge would exceed the catalog's limits.
-        if (combined.tags.size() > catalog_limits::tags_per_application || combined.aliases.size() > 32)
-            continue;
-        combined.favorite |= existing.favorite;
-        combined.last_launch = std::max(combined.last_launch, existing.last_launch);
-        combined.launch_count =
-            std::min(combined.launch_count, std::numeric_limits<qint64>::max() - existing.launch_count) +
-            existing.launch_count;
-        write_metadata(combined.id, combined);
-        foradeck::SqliteStatement history(
-            get_connection(), "UPDATE desktop_application SET last_launch=?,launch_count=? WHERE application_id=?;");
-        history.bind(1, combined.last_launch);
-        history.bind(2, combined.launch_count);
-        history.bind(3, combined.id);
-        history.next();
-        foradeck::SqliteStatement sources(get_connection(),
-                                          "INSERT OR IGNORE INTO discovery_source(configuration_id,kind,source_key) "
-                                          "SELECT ?,kind,source_key FROM discovery_source WHERE configuration_id=?;");
-        sources.bind(1, merged.configuration_id);
-        sources.bind(2, existing.configuration_id);
-        sources.next();
-        foradeck::SqliteStatement steps(get_connection(),
-                                        "UPDATE desktop_scenario_step SET application_id=? WHERE application_id=?;");
-        steps.bind(1, combined.id);
-        steps.bind(2, existing.id);
-        steps.next();
-        foradeck::SqliteStatement remove(get_connection(), "DELETE FROM applications WHERE id=?;");
-        remove.bind(1, existing.id);
-        remove.next();
-        merged = std::move(combined);
+        merge_duplicate_application(merged, existing, shortcuts);
     }
     if (merged.id != 0 && merged.configuration_id != configuration_id) {
         foradeck::SqliteStatement sources(get_connection(),
@@ -1315,5 +1383,6 @@ void Database::apply_relocation(const QVector<path_relocation> &changes) {
         update.bind(2, change.application_id);
         update.next();
     }
+    consolidate_duplicate_applications(read());
     transaction.commit();
 }

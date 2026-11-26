@@ -8,6 +8,7 @@
 #include <QtTest>
 
 #include "Manager.h"
+#include "SqliteHelpers.h"
 
 namespace {
 app_record steam_card(const QString &name, const QString &app_id) {
@@ -27,6 +28,96 @@ bool write_file(const QString &path, const QByteArray &contents) {
 class CatalogTest : public QObject {
     Q_OBJECT
 private slots:
+    void opening_library_merges_existing_duplicate_cards() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto profile_path = temporary.filePath("library.db");
+        qint64 original_id = 0;
+        qint64 duplicate_id = 0;
+        qint64 other_profile_id = 0;
+        qint64 other_arguments_id = 0;
+        {
+            Database db(profile_path);
+            app_record browser;
+            browser.name = "Browser";
+            browser.path = temporary.filePath("chrome.exe");
+            browser.tags = {"work"};
+            original_id = db.save_application(browser);
+            db.record_launch(original_id);
+            const auto original = db.read().applications.front();
+            const auto clone = [&]() {
+                foradeck::SqliteStatement insert(db.get_connection(),
+                                                 "INSERT INTO applications(name,configuration_id) VALUES(?,?);");
+                insert.bind(1, original.name);
+                insert.bind(2, original.configuration_id);
+                insert.next();
+                return sqlite3_last_insert_rowid(db.get_connection());
+            };
+            duplicate_id = clone();
+            auto duplicate = original;
+            duplicate.id = duplicate_id;
+            duplicate.name = "Browser from scan";
+            duplicate.aliases = {"Web"};
+            duplicate.tags = {"research"};
+            duplicate.favorite = true;
+            QCOMPARE(db.save_application(duplicate), duplicate_id);
+            db.record_launch(duplicate_id);
+            db.record_launch(duplicate_id);
+            db.save_target_shortcut(false, duplicate_id, "Ctrl+Alt+B");
+
+            other_profile_id = clone();
+            auto private_browser = original;
+            private_browser.id = other_profile_id;
+            private_browser.default_launch_profile = "private";
+            QCOMPARE(db.save_application(private_browser), other_profile_id);
+
+            browser.arguments = "--guest";
+            other_arguments_id = db.save_application(browser);
+            db.save_scenario({0, "Start research", {{duplicate_id, 25, true, "normal"}, {original_id, 0, false, {}}}});
+            workspace_item browser_set;
+            browser_set.application_id = duplicate_id;
+            browser_set.reuse_existing = false;
+            browser_set.browser_set = workspace_browser_set{false, {"https://example.org/research"}};
+            db.save_workspace({0, "Research", {browser_set}});
+            QCOMPARE(db.read().applications.size(), 4);
+        }
+
+        Manager manager(profile_path, std::make_shared<std::atomic<quint64>>(0));
+        manager.initialize(1);
+        QVERIFY(manager.store);
+        const auto snapshot = manager.store->read();
+        QCOMPARE(snapshot.applications.size(), 3);
+        QCOMPARE(snapshot.applications.front().id, original_id);
+        QCOMPARE(snapshot.applications.front().name, QString("Browser"));
+        QCOMPARE(snapshot.applications.front().tags, QStringList({"research", "work"}));
+        QVERIFY(snapshot.applications.front().aliases.contains("Browser from scan"));
+        QVERIFY(snapshot.applications.front().aliases.contains("Web"));
+        QVERIFY(snapshot.applications.front().favorite);
+        QCOMPARE(snapshot.applications.front().launch_count, 3);
+        QCOMPARE(snapshot.applications[1].id, other_profile_id);
+        QCOMPARE(snapshot.applications[1].default_launch_profile, QString("private"));
+        QCOMPARE(snapshot.applications[2].id, other_arguments_id);
+        QCOMPARE(snapshot.applications[2].arguments, QString("--guest"));
+        QCOMPARE(snapshot.target_shortcuts.size(), 1);
+        QCOMPARE(snapshot.target_shortcuts.front().target_id, original_id);
+        QCOMPARE(snapshot.target_shortcuts.front().sequence, QString("Ctrl+Alt+B"));
+        QCOMPARE(snapshot.scenarios.size(), 1);
+        QCOMPARE(snapshot.scenarios.front().steps.size(), 2);
+        QCOMPARE(snapshot.scenarios.front().steps.front().application_id, original_id);
+        QCOMPARE(snapshot.scenarios.front().steps.front().delay_ms, 25);
+        QCOMPARE(snapshot.scenarios.front().steps.front().launch_profile, QString("normal"));
+        QCOMPARE(snapshot.workspaces.size(), 1);
+        QCOMPARE(snapshot.workspaces.front().items.size(), 1);
+        const auto &saved_set = snapshot.workspaces.front().items.front();
+        QCOMPARE(saved_set.application_id, original_id);
+        QVERIFY(saved_set.browser_set);
+        QCOMPARE(saved_set.browser_set->urls, QStringList({"https://example.org/research"}));
+
+        manager.initialize(2);
+        QVERIFY(manager.store);
+        QCOMPARE(manager.store->read().applications.front().launch_count, 3);
+    }
+
     void invalid_json_preserves_catalog_data() {
         QTest::addColumn<QByteArray>("contents");
         QTest::addColumn<QString>("diagnostic");

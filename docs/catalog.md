@@ -62,9 +62,13 @@ can have separate entries; manual addition rejects an existing configuration. Sy
 An omitted Windows working directory and the executable's folder are equivalent. A shortcut incorrectly using its EXE as its working directory
 is normalized to that folder.
 
-Discovery prefers a matching Start menu shortcut over an App Paths record, preserving shortcut arguments.
-Equivalent same-name cards can be consolidated while retaining tags, aliases, favorites, launch history, sources, and scenario steps;
-cards remain separate if combined metadata would exceed catalog limits. Discovery preserves user metadata and never launches imported apps.
+When opening the library or applying path recovery, cards with the same launch configuration and default browser profile
+are consolidated. The oldest compatible card keeps its ID. Alternate names, aliases, tags, favorites, launch history and
+discovery sources are retained, and workspace and scenario references follow the remaining card. A shortcut is transferred
+when only one of the cards has one. Two separate shortcuts or metadata that exceeds catalog limits keep the cards separate.
+
+Discovery prefers a matching Start menu shortcut over an App Paths record, preserving shortcut arguments. It can also
+consolidate equivalent same-name cards. Discovery preserves user metadata and never launches imported apps.
 Cancellation before transaction commit rolls back additions; cancellation is unavailable once commit starts.
 
 ## Steam games

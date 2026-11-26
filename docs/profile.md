@@ -49,7 +49,8 @@ The schema number is independent of the product version; see **Settings → Prof
 
 Use **Locate application…** in an unavailable application's details to select its replacement.
 For a directory move, use **Settings → Profile → Recover moved folder…** to preview candidate replacements and apply selected valid entries together.
-Card IDs, tags, favorites, history, arguments, and scenario references are retained.
+Tags, favorites, history, arguments, and scenario references are retained. If recovery produces duplicate cards,
+their workspace and scenario references follow the remaining card. See [duplicate handling](catalog.md#duplicates-and-scan-reports).
 
 ## Diagnostics and reset
 
