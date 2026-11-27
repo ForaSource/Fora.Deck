@@ -4,9 +4,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fora.Deck</title>
 <link rel="stylesheet" href="import.css">
+<script src="workspace_links.js" defer></script>
 <script src="import.js" defer></script>
 <main>
   <h1>Fora<span>.</span>Deck</h1>
+  <label class="capture-option">
+    <input type="checkbox" id="share-capture-tabs" aria-describedby="capture-hint">
+    <span data-message="captureLabel"></span>
+  </label>
+  <p id="capture-hint" data-message="captureHint"></p>
+  <p id="capture-status" role="status" hidden></p>
   <form id="import-form">
     <label for="code" data-message="codeLabel"></label>
     <input id="code" name="code" type="text" required pattern="[0-9a-fA-F]{16}" maxlength="16"

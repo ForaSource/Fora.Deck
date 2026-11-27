@@ -230,10 +230,12 @@ Select **Review workspace** to name the workspace and add other resources before
 your selection. If no windows are selected, **Create manually** opens an empty editor. Window placement is saved
 relative to the monitor's usable area. When a saved monitor is disconnected, Fora.Deck tries the primary monitor.
 
-To include open tabs, select a checked Chrome, Edge or Firefox row and choose **Save window tabs**.
-Open the Fora.Deck extension in that browser window, enter the import code and choose **Tabs in this window**.
-Review the links and approve them, then save the workspace. Fora.Deck saves the chosen links with the browser
-resource and any captured window placement. Plain HTTP(S) links are saved in tab order.
+Open tabs from Chrome, Edge and Firefox appear under their captured window after you turn on **Show tabs in window capture**
+in the Fora.Deck extension for that browser profile. The first-time instructions are under the browser row.
+Available site icons appear next to the tab titles.
+Check the window and the tabs you want to reopen. Clearing a window keeps its tab choices available if you check it again.
+If several browser windows match, choose the correct window under the browser row. The workspace saves selected HTTP(S)
+links in tab order, along with any captured window placement.
 
 Select a saved workspace and choose **Run workspace**. Review any preflight warnings and confirm. **Last run** shows each
 resource's outcome, including a missing target, an accepted open request, a reused window or verified positioning.

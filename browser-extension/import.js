@@ -6,28 +6,45 @@ const filter = document.querySelector("#filter");
 const buttons = [...form.querySelectorAll("button")];
 const message = (id) => api.i18n.getMessage(id);
 const encoder = new TextEncoder();
+const shareCapture = document.querySelector("#share-capture-tabs");
+const captureStatus = document.querySelector("#capture-status");
+const tabPermission = { permissions: ["tabs"] };
 
 document.documentElement.lang = api.i18n.getUILanguage();
 for (const element of document.querySelectorAll("[data-message]")) {
   element.textContent = message(element.dataset.message);
 }
 
-function webAddress(address) {
-  if (typeof address !== "string" || address.length > 4096) return "";
+async function loadCaptureSetting() {
   try {
-    const url = new URL(address);
-    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url.href : "";
+    const { shareCaptureTabs } = await api.storage.local.get("shareCaptureTabs");
+    shareCapture.checked = Boolean(shareCaptureTabs && await api.permissions.contains(tabPermission));
   } catch {
-    return "";
+    shareCapture.checked = false;
   }
 }
 
-async function browserFamily() {
-  if (api.runtime.getBrowserInfo) return "firefox";
-  if (await navigator.brave?.isBrave?.()) return "";
-  return /\bEdg\//.test(navigator.userAgent) || navigator.userAgentData?.brands.some(({ brand }) => brand === "Microsoft Edge")
-    ? "edge" : "chrome";
-}
+shareCapture.disabled = true;
+loadCaptureSetting().finally(() => { shareCapture.disabled = false; });
+shareCapture.addEventListener("change", async () => {
+  shareCapture.disabled = true;
+  captureStatus.hidden = true;
+  try {
+    if (shareCapture.checked && !await api.permissions.request(tabPermission)) {
+      shareCapture.checked = false;
+      captureStatus.textContent = message("permissionDenied");
+      captureStatus.hidden = false;
+      return;
+    }
+    await api.storage.local.set({ shareCaptureTabs: shareCapture.checked });
+  } catch {
+    await loadCaptureSetting();
+    captureStatus.textContent = message("captureSettingFailed");
+    captureStatus.hidden = false;
+  } finally {
+    shareCapture.disabled = false;
+  }
+});
 
 async function* bookmarkLinks() {
   const nodes = (await api.bookmarks.getTree()).reverse();
@@ -68,7 +85,7 @@ form.addEventListener("submit", async (event) => {
       status.textContent = message("permissionDenied");
       return;
     }
-    const browser = await browserFamily();
+    const browser = await browserFamily(api);
     if (!browser) {
       status.textContent = message("unsupported");
       return;
@@ -94,8 +111,7 @@ form.addEventListener("submit", async (event) => {
     }
     const reply = await api.runtime.sendNativeMessage("io.github.forasource.foradeck",
       { version: 1, code: requestCode, browser, source, links, truncated });
-    const replies = { ok: "sent", empty: "empty", no_request: "requestMissing", profile: "wrongBrowser",
-      current_window: "wrongSource" };
+    const replies = { ok: "sent", empty: "empty", no_request: "requestMissing", profile: "wrongBrowser" };
     status.textContent = message(replies[reply?.status] ?? "connectionFailed");
   } catch {
     status.textContent = message("connectionFailed");

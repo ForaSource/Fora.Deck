@@ -80,6 +80,10 @@ QIcon appearance::icon(const QString &name, const QColor &requested_color) {
     } else if (name == "search") {
         painter.drawEllipse(QRectF(4, 4, 12, 12));
         painter.drawLine(QPointF(15, 15), QPointF(21, 21));
+    } else if (name == "web") {
+        painter.drawEllipse(QRectF(3, 3, 18, 18));
+        painter.drawEllipse(QRectF(8, 3, 8, 18));
+        painter.drawLine(QPointF(3, 12), QPointF(21, 12));
     } else if (name == "external") {
         painter.drawPolyline(QPolygonF{QPointF(13, 3), QPointF(21, 3), QPointF(21, 11)});
         painter.drawLine(QPointF(21, 3), QPointF(10, 14));
@@ -488,6 +492,10 @@ void appearance::apply(const QSettings &settings, const QString &additional_styl
         QListWidget[tag_selector="true"]::indicator:indeterminate { background: #F16647; border-color: #F16647; image: url(:/assets/checkbox-mixed.png); }
         QTreeView#application_list::item { padding: 0; background: transparent; border: none; }
         QTreeView#application_list::item:selected, QTreeView#application_list::item:hover { background: transparent; }
+        QTreeWidget#workspace_capture_tree::item { border-radius: 0; padding: 5px 8px; }
+        QTreeWidget#workspace_capture_tree::indicator { width: @indicator_size@px; height: @indicator_size@px; border: 1px solid @input_border@; border-radius: 3px; background: %5; }
+        QTreeWidget#workspace_capture_tree::indicator:checked { background: #F16647; border-color: #F16647; image: url(:/assets/checkbox-check.png); }
+        QTreeWidget#workspace_capture_tree::indicator:disabled { background: %3; border-color: %6; }
         QHeaderView::section { background: %2; color: %4; border: none; border-bottom: 1px solid %6; padding: 8px 12px; text-align: left; }
         QHeaderView::section:hover { color: %1; background: %3; }
         QScrollArea { border: none; background: transparent; }

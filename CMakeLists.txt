@@ -204,9 +204,12 @@ set_target_properties(foradeck_desktop PROPERTIES AUTOMOC ON)
 qt_add_executable(foradeck WIN32 main.cpp)
 add_executable(foradeck-browser-host src/browser_import_host.cpp src/browser_import_protocol.h)
 target_link_libraries(foradeck-browser-host PRIVATE Qt6::Network)
+if(WIN32)
+    target_link_libraries(foradeck-browser-host PRIVATE advapi32)
+endif()
 add_dependencies(foradeck foradeck-browser-host)
 
-set(browser_extension_files manifest.json open_import.js import.html import.css import.js
+set(browser_extension_files manifest.json open_import.js workspace_links.js import.html import.css import.js
         _locales/en/messages.json _locales/ru/messages.json)
 foreach(extension_file IN LISTS browser_extension_files)
     file(GENERATE OUTPUT "$<TARGET_FILE_DIR:foradeck>/browser-extension/${extension_file}"

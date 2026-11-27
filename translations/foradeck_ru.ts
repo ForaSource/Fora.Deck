@@ -3880,16 +3880,8 @@ Qt: %4
         <translation>Откройте расширение Fora.Deck в профиле, откуда хотите взять ссылки. Вставьте код и выберите вкладки или закладки.</translation>
     </message>
     <message>
-        <source>Open the Fora.Deck extension in the window you want to save. Paste this code and choose Tabs in this window.</source>
-        <translation>Откройте расширение Fora.Deck в окне, которое хотите сохранить. Вставьте код и выберите «Вкладки этого окна».</translation>
-    </message>
-    <message>
         <source>Tabs in this window</source>
         <translation>Вкладки этого окна</translation>
-    </message>
-    <message>
-        <source>Review the tabs to save. Clear any links you want to leave out.</source>
-        <translation>Проверьте вкладки и снимите отметки со ссылок, которые хотите пропустить.</translation>
     </message>
     <message>
         <source>Import code</source>
@@ -3975,16 +3967,68 @@ Qt: %4
 <context>
     <name>Workspaces</name>
     <message>
-        <source>Save window tabs…</source>
-        <translation>Сохранить вкладки окна…</translation>
+        <source>%1 (window %2)</source>
+        <translation>%1 (окно %2)</translation>
     </message>
     <message>
-        <source>Import window tabs again…</source>
-        <translation>Повторить импорт вкладок окна…</translation>
+        <source>Choose windows and tabs</source>
+        <translation>Выберите окна и вкладки</translation>
     </message>
     <message>
-        <source>Browser tabs: %1</source>
-        <translation>Вкладок браузера: %1</translation>
+        <source>Check one window per application and the browser tabs you want to reopen.</source>
+        <translation>Отметьте по одному окну на приложение и вкладки, которые хотите открыть снова.</translation>
+    </message>
+    <message>
+        <source>Window or tab</source>
+        <translation>Окно или вкладка</translation>
+    </message>
+    <message>
+        <source>Application or site</source>
+        <translation>Приложение или сайт</translation>
+    </message>
+    <message>
+        <source>Windows and browser tabs</source>
+        <translation>Окна и вкладки браузера</translation>
+    </message>
+    <message>
+        <source>Windows: %1 · Tabs: %2</source>
+        <translation>Окон: %1 · Вкладок: %2</translation>
+    </message>
+    <message>
+        <source>No web tabs in this window.</source>
+        <translation>В этом окне нет веб-вкладок.</translation>
+    </message>
+    <message>
+        <source>Tab limit reached. Choose the links you want to keep.</source>
+        <translation>Достигнут предел. Выберите ссылки, которые хотите сохранить.</translation>
+    </message>
+    <message>
+        <source>Choose the browser window…</source>
+        <translation>Выберите окно браузера…</translation>
+    </message>
+    <message>
+        <source>%1 web links</source>
+        <translation>Веб-ссылок: %1</translation>
+    </message>
+    <message>
+        <source>Looking for browser tabs…</source>
+        <translation>Поиск вкладок браузера…</translation>
+    </message>
+    <message>
+        <source>The browser returned no regular windows.</source>
+        <translation>Браузер не передал обычных окон.</translation>
+    </message>
+    <message>
+        <source>Enable tab capture in the Fora.Deck extension to see tabs here.</source>
+        <translation>Включите захват вкладок в расширении Fora.Deck, чтобы они появились здесь.</translation>
+    </message>
+    <message>
+        <source>Set up browser connection…</source>
+        <translation>Настроить подключение браузера…</translation>
+    </message>
+    <message>
+        <source>In the extension, turn on Show tabs in window capture.</source>
+        <translation>В расширении включите «Показывать вкладки в захвате окон».</translation>
     </message>
     <message>
         <source>Search · @ for workspaces</source>
@@ -4095,20 +4139,12 @@ Qt: %4
         <translation>Выбрать открытые окна</translation>
     </message>
     <message>
-        <source>Check one window per application. Where prompted, choose a library launch option.</source>
-        <translation>Отметьте по одному окну на приложение. Если доступен список вариантов запуска, выберите нужный.</translation>
-    </message>
-    <message>
         <source>Choose launch option…</source>
         <translation>Выбрать способ запуска…</translation>
     </message>
     <message>
         <source>Choose application…</source>
         <translation>Выбрать приложение…</translation>
-    </message>
-    <message>
-        <source>Choose windows to save</source>
-        <translation>Какие окна сохранить</translation>
     </message>
     <message>
         <source>Create manually</source>
@@ -4129,10 +4165,6 @@ Qt: %4
     <message>
         <source>Launch and window options</source>
         <translation>Параметры запуска и окна</translation>
-    </message>
-    <message>
-        <source>Library application or status</source>
-        <translation>Приложение или состояние</translation>
     </message>
     <message>
         <source>Library applications</source>
@@ -4193,10 +4225,6 @@ Qt: %4
     <message>
         <source>Window layout</source>
         <translation>С раскладкой окна</translation>
-    </message>
-    <message>
-        <source>Applications selected: %1</source>
-        <translation>Выбрано приложений: %1</translation>
     </message>
     <message>
         <source>You can still build a workspace manually.</source>
@@ -4659,16 +4687,8 @@ Qt: %4
         <translation>Выберите по одному окну для каждого приложения. Перед сохранением можно добавить другие ресурсы.</translation>
     </message>
     <message>
-        <source>Detected window</source>
-        <translation>Обнаруженное окно</translation>
-    </message>
-    <message>
         <source>Application and monitor</source>
         <translation>Приложение и монитор</translation>
-    </message>
-    <message>
-        <source>Detected windows</source>
-        <translation>Обнаруженные окна</translation>
     </message>
     <message>
         <source>Untitled window</source>

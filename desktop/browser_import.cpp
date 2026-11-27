@@ -77,10 +77,135 @@ bool register_host(const QString &family) {
     return true;
 #endif
 }
+
+QString import_code() {
+    return QString::number(QRandomGenerator::system()->generate64(), 16).rightJustified(16, '0');
+}
+
+QUrl capture_favicon(const QJsonArray &favicons, const int index, const QString &tab) {
+    if (index < 0 || index >= favicons.size())
+        return {};
+    const auto source = favicons.at(index).toString();
+    if (source.startsWith("data:image/") && source.size() <= 32 * 1024)
+        return QUrl(source, QUrl::StrictMode);
+    if (!foradeck::valid_workspace_url(source))
+        return {};
+    const QUrl icon(source);
+    const QUrl page(tab);
+    const int default_port = page.scheme() == "https" ? 443 : 80;
+    // A remote icon must not let one page make the desktop contact another origin.
+    if (icon.scheme() != page.scheme() || icon.host() != page.host() ||
+        icon.port(default_port) != page.port(default_port))
+        return {};
+    return icon.adjusted(QUrl::RemoveFragment);
+}
+}
+
+QString setup_browser_extension(const QString &family) {
+    const auto tr = [](const char *text) { return QCoreApplication::translate("BrowserImport", text); };
+    if (application_paths::bundled_runtime())
+        return tr("Browser import setup is available with the installed package. You can paste links here.");
+    if (!register_host(family))
+        return tr("Could not set up the browser connection. You can still paste links into the set.");
+    desktop_platform::open_url(QUrl::fromLocalFile(extension_directory()));
+    if (family == "firefox")
+        return tr("In %1, choose Load Temporary Add-on and open manifest.json in the extension folder.")
+            .arg(QStringLiteral("about:debugging#/runtime/this-firefox"));
+    return tr("In %1, enable Developer mode, choose Load unpacked and select the extension folder.")
+        .arg(family == "edge" ? QStringLiteral("edge://extensions") : QStringLiteral("chrome://extensions"));
+}
+
+BrowserCaptureSession::BrowserCaptureSession(QSet<QString> families, received handler)
+    : families(std::move(families)), handler(std::move(handler)),
+      lock(QDir::temp().absoluteFilePath(browser_import::capture_server_name() + ".lock")) {
+    lock.setStaleLockTime(0);
+    if (this->families.isEmpty() || !lock.tryLock(0))
+        return;
+    const auto name = browser_import::capture_server_name();
+    server.setSocketOptions(QLocalServer::UserAccessOption);
+    server.setMaxPendingConnections(32);
+#ifdef Q_OS_UNIX
+    QLocalServer::removeServer(name);
+#endif
+    connect(&server, &QLocalServer::newConnection, this, &BrowserCaptureSession::accept_clients);
+    server.listen(name);
+}
+
+void BrowserCaptureSession::accept_clients() {
+    while (auto *socket = server.nextPendingConnection()) {
+        socket->setReadBufferSize(browser_import::message_limit + 2);
+        connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+        connect(socket, &QLocalSocket::readyRead, this, [this, socket] { read_client(*socket); });
+        QTimer::singleShot(5000, socket, [socket] {
+            if (!socket->property("capture_received").toBool() && !socket->property("capture_code").isValid())
+                socket->disconnectFromServer();
+        });
+        read_client(*socket);
+    }
+}
+
+void BrowserCaptureSession::read_client(QLocalSocket &socket) {
+    if (socket.bytesAvailable() > browser_import::message_limit + 1) {
+        socket.disconnectFromServer();
+        return;
+    }
+    if (!socket.canReadLine())
+        return;
+    const auto object = QJsonDocument::fromJson(socket.readLine()).object();
+    const auto family = object.value("browser").toString();
+    const auto code = socket.property("capture_code").toString();
+    if (object.value("version") != 1 || !families.contains(family) || socket.property("capture_received").toBool()) {
+        socket.disconnectFromServer();
+        return;
+    }
+    if (code.isEmpty() && object.value("op") == "subscribe_capture") {
+        const auto request_code = import_code();
+        socket.setProperty("capture_code", request_code);
+        socket.setProperty("capture_family", family);
+        const QJsonObject request{{"op", "capture"}, {"code", request_code}};
+        socket.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
+        return;
+    }
+    const auto window_list = object.value("windows");
+    if (code.isEmpty() || object.value("op") != "capture_snapshot" || object.value("code").toString() != code ||
+        socket.property("capture_family").toString() != family || !window_list.isArray() ||
+        window_list.toArray().size() > browser_import::window_limit) {
+        socket.disconnectFromServer();
+        return;
+    }
+    QVector<browser_capture_window> windows;
+    const auto favicons = object.value("favicons").toArray();
+    qsizetype count = 0;
+    for (const auto &value : window_list.toArray()) {
+        const auto data = value.toObject();
+        const auto tabs = data.value("tabs");
+        if (!tabs.isArray() || (count += tabs.toArray().size()) > browser_import::result_limit) {
+            socket.disconnectFromServer();
+            return;
+        }
+        browser_capture_window window{family,
+                                      data.value("title").toString().left(512),
+                                      data.value("active_title").toString().left(512),
+                                      {},
+                                      data.value("truncated").toBool()};
+        for (const auto &entry : tabs.toArray()) {
+            const auto link = entry.toObject();
+            const auto url = link.value("url").toString();
+            if (foradeck::valid_workspace_url(url)) {
+                const auto favicon = favicons.size() <= browser_import::result_limit
+                                         ? capture_favicon(favicons, link.value("favicon").toInt(-1), url)
+                                         : QUrl{};
+                window.links.append({link.value("title").toString().left(256), url, favicon});
+            }
+        }
+        windows.append(std::move(window));
+    }
+    socket.setProperty("capture_received", true);
+    handler(family, std::move(windows), object.value("truncated").toBool());
 }
 
 QStringList import_browser_links(const ui_context &context, QWidget *parent, const QString &family,
-                                 const QString &browser_name, const qsizetype limit, const browser_import_scope scope) {
+                                 const QString &browser_name, const qsizetype limit) {
     using ui_helpers::button;
     using ui_helpers::field;
     using ui_helpers::label;
@@ -92,19 +217,15 @@ QStringList import_browser_links(const ui_context &context, QWidget *parent, con
     auto *layout = new QVBoxLayout(&dialog);
     auto *title = label(tr("Choose links from %1").arg(browser_name), "heading");
     layout->addWidget(title);
-    const bool window_only = scope == browser_import_scope::window;
-    auto *instructions =
-        label(window_only ? tr("Open the Fora.Deck extension in the window you want to save. Paste this code "
-                               "and choose Tabs in this window.")
-                          : tr("Open the Fora.Deck extension in the profile to import from. Paste this code, "
-                               "then choose tabs or bookmarks."),
-              "muted");
+    auto *instructions = label(tr("Open the Fora.Deck extension in the profile to import from. Paste this code, "
+                                  "then choose tabs or bookmarks."),
+                               "muted");
     layout->addWidget(instructions);
     auto *connection_panel = new QWidget;
     auto *connection_form = new QVBoxLayout(connection_panel);
     connection_form->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(connection_panel);
-    const auto code = QString::number(QRandomGenerator::system()->generate64(), 16).rightJustified(16, '0');
+    const auto code = import_code();
     auto *pairing = new QLineEdit(code);
     pairing->setObjectName("browser_import_code");
     pairing->setReadOnly(true);
@@ -141,29 +262,9 @@ QStringList import_browser_links(const ui_context &context, QWidget *parent, con
         pairing->setFocus();
         pairing->selectAll();
     });
-    QObject::connect(setup, &QPushButton::clicked, &dialog, [&, setup] {
-        if (application_paths::bundled_runtime()) {
-            status->setText(
-                tr("Browser import setup is available with the installed package. You can paste links here."));
-            return;
-        }
-        if (!register_host(family)) {
-            status->setText(tr("Could not set up the browser connection. You can still paste links into the set."));
-            return;
-        }
-        const auto path = extension_directory();
-        const auto page = family == "firefox" ? QStringLiteral("about:debugging#/runtime/this-firefox")
-                          : family == "edge"  ? QStringLiteral("edge://extensions")
-                                              : QStringLiteral("chrome://extensions");
-        if (family == "firefox")
-            status->setText(
-                tr("In %1, choose Load Temporary Add-on and open manifest.json in the extension folder.").arg(page));
-        else
-            status->setText(
-                tr("In %1, enable Developer mode, choose Load unpacked and select the extension folder.").arg(page));
-        setup->setToolTip(QDir::toNativeSeparators(path));
-        desktop_platform::open_url(QUrl::fromLocalFile(path));
-    });
+    setup->setToolTip(QDir::toNativeSeparators(extension_directory()));
+    QObject::connect(setup, &QPushButton::clicked, &dialog,
+                     [&, status] { status->setText(setup_browser_extension(family)); });
 
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
@@ -221,17 +322,12 @@ QStringList import_browser_links(const ui_context &context, QWidget *parent, con
                 }
                 const auto kind = payload.value("source").toString();
                 const auto received = payload.value("links").toArray();
-                if (window_only && kind != "window_tabs") {
-                    respond("{\"status\":\"current_window\"}\n");
-                    return;
-                }
                 if ((kind != "tabs" && kind != "window_tabs" && kind != "bookmarks") ||
                     received.size() > browser_import::result_limit) {
                     respond("{\"status\":\"invalid\"}\n");
                     return;
                 }
                 const QSignalBlocker blocked(links);
-                QStringList available;
                 for (const auto &entry : received) {
                     const auto link = entry.toObject();
                     const auto url = link.value("url").toString();
@@ -242,7 +338,6 @@ QStringList import_browser_links(const ui_context &context, QWidget *parent, con
                     row->setToolTip(0, caption.toHtmlEscaped());
                     row->setToolTip(1, url.toHtmlEscaped());
                     row->setCheckState(0, Qt::Unchecked);
-                    available.append(url);
                 }
                 if (!links->topLevelItemCount()) {
                     status->setText(tr("The browser returned no matching web links. Try another source."));
@@ -253,16 +348,10 @@ QStringList import_browser_links(const ui_context &context, QWidget *parent, con
                          : kind == "tabs"      ? tr("Open tabs")
                                                : tr("Bookmarks");
                 truncated = payload.value("truncated").toBool();
-                if (window_only && !truncated && available.size() <= limit &&
-                    foradeck::workspace_browser_set_issue({false, available}).isEmpty())
-                    for (int index = 0; index < links->topLevelItemCount(); ++index)
-                        links->topLevelItem(index)->setCheckState(0, Qt::Checked);
                 respond("{\"status\":\"ok\"}\n");
                 server.close();
                 connection_panel->hide();
-                instructions->setText(window_only
-                                          ? tr("Review the tabs to save. Clear any links you want to leave out.")
-                                          : tr("Check the links to add. They will be saved as a snapshot."));
+                instructions->setText(tr("Check the links to add. They will be saved as a snapshot."));
                 links->show();
                 links->setCurrentItem(links->topLevelItem(0));
                 links->setFocus();
