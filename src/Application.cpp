@@ -790,6 +790,7 @@ QVector<app_record> Application::discover_steam(const QStringList &roots, QVecto
 #include <QStandardPaths>
 #include <QUrl>
 
+#include "browser_session.h"
 #include "WorkspaceTypes.h"
 
 QString Application::browser_family(const app_record &record) {
@@ -915,6 +916,35 @@ QVector<launch_profile> Application::launch_profiles(const app_record &record) {
         }
     }
     return profiles;
+}
+
+QVector<browser_capture_window> foradeck::saved_browser_windows(const app_record &browser, const QString &profile) {
+    const auto family = Application::browser_family(browser);
+    const auto root = browser_data_root(family);
+    if (root.isEmpty())
+        return {};
+
+    QVector<browser_capture_window> result;
+    for (const auto &option : Application::launch_profiles(browser)) {
+        if (!option.id.startsWith("profile:") || (!profile.isEmpty() && option.id != profile))
+            continue;
+        const auto name = option.id.mid(8);
+        const auto directory = family == "firefox" ? name : QDir(root).filePath(name);
+        auto windows = read_browser_session(directory, family);
+        for (auto &window : windows) {
+            window.profile_id = option.id;
+            window.source = browser_capture_source::saved_session;
+            result.append(std::move(window));
+        }
+    }
+    return result;
+}
+
+QString foradeck::browser_devtools_file(const app_record &browser) {
+    const auto family = Application::browser_family(browser);
+    if (family != "chrome" && family != "edge" && family != "brave")
+        return {};
+    return QDir(browser_data_root(family)).filePath("DevToolsActivePort");
 }
 
 bool Application::requires_fresh_launch(const app_record &record) {

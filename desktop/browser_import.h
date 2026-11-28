@@ -1,30 +1,44 @@
 #pragma once
 
+#include <QIcon>
+#ifdef FORADECK_ENABLE_BROWSER_EXTENSION
 #include <functional>
 #include <QLocalServer>
 #include <QLockFile>
 #include <QSet>
+#endif
+#include <QNetworkAccessManager>
+#include <QPersistentModelIndex>
 #include <QStringList>
 #include <QUrl>
 #include <QVector>
 
-class QLocalSocket;
+#include "browser_session.h"
+
+class QTreeWidget;
+class QTreeWidgetItem;
 class QWidget;
+struct app_record;
 struct ui_context;
 
-struct browser_capture_link {
-    QString title;
-    QString url;
-    QUrl favicon;
+class BrowserTabIcons {
+public:
+    explicit BrowserTabIcons(QTreeWidget &tree);
+    void set(QTreeWidgetItem &item, const browser_capture_link &link);
+
+private:
+    struct entry {
+        QIcon icon;
+        QList<QPersistentModelIndex> waiting;
+    };
+    QTreeWidget &tree;
+    QIcon web_icon;
+    QHash<QUrl, entry> entries;
+    QNetworkAccessManager network;
 };
 
-struct browser_capture_window {
-    QString family;
-    QString title;
-    QString active_title;
-    QVector<browser_capture_link> links;
-    bool truncated = false;
-};
+#ifdef FORADECK_ENABLE_BROWSER_EXTENSION
+class QLocalSocket;
 
 class BrowserCaptureSession final : public QObject {
 public:
@@ -42,7 +56,10 @@ private:
     void read_client(QLocalSocket &socket);
 };
 
-QString setup_browser_extension(const QString &family);
+QString setup_browser_extension(const app_record &browser);
+#endif
 
-QStringList import_browser_links(const ui_context &context, QWidget *parent, const QString &family,
-                                 const QString &browser_name, qsizetype limit);
+QVector<browser_capture_window> import_live_browser_windows(const ui_context &context, QWidget *parent,
+                                                            const app_record &browser);
+QStringList import_browser_links(const ui_context &context, QWidget *parent, const app_record &browser, qsizetype limit,
+                                 const QString &profile = {});

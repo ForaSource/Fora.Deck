@@ -3876,6 +3876,66 @@ Qt: %4
         <translation>Выберите ссылки из %1</translation>
     </message>
     <message>
+        <source>Read saved tabs</source>
+        <translation>Прочитать сохранённые вкладки</translation>
+    </message>
+    <message>
+        <source>Browser window</source>
+        <translation>Окно браузера</translation>
+    </message>
+    <message>
+        <source>Saved tabs</source>
+        <translation>Сохранённые вкладки</translation>
+    </message>
+    <message>
+        <source>Reading saved browser tabs…</source>
+        <translation>Чтение сохранённых вкладок…</translation>
+    </message>
+    <message>
+        <source>No readable saved tabs were found for this browser. You can paste links into the set.</source>
+        <translation>Не удалось найти сохранённые вкладки этого браузера. Ссылки можно вставить в набор вручную.</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>%1 (window %2)</source>
+        <translation>%1 (окно %2)</translation>
+    </message>
+    <message>
+        <source>Live browser tabs</source>
+        <translation>Открытые вкладки браузера</translation>
+    </message>
+    <message>
+        <source>Read live tabs</source>
+        <translation>Получить открытые вкладки</translation>
+    </message>
+    <message>
+        <source>Enable remote debugging in %1 and approve the connection if the browser asks.</source>
+        <translation>Включите удалённую отладку на странице %1 и подтвердите подключение, если браузер запросит разрешение.</translation>
+    </message>
+    <message>
+        <source>Choose DevToolsActivePort file…</source>
+        <translation>Выбрать файл DevToolsActivePort…</translation>
+    </message>
+    <message>
+        <source>Choose DevToolsActivePort file</source>
+        <translation>Выберите файл DevToolsActivePort</translation>
+    </message>
+    <message>
+        <source>No DevTools connection file found. If you use a custom browser data folder, choose its DevToolsActivePort file.</source>
+        <translation>Файл подключения DevTools не найден. Если у браузера отдельная папка данных, выберите в ней файл DevToolsActivePort.</translation>
+    </message>
+    <message>
+        <source>Waiting for the browser to allow the connection…</source>
+        <translation>Ожидание разрешения от браузера…</translation>
+    </message>
+    <message>
+        <source>No live web tabs were returned. Check the browser's remote debugging setting and retry.</source>
+        <translation>Браузер не передал открытые веб-вкладки. Проверьте настройку удалённой отладки и повторите попытку.</translation>
+    </message>
+    <message>
         <source>Open the Fora.Deck extension in the profile to import from. Paste this code, then choose tabs or bookmarks.</source>
         <translation>Откройте расширение Fora.Deck в профиле, откуда хотите взять ссылки. Вставьте код и выберите вкладки или закладки.</translation>
     </message>
@@ -3892,8 +3952,8 @@ Qt: %4
         <translation>Копировать код</translation>
     </message>
     <message>
-        <source>Set up extension…</source>
-        <translation>Настроить расширение…</translation>
+        <source>Connect to browser</source>
+        <translation>Подключить к браузеру</translation>
     </message>
     <message>
         <source>Waiting for browser…</source>
@@ -3916,20 +3976,28 @@ Qt: %4
         <translation>Добавить выбранные ссылки</translation>
     </message>
     <message>
-        <source>Browser import setup is available with the installed package. You can paste links here.</source>
-        <translation>Настройка импорта доступна в установленном приложении. Вы можете вставить ссылки вручную.</translation>
+        <source>Use the installed package to connect this browser.</source>
+        <translation>Для подключения браузера используйте установленную версию Fora.Deck.</translation>
     </message>
     <message>
-        <source>Could not set up the browser connection. You can still paste links into the set.</source>
-        <translation>Не удалось настроить связь с браузером. Вы можете вставить ссылки в набор вручную.</translation>
+        <source>Could not prepare the browser connection.</source>
+        <translation>Не удалось подготовить подключение к браузеру.</translation>
     </message>
     <message>
-        <source>In %1, choose Load Temporary Add-on and open manifest.json in the extension folder.</source>
-        <translation>На странице %1 нажмите «Загрузить временное дополнение» и откройте manifest.json из папки расширения.</translation>
+        <source>Could not open the browser.</source>
+        <translation>Не удалось открыть браузер.</translation>
     </message>
     <message>
-        <source>In %1, enable Developer mode, choose Load unpacked and select the extension folder.</source>
-        <translation>На странице %1 включите режим разработчика, нажмите «Загрузить распакованное расширение» и укажите папку расширения.</translation>
+        <source>Confirm the Fora.Deck add-on installation in Firefox, then return here.</source>
+        <translation>Подтвердите установку дополнения Fora.Deck в Firefox и вернитесь сюда.</translation>
+    </message>
+    <message>
+        <source>In Firefox, click Load Temporary Add-on and paste the copied file path.</source>
+        <translation>В Firefox нажмите «Загрузить временное дополнение» и вставьте скопированный путь к файлу.</translation>
+    </message>
+    <message>
+        <source>In the browser, turn on Developer mode, click Load unpacked, and paste the copied folder path.</source>
+        <translation>В браузере включите режим разработчика, нажмите «Загрузить распакованное расширение» и вставьте скопированный путь к папке.</translation>
     </message>
     <message>
         <source>Could not start the import. You can still paste links into the set.</source>
@@ -3944,8 +4012,8 @@ Qt: %4
         <translation>%1 · выбрано %2</translation>
     </message>
     <message>
-        <source>This preview reached its limit. Narrow the bookmark search or import another batch.</source>
-        <translation>Показана часть ссылок. Уточните поиск закладок или выполните ещё один импорт.</translation>
+        <source>This preview reached its limit.</source>
+        <translation>В предпросмотре показана только часть ссылок.</translation>
     </message>
     <message>
         <source>The browser returned no matching web links. Try another source.</source>
@@ -4007,6 +4075,22 @@ Qt: %4
         <translation>Выберите окно браузера…</translation>
     </message>
     <message>
+        <source>Choose a saved browser window…</source>
+        <translation>Выберите сохранённое окно браузера…</translation>
+    </message>
+    <message>
+        <source>Read live tabs</source>
+        <translation>Получить открытые вкладки</translation>
+    </message>
+    <message>
+        <source>%1 · Live tabs</source>
+        <translation>%1 · открытые вкладки</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
         <source>%1 web links</source>
         <translation>Веб-ссылок: %1</translation>
     </message>
@@ -4019,16 +4103,12 @@ Qt: %4
         <translation>Браузер не передал обычных окон.</translation>
     </message>
     <message>
-        <source>Enable tab capture in the Fora.Deck extension to see tabs here.</source>
-        <translation>Включите захват вкладок в расширении Fora.Deck, чтобы они появились здесь.</translation>
+        <source>No readable saved tabs were found for this browser.</source>
+        <translation>Не удалось найти сохранённые вкладки этого браузера.</translation>
     </message>
     <message>
-        <source>Set up browser connection…</source>
-        <translation>Настроить подключение браузера…</translation>
-    </message>
-    <message>
-        <source>In the extension, turn on Show tabs in window capture.</source>
-        <translation>В расширении включите «Показывать вкладки в захвате окон».</translation>
+        <source>Use browser extension</source>
+        <translation>Использовать расширение</translation>
     </message>
     <message>
         <source>Search · @ for workspaces</source>

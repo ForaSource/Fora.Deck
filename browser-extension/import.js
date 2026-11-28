@@ -9,6 +9,9 @@ const encoder = new TextEncoder();
 const shareCapture = document.querySelector("#share-capture-tabs");
 const captureStatus = document.querySelector("#capture-status");
 const tabPermission = { permissions: ["tabs"] };
+const bookmarkButton = form.querySelector('button[value="bookmarks"]');
+let bookmarkPermission;
+let importing = false;
 
 document.documentElement.lang = api.i18n.getUILanguage();
 for (const element of document.querySelectorAll("[data-message]")) {
@@ -26,16 +29,27 @@ async function loadCaptureSetting() {
 
 shareCapture.disabled = true;
 loadCaptureSetting().finally(() => { shareCapture.disabled = false; });
+function updateImportButtons() {
+  for (const button of buttons) button.disabled = importing || (button === bookmarkButton && !bookmarkPermission);
+}
+
+async function prepareBookmarkPermission() {
+  try {
+    const permissions = await api.permissions.getAll();
+    bookmarkPermission = { permissions: ["bookmarks"] };
+    if (permissions.data_collection) bookmarkPermission.data_collection = ["bookmarksInfo"];
+  } catch {
+    status.textContent = message("connectionFailed");
+  }
+  updateImportButtons();
+}
+
+updateImportButtons();
+void prepareBookmarkPermission();
 shareCapture.addEventListener("change", async () => {
   shareCapture.disabled = true;
   captureStatus.hidden = true;
   try {
-    if (shareCapture.checked && !await api.permissions.request(tabPermission)) {
-      shareCapture.checked = false;
-      captureStatus.textContent = message("permissionDenied");
-      captureStatus.hidden = false;
-      return;
-    }
     await api.storage.local.set({ shareCaptureTabs: shareCapture.checked });
   } catch {
     await loadCaptureSetting();
@@ -70,18 +84,20 @@ form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const source = event.submitter?.value ?? "window_tabs";
   const bookmarks = source === "bookmarks";
+  if (importing || (bookmarks && !bookmarkPermission)) return;
   const requestCode = code.value.trim().toLowerCase();
   if (!/^[0-9a-f]{16}$/.test(requestCode)) return;
   const query = filter.value.trim().toLowerCase();
-  for (const button of buttons) button.disabled = true;
+  importing = true;
+  updateImportButtons();
   status.textContent = message("reading");
   try {
     if (api.extension?.inIncognitoContext) {
       status.textContent = message("unsupported");
       return;
     }
-    // Request permission within the submit gesture, before any other asynchronous operation.
-    if (!await api.permissions.request({ permissions: [bookmarks ? "bookmarks" : "tabs"] })) {
+    // Request optional bookmark access within the submit gesture.
+    if (bookmarks && !await api.permissions.request(bookmarkPermission)) {
       status.textContent = message("permissionDenied");
       return;
     }
@@ -116,6 +132,7 @@ form.addEventListener("submit", async (event) => {
   } catch {
     status.textContent = message("connectionFailed");
   } finally {
-    for (const button of buttons) button.disabled = false;
+    importing = false;
+    updateImportButtons();
   }
 });

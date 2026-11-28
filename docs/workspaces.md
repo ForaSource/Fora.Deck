@@ -15,20 +15,42 @@ Updates preserve assigned item IDs and replace the ordered contents atomically.
 
 ## Browser set import
 
-The bundled extension sends a snapshot of regular HTTP(S) tabs or bookmarks through the native host.
+The desktop can import the last saved regular HTTP(S) tabs from detected Chrome, Edge, Firefox and Brave profiles
+without an extension. Firefox writes session recovery snapshots. Chromium-based browsers write a session command log,
+which Fora.Deck reads when its cleartext version is available. The capture preview matches browser windows by title
+and uses recorded activity or snapshot time to pick the newest match. The workspace uses the selected window's
+browser profile for reopening. The browser set editor displays the newest available window and lets the user choose
+the launch profile. Session files may lag behind the browser and may be missing, unsupported, or encrypted.
+Fora.Deck reads the session files locally and leaves them untouched. It saves only the links that the user selects.
+
+**Read live tabs** is available for Chromium-based browsers that expose `DevToolsActivePort`. Fora.Deck connects
+to that port on loopback after the user requests it and reads the tab metadata for the browser's default context.
+The browser may prompt for approval. The connection closes when the preview has been collected. DevTools
+may lack reliable active-tab titles, last-use times, and tab strip order. Fora.Deck uses the creation order of
+DevTools windows when activity times are unavailable. Favicons come from the browser's tab metadata or local cache,
+with the page's declared favicon used when DevTools does not report one directly.
+
+Development builds configured with `FORADECK_ENABLE_BROWSER_EXTENSION=ON` can also bundle the browser
+extension and native host. The extension sends a snapshot of regular HTTP(S) tabs or bookmarks through the native host.
 Fora.Deck opens a current-user local endpoint for one import dialog. The import code ties the request to
 that dialog. The browser profile follows the window where the user opens the extension. The browser and
 profile selected for launching the set are saved with the ordered URLs. The import preview keeps titles
 in memory, and saving the workspace stores only the confirmed addresses. The host can only submit a preview.
 It has no workspace launch or management commands.
 
-For an interactive check, use two profiles in each supported browser on Windows and Linux. Confirm the
-wrong browser is rejected, then import tabs and bookmarks from the intended profile. Include a private tab,
-a browser settings page and a local file. Check cancellation before preview and before saving, permission
-denial, duplicate URLs, link order, partial selection and the deletion of a selected browser profile.
-In window capture, enable **Show tabs in window capture** in the extension. Keep a second normal window open and
-check that its tabs are associated only with that window. Clear and recheck a browser row, change child checkboxes,
-then save and reopen the workspace. Check the link order and captured placement. Placement can be verified only
+For an interactive check of the default build, put two tabs in each of two windows in a detected profile.
+After the browser saves the session,
+read its tabs in both **Capture open windows** and **From browser**. Verify the newest matching window is used
+automatically and the tab icons come from the browser. Select one tab and run the workspace.
+Check that the selected profile and address are used. Repeat with a private window and a browser settings page.
+With Chrome or Edge running and its extension disabled, enable local remote debugging. Choose **Read live tabs**
+and confirm the browser's permission prompt. Verify the default context's separate windows and their selected links.
+For extension testing, use an opt-in development build and a clean browser profile. Choose **Use browser extension**
+in window capture. For a package with a signed add-on, confirm it in Firefox. For the development extension,
+use the path Fora.Deck copies. Check that
+tabs appear in the still-open preview and that a deliberate opt-out survives an extension update. Keep a second
+normal window open and check that its tabs are associated only with that window. Clear and recheck a browser row,
+change child checkboxes, then save and reopen the workspace. Check the link order and captured placement. Placement can be verified only
 for a new window with verified process identity. The browser connection remains idle until Fora.Deck opens a
 capture dialog. Titles and links are used for that preview, and only selected links are stored with the workspace.
 Run the saved set after disabling the extension. Check that the report distinguishes an accepted browser

@@ -19,6 +19,14 @@ DEB uses a SemVer-to-Debian conversion from [cmake/version.cmake](../cmake/versi
 
 Public packages should come from the intended commit with a clean working tree and `source_dirty=false`. `build-info.json` records version, platform, architecture, Qt/compiler versions, configuration, source commit, dirty state and UTC packaging time. This records build inputs; it does not promise identical archive bytes between builds. Leave `FORADECK_NATIVE_CPU=OFF` for distributed binaries.
 
+Default builds omit the browser extension and its native host. For a development build of this integration,
+configure with `-DFORADECK_ENABLE_BROWSER_EXTENSION=ON`.
+To bundle a one-click Firefox install in that build, place the Mozilla-signed XPI for `browser-extension/` at
+`packaging/foradeck.xpi` before configuring the build or running the packager. CMake also accepts
+`-DFORADECK_FIREFOX_ADDON=/path/to/signed.xpi` to use an explicit package. The build and install
+steps place it alongside the development extension as `foradeck.xpi`. Verify installation from
+**Connect to browser** in a clean Firefox profile.
+
 ## Combined packaging from Windows
 
 Use PowerShell 7, a configured Windows Release build, Inno Setup 6.3+, and Docker Desktop running Linux x86_64 containers:

@@ -1,6 +1,9 @@
 #include <QTemporaryDir>
+#include <QtEndian>
 #include <QtTest>
 
+#include "browser_session.h"
+#include "browser_session_fixture.h"
 #include "LaunchArguments.h"
 #include "Manager.h"
 
@@ -86,6 +89,72 @@ private slots:
                                  Application::with_workspace_browser_set(browser, {}, {true, links}));
         QCOMPARE(Application::with_workspace_browser_set(browser, {}, {true, {links.front()}}).arguments.trimmed(),
                  QString("-private-window \"https://example.org/b?q=one%20two\""));
+    }
+
+    void reads_firefox_session_tabs() {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        QDir directory(profile.path());
+        QVERIFY(directory.mkpath("sessionstore-backups"));
+        const QByteArray json =
+            "{\"windows\":[{\"selected\":2,\"tabs\":["
+            "{\"index\":2,\"entries\":[{\"url\":\"https://example.org/old\"},"
+            "{\"url\":\"https://example.org/first\",\"title\":\"First\"}]},"
+            "{\"index\":1,\"lastAccessed\":1795876799000,\"image\":\"data:image/png;base64,YQ==\","
+            "\"entries\":[{\"url\":\"https://example.org/second\",\"title\":\"Second\"}]},"
+            "{\"index\":1,\"entries\":[{\"url\":\"about:config\"}]}]},"
+            "{\"isPrivate\":true,\"tabs\":[{\"index\":1,\"entries\":[{\"url\":\"https://example.org/private\"}]}]}]}";
+        QByteArray bytes("mozLz40\0", 8);
+        const auto append_int = [&bytes](const quint32 value) {
+            char encoded[4];
+            qToLittleEndian(value, encoded);
+            bytes.append(encoded, 4);
+        };
+        append_int(json.size());
+        bytes.append(static_cast<char>(0xf0));
+        auto extra_length = json.size() - 15;
+        while (extra_length >= 255) {
+            bytes.append(static_cast<char>(255));
+            extra_length -= 255;
+        }
+        bytes.append(static_cast<char>(extra_length));
+        bytes.append(json);
+        QFile file(directory.filePath("sessionstore-backups/recovery.jsonlz4"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(bytes), bytes.size());
+        file.close();
+
+        const auto windows = foradeck::read_browser_session(profile.path(), "firefox");
+        QCOMPARE(windows.size(), 1);
+        QCOMPARE(windows.front().active_title, "Second");
+        QCOMPARE(windows.front().last_active_ms, qint64{1795876799000});
+        QCOMPARE(windows.front().links.size(), 2);
+        QCOMPARE(windows.front().links.front().url, "https://example.org/first");
+        QCOMPARE(windows.front().links.back().url, "https://example.org/second");
+        QCOMPARE(windows.front().links.back().favicon, QUrl("data:image/png;base64,YQ=="));
+    }
+
+    void reads_chromium_session_tabs() {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        QDir directory(profile.path());
+        QVERIFY(directory.mkpath("Sessions"));
+        const auto bytes = chromium_session_fixture();
+        QFile file(directory.filePath("Sessions/Session_100"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(bytes), bytes.size());
+        file.close();
+        QVERIFY(write_chromium_favicon_fixture(profile.filePath("Favicons"), QByteArray("image")));
+
+        for (const auto family : {"chrome", "edge", "brave"}) {
+            const auto windows = foradeck::read_browser_session(profile.path(), family);
+            QCOMPARE(windows.size(), 1);
+            QCOMPARE(windows.front().active_title, "page");
+            QCOMPARE(windows.front().links.size(), 2);
+            QCOMPARE(windows.front().links.front().url, "https://example.org/first");
+            QCOMPARE(windows.front().links.back().url, "https://example.org/second");
+            QCOMPARE(windows.front().links.back().favicon_data, QByteArray("image"));
+        }
     }
 
     void workspace_launch() {

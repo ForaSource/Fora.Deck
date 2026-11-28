@@ -46,9 +46,11 @@ target_link_libraries(ui_registry_test PRIVATE Qt6::Widgets)
 
 foradeck_add_test(desktop_motion_test desktop_motion_test.cpp)
 target_link_libraries(desktop_motion_test PRIVATE foradeck_desktop)
-add_dependencies(desktop_motion_test foradeck-browser-host)
-target_compile_definitions(desktop_motion_test PRIVATE
-    FORADECK_BROWSER_HOST="$<TARGET_FILE:foradeck-browser-host>")
+if(FORADECK_ENABLE_BROWSER_EXTENSION)
+    add_dependencies(desktop_motion_test foradeck-browser-host)
+    target_compile_definitions(desktop_motion_test PRIVATE
+        FORADECK_BROWSER_HOST="$<TARGET_FILE:foradeck-browser-host>")
+endif()
 # The combined GUI scenarios can take more than a minute with debug Qt on Windows.
 set_tests_properties(desktop_motion_test PROPERTIES TIMEOUT 120)
 

@@ -132,7 +132,19 @@ async function syncCapture() {
 }
 
 api.runtime.onStartup.addListener(syncCapture);
-api.runtime.onInstalled.addListener(syncCapture);
+api.runtime.onInstalled.addListener(async ({ reason }) => {
+  if (reason === "install") {
+    try {
+      const { shareCaptureTabs } = await api.storage.local.get("shareCaptureTabs");
+      // Older Firefox versions need the user to opt in through the extension page.
+      const browserConsent = !api.runtime.getBrowserInfo || (await api.permissions.getAll()).data_collection;
+      if (browserConsent && shareCaptureTabs === undefined) await api.storage.local.set({ shareCaptureTabs: true });
+    } catch {
+      // The user can retry from the toolbar if browser storage is unavailable.
+    }
+  }
+  await syncCapture();
+});
 api.permissions.onRemoved.addListener(syncCapture);
 api.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.shareCaptureTabs) syncCapture();

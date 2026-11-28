@@ -1,7 +1,7 @@
 {
   "name": { "message": "Fora.Deck Workspace Import" },
   "captureLabel": { "message": "Show tabs in window capture" },
-  "captureHint": { "message": "Fora.Deck reads regular web tabs only while you choose windows for a workspace." },
+  "captureHint": { "message": "Send regular web tabs to the Fora.Deck desktop app only while you choose windows for a workspace." },
   "captureSettingFailed": { "message": "The capture setting could not be saved." },
   "description": { "message": "Choose open tabs or bookmarks to save in a Fora.Deck workspace." },
   "codeLabel": { "message": "Import code" },
@@ -17,5 +17,5 @@
   "sent": { "message": "Links are ready to review in Fora.Deck." },
   "requestMissing": { "message": "Open From browser in Fora.Deck and copy the current import code." },
   "wrongBrowser": { "message": "Use the extension in the browser named in Fora.Deck." },
-  "connectionFailed": { "message": "Connection failed. Use Set up extension in Fora.Deck and check the code." }
+  "connectionFailed": { "message": "Connection failed. Use Connect to browser in Fora.Deck and check the code." }
 }

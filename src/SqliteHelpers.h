@@ -2,6 +2,7 @@
 #define FORADECK_SQLITE_HELPERS_H
 
 #include <memory>
+#include <QByteArray>
 #include <QString>
 #include <sqlite3.h>
 #include <stdexcept>
@@ -45,6 +46,15 @@ public:
             throw std::runtime_error(sqlite3_errmsg(connection));
     }
     double real(const int column) const { return sqlite3_column_double(statement.get(), column); }
+    QByteArray blob(const int column) const {
+        const auto *value = sqlite3_column_blob(statement.get(), column);
+        return value ? QByteArray(static_cast<const char *>(value), sqlite3_column_bytes(statement.get(), column))
+                     : QByteArray{};
+    }
+    void reset() {
+        if (sqlite3_reset(statement.get()) != SQLITE_OK)
+            throw std::runtime_error(sqlite3_errmsg(connection));
+    }
     QString qtext(const int column) const {
         const auto *value = sqlite3_column_text(statement.get(), column);
         return value ? QString::fromUtf8(reinterpret_cast<const char *>(value),
