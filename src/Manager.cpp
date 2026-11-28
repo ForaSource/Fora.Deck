@@ -236,48 +236,21 @@ void Manager::poll(const bool force) {
                         observe_location(source);
                     observe_location(record.discovery_source);
                 }
-                record.volume_unavailable = false;
-                if (!Application::file_target(record)) {
-                    if (Application::target_kind(record) == "steam" && record.available) {
-                        const QStorageInfo volume(record.installation_directory);
-                        const auto root = QDir::fromNativeSeparators(volume.rootPath());
-                        if (volume.isValid() && !root.isEmpty() && root != "/" && !known_volume_roots.contains(root))
-                            known_volume_roots.append(root);
-                    }
-                    if (!record.available)
-                        unavailable.insert(Application::launch_key(record));
-                    continue;
-                }
-                if (record.available) {
-                    const QStorageInfo volume(record.path);
+                const bool file_target = Application::file_target(record);
+                if (record.available && (file_target || Application::target_kind(record) == "steam")) {
+                    const QStorageInfo volume(file_target ? record.path : record.installation_directory);
                     if (const auto root = QDir::fromNativeSeparators(volume.rootPath());
                         volume.isValid() && !root.isEmpty() && root != "/" && !known_volume_roots.contains(root))
                         known_volume_roots.append(root);
-                } else {
-                    auto roots = known_volume_roots;
-#ifdef Q_OS_WIN
-                    if (const auto path = QDir::fromNativeSeparators(record.path); path.size() >= 3 && path[1] == ':')
-                        roots.append(path.left(3));
-                    else if (path.startsWith("//")) {
-                        if (const auto end = path.indexOf('/', path.indexOf('/', 2) + 1); end > 2)
-                            roots.append(path.left(end));
-                    }
-#endif
-                    for (const auto &root : roots) {
-                        if (const auto prefix = root.endsWith('/') ? root : root + '/';
-                            !record.path.startsWith(prefix, path_case_sensitivity))
-                            continue;
-                        if (const QStorageInfo volume(root);
-                            !volume.isValid() || !volume.isReady() ||
-                            normalized_path(volume.rootPath()) != normalized_path(root)) {
-                            record.volume_unavailable = true;
-                            missing_volumes.insert(normalized_path(record.path));
-                            break;
-                        }
-                    }
                 }
-                if (!record.available)
-                    unavailable.insert(normalized_path(record.path));
+                record.volume_unavailable = !record.available && Application::volume_unavailable(
+                                                                     record, known_volume_roots, verified_locations);
+                if (!record.available) {
+                    const auto key = file_target ? normalized_path(record.path) : Application::launch_key(record);
+                    unavailable.insert(key);
+                    if (record.volume_unavailable)
+                        missing_volumes.insert(key);
+                }
             }
             if (!availability_watcher) {
                 availability_watcher = std::make_unique<QFileSystemWatcher>(this);
@@ -868,8 +841,7 @@ void Manager::review_inventory(const QVector<app_record> &records, const QVector
     for (const auto &record : records)
         found.insert(Application::launch_key(record));
     QVector<app_record> removed;
-    QVector<qint64> automatically_removed;
-    QSet<QString> removed_configurations;
+    QVector<const app_record *> cleanup_candidates;
     const bool complete = std::ranges::none_of(
         issues, [](const discovery_issue &issue) { return issue.kind == discovery_issue_kind::error; });
     for (const auto &record : std::as_const(catalog.applications)) {
@@ -882,9 +854,8 @@ void Manager::review_inventory(const QVector<app_record> &records, const QVector
             const auto has_icon = QFileInfo(record.icon_path).isAbsolute()
                                       ? !QImage(record.icon_path).isNull()
                                       : QFileInfo(Application::process_path(record)).isFile();
-            if (!has_icon && !Application::target_available(record)) {
-                automatically_removed.append(record.id);
-                removed_configurations.insert(key);
+            if (!has_icon) {
+                cleanup_candidates.append(&record);
                 continue;
             }
         }
@@ -896,6 +867,18 @@ void Manager::review_inventory(const QVector<app_record> &records, const QVector
         }
     }
     auto preview = records;
+    QVector<qint64> automatically_removed;
+    QSet<QString> removed_configurations;
+    // The catalog poll and the inventory scan can predate a volume change.
+    for (const auto *record : cleanup_candidates) {
+        if (cancelled->requested.load())
+            throw DiscoveryCancelled();
+        if (!Application::target_available(*record) &&
+            !Application::volume_unavailable(*record, known_volume_roots, verified_locations)) {
+            automatically_removed.append(record->id);
+            removed_configurations.insert(Application::launch_key(*record));
+        }
+    }
     if (!automatically_removed.isEmpty()) {
         auto expected = discovery_phase::running;
         if (!cancelled->phase.compare_exchange_strong(expected, discovery_phase::committing))

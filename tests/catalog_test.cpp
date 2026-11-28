@@ -28,6 +28,68 @@ bool write_file(const QString &path, const QByteArray &contents) {
 class CatalogTest : public QObject {
     Q_OBJECT
 private slots:
+    void steam_cleanup_rechecks_observed_volume() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        auto game = steam_card("Game", "42");
+        game.installation_directory = temporary.filePath("steamapps/common/game");
+        game.discovery_source = temporary.filePath("steamapps/appmanifest_42.acf");
+        QVERIFY(QDir().mkpath(game.installation_directory));
+        QVERIFY(write_file(game.discovery_source, {}));
+
+        Manager manager;
+        manager.store = std::make_unique<Database>(temporary.filePath("library.db"));
+        manager.store->save_application(game);
+        manager.refresh();
+        const auto observed = manager.verified_locations;
+        const auto installation_key = normalized_path(game.installation_directory);
+        auto disconnected = observed.value(installation_key).toStringList();
+        QCOMPARE(disconnected.size(), 2);
+        // Simulate the old mount root falling back to its parent while the game is absent.
+        disconnected[0] = temporary.filePath("steamapps");
+        manager.verified_locations.insert(installation_key, disconnected);
+        QVERIFY(QDir().rmdir(game.installation_directory));
+        QVERIFY(QFile::remove(game.discovery_source));
+
+        manager.review_inventory({}, {}, std::make_shared<discovery_control>(), true);
+        QCOMPARE(manager.catalog.applications.size(), 1);
+        QVERIFY(manager.catalog.applications.front().volume_unavailable);
+
+        manager.verified_locations = observed;
+        QVERIFY(QDir().mkpath(game.installation_directory));
+        manager.poll(true);
+        QVERIFY(manager.catalog.applications.front().available);
+        QVERIFY(!manager.catalog.applications.front().volume_unavailable);
+        manager.review_inventory({}, {}, std::make_shared<discovery_control>(), true);
+        QCOMPARE(manager.catalog.applications.size(), 1);
+
+        QVERIFY(QDir().rmdir(game.installation_directory));
+        manager.poll(true);
+        const auto removal = manager.catalog.applications;
+        QVERIFY(!removal.front().available);
+        QVERIFY(!removal.front().volume_unavailable);
+
+        // The old preview is no longer valid if the drive changes before confirmation.
+        auto replacement = observed.value(installation_key).toStringList();
+        replacement[1].append("00");
+        manager.verified_locations.insert(installation_key, replacement);
+        manager.remove_missing_applications(removal, std::make_shared<discovery_control>());
+        QCOMPARE(manager.catalog.applications.size(), 1);
+
+        // A volume change delivered after the poll must also stop cleanup without a preview.
+        manager.verified_locations = observed;
+        const auto change_after_poll = connect(&manager, &Manager::state_changed, &manager, [&] {
+            manager.verified_locations.insert(installation_key, replacement);
+        });
+        manager.review_inventory({}, {}, std::make_shared<discovery_control>(), true);
+        disconnect(change_after_poll);
+        QCOMPARE(manager.catalog.applications.size(), 1);
+
+        manager.verified_locations = observed;
+        manager.review_inventory({}, {}, std::make_shared<discovery_control>(), true);
+        QVERIFY(manager.catalog.applications.isEmpty());
+    }
+
     void opening_library_merges_existing_duplicate_cards() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());

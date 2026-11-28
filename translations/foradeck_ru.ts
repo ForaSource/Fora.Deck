@@ -3821,6 +3821,10 @@ Qt: %4
         <translation>Из браузера…</translation>
     </message>
     <message>
+        <source>The browser or profile changed. Open the import again.</source>
+        <translation>Браузер или профиль изменился. Откройте импорт снова.</translation>
+    </message>
+    <message>
         <source>Web links</source>
         <translation>Веб-ссылки</translation>
     </message>

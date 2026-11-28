@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstring>
 #include <QApplication>
 #include <QBuffer>
@@ -13,6 +14,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
 #include <QScopeGuard>
@@ -697,6 +699,63 @@ private slots:
         const auto launch = Application::with_workspace_browser_set(browser, saved.launch_profile, *saved.browser_set);
         QVERIFY(launch.arguments.contains("--profile-directory=\"Profile 2\""));
         QVERIFY(launch.arguments.endsWith("\"https://example.org/second\""));
+
+        desktop.service->navigate("workspaces");
+        auto *page = desktop.window->findChild<QWidget *>("workspaces");
+        QVERIFY(page);
+        const auto workspace_buttons = page->findChildren<QPushButton *>();
+        const auto create = std::ranges::find(workspace_buttons, QString("New workspace"), &QPushButton::text);
+        QVERIFY(create != workspace_buttons.end());
+        auto renamed = desktop.service->catalog().applications.front();
+        renamed.name = "Renamed Chrome";
+        auto replacement = renamed;
+#ifdef Q_OS_WIN
+        replacement.path = desktop.file("msedge.exe", "browser fixture");
+#else
+        replacement.path = desktop.application_file("microsoft-edge");
+#endif
+        QVERIFY(!replacement.path.isEmpty());
+        replacement.name = "Edge";
+        bool confirmed_import = false;
+        QTimer::singleShot(0, this, [&] {
+            auto *workspace = desktop.window->findChild<QDialog *>("workspace_editor");
+            QVERIFY(workspace);
+            auto *add_set = workspace->findChild<QPushButton *>("add_browser_set");
+            QVERIFY(add_set);
+            QTimer::singleShot(0, this, [&] {
+                auto *editor = workspace->findChild<QDialog *>("browser_set_editor");
+                QVERIFY(editor);
+                auto *urls = editor->findChild<QPlainTextEdit *>("browser_set_urls");
+                const auto editor_buttons = editor->findChildren<QPushButton *>();
+                const auto from_browser =
+                    std::ranges::find(editor_buttons, QString("From browser…"), &QPushButton::text);
+                QVERIFY(urls && from_browser != editor_buttons.end());
+                QTimer::singleShot(0, this, [&] {
+                    auto *import = editor->findChild<QDialog *>("browser_import_dialog");
+                    QVERIFY(import);
+                    auto *read = import->findChild<QPushButton *>("read_saved_browser_tabs");
+                    auto *preview = import->findChild<QTreeWidget *>("browser_import_links");
+                    QVERIFY(read && preview);
+                    desktop.service->save_application(renamed);
+                    QTRY_COMPARE(desktop.service->catalog().applications.front().name, renamed.name);
+                    read->click();
+                    QTRY_COMPARE(preview->topLevelItemCount(), 2);
+                    preview->topLevelItem(0)->setCheckState(0, Qt::Checked);
+                    desktop.service->save_application(replacement);
+                    QTRY_COMPARE(desktop.service->catalog().applications.front().path, replacement.path);
+                    confirm(import);
+                    confirmed_import = import->result() == QDialog::Accepted;
+                });
+                (*from_browser)->click();
+                editor->reject();
+                QVERIFY(urls->toPlainText().isEmpty());
+            });
+            add_set->click();
+            workspace->reject();
+        });
+        timeout.start(10000);
+        (*create)->click();
+        QVERIFY(confirmed_import);
     }
 
 #ifdef FORADECK_ENABLE_BROWSER_EXTENSION

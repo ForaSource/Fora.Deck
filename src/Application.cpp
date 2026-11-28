@@ -179,6 +179,64 @@ bool Application::target_available(const app_record &record) {
 #endif
 }
 
+namespace {
+QStorageInfo storage_for_path(const QString &path) {
+    // Windows Qt cannot look up a volume from a missing path. Resolve its nearest existing ancestor.
+    QFileInfo entry(path);
+    while (!entry.exists()) {
+        const auto parent = entry.dir().absolutePath();
+        if (parent == entry.absoluteFilePath())
+            break;
+        entry.setFile(parent);
+    }
+    return QStorageInfo(entry.absoluteFilePath());
+}
+
+bool matches_location(const QStorageInfo &volume, const QStringList &location) {
+    return location.size() == 2 && volume.isValid() && volume.isReady() &&
+           normalized_path(volume.rootPath()) == location[0] &&
+           QString::fromLatin1(volume.device().toHex()) == location[1];
+}
+}
+
+bool Application::volume_unavailable(const app_record &record, const QStringList &known_volume_roots,
+                                     const QVariantMap &verified_locations) {
+    const auto path_volume_unavailable = [&](const QString &path) {
+        if (!QFileInfo(path).isAbsolute())
+            return false;
+        const auto clean = normalized_path(path);
+        const auto verified = verified_locations.value(clean).toStringList();
+        if (verified.size() == 2 && !matches_location(storage_for_path(path), verified))
+            return true;
+
+        auto roots = known_volume_roots;
+#ifdef Q_OS_WIN
+        if (clean.size() >= 3 && clean[1] == ':')
+            roots.append(clean.left(3));
+        else if (clean.startsWith("//")) {
+            if (const auto end = clean.indexOf('/', clean.indexOf('/', 2) + 1); end > 2)
+                roots.append(clean.left(end));
+        }
+#endif
+        return std::ranges::any_of(roots, [&](const QString &root) {
+            const auto normalized_root = normalized_path(root);
+            const auto prefix = normalized_root.endsWith('/') ? normalized_root : normalized_root + '/';
+            if (clean != normalized_root && !clean.startsWith(prefix))
+                return false;
+            const QStorageInfo volume(root);
+            return !volume.isValid() || !volume.isReady() || normalized_path(volume.rootPath()) != normalized_root;
+        });
+    };
+
+    const auto kind = target_kind(record);
+    if (kind == "steam")
+        return path_volume_unavailable(record.installation_directory) ||
+               path_volume_unavailable(record.discovery_source);
+    if (kind == "desktop")
+        return path_volume_unavailable(record.path) || path_volume_unavailable(record.executable_path);
+    return kind == "executable" && path_volume_unavailable(record.path);
+}
+
 bool Application::definitely_removed(const app_record &record, const QStringList &known_volume_roots,
                                      const QVariantMap &verified_locations) {
     return !removal_reason(record, known_volume_roots, verified_locations).isEmpty();
@@ -188,28 +246,16 @@ QString Application::removal_reason(const app_record &record, const QStringList 
                                     const QVariantMap &verified_locations) {
     // Shell activation failures and a missing desktop shortcut alone do not prove an uninstall.
     const auto kind = target_kind(record);
-    if (kind != "executable" && kind != "steam" && kind != "desktop")
+    if ((kind != "executable" && kind != "steam" && kind != "desktop") ||
+        volume_unavailable(record, known_volume_roots, verified_locations))
         return {};
     const auto absent_on_local_volume = [&](const QString &text) {
         if (!QFileInfo(text).isAbsolute())
             return false;
-        const auto clean = normalized_path(text);
-        for (const auto &root : known_volume_roots) {
-            const auto prefix = normalized_path(root.endsWith('/') ? root : root + '/');
-            if (clean == prefix || clean.startsWith(prefix.endsWith('/') ? prefix : prefix + '/')) {
-                const QStorageInfo volume(root);
-                if (!volume.isValid() || !volume.isReady() ||
-                    normalized_path(volume.rootPath()) != normalized_path(root))
-                    return false;
-            }
-        }
-        const QStorageInfo volume(text);
-        if (!volume.isValid() || !volume.isReady())
-            return false;
-        const auto verified = verified_locations.value(clean).toStringList();
+        const auto volume = storage_for_path(text);
+        const auto verified = verified_locations.value(normalized_path(text)).toStringList();
         // The nearest surviving parent can belong to a different disk after an unmount.
-        if (verified.size() != 2 || verified[0] != normalized_path(volume.rootPath()) ||
-            verified[1] != QString::fromLatin1(volume.device().toHex()))
+        if (!matches_location(volume, verified))
             return false;
 #ifdef Q_OS_WIN
         if (GetDriveTypeW(QDir::toNativeSeparators(volume.rootPath()).toStdWString().c_str()) != DRIVE_FIXED)
@@ -223,8 +269,9 @@ QString Application::removal_reason(const app_record &record, const QStringList 
         auto path = filesystem_path(text);
         std::error_code error;
         const auto status = std::filesystem::symlink_status(path, error);
-        if (status.type() != std::filesystem::file_type::not_found ||
-            (error && error != std::errc::no_such_file_or_directory))
+        // MinGW can return file_type::none with ENOENT for a missing path.
+        if (error ? error != std::errc::no_such_file_or_directory
+                  : status.type() != std::filesystem::file_type::not_found)
             return false;
         // A broken symlink, inaccessible ancestor or unavailable mount must be kept.
         bool readable_parent = false;

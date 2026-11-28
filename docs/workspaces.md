@@ -22,6 +22,8 @@ and uses recorded activity or snapshot time to pick the newest match. The worksp
 browser profile for reopening. The browser set editor displays the newest available window and lets the user choose
 the launch profile. Session files may lag behind the browser and may be missing, unsupported, or encrypted.
 Fora.Deck reads the session files locally and leaves them untouched. It saves only the links that the user selects.
+If the selected browser or profile changes while the import dialog is open, reopen **From browser** to import for the
+current selection.
 
 **Read live tabs** is available for Chromium-based browsers that expose `DevToolsActivePort`. Fora.Deck connects
 to that port on loopback after the user requests it and reads the tab metadata for the browser's default context.

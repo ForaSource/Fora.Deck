@@ -495,7 +495,6 @@ std::optional<workspace_item> edit_browser_set(DesktopService &service, const ui
     auto *save = button(item.browser_set ? tr("Apply") : tr("Add to workspace"), "primary", "save");
     auto *buttons = dialog_buttons(save);
     layout->addWidget(buttons);
-    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
     const auto addresses = [urls] {
@@ -513,21 +512,21 @@ std::optional<workspace_item> edit_browser_set(DesktopService &service, const ui
         const auto family = record ? Application::browser_family(*record) : QString{};
         const auto links = addresses();
         const auto private_mode = mode->currentData().toBool();
-        const bool can_import = !family.isEmpty();
+        const bool is_browser = !family.isEmpty();
         const auto limit = family == "firefox" && private_mode ? 1 : foradeck::workspace_browser_url_limit;
-        import->setVisible(can_import);
-        import->setEnabled(can_import && links.size() < limit);
+        import->setVisible(is_browser);
+        import->setEnabled(is_browser && links.size() < limit);
         QString hint;
-        if (!record)
+        if (!is_browser)
             hint = tr("Choose a browser from your library. Add it first if it is missing.");
         else if (limit == 1)
             hint = tr("Firefox can open one link per private browser set.");
         else
             hint = tr("%1 / %2 links · one per line").arg(links.size()).arg(limit);
-        if (record && !record->arguments.trimmed().isEmpty()) {
+        if (is_browser && !record->arguments.trimmed().isEmpty()) {
             hint = tr("Choose a browser entry without custom launch arguments.");
             save->setEnabled(false);
-        } else if (record && !links.isEmpty() && links.size() <= limit) {
+        } else if (is_browser && !links.isEmpty() && links.size() <= limit) {
             if (const auto issue = foradeck::workspace_browser_set_issue({private_mode, links}); !issue.isEmpty()) {
                 hint = issue;
                 save->setEnabled(false);
@@ -566,15 +565,17 @@ std::optional<workspace_item> edit_browser_set(DesktopService &service, const ui
         profile->setEnabled(record != nullptr);
         refresh_status();
     };
-    const auto refresh_browsers = [&](const qint64 selected) {
+    const auto refresh_browsers = [&](const qint64 selected, const bool allow_default = false) {
         const QSignalBlocker blocked(browser);
         browser->clear();
         browser->addItem(tr("Choose a browser"), 0);
         for (const auto &record : service.catalog().applications)
             if (!Application::browser_family(record).isEmpty())
                 browser->addItem(service.model.application_icon(record), record.name, record.id);
-        const auto browser_index = browser->findData(selected);
-        browser->setCurrentIndex(browser_index >= 0 && selected ? browser_index : browser->count() == 2 ? 1 : 0);
+        auto browser_index = qMax(0, browser->findData(selected));
+        if (!selected && allow_default && browser->count() == 2)
+            browser_index = 1;
+        browser->setCurrentIndex(browser_index);
         refresh_profiles();
     };
     QObject::connect(browser, &QComboBox::currentIndexChanged, &dialog, refresh_profiles);
@@ -595,24 +596,42 @@ std::optional<workspace_item> edit_browser_set(DesktopService &service, const ui
         const auto *record = selected_browser();
         if (!record)
             return;
-        const auto family = Application::browser_family(*record);
+        const auto browser_snapshot = *record;
+        const auto profile_id = profile->currentData().toString();
+        const bool profile_available = !profile->currentData(Qt::UserRole + 1).toBool();
+        const auto family = Application::browser_family(browser_snapshot);
         const auto limit =
             family == "firefox" && mode->currentData().toBool() ? 1 : foradeck::workspace_browser_url_limit;
         auto links = addresses();
-        const auto preview =
-            import_browser_links(context, &dialog, *record, limit - links.size(), profile->currentData().toString());
-        if (!preview.isEmpty()) {
-            links.append(preview);
-            urls->setPlainText(links.join('\n'));
-            urls->moveCursor(QTextCursor::End);
+        const auto preview = import_browser_links(context, &dialog, browser_snapshot, limit - links.size(), profile_id);
+        if (preview.isEmpty())
+            return;
+        const auto *current = selected_browser();
+        const bool profile_became_unavailable = profile_available && profile->currentData(Qt::UserRole + 1).toBool();
+        if (!current || current->id != browser_snapshot.id ||
+            current->configuration_id != browser_snapshot.configuration_id || current->path != browser_snapshot.path ||
+            profile->currentData().toString() != profile_id || profile_became_unavailable) {
+            status->setText(tr("The browser or profile changed. Open the import again."));
+            return;
         }
+        links.append(preview);
+        urls->setPlainText(links.join('\n'));
+        urls->moveCursor(QTextCursor::End);
     });
-    refresh_browsers(item.application_id);
-    if (dialog.exec() != QDialog::Accepted || !save->isEnabled() || !selected_browser())
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        refresh_status();
+        if (save->isEnabled())
+            dialog.accept();
+    });
+    refresh_browsers(item.application_id, !item.browser_set);
+    if (dialog.exec() != QDialog::Accepted || !save->isEnabled())
         return std::nullopt;
-    if (restore_layout && (!restore_layout->isChecked() || item.application_id != selected_browser()->id))
+    const auto *record = selected_browser();
+    if (!record)
+        return std::nullopt;
+    if (restore_layout && (!restore_layout->isChecked() || item.application_id != record->id))
         item.placement.reset();
-    item.application_id = selected_browser()->id;
+    item.application_id = record->id;
     item.display_name = name->text().trimmed();
     item.launch_profile = profile->currentData().toString();
     item.reuse_existing = false;

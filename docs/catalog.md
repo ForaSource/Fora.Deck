@@ -42,7 +42,8 @@ Confirmed uninstall removal supports undo and does not prevent a later reinstall
 
 **Automatically remove unavailable applications without icons** is a separate **Settings → Library** option, enabled by default.
 During startup and manual scans it removes unavailable catalog entries whose icon is missing, including stale Windows app entries.
-Running applications and entries marked **Drive unavailable** are kept. The removal supports undo and allows later rediscovery.
+Running applications and entries on unavailable or changed volumes are kept, including Steam games on disconnected
+drives. Cleanup rechecks the volume before removing an entry. The removal supports undo and allows later rediscovery.
 Availability refreshes only update statuses. For moved targets, use [path recovery](profile.md#moved-applications).
 
 ## Duplicates and scan reports

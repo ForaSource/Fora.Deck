@@ -40,6 +40,8 @@ public:
     static QString launch_key(const app_record &record);
     static QString target_key(const app_record &record);
     static bool target_available(const app_record &record);
+    static bool volume_unavailable(const app_record &record, const QStringList &known_volume_roots,
+                                   const QVariantMap &verified_locations);
     static bool definitely_removed(const app_record &record, const QStringList &known_volume_roots,
                                    const QVariantMap &verified_locations);
     static QString removal_reason(const app_record &record, const QStringList &known_volume_roots,

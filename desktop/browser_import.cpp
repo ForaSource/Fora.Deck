@@ -400,8 +400,8 @@ QVector<browser_capture_window> import_live_browser_windows(const ui_context &co
     return accepted ? windows : QVector<browser_capture_window>{};
 }
 
-QStringList import_browser_links(const ui_context &context, QWidget *parent, const app_record &browser,
-                                 const qsizetype limit, const QString &profile) {
+QStringList import_browser_links(const ui_context &context, QWidget *parent, const app_record browser,
+                                 const qsizetype limit, const QString profile) {
     using ui_helpers::button;
     using ui_helpers::label;
     const auto tr = [](const char *text) { return QCoreApplication::translate("BrowserImport", text); };

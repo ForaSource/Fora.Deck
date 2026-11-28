@@ -61,5 +61,5 @@ QString setup_browser_extension(const app_record &browser);
 
 QVector<browser_capture_window> import_live_browser_windows(const ui_context &context, QWidget *parent,
                                                             const app_record &browser);
-QStringList import_browser_links(const ui_context &context, QWidget *parent, const app_record &browser, qsizetype limit,
-                                 const QString &profile = {});
+QStringList import_browser_links(const ui_context &context, QWidget *parent, app_record browser, qsizetype limit,
+                                 QString profile = {});
