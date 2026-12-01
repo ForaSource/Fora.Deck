@@ -205,13 +205,17 @@ void BrowserTabIcons::set(QTreeWidgetItem &item, const browser_capture_link &lin
 }
 
 #ifdef FORADECK_ENABLE_BROWSER_EXTENSION
+bool browser_extension_supported(const QStringView family) {
+    return (family == u"firefox" || family == u"chrome" || family == u"edge") && !application_paths::bundled_runtime();
+}
+
 QString setup_browser_extension(const app_record &browser) {
     const auto tr = [](const char *text) { return QCoreApplication::translate("BrowserImport", text); };
-    if (application_paths::bundled_runtime())
-        return tr("Use the installed package to connect this browser.");
     const auto family = Application::browser_family(browser);
+    if (!browser_extension_supported(family))
+        return tr("Use the installed package to connect this browser.");
     const bool firefox = family == "firefox";
-    if ((!firefox && family != "chrome" && family != "edge") || !register_host(family))
+    if (!register_host(family))
         return tr("Could not prepare the browser connection.");
 
     const auto directory = extension_directory();
@@ -310,6 +314,7 @@ void BrowserCaptureSession::read_client(QLocalSocket &socket) {
                                       data.value("active_title").toString().left(512),
                                       {},
                                       data.value("truncated").toBool()};
+        window.window_id = data.value("window_id").toInteger(-1);
         for (const auto &entry : tabs.toArray()) {
             const auto link = entry.toObject();
             const auto url = link.value("url").toString();
@@ -424,31 +429,46 @@ QStringList import_browser_links(const ui_context &context, QWidget *parent, con
     auto *status = label({}, "muted");
 #ifdef FORADECK_ENABLE_BROWSER_EXTENSION
     const auto family = Application::browser_family(browser);
-    auto *instructions = label(tr("Open the Fora.Deck extension in the profile to import from. Paste this code, "
-                                  "then choose tabs or bookmarks."),
-                               "muted");
-    layout->addWidget(instructions);
-    auto *connection_panel = new QWidget;
-    auto *connection_form = new QVBoxLayout(connection_panel);
-    connection_form->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(connection_panel);
-    const auto code = import_code();
-    auto *pairing = new QLineEdit(code);
-    pairing->setObjectName("browser_import_code");
-    pairing->setReadOnly(true);
-    ui_helpers::field(connection_form, tr("Import code"), pairing);
-    auto *copy = button(tr("Copy code"), nullptr, "copy");
-    auto *setup = button(tr("Connect to browser"), "quiet", "settings");
-    auto *tools = new QHBoxLayout;
-    tools->addWidget(copy);
-    tools->addWidget(setup);
-    tools->addStretch();
-    connection_form->addLayout(tools);
-    const bool supports_extension = family != "brave";
-    connection_panel->setVisible(supports_extension);
-    instructions->setVisible(supports_extension);
-    if (supports_extension)
+    const bool supports_extension = browser_extension_supported(family);
+    QLabel *instructions = nullptr;
+    QWidget *connection_panel = nullptr;
+    QString code;
+    QLocalServer server;
+    if (supports_extension) {
+        instructions = label(tr("Open the Fora.Deck extension in the profile to import from. Paste this code, "
+                                "then choose tabs or bookmarks."),
+                             "muted");
+        layout->addWidget(instructions);
+        connection_panel = new QWidget;
+        auto *connection_form = new QVBoxLayout(connection_panel);
+        connection_form->setContentsMargins(0, 0, 0, 0);
+        layout->addWidget(connection_panel);
+        code = import_code();
+        auto *pairing = new QLineEdit(code);
+        pairing->setObjectName("browser_import_code");
+        pairing->setReadOnly(true);
+        ui_helpers::field(connection_form, tr("Import code"), pairing);
+        auto *copy = button(tr("Copy code"), nullptr, "copy");
+        auto *setup = button(tr("Connect to browser"), "quiet", "settings");
+        auto *tools = new QHBoxLayout;
+        tools->addWidget(copy);
+        tools->addWidget(setup);
+        tools->addStretch();
+        connection_form->addLayout(tools);
+        QObject::connect(copy, &QPushButton::clicked, &dialog, [code, pairing] {
+            QApplication::clipboard()->setText(code);
+            pairing->setFocus();
+            pairing->selectAll();
+        });
+        QObject::connect(setup, &QPushButton::clicked, &dialog,
+                         [browser, status] { status->setText(setup_browser_extension(browser)); });
         status->setText(tr("Waiting for browser…"));
+        server.setSocketOptions(QLocalServer::UserAccessOption);
+        if (!server.listen(browser_import::server_name(code))) {
+            status->setText(tr("Could not start the import. You can still paste links into the set."));
+            connection_panel->setEnabled(false);
+        }
+    }
 #endif
     layout->addWidget(status);
 
@@ -470,22 +490,6 @@ QStringList import_browser_links(const ui_context &context, QWidget *parent, con
     layout->addWidget(buttons);
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-#ifdef FORADECK_ENABLE_BROWSER_EXTENSION
-    QObject::connect(copy, &QPushButton::clicked, &dialog, [=] {
-        QApplication::clipboard()->setText(code);
-        pairing->setFocus();
-        pairing->selectAll();
-    });
-    QObject::connect(setup, &QPushButton::clicked, &dialog,
-                     [browser, status] { status->setText(setup_browser_extension(browser)); });
-
-    QLocalServer server;
-    server.setSocketOptions(QLocalServer::UserAccessOption);
-    if (supports_extension && !server.listen(browser_import::server_name(code))) {
-        status->setText(tr("Could not start the import. You can still paste links into the set."));
-        connection_panel->setEnabled(false);
-    }
-#endif
 
     QString source;
     bool truncated = false;

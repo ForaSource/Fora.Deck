@@ -1,5 +1,6 @@
 #pragma once
 
+#include "browser_session.h"
 #include "CatalogTypes.h"
 #include "WorkspaceWindowBackend.h"
 
@@ -16,6 +17,9 @@ bool workspace_can_reuse(const app_record &app, const QString &profile);
 QVector<workspace_window> workspace_matching_windows(const workspace_desktop &desktop, const QString &executable);
 QVector<workspace_capture_candidate> workspace_capture(const workspace_desktop &desktop,
                                                        const QVector<app_record> &applications);
+QString workspace_browser_family(const workspace_window &window);
+QVector<qsizetype> workspace_browser_snapshots(const workspace_window &window,
+                                               const QVector<browser_capture_window> &snapshots);
 std::optional<workspace_placement> workspace_capture_placement(const workspace_window &window,
                                                                const QVector<workspace_monitor> &monitors);
 const workspace_monitor *workspace_find_monitor(const QString &id, const QVector<workspace_monitor> &monitors);

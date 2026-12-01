@@ -332,6 +332,7 @@ QVector<browser_capture_window> foradeck::read_browser_devtools(const QString &c
         auto &window = group.window;
         window.family = family;
         window.source = browser_capture_source::devtools;
+        window.window_id = number;
         const auto title = object.value("title").toString().left(256);
         if (window.links.isEmpty())
             window.title = title;

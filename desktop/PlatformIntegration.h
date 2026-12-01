@@ -48,15 +48,17 @@ void apply_backdrop(QWidget *window, bool dark, bool glass);
 class GlobalHotkey : public QObject, public QAbstractNativeEventFilter {
     Q_OBJECT
 private:
-    int current_id = 0;
-    inline static int next_id = 1;
     QKeySequence sequence;
 #ifdef Q_OS_LINUX
+    const QString action_key;
     std::unique_ptr<LinuxHotkeyState> linux_state;
+#else
+    int current_id = 0;
+    inline static int next_id = 1;
 #endif
 
 public:
-    explicit GlobalHotkey(QObject *parent = nullptr);
+    explicit GlobalHotkey(QString key, QObject *parent = nullptr);
     ~GlobalHotkey() override;
     bool set_sequence(const QKeySequence &value, QString &error);
     bool nativeEventFilter(const QByteArray &event_type, void *message, qintptr *result) override;

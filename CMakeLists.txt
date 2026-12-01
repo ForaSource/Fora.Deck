@@ -242,11 +242,15 @@ if(FORADECK_ENABLE_BROWSER_EXTENSION)
     else()
         set(browser_extension_directory "${CMAKE_INSTALL_DATADIR}/foradeck/browser-extension")
     endif()
-    file(RELATIVE_PATH browser_extension_relative_path "${CMAKE_INSTALL_FULL_BINDIR}"
-            "${CMAKE_INSTALL_PREFIX}/${browser_extension_directory}")
+    if(IS_ABSOLUTE "${browser_extension_directory}")
+        set(browser_extension_install_path "${browser_extension_directory}")
+    else()
+        file(RELATIVE_PATH browser_extension_install_path "${CMAKE_INSTALL_FULL_BINDIR}"
+                "${CMAKE_INSTALL_PREFIX}/${browser_extension_directory}")
+    endif()
     target_compile_definitions(foradeck_desktop
             PUBLIC FORADECK_ENABLE_BROWSER_EXTENSION
-            PRIVATE FORADECK_EXTENSION_INSTALL_PATH="${browser_extension_relative_path}")
+            PRIVATE FORADECK_EXTENSION_INSTALL_PATH="${browser_extension_install_path}")
 endif()
 qt_add_lrelease(foradeck TS_FILES translations/foradeck_ru.ts translations/qt_widgets_ru.ts
         QM_FILES_OUTPUT_VARIABLE foradeck_qm_files)

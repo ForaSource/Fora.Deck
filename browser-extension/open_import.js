@@ -44,6 +44,7 @@ async function snapshotWindows() {
       active_title: shareTitle ? (active.title ?? "").slice(0, 512) : "",
       tabs: [], truncated: false,
     };
+    if (Number.isSafeInteger(window.id) && window.id >= 0) snapshot.window_id = window.id;
     const headerLength = encoder.encode(JSON.stringify(snapshot)).byteLength + 1;
     if (bytes + headerLength > snapshotBudget) {
       truncated = true;

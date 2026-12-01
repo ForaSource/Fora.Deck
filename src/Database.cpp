@@ -181,11 +181,6 @@ void Database::validate_application(const app_record &record) {
     Application::validate_launch_target(record);
     if (!Application::valid_launch_profile_id(record.default_launch_profile))
         throw std::invalid_argument("Invalid default launch profile");
-#ifdef Q_OS_WIN
-    if (Application::file_target(record) && QFileInfo(record.path).suffix().isEmpty())
-        throw std::invalid_argument(
-            QCoreApplication::translate("Fora.Deck", "A Windows target requires a filename extension.").toStdString());
-#endif
     if (!record.working_directory.isEmpty() && !QFileInfo(record.working_directory).isAbsolute()) {
         throw std::invalid_argument(
             QCoreApplication::translate("Fora.Deck", "The working directory must be an absolute path.").toStdString());
@@ -515,6 +510,18 @@ void Database::write_metadata(const qint64 id, const app_record &record) {
     }
 }
 
+void Database::write_launch_location(const qint64 configuration_id, const QString &directory, const QString &icon,
+                                     const QString &executable) {
+    foradeck::SqliteStatement update(
+        get_connection(),
+        "UPDATE launch_configuration SET installation_directory=?,icon_path=?,executable_path=? WHERE id=?;");
+    update.bind(1, directory);
+    update.bind(2, icon);
+    update.bind(3, executable);
+    update.bind(4, configuration_id);
+    update.next();
+}
+
 void Database::write_source(const qint64 configuration_id, const app_record &record) {
     auto sources = record.discovery_sources;
     if (!record.discovery_source.isEmpty())
@@ -563,14 +570,7 @@ qint64 Database::save_application(const app_record &record) {
                 QCoreApplication::translate("Fora.Deck", "This launch configuration is already in the library.")
                     .toStdString());
     }
-    foradeck::SqliteStatement location(
-        connection,
-        "UPDATE launch_configuration SET installation_directory=?,icon_path=?,executable_path=? WHERE id=?;");
-    location.bind(1, record.installation_directory);
-    location.bind(2, record.icon_path);
-    location.bind(3, record.executable_path);
-    location.bind(4, configuration_id);
-    location.next();
+    write_launch_location(configuration_id, record.installation_directory, record.icon_path, record.executable_path);
     qint64 id = record.id;
     if (id == 0) {
         foradeck::SqliteStatement insert(connection, "INSERT INTO applications(name,configuration_id) VALUES(?,?);");
@@ -600,11 +600,17 @@ void Database::remove_application(const qint64 id) {
 }
 
 void Database::remove_applications(const QVector<qint64> &ids) {
-    const QSet<qint64> selected(ids.cbegin(), ids.cend());
-    if (selected.isEmpty())
+    if (ids.isEmpty())
         return;
+    Transaction transaction(get_connection());
+    auto backup = delete_applications(ids);
+    transaction.commit();
+    last_removal = std::move(backup);
+}
+
+Database::removal_snapshot Database::delete_applications(const QVector<qint64> &ids) {
+    const QSet<qint64> selected(ids.cbegin(), ids.cend());
     auto *connection = get_connection();
-    Transaction transaction(connection);
     auto backup = read();
     QHash<qint64, qint64> configurations;
     for (const auto &record : backup.applications)
@@ -624,14 +630,15 @@ void Database::remove_applications(const QVector<qint64> &ids) {
                                                                   });
                                           }),
                            backup.scenarios.end());
+    for (auto &workspace : backup.workspaces)
+        workspace.items.removeIf([&](const workspace_item &item) { return !selected.contains(item.application_id); });
+    backup.workspaces.removeIf([](const workspace_record &workspace) { return workspace.items.isEmpty(); });
     for (const auto id : selected) {
         foradeck::SqliteStatement statement(connection, "DELETE FROM applications WHERE id=?;");
         statement.bind(1, id);
         statement.next();
     }
-    transaction.commit();
-    last_removal = std::move(backup);
-    removal_configurations = std::move(configurations);
+    return {std::move(backup), std::move(configurations)};
 }
 
 void Database::undo_removal() {
@@ -641,7 +648,7 @@ void Database::undo_removal() {
     Transaction transaction(connection);
     const auto current = read();
     QSet<qint64> deleted_ids;
-    for (const auto &record : last_removal.applications)
+    for (const auto &record : last_removal.catalog.applications)
         deleted_ids.insert(record.id);
     const auto fail = [] {
         throw std::invalid_argument(
@@ -649,7 +656,7 @@ void Database::undo_removal() {
                                         "The library or a linked scenario changed. Undo would overwrite changes.")
                 .toStdString());
     };
-    for (const auto &before : last_removal.scenarios) {
+    for (const auto &before : last_removal.catalog.scenarios) {
         const auto now = std::find_if(current.scenarios.cbegin(), current.scenarios.cend(),
                                       [&](const scenario_record &record) { return record.id == before.id; });
         if (now == current.scenarios.cend())
@@ -668,13 +675,13 @@ void Database::undo_removal() {
         if (index != now->steps.size())
             fail();
     }
-    for (const auto &record : last_removal.applications) {
+    for (const auto &record : last_removal.catalog.applications) {
         foradeck::SqliteStatement conflict(connection, "SELECT id FROM applications WHERE id=? OR configuration_id=?;");
         conflict.bind(1, record.id);
         conflict.bind(2, record.configuration_id);
         while (conflict.next())
             if (conflict.number(0) == record.id ||
-                removal_configurations.value(conflict.number(0)) != record.configuration_id)
+                last_removal.configurations.value(conflict.number(0)) != record.configuration_id)
                 fail();
         foradeck::SqliteStatement insert(connection,
                                          "INSERT INTO applications(id,name,configuration_id) VALUES(?,?,?);");
@@ -690,10 +697,10 @@ void Database::undo_removal() {
         history.bind(3, record.id);
         history.next();
     }
-    for (const auto &shortcut : last_removal.target_shortcuts)
+    for (const auto &shortcut : last_removal.catalog.target_shortcuts)
         if (!shortcut.scenario && deleted_ids.contains(shortcut.target_id))
             save_target_shortcut(false, shortcut.target_id, shortcut.sequence);
-    for (const auto &scenario : last_removal.scenarios) {
+    for (const auto &scenario : last_removal.catalog.scenarios) {
         foradeck::SqliteStatement clear(connection, "DELETE FROM desktop_scenario_step WHERE scenario_id=?;");
         clear.bind(1, scenario.id);
         clear.next();
@@ -711,9 +718,27 @@ void Database::undo_removal() {
             insert.next();
         }
     }
+    for (const auto &workspace : last_removal.catalog.workspaces) {
+        const auto existing = std::ranges::find(current.workspaces, workspace.id, &workspace_record::id);
+        if (existing == current.workspaces.cend())
+            continue;
+        for (auto item : workspace.items) {
+            const auto application_id = item.application_id;
+            const auto resource = std::ranges::find(existing->items, item.id, &workspace_item::id);
+            item.application_id = 0;
+            if (resource == existing->items.cend() || *resource != item)
+                continue;
+            foradeck::SqliteStatement link(
+                connection,
+                "UPDATE workspace_item SET application_id=? WHERE workspace_id=? AND id=? AND application_id IS NULL;");
+            link.bind(1, application_id);
+            link.bind(2, workspace.id);
+            link.bind(3, item.id);
+            link.next();
+        }
+    }
     transaction.commit();
     last_removal = {};
-    removal_configurations.clear();
 }
 
 void Database::update_metadata(const QVector<qint64> &ids, const QStringList &add_tags, const QStringList &remove_tags,
@@ -1027,7 +1052,7 @@ void Database::clear_history() {
     foradeck::sqlite_execute(get_connection(), "UPDATE desktop_application SET last_launch=0,launch_count=0; "
                                                "DELETE FROM file_usage;");
     transaction.commit();
-    for (auto &record : last_removal.applications) {
+    for (auto &record : last_removal.catalog.applications) {
         record.last_launch = 0;
         record.launch_count = 0;
     }
@@ -1177,14 +1202,15 @@ void Database::consolidate_discovered_application(const qint64 configuration_id,
 #endif
 }
 
-void Database::refresh_discovery_metadata(const QVector<app_record> &records, const discovery_control &control) {
-    Transaction transaction(get_connection());
+void Database::write_discovery_locations(const QVector<app_record> &records, const discovery_control *const control) {
+    if (records.isEmpty())
+        return;
     const auto current = read();
     QHash<QString, qsizetype> known;
     for (qsizetype row = 0; row < current.applications.size(); ++row)
         known.insert(Application::launch_key(current.applications[row]), row);
     for (const auto &record : records) {
-        if (control.requested.load())
+        if (control && control->phase.load() == discovery_phase::cancelling)
             throw DiscoveryCancelled();
         const auto configuration = known.constFind(Application::launch_key(record));
         if (configuration == known.cend())
@@ -1194,27 +1220,20 @@ void Database::refresh_discovery_metadata(const QVector<app_record> &records, co
         const bool moved =
             !record.installation_directory.isEmpty() &&
             normalized_path(record.installation_directory) != normalized_path(existing.installation_directory);
-        foradeck::SqliteStatement metadata(
-            get_connection(),
-            "UPDATE launch_configuration SET installation_directory=?,icon_path=?,executable_path=? WHERE id=?;");
-        metadata.bind(1, record.installation_directory.isEmpty() ? existing.installation_directory
-                                                                 : record.installation_directory);
-        metadata.bind(2, !record.icon_path.isEmpty() || moved ? record.icon_path : existing.icon_path);
-        metadata.bind(3,
-                      !record.executable_path.isEmpty() || moved ? record.executable_path : existing.executable_path);
-        metadata.bind(4, existing.configuration_id);
-        metadata.next();
+        write_launch_location(
+            existing.configuration_id,
+            record.installation_directory.isEmpty() ? existing.installation_directory : record.installation_directory,
+            !record.icon_path.isEmpty() || moved ? record.icon_path : existing.icon_path,
+            !record.executable_path.isEmpty() || moved ? record.executable_path : existing.executable_path);
         write_source(existing.configuration_id, record);
     }
-    if (control.requested.load())
-        throw DiscoveryCancelled();
-    transaction.commit();
 }
 
 catalog_import_result Database::import_records(const QVector<app_record> &records, discovery_control *const control,
                                                const std::function<void(qsizetype, qsizetype)> &progress,
                                                QVector<discovery_issue> *const issues,
-                                               const import_conflict_policy policy) {
+                                               const import_conflict_policy policy,
+                                               const discovery_changes *const changes) {
     QVector<const app_record *> candidates;
     candidates.reserve(records.size());
     for (const auto &record : records) {
@@ -1232,6 +1251,14 @@ catalog_import_result Database::import_records(const QVector<app_record> &record
     }
     Transaction transaction(get_connection());
     catalog_import_result result;
+    removal_snapshot removed;
+    if (changes) {
+        if (!changes->removals.isEmpty()) {
+            removed = delete_applications(changes->removals);
+            result.removed = removed.catalog.applications.size();
+        }
+        write_discovery_locations(changes->discovered, control);
+    }
     for (qsizetype index = 0; index < candidates.size(); ++index) {
         if (control && control->phase.load() == discovery_phase::cancelling)
             throw DiscoveryCancelled();
@@ -1239,19 +1266,24 @@ catalog_import_result Database::import_records(const QVector<app_record> &record
             progress(index, candidates.size());
         const auto &record = *candidates[index];
         const auto configuration_id = foradeck::ensure_launch_configuration(get_connection(), record);
-        consolidate_discovered_application(configuration_id, record);
-        write_source(configuration_id, record);
-        foradeck::SqliteStatement duplicate(get_connection(),
-                                            "SELECT id FROM applications WHERE configuration_id=? LIMIT 1;");
-        duplicate.bind(1, configuration_id);
-        if (duplicate.next()) {
+        const auto find_existing_card = [&] {
+            foradeck::SqliteStatement duplicate(get_connection(),
+                                                "SELECT id FROM applications WHERE configuration_id=? LIMIT 1;");
+            duplicate.bind(1, configuration_id);
+            return duplicate.next() ? duplicate.number(0) : qint64{0};
+        };
+        auto existing_id = find_existing_card();
+        if (!existing_id) {
+            consolidate_discovered_application(configuration_id, record);
+            existing_id = find_existing_card();
+        }
+        if (existing_id) {
             if (policy == import_conflict_policy::replace_metadata) {
-                const auto id = duplicate.number(0);
                 foradeck::SqliteStatement update(get_connection(), "UPDATE applications SET name=? WHERE id=?;");
                 update.bind(1, record.name);
-                update.bind(2, id);
+                update.bind(2, existing_id);
                 update.next();
-                write_metadata(id, record);
+                write_metadata(existing_id, record);
                 ++result.updated;
                 continue;
             }
@@ -1263,6 +1295,9 @@ catalog_import_result Database::import_records(const QVector<app_record> &record
                     discovery_issue_kind::duplicate});
             continue;
         }
+        write_launch_location(configuration_id, record.installation_directory, record.icon_path,
+                              record.executable_path);
+        write_source(configuration_id, record);
         foradeck::SqliteStatement insert(get_connection(),
                                          "INSERT INTO applications(name,configuration_id) VALUES(?,?);");
         insert.bind(1, record.name);
@@ -1278,9 +1313,11 @@ catalog_import_result Database::import_records(const QVector<app_record> &record
         if (!control->phase.compare_exchange_strong(expected, discovery_phase::committing))
             throw DiscoveryCancelled();
     }
-    transaction.commit();
     if (progress)
         progress(candidates.size(), candidates.size());
+    transaction.commit();
+    if (result.removed)
+        last_removal = std::move(removed);
     return result;
 }
 

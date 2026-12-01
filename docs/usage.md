@@ -231,10 +231,10 @@ Select **Review workspace** to name the workspace and add other resources before
 your selection. If no windows are selected, **Create manually** opens an empty editor. Window placement is saved
 relative to the monitor's usable area. When a saved monitor is disconnected, Fora.Deck tries the primary monitor.
 
-The capture preview fills in tabs from the newest matching browser window, using recorded activity when
-available. Fora.Deck can read the last saved session without an extension when Firefox, Chrome, Edge or
-Brave keeps a readable session file in a detected profile. Recently opened, changed or closed tabs may differ
-from that snapshot. On Windows, Chromium-based browsers can lock this file while running.
+In window capture, choose the browser snapshot under the desktop window and check the tabs to reopen.
+The choices show the source and profile when known. Fora.Deck can read the last saved session without an extension
+when Firefox, Chrome, Edge or Brave keeps a readable session file in a detected profile. Recently opened, changed
+or closed tabs may differ from that snapshot. On Windows, Chromium-based browsers can lock this file while running.
 
 In Chrome, Edge and Brave, **Read live tabs** uses the browser's local DevTools connection. Enable remote
 debugging in the browser and approve the connection if prompted. Fora.Deck reads web tabs from the
@@ -273,6 +273,10 @@ the browser's normal launch command without an extension. This workflow also wor
 Private tabs and non-web addresses are excluded from browser import. You can select a launch profile
 separately when saving the set.
 
+An opt-in build with the browser extension also offers **Connect to browser** in the editor or **Use browser
+extension** in window capture. Use the installed package or development build for the extension integration.
+AppImage uses saved sessions and local DevTools. See [browser setup and verification](workspaces.md#browser-set-import).
+
 ## Linux setup
 
 The DEB targets Debian 13 x86_64 and installs system dependencies. Install the downloaded package with `sudo apt install ./<package>.deb`,
@@ -292,5 +296,6 @@ or add a system shortcut running `foradeck --overlay`. Use the full executable o
 
 Desktop labels can vary. Portal registration needs a compatible desktop backend and user approval; a refused binding can remain saved but inactive.
 Clear or replace it to request another binding. A notification explains registration failures or lost sessions.
+The desktop may request approval again on the first run with the new stable shortcut IDs.
 X11 uses native hotkeys. Wayland activation and fullscreen stacking follow compositor policy; if activation is refused, click the search field
 or use a system shortcut. See the [verification guide](testing.md) for desktop checks that need a real interactive session.

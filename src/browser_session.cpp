@@ -297,6 +297,7 @@ QVector<browser_capture_window> chromium_windows(const QByteArrayView bytes, con
             break;
         const auto &data = entry.value();
         browser_capture_window window{family, {}, data.tabs.value(data.selected).title, {}};
+        window.window_id = entry.key();
         window.last_active_ms = data.last_active_ms;
         window.was_active = active_window == entry.key();
         for (const auto &link : data.tabs)

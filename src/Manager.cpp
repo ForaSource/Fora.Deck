@@ -385,18 +385,18 @@ void Manager::remove_applications(const QVector<qint64> &ids, const bool remembe
                 dismissed.append(Application::target_key(record));
     }
     this->store->remove_applications(ids);
-    if (!dismissed.isEmpty())
-        emit discovery_dismissed(dismissed);
+    emit discovery_dismissed(dismissed);
     emit this->undo_changed(this->store->can_undo_removal());
     this->refresh();
 }
 
 void Manager::undo_removal() {
+    if (!this->store->can_undo_removal())
+        return;
     this->store->undo_removal();
     emit this->undo_changed(this->store->can_undo_removal());
     this->refresh();
-    emit this->notification(
-        QCoreApplication::translate("Fora.Deck", "Removed applications and scenario links restored."));
+    emit this->notification(QCoreApplication::translate("Fora.Deck", "Removed applications and links restored."));
 }
 
 void Manager::update_metadata(const QVector<qint64> &ids, const QStringList &add_tags, const QStringList &remove_tags,
@@ -832,128 +832,135 @@ void Manager::preview_files(const QStringList &paths, const std::shared_ptr<disc
     emit this->preview_ready(this->request_id, records, issues);
 }
 
-void Manager::review_inventory(const QVector<app_record> &records, const QVector<discovery_issue> &issues,
-                               const std::shared_ptr<discovery_control> &cancelled, const bool remove_without_icons) {
-    // Refresh locations and sources only for known configurations; additions still require selection.
-    store->refresh_discovery_metadata(records, *cancelled);
-    refresh();
-    QSet<QString> found;
-    for (const auto &record : records)
-        found.insert(Application::launch_key(record));
-    QVector<app_record> removed;
-    QVector<const app_record *> cleanup_candidates;
-    const bool complete = std::ranges::none_of(
-        issues, [](const discovery_issue &issue) { return issue.kind == discovery_issue_kind::error; });
-    for (const auto &record : std::as_const(catalog.applications)) {
-        if (cancelled->requested.load())
-            throw DiscoveryCancelled();
-        if (monitor_state != operation_state::ready || record.running)
-            continue;
-        const auto key = Application::launch_key(record);
-        if (remove_without_icons && !record.available && !record.volume_unavailable) {
-            const auto has_icon = QFileInfo(record.icon_path).isAbsolute()
-                                      ? !QImage(record.icon_path).isNull()
-                                      : QFileInfo(Application::process_path(record)).isFile();
-            if (!has_icon) {
-                cleanup_candidates.append(&record);
-                continue;
-            }
-        }
-        if (complete && !found.contains(key)) {
-            auto candidate = record;
-            candidate.removal_reason = Application::removal_reason(record, known_volume_roots, verified_locations);
-            if (!candidate.removal_reason.isEmpty())
-                removed.append(std::move(candidate));
-        }
-    }
-    auto preview = records;
-    QVector<qint64> automatically_removed;
-    QSet<QString> removed_configurations;
-    // The catalog poll and the inventory scan can predate a volume change.
-    for (const auto *record : cleanup_candidates) {
-        if (cancelled->requested.load())
-            throw DiscoveryCancelled();
-        if (!Application::target_available(*record) &&
-            !Application::volume_unavailable(*record, known_volume_roots, verified_locations)) {
-            automatically_removed.append(record->id);
-            removed_configurations.insert(Application::launch_key(*record));
-        }
-    }
-    if (!automatically_removed.isEmpty()) {
-        auto expected = discovery_phase::running;
-        if (!cancelled->phase.compare_exchange_strong(expected, discovery_phase::committing))
-            throw DiscoveryCancelled();
-        const auto resume_review = qScopeGuard([&] { cancelled->phase.store(discovery_phase::running); });
-        remove_applications(automatically_removed, false);
-        preview.removeIf(
-            [&](const app_record &record) { return removed_configurations.contains(Application::launch_key(record)); });
-        emit notification(
-            QCoreApplication::translate("Fora.Deck", "Removed unavailable applications without icons: %1.")
-                .arg(automatically_removed.size()));
-    }
-    defer_result = true;
-    emit inventory_ready(request_id, preview, removed, issues);
+bool Manager::cleanup_candidate(const app_record &record) const {
+    if (record.available || record.volume_unavailable)
+        return false;
+    const auto has_icon = QFileInfo(record.icon_path).isAbsolute()
+                              ? !QImage(record.icon_path).isNull()
+                              : QFileInfo(Application::process_path(record)).isFile();
+    return !has_icon;
 }
 
-void Manager::remove_missing_applications(const QVector<app_record> &records,
-                                          const std::shared_ptr<discovery_control> &cancelled) {
-    const auto current = store->read();
-    const auto running = Heartbeat::running_paths(current.applications);
-    QVector<qint64> ids;
-    for (const auto &record : records) {
-        const auto found = std::ranges::find_if(current.applications, [&](const app_record &item) {
-            return item.id == record.id && Application::launch_key(item) == Application::launch_key(record) &&
-                   item.installation_directory == record.installation_directory &&
-                   item.executable_path == record.executable_path && item.discovery_source == record.discovery_source;
-        });
-        if (found != current.applications.cend() &&
-            !running.contains(normalized_path(Application::process_path(*found))) &&
-            Application::definitely_removed(*found, known_volume_roots, verified_locations))
-            ids.append(found->id);
-    }
-    if (cancelled->requested.load())
+void Manager::review_inventory(const discovery_inventory &inventory,
+                               const std::shared_ptr<discovery_control> &cancelled, const bool remove_without_icons) {
+    const auto check_cancel = [&] {
+        if (cancelled->phase.load() != discovery_phase::cancelling)
+            return;
+        emit discovery_report_ready(discovery_details(
+            QCoreApplication::translate("Fora.Deck", "Scan cancelled; changes were not saved."), inventory.issues));
         throw DiscoveryCancelled();
-    if (!ids.isEmpty()) {
-        remove_applications(ids, false);
-        emit notification(
-            QCoreApplication::translate("Fora.Deck", "Removed uninstalled applications: %1.").arg(ids.size()));
+    };
+    check_cancel();
+    poll(true);
+    QSet<QString> found;
+    for (const auto &record : inventory.records)
+        found.insert(Application::launch_key(record));
+    QVector<app_record> removed;
+    QVector<app_record> cleanup;
+    for (const auto &record : std::as_const(catalog.applications)) {
+        check_cancel();
+        if (monitor_state != operation_state::ready || record.running ||
+            found.contains(Application::launch_key(record)) ||
+            Application::discovery_incomplete_for(record, inventory.incomplete_sources))
+            continue;
+        if (remove_without_icons && cleanup_candidate(record)) {
+            cleanup.append(record);
+            continue;
+        }
+        auto candidate = record;
+        candidate.removal_reason = Application::removal_reason(record, known_volume_roots, verified_locations);
+        if (!candidate.removal_reason.isEmpty())
+            removed.append(std::move(candidate));
     }
+    check_cancel();
+    defer_result = true;
+    emit inventory_ready(request_id, inventory.records, removed, cleanup, inventory.issues);
+}
+
+discovery_changes Manager::prepare_discovery_changes(const inventory_choices &inventory,
+                                                     const discovery_control &control) {
+    if (control.phase.load() == discovery_phase::cancelling)
+        throw DiscoveryCancelled();
+    poll(true);
+    discovery_changes changes{inventory.records, {}};
+    QSet<QString> found;
+    for (const auto &record : inventory.records)
+        found.insert(Application::launch_key(record));
+    if (monitor_state != operation_state::ready)
+        return changes;
+    QHash<qint64, const app_record *> current;
+    for (const auto &record : std::as_const(catalog.applications))
+        current.insert(record.id, &record);
+    const auto recheck = [&](const QVector<app_record> &candidates, const bool automatic) {
+        for (const auto &before : candidates) {
+            if (control.phase.load() == discovery_phase::cancelling)
+                throw DiscoveryCancelled();
+            const auto *record = current.value(before.id);
+            const auto key = Application::launch_key(before);
+            if (!record || record->running || found.contains(key) || Application::launch_key(*record) != key ||
+                record->installation_directory != before.installation_directory ||
+                record->executable_path != before.executable_path ||
+                record->discovery_source != before.discovery_source)
+                continue;
+            // A volume can change after the catalog poll or while the review is open.
+            const auto missing =
+                automatic ? cleanup_candidate(*record) && !Application::target_available(*record) &&
+                                !Application::volume_unavailable(*record, known_volume_roots, verified_locations)
+                          : Application::definitely_removed(*record, known_volume_roots, verified_locations);
+            if (missing)
+                changes.removals.append(record->id);
+        }
+    };
+    recheck(inventory.confirmed_removals, false);
+    recheck(inventory.cleanup_candidates, true);
+    return changes;
 }
 
 void Manager::apply_catalog_preview(const QVector<app_record> &applications, QVector<discovery_issue> issues,
                                     const std::shared_ptr<discovery_control> &cancelled,
                                     const import_conflict_policy policy,
-                                    const std::function<void(qsizetype, qsizetype)> &report_progress,
-                                    const bool quiet) {
+                                    const std::function<void(qsizetype, qsizetype)> &report_progress, const bool quiet,
+                                    const std::optional<inventory_choices> &inventory) {
+    catalog_import_result count;
     try {
-        const auto count = this->store->import_records(applications, cancelled.get(), report_progress, &issues, policy);
-        const auto message = discovery_summary(
-            count.added, issues,
-            QCoreApplication::translate("Fora.Deck", "Import complete. Updated: %1.").arg(count.updated));
-        emit this->discovery_report_ready(discovery_details(message, issues));
-        if (quiet) {
-            if (count.added > 0)
-                emit this->notification(
-                    QCoreApplication::translate("Fora.Deck", "Added applications: %1.").arg(count.added));
-        } else {
-            emit this->notification(
-                QCoreApplication::translate("Fora.Deck", "Import complete. Added: %1. Already in the library: %2.")
-                    .arg(count.added)
-                    .arg(count.duplicates + count.updated));
-        }
-        this->refresh();
+        auto changes = inventory ? prepare_discovery_changes(*inventory, *cancelled) : discovery_changes{};
+        count = this->store->import_records(applications, cancelled.get(), report_progress, &issues, policy,
+                                            inventory ? &changes : nullptr);
     } catch (const DiscoveryCancelled &) {
-        const auto message = QCoreApplication::translate("Fora.Deck", "Import cancelled; changes were not saved.");
+        const auto message =
+            inventory ? QCoreApplication::translate("Fora.Deck", "Scan cancelled; changes were not saved.")
+                      : QCoreApplication::translate("Fora.Deck", "Import cancelled; changes were not saved.");
         emit this->discovery_report_ready(discovery_details(message, issues));
         if (!quiet)
             emit this->notification(message);
         throw;
     } catch (const std::exception &error) {
         issues.append({"SQLite", QString::fromUtf8(error.what())});
-        emit this->discovery_report_ready(discovery_details(
-            QCoreApplication::translate("Fora.Deck", "Import failed; changes were not saved."), issues));
+        const auto message = inventory
+                                 ? QCoreApplication::translate("Fora.Deck", "Scan failed; changes were not saved.")
+                                 : QCoreApplication::translate("Fora.Deck", "Import failed; changes were not saved.");
+        emit this->discovery_report_ready(discovery_details(message, issues));
         throw;
     }
+    const auto message = discovery_summary(
+        count.added, issues,
+        inventory ? QCoreApplication::translate("Fora.Deck", "Scan complete. Removed: %1.").arg(count.removed)
+                  : QCoreApplication::translate("Fora.Deck", "Import complete. Updated: %1.").arg(count.updated));
+    emit this->discovery_report_ready(discovery_details(message, issues));
+    if (count.removed) {
+        emit discovery_dismissed({});
+        emit undo_changed(store->can_undo_removal());
+    }
+    if (inventory) {
+        if (!quiet || count.added || count.removed)
+            emit notification(message);
+    } else if (!quiet) {
+        emit notification(
+            QCoreApplication::translate("Fora.Deck", "Import complete. Added: %1. Already in the library: %2.")
+                .arg(count.added)
+                .arg(count.duplicates + count.updated));
+    }
+    this->refresh();
 }
 
 void Manager::backup_profile(const QString &path, const QString &database_path, const QString &settings_path,

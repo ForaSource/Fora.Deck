@@ -10,12 +10,13 @@ PR events are the default `opened`, `synchronize` and `reopened`. Title/descript
 
 | Workflow | Coverage |
 | --- | --- |
-| [Windows Build](../.github/workflows/windows-build.yml) | Windows 2022 x64, Qt 6.8.3, MSVC Debug/Release and MinGW 13.1 Debug/Release; CTest in all four configurations |
+| [Windows Build](../.github/workflows/windows-build.yml) | Windows 2022 x64, Qt 6.8.3. MSVC Debug/Release and MinGW 13.1 Debug/Release with the browser extension `OFF`, plus MSVC Release with it `ON`. CTest runs in each configuration. |
 | Windows MSVC Debug | clang-tidy during compilation with Ninja/MSVC environment |
-| Windows MSVC Release | Syntax parsing of tracked PowerShell scripts; CMake install, Qt DLL/plugin checks and isolated startup from a Unicode/space path |
-| [Linux Build](../.github/workflows/linux-build.yml) | Ubuntu 24.04 runner with Qt SDK 6.8.3; GCC/Clang Debug/Release, CTest, X11/Xvfb startup, install and desktop-entry validation, installed offscreen startup |
+| Windows MSVC Release | PowerShell syntax in the `OFF` job. CMake install, Qt DLL/plugin checks and isolated startup in both jobs. The `ON` job exercises the installed native host from the Unicode/space install path. |
+| [Linux Build](../.github/workflows/linux-build.yml) | Ubuntu 24.04 with Qt SDK 6.8.3. GCC/Clang Debug/Release with the extension `OFF`, plus GCC Debug with it `ON`. CTest, X11/Xvfb startup and installed offscreen startup run in each configuration. The `ON` job exercises the installed native host. |
 | Linux Clang Debug | clang-tidy during compilation |
-| Linux package job | Debian 13 container with system Qt 6.8.2; AppImage/DEB, offscreen/X11 startup, SHA256 verification, DEB installation/removal |
+| Linux package job | Debian 13 build container with system Qt 6.8.2. Builds AppImage and DEB, checks package checksums and starts the AppImage offscreen and on X11/Xvfb. |
+| [Debian runtime](../.github/workflows/deb-runtime.yml) | Fresh Debian 13 container installs the packaged DEB with its runtime dependencies, starts it offscreen and then on X11/Xvfb and Wayland/Weston, and verifies removal. Runs for ordinary CI and gates Draft assembly. |
 | [Workflow Lint](../.github/workflows/workflow-lint.yml) | Hash-verified actionlint, packaging Python syntax, CMake presets and tracked JSON parsing |
 | [Clang Format](../.github/workflows/clang-format.yml) | All tracked C/C++ files with clang-format 18.1.8 |
 | [Prepare Release Draft](../.github/workflows/release.yml) | Separate manual main-only release packaging, metadata/hash checks and unpublished Draft; see [releasing](releasing.md#github-release-draft) |
@@ -30,7 +31,10 @@ Qt SDK downloads are cached. Linux builds use ccache, capped at 200 MiB per conf
 
 External startup checks normally have a **45-second** timeout; Linux packager startup checks use **60 seconds**. The Windows MSVC Release install step is limited to two minutes. Failed ordinary builds upload CMake cache/configuration logs and CTest `LastTest.log` for **7 days**. Windows install diagnostics also include stdout/stderr and Qt plugin logging under `build/install-check/`. Local Windows packager output is saved in `<BuildPath>/packaging-release.log`; local package checks use `build/package-check/`.
 
-Successful compilation, CTest and `--check-startup` establish different things. Startup uses a temporary profile and does not prove interactive imports, scanning, updates, hotkeys, Wayland behavior or profile preservation after upgrades. MSVC's ordinary install check uses the runner's CRT; standalone packaging checks app-local CRT separately. DEB installation in a build container does not replace the required clean Debian 13 validation. See [testing](testing.md).
+Successful compilation, CTest and `--check-startup` establish different things. Startup uses a temporary profile.
+Xvfb and Weston confirm that the installed DEB can start with the respective Qt platform plugin. Interactive desktop behavior,
+including hotkeys and profile preservation after upgrades, needs separate checks. The native host tests use fixtures.
+MSVC's ordinary install check uses the runner's CRT. Standalone packaging checks app-local CRT separately. See [testing](testing.md).
 
 ## Branch rules template
 

@@ -73,7 +73,9 @@ MSVC needs an x64 developer shell or `-MsvcRuntimePath <CRT directory>`; the def
 
 ## Linux compatibility baseline
 
-Public Linux packages target **Debian 13 x86_64**, its system **Qt 6.8.2** and **glibc 2.41**. DEB must use distribution-managed shared Qt, not a Qt SDK, testing/unstable or a newer distribution. Package ownership alone does not establish compatibility. Qt newer than 6.8.2 is rejected for DEB.
+Public Linux packages target **Debian 13 x86_64**, its system **Qt 6.8.2** and **glibc 2.41**.
+The CPack DEB generator verifies the native x86_64 build and the packaging environment, including Debian release, glibc and
+distribution-managed shared Qt. An SDK Qt build can be packaged separately as AppImage.
 
 Do not lower generated DEB dependencies: `dpkg-shlibdeps` derives them from the actual linked symbols. A DEB requiring newer Qt must be rebuilt with the baseline system Qt in a clean directory. Changing Qt or the base distribution always requires a clean build directory. Windows CI's Qt 6.8.3 is not the DEB baseline.
 
@@ -103,13 +105,15 @@ Find the generated names in the output directory, then run or install the select
 # If FUSE is unavailable:
 ./Fora.Deck-<VERSION>-linux-x86_64.AppImage --appimage-extract-and-run
 sudo apt install ./foradeck_<debian_version>_amd64.deb
-Fora.Deck
+foradeck
 sudo apt remove foradeck
 ```
 
 Replace placeholders with the actual filenames. AppImage's writable profile is `<AppImage filename>.data`; move it with the unchanged filename. DEB uses the normal XDG profile. See [profile handling](profile.md).
 
-Before publication, install the DEB in a **clean Debian 13 without Qt SDK or build packages** and run `QT_QPA_PLATFORM=offscreen foradeck --check-startup`. Checks inside the build container do not replace this requirement.
+The release workflow verifies installation, offscreen startup, X11/Xvfb startup, Wayland/Weston startup and removal of
+the DEB in a **clean Debian 13 without Qt SDK or build packages** before Draft assembly. Apply the same
+[runtime checks](testing.md#linux-packages-and-desktop) when creating packages locally.
 
 ## Dependency materials
 

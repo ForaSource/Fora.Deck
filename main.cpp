@@ -3,14 +3,12 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QLocalServer>
-#include <QLocalSocket>
 #include <QLockFile>
 #include <QMessageBox>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <utility>
 
 #include "Database.h"
 #include "desktop/appearance.h"
@@ -19,6 +17,7 @@
 #include "desktop/MainWindow.h"
 #include "desktop/PlatformIntegration.h"
 #include "src/ApplicationPaths.h"
+#include "src/LaunchArguments.h"
 #include "src/PathHelpers.h"
 #include "src/ProfileBackup.h"
 
@@ -27,6 +26,8 @@ int main(int argc, char *argv[]) {
     // Capture before Qt can consume the startup token while creating native windows.
     const auto activation_token = qgetenv("XDG_ACTIVATION_TOKEN");
     qunsetenv("XDG_ACTIVATION_TOKEN");
+#else
+    const QByteArray activation_token;
 #endif
     QApplication application(argc, argv);
     Localization localization;
@@ -39,25 +40,13 @@ int main(int argc, char *argv[]) {
     application.setWindowIcon(appearance::logo());
     application.setQuitOnLastWindowClosed(false);
     application.setStyle("Fusion");
-    const bool check_startup = application.arguments().contains("--check-startup");
-    QJsonObject invocation{{"command", application.arguments().contains("--overlay") ? "overlay" : "show"}};
-    for (const auto &option : {QString("--launch-id"), QString("--scenario-id")}) {
-        const auto position = application.arguments().indexOf(option);
-        if (position < 0)
-            continue;
-        bool valid = false;
-        const auto id = application.arguments().value(position + 1).toLongLong(&valid);
-        if (!valid || id <= 0 || invocation.value("command") != "show") {
-            qCritical("Specify one command and a positive persistent target ID.");
-            return 2;
-        }
-        invocation.insert("command", option == "--launch-id" ? "launch" : "scenario");
-        invocation.insert("id", QString::number(id));
+    const auto arguments = application.arguments().mid(1);
+    const bool check_startup = arguments.contains("--check-startup");
+    const auto invocation = foradeck::startup_request(arguments, activation_token);
+    if (!invocation) {
+        qCritical("Specify one command and a positive persistent target ID.");
+        return 2;
     }
-#ifdef Q_OS_LINUX
-    if (activation_token.size() <= 4096 && !activation_token.contains('\0'))
-        invocation.insert("activation_token", QString::fromUtf8(activation_token));
-#endif
     const bool portable = application_paths::portable_mode();
     std::unique_ptr<QTemporaryDir> startup_profile;
     try {
@@ -89,23 +78,21 @@ int main(int argc, char *argv[]) {
                 QCryptographicHash::hash(profile_identity.toUtf8(), QCryptographicHash::Sha256).toHex().left(24));
         QLockFile instance_lock(profile + "/instance.lock");
         instance_lock.setStaleLockTime(0);
-        if (!instance_lock.tryLock(application.arguments().contains("--wait-for-profile") ? 5000 : 0)) {
+        if (!instance_lock.tryLock(arguments.contains("--wait-for-profile") ? 5000 : 0)) {
             if (instance_lock.error() != QLockFile::LockFailedError)
                 throw std::runtime_error(
                     QCoreApplication::translate(
                         "Fora.Deck", "Could not write the Fora.Deck profile lock file. Check access permissions.")
                         .toStdString());
-            QLocalSocket socket;
-            socket.connectToServer(server_name);
-            if (socket.waitForConnected(1500)) {
-                socket.write(QJsonDocument(invocation).toJson(QJsonDocument::Compact) + '\n');
-                socket.flush();
-                socket.waitForBytesWritten(100);
+            const auto delivery = foradeck::forward_startup_request(server_name, *invocation);
+            if (delivery == foradeck::startup_delivery::queued)
                 return 0;
+            if (delivery == foradeck::startup_delivery::rejected) {
+                qCritical("The running Fora.Deck instance rejected the local command.");
+                return 2;
             }
-            QMessageBox::information(nullptr, QGuiApplication::applicationDisplayName(),
-                                     QCoreApplication::translate(
-                                         "Fora.Deck", "Another instance of Fora.Deck is starting or not responding."));
+            qCritical("%s", qPrintable(QCoreApplication::translate(
+                                "Fora.Deck", "Another instance of Fora.Deck is starting or not responding.")));
             return 1;
         }
         if (!check_startup && portable)
@@ -194,34 +181,9 @@ int main(int argc, char *argv[]) {
                 application.exit(1);
             });
         }
-        QObject::connect(&server, &QLocalServer::newConnection, &window, [&] {
-            while (auto *socket = server.nextPendingConnection()) {
-                auto request = std::make_shared<QByteArray>();
-                const auto read_request = [socket, request, handle_invocation] {
-                    *request += socket->readAll();
-                    if (request->size() > 16384) {
-                        socket->disconnectFromServer();
-                        return;
-                    }
-                    if (*request == "overlay" || *request == "show")
-                        handle_invocation({{"command", QString::fromLatin1(*request)}});
-                    else if (request->contains('\n')) {
-                        const auto document = QJsonDocument::fromJson(request->left(request->indexOf('\n')));
-                        if (document.isObject())
-                            handle_invocation(document.object());
-                    } else
-                        return;
-                    socket->disconnectFromServer();
-                    socket->deleteLater();
-                };
-                QObject::connect(socket, &QLocalSocket::readyRead, &window, read_request);
-                QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
-                QTimer::singleShot(1500, socket, [socket] {
-                    socket->disconnectFromServer();
-                    socket->deleteLater();
-                });
-                read_request();
-            }
+        foradeck::accept_startup_requests(server, window, [&window, handle_invocation](QJsonObject request) {
+            QTimer::singleShot(0, &window,
+                               [handle_invocation, request = std::move(request)] { handle_invocation(request); });
         });
 #ifdef Q_OS_LINUX
         if (QGuiApplication::platformName().startsWith("wayland") && !activation_token.isEmpty() &&
@@ -232,8 +194,8 @@ int main(int argc, char *argv[]) {
 #ifdef Q_OS_LINUX
         qunsetenv("XDG_ACTIVATION_TOKEN");
 #endif
-        if (invocation.value("command") == "launch" || invocation.value("command") == "scenario")
-            handle_invocation(invocation);
+        if (invocation->value("command") == "launch" || invocation->value("command") == "scenario")
+            handle_invocation(*invocation);
         return application.exec();
     } catch (const std::exception &error) {
         if (check_startup)

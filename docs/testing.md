@@ -39,10 +39,11 @@ The interactive checks below cover OS integrations such as installers, mounted d
 `core_test` exercises schema migration, workspace edits, seeding and restoring complete backups and deleted app
 references. `workspaces_test` uses a fake window backend for capture confidence, normalized geometry,
 preflight, typed resource dispatch, ambiguity, PID filtering, cancellation, stale results and readiness timeouts.
-`desktop_motion_test` exercises `@` search through the quick-search keyboard path and sends a test snapshot
-through the native host to the desktop import preview. `launch_test` checks browser set arguments and `core_test`
-checks browser set persistence and profile recovery. Browser installation and tab behavior need the
-[interactive import checks](workspaces.md#browser-set-import).
+`desktop_motion_test` exercises `@` search through the quick-search keyboard path and imports saved sessions from fixtures.
+With `FORADECK_ENABLE_BROWSER_EXTENSION=ON`, it also sends test snapshots through the native host for capture and import.
+The Windows and Linux extension jobs repeat those cases using the executable from the CMake install tree.
+`launch_test` checks browser set arguments and `core_test` checks browser set persistence and profile recovery.
+Use the [interactive import checks](workspaces.md#browser-set-import) for real Chrome and Edge and a Mozilla-signed Firefox XPI.
 Run the [interactive matrix](workspaces.md#interactive-matrix) and [pilot](workspaces.md#five-person-opt-in-pilot)
 for release verification.
 
@@ -83,7 +84,11 @@ Portable and installed profiles are separate. Back up and stop the application b
 
 Verify checksums from the package directory with `sha256sum --check SHA256SUMS.txt`. Test AppImage offscreen and through X11/Xvfb, then interactively in the intended desktop. Check normal launch/restart, profile persistence, moving the AppImage together with `<filename>.data`, and that `--check-startup` leaves existing data unchanged.
 
-Install, launch and remove the DEB in a **clean Debian 13 without Qt SDK or build packages**; use `QT_QPA_PLATFORM=offscreen foradeck --check-startup` for the isolated startup step. Build-container checks do not prove this environment. See [the compatibility baseline](releasing.md#linux-compatibility-baseline).
+Install, launch and remove the DEB in a **clean Debian 13 without Qt SDK or build packages**. The
+[Debian runtime job](../.github/workflows/deb-runtime.yml) installs the built artifact in a fresh container, runs
+`QT_QPA_PLATFORM=offscreen foradeck --check-startup` with the package's runtime dependencies, and repeats startup using Xvfb
+and headless Weston. It then removes the package and checks that the executable is gone.
+See [the compatibility baseline](releasing.md#linux-compatibility-baseline).
 
 Check discovery, launching, process status, tray behavior and autostart on the target desktop. X11 hotkeys/window activation and Wayland compositor restrictions need their own sessions; an offscreen run cannot establish them. Check DPI and multiple monitors where relevant.
 

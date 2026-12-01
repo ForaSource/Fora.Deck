@@ -171,16 +171,7 @@ jobs:
           cd release/linux
           sha256sum --check SHA256SUMS.txt
 
-      - name: Install, run and remove DEB
-        run: |
-          packages=(release/linux/foradeck_*_amd64.deb)
-          test "${#packages[@]}" -eq 1
-          apt-get install -y "./${packages[0]}"
-          QT_QPA_PLATFORM=offscreen timeout 45s /usr/bin/foradeck --check-startup
-          apt-get remove -y foradeck
-          test ! -e /usr/bin/foradeck
-
-      - name: Upload verified Linux packages
+      - name: Upload Linux packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-linux
@@ -194,8 +185,14 @@ jobs:
           overwrite: true
           retention-days: 14
 
+  linux-deb-runtime:
+    needs: linux
+    uses: ./.github/workflows/deb-runtime.yml
+    with:
+      package_artifact: release-linux
+
   draft:
-    needs: [validation, windows, linux]
+    needs: [validation, windows, linux, linux-deb-runtime]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

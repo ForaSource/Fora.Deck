@@ -121,7 +121,7 @@ private slots:
         portal.reset();
     }
     void binds_activates_and_clears() {
-        GlobalHotkey hotkey;
+        GlobalHotkey hotkey("library");
         QSignalSpy failures(&hotkey, &GlobalHotkey::registration_failed);
         QSignalSpy activations(&hotkey, &GlobalHotkey::activated);
         QString error;
@@ -131,6 +131,7 @@ private slots:
         QCOMPARE(portal->shortcuts.front().properties.value("preferred_trigger").toString(), "CTRL+ALT+space");
         const auto session = portal->bound_session;
         const auto id = portal->shortcuts.front().id;
+        QCOMPARE(id, QString("foradeck_library"));
         // Ordered delivery on the same bus makes this activation follow the Bind Response.
         portal->activate(session, "unrelated_action");
         portal->activate("/unrelated_session", id);
@@ -156,7 +157,7 @@ private slots:
         portal->create_response = mode == 1 ? 1 : 0;
         portal->bind_response = mode == 2 ? 2 : 0;
         portal->empty_bindings = mode == 3;
-        GlobalHotkey hotkey;
+        GlobalHotkey hotkey("quick_search");
         QSignalSpy failures(&hotkey, &GlobalHotkey::registration_failed);
         QString error;
         QVERIFY(hotkey.set_sequence(QKeySequence("Ctrl+Alt+A"), error));
@@ -169,24 +170,30 @@ private slots:
         QTRY_COMPARE(failures.size(), 2);
     }
     void unique_actions_and_replace() {
-        GlobalHotkey first;
-        GlobalHotkey second;
         QString error;
-        QVERIFY(first.set_sequence(QKeySequence("Ctrl+Alt+A"), error));
-        QTRY_COMPARE(portal->bind_count, 1);
-        const auto first_id = portal->shortcuts.front().id;
-        const auto first_session = portal->bound_session;
-        QVERIFY(second.set_sequence(QKeySequence("Ctrl+Alt+B"), error));
-        QTRY_COMPARE(portal->bind_count, 2);
-        QVERIFY(portal->shortcuts.front().id != first_id);
-        QVERIFY(first.set_sequence(QKeySequence("Ctrl+Alt+C"), error));
-        QTRY_COMPARE(portal->bind_count, 3);
-        QTRY_VERIFY(portal->closed.contains(first_session));
-        QCOMPARE(portal->shortcuts.front().id, first_id);
+        {
+            GlobalHotkey first("application/42");
+            GlobalHotkey second("scenario/42");
+            QVERIFY(first.set_sequence(QKeySequence("Ctrl+Alt+A"), error));
+            QTRY_COMPARE(portal->bind_count, 1);
+            QCOMPARE(portal->shortcuts.front().id, QString("foradeck_application_42"));
+            const auto first_session = portal->bound_session;
+            QVERIFY(second.set_sequence(QKeySequence("Ctrl+Alt+B"), error));
+            QTRY_COMPARE(portal->bind_count, 2);
+            QCOMPARE(portal->shortcuts.front().id, QString("foradeck_scenario_42"));
+            QVERIFY(first.set_sequence(QKeySequence("Ctrl+Alt+C"), error));
+            QTRY_COMPARE(portal->bind_count, 3);
+            QTRY_VERIFY(portal->closed.contains(first_session));
+            QCOMPARE(portal->shortcuts.front().id, QString("foradeck_application_42"));
+        }
+        GlobalHotkey remaining("scenario/42");
+        QVERIFY(remaining.set_sequence(QKeySequence("Ctrl+Alt+B"), error));
+        QTRY_COMPARE(portal->bind_count, 4);
+        QCOMPARE(portal->shortcuts.front().id, QString("foradeck_scenario_42"));
     }
     void pending_request_is_closed_on_destruction() {
         portal->defer_response = true;
-        auto hotkey = std::make_unique<GlobalHotkey>();
+        auto hotkey = std::make_unique<GlobalHotkey>("library");
         QString error;
         QVERIFY(hotkey->set_sequence(QKeySequence("Ctrl+Alt+A"), error));
         QTRY_COMPARE(portal->requests.size(), 1);
@@ -197,7 +204,7 @@ private slots:
         QTRY_VERIFY(portal->closed.contains(session));
     }
     void session_loss_is_reported() {
-        GlobalHotkey hotkey;
+        GlobalHotkey hotkey("library");
         QSignalSpy failures(&hotkey, &GlobalHotkey::registration_failed);
         QString error;
         QVERIFY(hotkey.set_sequence(QKeySequence("Ctrl+Alt+A"), error));
@@ -209,7 +216,7 @@ private slots:
     }
     void absent_service_is_reported() {
         QVERIFY(bus.unregisterService("org.freedesktop.portal.Desktop"));
-        GlobalHotkey hotkey;
+        GlobalHotkey hotkey("library");
         QSignalSpy failures(&hotkey, &GlobalHotkey::registration_failed);
         QString error;
         QVERIFY(hotkey.set_sequence(QKeySequence("Ctrl+Alt+A"), error));

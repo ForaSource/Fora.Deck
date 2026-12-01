@@ -4,6 +4,7 @@
 #include <atomic>
 #include <QHash>
 #include <QMetaType>
+#include <QSet>
 #include <QStringList>
 #include <QVector>
 #include <stdexcept>
@@ -81,7 +82,7 @@ struct discovery_progress {
     QString stage;
 };
 
-enum class discovery_issue_kind { skipped, duplicate, error };
+enum class discovery_issue_kind { skipped, duplicate, error, missing_target };
 
 struct discovery_issue {
     QString source;
@@ -89,10 +90,25 @@ struct discovery_issue {
     discovery_issue_kind kind = discovery_issue_kind::error;
 };
 
+enum class discovery_source_kind { windows_registry, start_menu, windows_apps, xdg_user, xdg_system, steam };
+
+struct discovery_inventory {
+    QVector<app_record> records;
+    QVector<discovery_issue> issues;
+    QSet<discovery_source_kind> incomplete_sources;
+};
+
+struct inventory_choices {
+    QVector<app_record> records;
+    QVector<app_record> confirmed_removals;
+    QVector<app_record> cleanup_candidates;
+};
+
 struct catalog_import_result {
     qsizetype added = 0;
     qsizetype duplicates = 0;
     qsizetype updated = 0;
+    qsizetype removed = 0;
 };
 
 enum class import_conflict_policy { skip, replace_metadata };

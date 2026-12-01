@@ -337,7 +337,7 @@ void desktop_platform::apply_backdrop(QWidget *const window, const bool dark, co
     filter->apply(window);
 }
 
-GlobalHotkey::GlobalHotkey(QObject *const parent) : QObject(parent) {
+GlobalHotkey::GlobalHotkey(QString, QObject *const parent) : QObject(parent) {
     qApp->installNativeEventFilter(this);
 }
 

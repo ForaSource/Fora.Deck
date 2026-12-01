@@ -15,11 +15,14 @@ to the application review. Cancelling the file draft stops the entire selection.
 
 Discovery and imports open a review window before changes. For discovery, review names and paths, then choose **Add selected**.
 JSON/file previews also show sources, arguments, and working directories; choose **Import selected** to save those entries.
-Cancelling imports nothing. Search and select/clear controls affect visible results, retaining hidden selections.
+Cancelling before commit leaves the catalog unchanged. Search and select/clear controls affect visible results,
+retaining hidden selections.
 Rejected files have a reason.
 
 At normal startup, Fora.Deck checks selected discovery sources in the background. The **New applications** window offers new configurations;
-existing ones retain their names, tags, favorites, history, and launch options. Their discovered locations and sources can be refreshed.
+existing ones retain their names, tags, favorites, history, and launch options. After the reviews, discovery commits
+location and source updates, selected additions, and checked removals together. A scan without a review applies these
+changes automatically. Once the commit starts, it cannot be cancelled.
 Startup checks do not show manual scan progress or scan-result notifications; actual catalog changes produce a brief count notification.
 The `--check-startup` maintenance command uses a temporary profile and does not scan the computer.
 
@@ -27,16 +30,19 @@ The `--check-startup` maintenance command uses a temporary profile and does not 
 
 Discovery can remember unchecked configurations. Applications removed manually are also remembered and are not offered again,
 including other discovered launch modes for the same target. Cancelling the review does not remember unchecked entries.
+Undo removes discovery exclusions created by that removal and preserves earlier exclusions.
 Use **Settings → Library → Reset discovery exclusions** to make excluded entries eligible again.
 
 **Ask before removing uninstalled applications from the library** is enabled by default in **Settings → Library**.
-Review the names and paths, remove checked entries, or choose **Keep all**. Disabling the option removes confirmed missing entries automatically.
+Review the names and paths, select entries for removal, or choose **Keep all**. If a scan also shows additions,
+it applies the removals after that final review. Disabling the option removes confirmed missing entries automatically.
 Each removal candidate shows the specific missing file, or the missing Steam manifest and installation folder /
 Linux desktop entry and executable. The reason comes from the same verified-drive checks used to select candidates.
 
 Removal requires evidence from the same local volume where a target was previously available and a fresh check before deletion.
 Unavailable or changed volumes, unobserved paths, access errors, broken links, and uncertain shell targets are kept for manual review.
 Windows additionally excludes removable and network drives from automatic removal; Linux checks supported local filesystem types.
+An incomplete source keeps its own uncertain entries. A shortcut with a known missing target is reported separately.
 Steam removal requires both manifest and installation folder to be missing; a missing Linux desktop entry also needs its recorded executable to be missing.
 Confirmed uninstall removal supports undo and does not prevent a later reinstall from being discovered.
 
@@ -85,14 +91,16 @@ Steam files are not changed; no Web API or login is required.
 
 Use JSON to transfer application cards. Format 1 includes names, typed launch targets, arguments, working directories,
 browser defaults, search aliases, favorites, and assigned tags. Executable targets use absolute paths; URI, AUMID, and Steam targets use validated identifiers.
-Older catalogs remain supported. Linux executable paths do not need a filename extension.
+Windows file targets use `.exe`, `.bat`, and `.cmd`. An absolute path to a supported target can be imported
+when its file is unavailable on the current machine. Linux executable paths do not need a filename extension.
 
 Import validates the whole file before writing. Invalid input reports a record, field, and reason and leaves the catalog unchanged.
 Limits are 32 MiB and 50,000 applications. Optional fields can be omitted; supplied fields must have their expected JSON types.
 
-Conflicts are skipped by default. Explicit replacement changes the matching entry's name, aliases, tags, and favorite,
-while retaining its ID, history, and scenario links. For repeated configurations within one file, the first selected entry wins with skip;
-the last selected entry wins with replacement.
+Conflicts are skipped by default without changing the existing card or its launch metadata. Explicit replacement changes
+the matching card's name, aliases, tags, favorite, and default launch profile while retaining its ID, discovered location,
+history, and links. For repeated configurations within one file, the first selected entry wins with skip and the last wins
+with replacement.
 
 JSON does not transfer the complete profile. Use a [`.foradeckprofile` backup](profile.md) for settings, scenarios, global hotkeys,
 unused tags, saved filter records, saved file paths, and usage history.
@@ -106,7 +114,7 @@ or enter new tags separated by commas. A dash marks a tag assigned to only some 
 Leave the dash in place to keep those assignments. Choose **Save** to apply changes.
 Use the **Favorites** submenu to add or remove all selected applications from favorites.
 
-Removal confirms the entry count and deletes catalog entries only. **Undo removal** restores the last deletion in the current session,
-including metadata and scenario steps. Undo is available from **Library actions** after the notification disappears,
-and directly from the notification banner while it is visible.
+Removal confirms the entry count and deletes catalog entries only. **Undo removal** restores the last deletion in the
+current session, including metadata, scenario steps, and unchanged workspace links. Undo is available from
+**Library actions** after the notification disappears, and directly from the notification banner while it is visible.
 It refuses to overwrite conflicting new entries or linked scenarios that have changed since removal.

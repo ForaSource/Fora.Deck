@@ -841,33 +841,6 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     return dialog.exec() == QDialog::Accepted;
 }
 
-QString observed_browser(const workspace_capture_candidate &candidate) {
-    app_record app;
-    app.path = candidate.window.executable;
-    app.target_kind = QStringLiteral("executable");
-    return Application::browser_family(app);
-}
-
-QString capture_caption(const QString &text) {
-    return text.simplified().normalized(QString::NormalizationForm_C).toCaseFolded();
-}
-
-bool capture_title_matches(const QString &caption, const browser_capture_window &window) {
-    const auto title = capture_caption(window.title);
-    if (!caption.isEmpty() && caption == title)
-        return true;
-    const auto active = capture_caption(window.active_title);
-    if (active.isEmpty())
-        return false;
-    if (caption == active)
-        return true;
-    const auto suffix = window.family == "firefox" ? QStringLiteral("mozilla firefox")
-                        : window.family == "edge"  ? QStringLiteral("microsoft edge")
-                        : window.family == "brave" ? QStringLiteral("brave")
-                                                   : QStringLiteral("google chrome");
-    return caption == active + " - " + suffix || caption == active + " — " + suffix;
-}
-
 }
 
 void show_workspace_capture(DesktopService &service, const ui_context &context, QWidget *parent,
@@ -973,17 +946,22 @@ void show_workspace_capture(DesktopService &service, const ui_context &context, 
     struct branch {
         QString family;
         qsizetype snapshot = -1;
+        QTreeWidgetItem *controls = nullptr;
+        QComboBox *sources = nullptr;
+        QLabel *hint = nullptr;
+        QPushButton *live = nullptr;
+        QPushButton *extension = nullptr;
     };
     QVector<branch> branches;
     QSet<QString> families;
     QHash<QString, app_record> browsers;
     for (const auto &candidate : candidates) {
-        const auto family = observed_browser(candidate);
+        const auto family = workspace_browser_family(candidate.window);
         branches.append({family});
         if (family.isEmpty())
             continue;
 #ifdef FORADECK_ENABLE_BROWSER_EXTENSION
-        if (family != "brave")
+        if (browser_extension_supported(family))
             families.insert(family);
 #endif
         app_record browser;
@@ -992,7 +970,6 @@ void show_workspace_capture(DesktopService &service, const ui_context &context, 
     }
     QVector<browser_capture_window> snapshots;
     QSet<QString> connected;
-    QSet<QString> truncated;
     QSet<QString> devtools_families;
     bool fetching_saved = !browsers.isEmpty();
     bool fetching_live = !families.isEmpty();
@@ -1031,11 +1008,7 @@ void show_workspace_capture(DesktopService &service, const ui_context &context, 
                 tab_count += urls.size();
                 item->browser_set = workspace_browser_set{false, std::move(urls)};
                 const auto snapshot = branches[index].snapshot;
-                const auto profile =
-                    snapshot >= 0 && snapshots[snapshot].source == browser_capture_source::saved_session
-                        ? snapshots[snapshot].profile_id
-                    : item->launch_profile.isEmpty() ? app->default_launch_profile
-                                                     : item->launch_profile;
+                const auto profile = snapshot >= 0 ? snapshots[snapshot].profile_id : QString{};
                 item->launch_profile = profile.startsWith("profile:") ? profile : QString{};
                 item->reuse_existing = false;
             }
@@ -1206,20 +1179,21 @@ void show_workspace_capture(DesktopService &service, const ui_context &context, 
     const auto fill_tabs = [&](const int index, const qsizetype snapshot) {
         const QSignalBlocker block(list);
         auto *root = list->topLevelItem(index);
-        QHash<QString, QList<Qt::CheckState>> previous;
-        for (const auto *child : root->takeChildren()) {
-            const auto url = child->data(0, Qt::UserRole).toString();
-            if (!url.isEmpty())
-                previous[url].append(child->checkState(0));
-            delete child;
-        }
+        const auto *controls = branches[index].controls;
+        for (auto child_index = root->childCount() - 1; child_index >= 0; --child_index)
+            if (root->child(child_index) != controls)
+                delete root->takeChild(child_index);
+        if (snapshot < 0)
+            return;
         const auto &window = snapshots[snapshot];
         QStringList checked;
         bool selection_limited = false;
+        int tab_index = 0;
         for (const auto &link : window.links) {
             const auto site = QUrl(link.url).host();
             const auto title = link.title.simplified();
-            auto *child = new QTreeWidgetItem(root, {title.isEmpty() ? site : title, site});
+            auto *child = new QTreeWidgetItem(QStringList{title.isEmpty() ? site : title, site});
+            root->insertChild(tab_index++, child);
             tab_icons.set(*child, link);
             child->setData(0, Qt::UserRole, link.url);
             child->setToolTip(0, (title + '\n' + link.url).toHtmlEscaped());
@@ -1227,37 +1201,49 @@ void show_workspace_capture(DesktopService &service, const ui_context &context, 
             child->setForeground(1, list->palette().brush(QPalette::PlaceholderText));
             auto trial = checked;
             trial.append(link.url);
-            auto old = previous.find(link.url);
-            const auto state = old != previous.end() && !old->isEmpty() ? old->takeFirst() : Qt::Checked;
             const bool fits = foradeck::workspace_browser_set_issue({false, trial}).isEmpty();
-            child->setCheckState(0, fits ? state : Qt::Unchecked);
-            if (fits && state == Qt::Checked)
+            child->setCheckState(0, fits ? Qt::Checked : Qt::Unchecked);
+            if (fits)
                 checked = std::move(trial);
-            selection_limited |= !fits && state == Qt::Checked;
+            selection_limited |= !fits;
         }
-        if (window.links.isEmpty())
-            note(root, tr("No web tabs in this window."));
-        if (window.truncated || truncated.contains(window.family) || selection_limited)
+        if (window.truncated || selection_limited)
             note(root, tr("Tab limit reached. Choose the links you want to keep."));
         root->setExpanded(true);
     };
+
     std::function<void(const QString &)> update_branches;
-    const auto add_browser_controls = [&](QTreeWidgetItem *root, const int index, const QString &message,
-                                          const bool offer_devtools, const bool offer_extension) {
-        auto *slot = note(root, {});
+    for (int index = 0; index < branches.size(); ++index) {
+        auto &branch = branches[index];
+        if (branch.family.isEmpty())
+            continue;
+        auto *root = list->topLevelItem(index);
+        branch.controls = note(root, {});
         auto *content = new QWidget;
         auto *controls = new QVBoxLayout(content);
-        controls->setContentsMargins(4, 3, 4, 6);
+        controls->setContentsMargins(4, 3, 4, 3);
         controls->setSpacing(4);
-        auto *hint = label(message, "muted");
-        hint->setVisible(!message.isEmpty());
-        controls->addWidget(hint);
-        const auto family = branches[index].family;
-        if (offer_devtools) {
-            auto *live = button(tr("Read live tabs"), "quiet", "workspaces");
-            live->setAutoDefault(false);
-            controls->addWidget(live, 0, Qt::AlignLeft);
-            QObject::connect(live, &QPushButton::clicked, content, [&, family] {
+        branch.hint = label({}, "muted");
+        controls->addWidget(branch.hint);
+        branch.sources = new QComboBox;
+        branch.sources->setObjectName("workspace_capture_browser_window");
+        branch.sources->setAccessibleName(tr("Browser tabs for %1").arg(root->text(0)));
+        branch.sources->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        branch.sources->setMinimumContentsLength(14);
+        controls->addWidget(branch.sources);
+        QObject::connect(branch.sources, &QComboBox::currentIndexChanged, &dialog, [&, index] {
+            auto &current = branches[index];
+            current.snapshot = current.sources->currentData().toLongLong();
+            fill_tabs(index, current.snapshot);
+            refresh_selection();
+            fit_preview();
+        });
+        const auto family = branch.family;
+        if (family != "firefox") {
+            branch.live = button(tr("Read live tabs"), "quiet", "workspaces");
+            branch.live->setAutoDefault(false);
+            controls->addWidget(branch.live, 0, Qt::AlignLeft);
+            QObject::connect(branch.live, &QPushButton::clicked, content, [&, family] {
                 auto windows = import_live_browser_windows(context, &dialog, browsers.value(family));
                 if (!windows.isEmpty()) {
                     devtools_families.insert(family);
@@ -1267,88 +1253,68 @@ void show_workspace_capture(DesktopService &service, const ui_context &context, 
             });
         }
 #ifdef FORADECK_ENABLE_BROWSER_EXTENSION
-        if (offer_extension) {
-            auto *setup = button(tr("Use browser extension"), "quiet", "settings");
-            setup->setObjectName("connect_capture_browser");
-            setup->setAutoDefault(false);
-            controls->addWidget(setup, 0, Qt::AlignLeft);
-            QObject::connect(setup, &QPushButton::clicked, content,
-                             [hint, slot, content, path = candidates[index].window.executable] {
+        if (families.contains(family)) {
+            branch.extension = button(tr("Use browser extension"), "quiet", "settings");
+            branch.extension->setObjectName("connect_capture_browser");
+            branch.extension->setAutoDefault(false);
+            controls->addWidget(branch.extension, 0, Qt::AlignLeft);
+            QObject::connect(branch.extension, &QPushButton::clicked, content,
+                             [&, index, content, path = candidates[index].window.executable] {
                                  app_record target;
                                  target.path = path;
-                                 hint->setText(setup_browser_extension(target));
-                                 hint->show();
-                                 slot->setSizeHint(0, {0, content->sizeHint().height()});
+                                 auto &current = branches[index];
+                                 current.hint->setText(setup_browser_extension(target));
+                                 current.controls->setSizeHint(0, {0, content->sizeHint().height()});
+                                 fit_preview();
                              });
         }
-#else
-        Q_UNUSED(offer_extension);
 #endif
-        slot->setSizeHint(0, {0, content->sizeHint().height()});
-        list->setItemWidget(slot, 0, content);
-    };
-    const auto show_branch = [&](const int index, const qsizetype snapshot) {
-        auto &browser = branches[index];
-        if (browser.family.isEmpty())
-            return;
-        auto *root = list->topLevelItem(index);
-        const bool offer_devtools = browser.family != "firefox" && !devtools_families.contains(browser.family);
-        const bool offer_extension = families.contains(browser.family) && !connected.contains(browser.family);
-        if (snapshot >= 0) {
-            if (browser.snapshot == snapshot)
-                return;
-            browser.snapshot = snapshot;
-            fill_tabs(index, snapshot);
-            if (snapshots[snapshot].source == browser_capture_source::saved_session &&
-                (offer_devtools || offer_extension))
-                add_browser_controls(root, index, {}, offer_devtools, offer_extension);
-            return;
-        }
-        browser.snapshot = -1;
-        const QSignalBlocker block(list);
-        qDeleteAll(root->takeChildren());
-        if (fetching_saved || (fetching_live && families.contains(browser.family))) {
-            note(root, tr("Looking for browser tabs…"));
-        } else if (connected.contains(browser.family) && !offer_devtools) {
-            note(root, tr("The browser returned no regular windows."));
-        } else if (!offer_devtools && !offer_extension) {
-            note(root, tr("No readable saved tabs were found for this browser."));
-        } else {
-            add_browser_controls(root, index, tr("No readable saved tabs were found for this browser."), offer_devtools,
-                                 offer_extension);
-        }
+        list->setItemWidget(branch.controls, 0, content);
         root->setExpanded(true);
-    };
+    }
+
     update_branches = [&](const QString &family) {
-        QVector<qsizetype> preferred(candidates.size(), -1);
-        QSet<qsizetype> used;
-        // Match titles across all windows before assigning the newest remaining snapshots.
-        for (const bool match_title : {true, false})
-            for (qsizetype index = 0; index < branches.size(); ++index) {
-                const auto &candidate = branches[index];
-                if (candidate.family.isEmpty() || preferred[index] >= 0 ||
-                    (!family.isEmpty() && candidate.family != family))
-                    continue;
-                const auto caption = capture_caption(candidates[index].window.title);
-                qsizetype best = -1;
-                for (qsizetype snapshot = 0; snapshot < snapshots.size(); ++snapshot) {
-                    const auto &window = snapshots[snapshot];
-                    if (window.family != candidate.family || used.contains(snapshot) ||
-                        (devtools_families.contains(candidate.family) &&
-                         window.source == browser_capture_source::saved_session) ||
-                        (match_title && !capture_title_matches(caption, window)))
-                        continue;
-                    if (best < 0 || foradeck::newer_browser_window(window, snapshots[best]))
-                        best = snapshot;
-                }
-                if (best >= 0) {
-                    preferred[index] = best;
-                    used.insert(best);
-                }
+        for (int index = 0; index < branches.size(); ++index) {
+            const auto &branch = branches[index];
+            if (!branch.sources || (!family.isEmpty() && branch.family != family))
+                continue;
+            const auto options = workspace_browser_snapshots(candidates[index].window, snapshots);
+            const QSignalBlocker block(branch.sources);
+            branch.sources->clear();
+            branch.sources->addItem(tr("Do not include browser tabs"), qlonglong(-1));
+            for (const auto option : options) {
+                const auto &window = snapshots[option];
+                const auto title = (!window.title.isEmpty() ? window.title : window.active_title).simplified();
+                const auto caption = title.isEmpty() ? tr("Untitled window") : title.left(128);
+                const auto source = window.source == browser_capture_source::saved_session ? tr("Saved session")
+                                    : window.source == browser_capture_source::devtools    ? tr("DevTools")
+                                                                                           : tr("Browser extension");
+                const auto profile = window.profile_id.startsWith("profile:")
+                                         ? QFileInfo(window.profile_id.mid(8)).fileName()
+                                         : tr("Unknown profile");
+                auto identity = tr("Snapshot %1").arg(option + 1);
+                if (window.window_id >= 0)
+                    identity += tr(" · Browser window %1").arg(window.window_id);
+                const auto details = tr("%1 · %2 · %3 · %4").arg(caption, source, profile, identity);
+                branch.sources->addItem(details, qlonglong(option));
+                branch.sources->setItemData(branch.sources->count() - 1, details.toHtmlEscaped(), Qt::ToolTipRole);
             }
-        for (int index = 0; index < candidates.size(); ++index)
-            if (family.isEmpty() || branches[index].family == family)
-                show_branch(index, preferred[index]);
+            // Snapshot indexes only grow during this dialog. Keep a chosen snapshot and its checked tabs intact.
+            branch.sources->setCurrentIndex(qMax(0, branch.sources->findData(qlonglong(branch.snapshot))));
+            branch.sources->setVisible(!options.isEmpty());
+            if (branch.live)
+                branch.live->setVisible(!devtools_families.contains(branch.family));
+            if (branch.extension)
+                branch.extension->setVisible(!connected.contains(branch.family));
+            if (!options.isEmpty())
+                branch.hint->setText(tr("Choose which browser window to include."));
+            else if (fetching_saved || (fetching_live && families.contains(branch.family)))
+                branch.hint->setText(tr("Looking for browser tabs…"));
+            else
+                branch.hint->setText(tr("No readable browser tabs were found."));
+            const auto *content = list->itemWidget(branch.controls, 0);
+            branch.controls->setSizeHint(0, {0, content->sizeHint().height()});
+        }
         refresh_selection();
         fit_preview();
     };
@@ -1357,7 +1323,8 @@ void show_workspace_capture(DesktopService &service, const ui_context &context, 
         families, [&](const QString &family, QVector<browser_capture_window> windows, const bool limited) {
             connected.insert(family);
             if (limited)
-                truncated.insert(family);
+                for (auto &window : windows)
+                    window.truncated = true;
             snapshots.append(windows);
             update_branches(family);
         });

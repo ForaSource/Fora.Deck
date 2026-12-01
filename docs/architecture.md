@@ -48,7 +48,8 @@ contract: closing a preview, changing a query or cancelling a scenario must not
 apply an old result to the new state.
 
 Discovery and JSON import prepare records for review before catalog writes.
-`Database::import_records` owns the transaction and conflict policy. Cancellation
+`Database::import_records` owns the transaction and conflict policy. A confirmed inventory
+applies observed location updates, additions, and revalidated removals in the same transaction. Cancellation
 is checked before commit; once commit begins, cancellation is no longer accepted.
 Startup inventory checks reuse discovery and the same review/write path, with
 quieter presentation than a manual scan.
@@ -62,7 +63,10 @@ launching remains a Steam operation.
 
 Profile selection happens before the desktop service starts. Each profile has an
 instance lock and an IPC identity derived from its canonical path. A second
-invocation forwards its command to the existing instance for that profile.
+invocation waits for the existing instance to acknowledge queuing its command.
+The acknowledgement means the command was accepted, while its launch result is
+reported by the running instance. Restart keeps background and safe mode and
+does not replay one-time launch, scenario, or quick search commands.
 `--check-startup` uses a temporary profile.
 
 SQLite stores catalog data; INI settings store preferences. Schema handling and

@@ -28,6 +28,7 @@ struct browser_capture_window {
     qint64 last_active_ms = 0;
     qint64 saved_at_ms = 0;
     bool was_active = false;
+    qint64 window_id = -1; // Source-local; this is not an operating system window handle.
 };
 
 namespace foradeck {

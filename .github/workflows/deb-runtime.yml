@@ -1,0 +1,51 @@
+name: Debian package runtime
+
+on:
+  workflow_call:
+    inputs:
+      package_artifact:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deb-runtime:
+    name: Debian 13 runtime
+    runs-on: ubuntu-24.04
+    container: debian:13
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Download packages from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ inputs.package_artifact }}
+          path: packages
+
+      - name: Verify checksums and install DEB
+        run: |
+          cd packages
+          sha256sum --check SHA256SUMS.txt
+          shopt -s nullglob
+          packages=(./foradeck_*_amd64.deb)
+          test "${#packages[@]}" -eq 1
+          apt-get update
+          apt-get install -y --no-install-recommends "${packages[0]}"
+          QT_QPA_PLATFORM=offscreen timeout 45s /usr/bin/foradeck --check-startup
+
+      - name: Check X11 and Wayland
+        run: |
+          apt-get install -y --no-install-recommends xvfb xauth dbus-x11 weston xwayland-run
+          XDG_SESSION_TYPE=x11 QT_QPA_PLATFORM=xcb timeout 45s xvfb-run -a dbus-run-session -- \
+            /usr/bin/foradeck --check-startup
+          XDG_SESSION_TYPE=wayland QT_QPA_PLATFORM=wayland timeout 45s dbus-run-session -- \
+            wlheadless-run -c weston -- /usr/bin/foradeck --check-startup
+
+      - name: Remove DEB
+        run: |
+          apt-get remove -y foradeck
+          test ! -e /usr/bin/foradeck

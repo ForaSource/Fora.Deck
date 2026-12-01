@@ -159,7 +159,8 @@ void validate_columns(sqlite3 *const connection, const int version) {
             record.arguments = targets.qtext(2);
             record.working_directory = targets.qtext(3);
             record.executable_path = targets.qtext(6);
-            Application::validate_launch_target(record);
+            // A previous version could store a target that this platform cannot launch.
+            Application::validate_stored_launch_target(record);
             for (int column = 4; column <= 5; ++column)
                 if (targets.qtext(column).size() > catalog_limits::text_length ||
                     targets.qtext(column).contains(QChar::Null))

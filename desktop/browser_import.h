@@ -10,6 +10,7 @@
 #include <QNetworkAccessManager>
 #include <QPersistentModelIndex>
 #include <QStringList>
+#include <QStringView>
 #include <QUrl>
 #include <QVector>
 
@@ -57,6 +58,7 @@ private:
 };
 
 QString setup_browser_extension(const app_record &browser);
+bool browser_extension_supported(QStringView family);
 #endif
 
 QVector<browser_capture_window> import_live_browser_windows(const ui_context &context, QWidget *parent,

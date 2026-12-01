@@ -1,6 +1,13 @@
+#include <QFuture>
+#include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QTemporaryDir>
 #include <QtEndian>
+#include <QTimer>
 #include <QtTest>
+#include <QUuid>
 
 #include "browser_session.h"
 #include "browser_session_fixture.h"
@@ -10,6 +17,77 @@
 class LaunchTest : public QObject {
     Q_OBJECT
 private slots:
+    void startup_restart_keeps_only_persistent_options() {
+        using namespace foradeck;
+        const auto launch = startup_request({"--background", "--launch-id", "9007199254740993", "--safe-mode"});
+        QVERIFY(launch);
+        QCOMPARE(launch->value("command").toString(), QString("launch"));
+        QCOMPARE(launch->value("id").toString(), QString("9007199254740993"));
+        const auto scenario = startup_request({"--scenario-id", "12"});
+        QVERIFY(scenario);
+        QCOMPARE(scenario->value("command").toString(), QString("scenario"));
+        QVERIFY(!startup_request({"--launch-id", "1", "--scenario-id", "2"}));
+        QVERIFY(!startup_request({"--launch-id", "1", "--launch-id", "2"}));
+        QVERIFY(!startup_request({"--scenario-id", "0"}));
+        QVERIFY(!startup_request({"--overlay", "--scenario-id", "2"}));
+        for (const auto &option : {"--launch-id", "--scenario-id"}) {
+            const auto restarted = restart_arguments(
+                {"--background", option, "12", "--safe-mode", "--overlay", "--wait-for-profile", "--check-startup"});
+            QCOMPARE(restarted, (QStringList{"--background", "--safe-mode", "--wait-for-profile"}));
+            const auto next = startup_request(restarted);
+            QVERIFY(next);
+            QCOMPARE(next->value("command").toString(), QString("show"));
+            QVERIFY(!next->contains("id"));
+        }
+    }
+
+    void startup_channel_acknowledges_only_queued_commands() {
+        using namespace foradeck;
+        const auto name = "foradeck-test-" + QUuid::createUuid().toString(QUuid::Id128);
+        QLocalServer server;
+        QList<QJsonObject> queued;
+        accept_startup_requests(server, server, [&](QJsonObject request) { queued.append(std::move(request)); });
+        auto forward = [name](QJsonObject request) {
+            return QtConcurrent::run([name, request] { return forward_startup_request(name, request, 1500); });
+        };
+        auto early = forward(*startup_request({"--launch-id", "12"}));
+        QTest::qWait(75);
+        QVERIFY(!early.isFinished());
+        QVERIFY(server.listen(name));
+        QTRY_VERIFY(early.isFinished());
+        QCOMPARE(early.result(), startup_delivery::queued);
+        QCOMPARE(queued.size(), 1);
+        QCOMPARE(queued.front().value("id").toString(), QString("12"));
+
+        auto invalid = forward(QJsonObject{{"command", "scenario"}, {"id", "0"}});
+        QTRY_VERIFY(invalid.isFinished());
+        QCOMPARE(invalid.result(), startup_delivery::rejected);
+        QCOMPARE(queued.size(), 1);
+    }
+
+    void startup_channel_requires_confirmation() {
+        using namespace foradeck;
+        const auto name = "foradeck-test-" + QUuid::createUuid().toString(QUuid::Id128);
+        QLocalServer server;
+        bool disconnected = false;
+        QVERIFY(server.listen(name));
+        connect(&server, &QLocalServer::newConnection, &server, [&] {
+            auto *socket = server.nextPendingConnection();
+            const auto drop = [&disconnected, socket] {
+                disconnected = true;
+                socket->disconnectFromServer();
+            };
+            connect(socket, &QLocalSocket::readyRead, &server, drop);
+            if (socket->bytesAvailable())
+                drop();
+        });
+        auto request =
+            QtConcurrent::run([name] { return forward_startup_request(name, *startup_request({"--overlay"}), 1200); });
+        QTRY_VERIFY(request.isFinished());
+        QVERIFY(disconnected);
+        QCOMPARE(request.result(), startup_delivery::unconfirmed);
+    }
+
     void split_arguments_data() {
         QTest::addColumn<QByteArray>("input");
         QTest::addColumn<QByteArrayList>("expected");

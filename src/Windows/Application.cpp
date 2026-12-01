@@ -241,12 +241,6 @@ qint64 Application::launch_application(const app_record &record, const launch_mo
     validate_launch_target(record);
     const foradeck::ComScope com;
     const auto kind = target_kind(record);
-    if (file_target(record)) {
-        const auto suffix = QFileInfo(record.path).suffix().toLower();
-        if (kind != "executable" || (suffix != "exe" && suffix != "bat" && suffix != "cmd"))
-            throw std::invalid_argument(
-                QCoreApplication::translate("Fora.Deck", "Unsupported Windows executable target").toStdString());
-    }
     if (!file_target(record)) {
         if (mode == launch_mode::new_instance || mode == launch_mode::elevated)
             throw std::invalid_argument(
@@ -318,27 +312,30 @@ qint64 Application::launch_application(const app_record &record, const launch_mo
     return application.launch(record.arguments.toStdWString(), std::filesystem::path(directory.toStdWString()));
 }
 
-bool Application::is_application_file_candidate(const QFileInfo &info) {
+bool Application::is_windows_launch_file(const QFileInfo &info) {
     const auto suffix = info.suffix().toLower();
-    return suffix == "exe" || suffix == "bat" || suffix == "cmd" || suffix == "lnk";
+    return suffix == "exe" || suffix == "bat" || suffix == "cmd";
 }
 
-app_record Application::resolve_application(const QString &path) {
-    const auto supported_target = [](const QString &value) {
-        const QFileInfo info(value);
-        if (!is_application_file_candidate(info))
-            throw std::invalid_argument(
-                QCoreApplication::translate("Fora.Deck", "Supported files: .exe, .lnk, .bat, .cmd.").toStdString());
-        if (!info.isFile())
-            throw std::invalid_argument(
-                QCoreApplication::translate("Fora.Deck", "The application file is unavailable.").toStdString());
-    };
-    supported_target(path);
+bool Application::is_application_file_candidate(const QFileInfo &info) {
+    return is_windows_launch_file(info) || info.suffix().compare("lnk", Qt::CaseInsensitive) == 0;
+}
+
+namespace {
+app_record read_windows_application(const QString &path, const bool allow_missing_target) {
+    const QFileInfo source(path);
+    if (!Application::is_application_file_candidate(source))
+        throw std::invalid_argument(
+            QCoreApplication::translate("Fora.Deck", "Supported files: .exe, .lnk, .bat, .cmd.").toStdString());
+    if (!source.isFile())
+        throw std::invalid_argument(
+            QCoreApplication::translate("Fora.Deck", "The application file is unavailable.").toStdString());
     const foradeck::ComScope com;
     app_record result;
     result.discovery_source = path;
-    result.path = QFileInfo(path).absoluteFilePath();
-    if (QFileInfo(path).suffix().compare("lnk", Qt::CaseInsensitive) == 0) {
+    result.path = source.absoluteFilePath();
+    const bool shortcut = source.suffix().compare("lnk", Qt::CaseInsensitive) == 0;
+    if (shortcut) {
         IShellLinkW *raw_link = nullptr;
         if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW,
                                     reinterpret_cast<void **>(&raw_link)))) {
@@ -385,19 +382,34 @@ app_record Application::resolve_application(const QString &path) {
         if (!result.working_directory.isEmpty())
             result.working_directory = effective_working_directory(result.path, result.working_directory);
     }
-    supported_target(result.path);
-    const Application application(std::filesystem::path(result.path.toStdWString()));
-    result.name = QFileInfo(path).suffix().compare("lnk", Qt::CaseInsensitive) == 0
-                      ? QFileInfo(path).completeBaseName()
-                      : QString::fromUtf8(application.get_file_title());
     result.path = QDir::fromNativeSeparators(result.path);
-    result.available = QFileInfo(result.path).isFile();
+    Application::validate_launch_target(result);
+    const QFileInfo target(result.path);
+    if (!target.isFile()) {
+        const auto attributes = GetFileAttributesW(QDir::toNativeSeparators(result.path).toStdWString().c_str());
+        const auto error = attributes == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_SUCCESS;
+        if (allow_missing_target && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)) {
+            result.name = source.completeBaseName();
+            result.available = false;
+            return result;
+        }
+        throw std::invalid_argument(
+            QCoreApplication::translate("Fora.Deck", "The application file is unavailable.").toStdString());
+    }
+    const Application application(std::filesystem::path(result.path.toStdWString()));
+    result.name = shortcut ? source.completeBaseName() : QString::fromUtf8(application.get_file_title());
     return result;
 }
+}
 
-QVector<app_record> Application::discover(const bool registry, const bool start_menu, QVector<discovery_issue> &issues,
-                                          const std::atomic_bool &cancelled,
+app_record Application::resolve_application(const QString &path) {
+    return read_windows_application(path, false);
+}
+
+discovery_inventory Application::discover(const bool registry, const bool start_menu, const std::atomic_bool &cancelled,
                                           const std::function<void(const discovery_progress &)> &progress) {
+    discovery_inventory inventory;
+    auto &issues = inventory.issues;
     QVector<app_record> result;
     QStringList shortcuts;
     // Build the queue first so its size stays fixed while reading shortcuts and EXE metadata.
@@ -409,12 +421,19 @@ QVector<app_record> Application::discover(const bool registry, const bool start_
                 return {};
             PWSTR raw_path = nullptr;
             if (FAILED(SHGetKnownFolderPath(*folder, 0, nullptr, &raw_path))) {
+                inventory.incomplete_sources.insert(discovery_source_kind::start_menu);
                 issues.append(discovery_issue{
                     "Start Menu", QCoreApplication::translate("Fora.Deck", "The Start menu folder is unavailable.")});
                 continue;
             }
             const QString directory = QString::fromWCharArray(raw_path);
             CoTaskMemFree(raw_path);
+            if (const QFileInfo folder_info(directory); folder_info.isDir() && !folder_info.isReadable()) {
+                inventory.incomplete_sources.insert(discovery_source_kind::start_menu);
+                issues.append(discovery_issue{
+                    directory, QCoreApplication::translate("Fora.Deck", "The Start menu folder is unavailable.")});
+                continue;
+            }
             QDirIterator files(directory, {"*.lnk"}, QDir::Files, QDirIterator::Subdirectories);
             while (files.hasNext()) {
                 if (cancelled.load())
@@ -451,12 +470,15 @@ QVector<app_record> Application::discover(const bool registry, const bool start_
                     discovery_issue_kind::skipped});
         }
         for (const auto &issue : registry_issues) {
+            if (!issue.missing_target)
+                inventory.incomplete_sources.insert(discovery_source_kind::windows_registry);
             const auto root = issue.source.scope == foradeck::registry_scope::current_user ? "HKCU" : "HKLM";
             issues.append(discovery_issue{
                 QString("%1\\%2 [%3]")
                     .arg(root, QString::fromStdWString(issue.source.key))
                     .arg(issue.source.view == KEY_WOW64_32KEY ? 32 : 64),
-                QString("%1: Win32 %2").arg(QString::fromStdWString(issue.operation)).arg(issue.error)});
+                QString("%1: Win32 %2").arg(QString::fromStdWString(issue.operation)).arg(issue.error),
+                issue.missing_target ? discovery_issue_kind::missing_target : discovery_issue_kind::error});
         }
     }
     const auto total = registry_count + shortcuts.size();
@@ -467,7 +489,7 @@ QVector<app_record> Application::discover(const bool registry, const bool start_
                QCoreApplication::translate("Fora.Deck", "Checking Start menu shortcuts"));
         const auto &path = shortcuts[index];
         try {
-            const auto record = resolve_application(path);
+            const auto record = read_windows_application(path, true);
             if (record.available && QFileInfo(record.path).suffix().compare("exe", Qt::CaseInsensitive) == 0 &&
                 should_import_application(record))
                 result.append(record);
@@ -478,8 +500,9 @@ QVector<app_record> Application::discover(const bool registry, const bool start_
                     : QFileInfo(record.path).suffix().compare("exe", Qt::CaseInsensitive) != 0
                         ? QCoreApplication::translate("Fora.Deck", "The shortcut target is not an EXE.")
                         : QCoreApplication::translate("Fora.Deck", "System component or uninstaller."),
-                    discovery_issue_kind::skipped});
+                    record.available ? discovery_issue_kind::skipped : discovery_issue_kind::missing_target});
         } catch (const std::exception &error) {
+            inventory.incomplete_sources.insert(discovery_source_kind::start_menu);
             issues.append(discovery_issue{path, QString::fromUtf8(error.what())});
         }
     }
@@ -514,11 +537,19 @@ QVector<app_record> Application::discover(const bool registry, const bool start_
             unique.append(std::move(record));
         }
     }
+    const auto collect = [&](const discovery_source_kind kind, const auto &scan) {
+        const auto first_issue = issues.size();
+        unique += scan(issues, cancelled, progress);
+        if (std::any_of(issues.cbegin() + first_issue, issues.cend(),
+                        [](const discovery_issue &issue) { return issue.kind == discovery_issue_kind::error; }))
+            inventory.incomplete_sources.insert(kind);
+    };
     if (registry)
-        unique += discover_system(issues, cancelled, progress);
+        collect(discovery_source_kind::windows_apps, discover_system);
     if (registry || start_menu)
-        unique += discover_steam(issues, cancelled, progress);
-    QVector<app_record> combined;
+        collect(discovery_source_kind::steam, [](auto &details, const auto &cancelled, const auto &report) {
+            return discover_steam(details, cancelled, report);
+        });
     QSet<QString> combined_keys;
     for (auto &record : unique) {
         if (cancelled.load())
@@ -526,11 +557,25 @@ QVector<app_record> Application::discover(const bool registry, const bool start_
         const auto key = launch_key(record);
         if (!combined_keys.contains(key)) {
             combined_keys.insert(key);
-            combined.append(std::move(record));
+            inventory.records.append(std::move(record));
         }
     }
     report(total, total, QCoreApplication::translate("Fora.Deck", "Application checks complete"));
-    return combined;
+    return inventory;
+}
+
+bool Application::discovery_incomplete_for(const app_record &record, const QSet<discovery_source_kind> &sources) {
+    const auto kind = target_kind(record);
+    if (kind == "steam")
+        return sources.contains(discovery_source_kind::steam);
+    if (kind == "aumid" || kind == "system_uri")
+        return sources.contains(discovery_source_kind::windows_apps);
+    const auto is_shortcut = [](const QString &path) {
+        return QFileInfo(path).suffix().compare("lnk", Qt::CaseInsensitive) == 0;
+    };
+    if (is_shortcut(record.discovery_source) || std::ranges::any_of(record.discovery_sources, is_shortcut))
+        return sources.contains(discovery_source_kind::start_menu);
+    return sources.contains(discovery_source_kind::windows_registry);
 }
 
 foradeck::ComScope::ComScope() : result(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)) {

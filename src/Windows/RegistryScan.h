@@ -31,6 +31,7 @@ struct scan_issue {
     registry_source source;
     std::wstring operation;
     std::int32_t error; // Win32 error code.
+    bool missing_target = false;
 };
 
 // Installation records are not launchable Application objects.

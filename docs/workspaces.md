@@ -17,10 +17,14 @@ Updates preserve assigned item IDs and replace the ordered contents atomically.
 
 The desktop can import the last saved regular HTTP(S) tabs from detected Chrome, Edge, Firefox and Brave profiles
 without an extension. Firefox writes session recovery snapshots. Chromium-based browsers write a session command log,
-which Fora.Deck reads when its cleartext version is available. The capture preview matches browser windows by title
-and uses recorded activity or snapshot time to pick the newest match. The workspace uses the selected window's
-browser profile for reopening. The browser set editor displays the newest available window and lets the user choose
-the launch profile. Session files may lag behind the browser and may be missing, unsupported, or encrypted.
+which Fora.Deck reads when its cleartext version is available. In window capture, choose a browser snapshot under
+the corresponding desktop window before selecting tabs. The list shows the snapshot source, browser window
+identifier when available, and profile. Titles help order the choices. Saved sessions can contain a window that
+is already closed, and different profiles can show the same title. New snapshots add choices without replacing
+the chosen snapshot or its checked tabs. Fora.Deck saves a known source profile for reopening. An unknown profile
+uses the browser default unless you select a profile in the workspace editor. The browser set editor displays the
+newest available window from the requested source and lets you choose the launch profile. Session files may lag
+behind the browser and may be missing, unsupported, or encrypted.
 Fora.Deck reads the session files locally and leaves them untouched. It saves only the links that the user selects.
 If the selected browser or profile changes while the import dialog is open, reopen **From browser** to import for the
 current selection.
@@ -35,23 +39,28 @@ with the page's declared favicon used when DevTools does not report one directly
 Development builds configured with `FORADECK_ENABLE_BROWSER_EXTENSION=ON` can also bundle the browser
 extension and native host. The extension sends a snapshot of regular HTTP(S) tabs or bookmarks through the native host.
 Fora.Deck opens a current-user local endpoint for one import dialog. The import code ties the request to
-that dialog. The browser profile follows the window where the user opens the extension. The browser and
-profile selected for launching the set are saved with the ordered URLs. The import preview keeps titles
-in memory, and saving the workspace stores only the confirmed addresses. The host can only submit a preview.
-It has no workspace launch or management commands.
+that dialog. The extension sees the browser profile it runs in. Fora.Deck can show the source and its
+session-local window identifier, and labels the profile unknown when the source does not identify it for launch.
+The browser and profile selected for launching the set are saved with the ordered URLs. The preview keeps
+titles and browser window identifiers in memory for the current dialog. The host can only submit a preview.
+It has no workspace launch or management commands. AppImage runs use saved sessions and DevTools for import.
+To connect the extension, use an opt-in installed package or development build.
 
 For an interactive check of the default build, put two tabs in each of two windows in a detected profile.
 After the browser saves the session,
-read its tabs in both **Capture open windows** and **From browser**. Verify the newest matching window is used
-automatically and the tab icons come from the browser. Select one tab and run the workspace.
-Check that the selected profile and address are used. Repeat with a private window and a browser settings page.
+read its tabs in both **Capture open windows** and **From browser**. In capture, choose the same-titled snapshots
+from two different profiles and inspect their tabs and profile labels. Check that a late result preserves a
+chosen snapshot and tab checkboxes, then select one tab and run the workspace. Verify that the tab icons come
+from the browser and that the selected profile and address are used. Repeat with a private window and a browser
+settings page.
 With Chrome or Edge running and its extension disabled, enable local remote debugging. Choose **Read live tabs**
 and confirm the browser's permission prompt. Verify the default context's separate windows and their selected links.
-For extension testing, use an opt-in development build and a clean browser profile. Choose **Use browser extension**
-in window capture. For a package with a signed add-on, confirm it in Firefox. For the development extension,
-use the path Fora.Deck copies. Check that
-tabs appear in the still-open preview and that a deliberate opt-out survives an extension update. Keep a second
-normal window open and check that its tabs are associated only with that window. Clear and recheck a browser row,
+For extension testing, use an opt-in development build or installed package and a clean browser profile.
+Repeat the setup separately in Chrome and Edge using **Use browser extension** in window capture and the copied
+folder path. In Firefox, confirm the signed XPI if the package provides one or load the temporary add-on from the
+copied path in a development build. In each browser, confirm the preview and save selected tabs. Check that a
+deliberate opt-out survives an extension update. Keep a second normal window open and make sure you can choose
+its snapshot separately. Clear and recheck a browser row,
 change child checkboxes, then save and reopen the workspace. Check the link order and captured placement. Placement can be verified only
 for a new window with verified process identity. The browser connection remains idle until Fora.Deck opens a
 capture dialog. Titles and links are used for that preview, and only selected links are stored with the workspace.

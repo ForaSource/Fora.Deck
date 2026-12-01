@@ -83,6 +83,31 @@ private slots:
         QVERIFY(workspace_capture({}, {test_app}).isEmpty());
     }
 
+    void browser_snapshots_are_ranked_without_assigning_windows() {
+        workspace_window first = window();
+        first.executable = "chrome.exe";
+        first.title = "Research - Google Chrome";
+        auto second = first;
+        ++second.handle;
+        browser_capture_window saved{"chrome", {}, "Research", {{"Research", "https://example.org/research", {}}}};
+        saved.source = browser_capture_source::saved_session;
+        saved.profile_id = "profile:Research";
+        saved.last_active_ms = 100;
+        auto closed = saved;
+        closed.active_title = "Closed window";
+        closed.profile_id = "profile:Other";
+        closed.last_active_ms = 200;
+        auto live = saved;
+        live.source = browser_capture_source::devtools;
+        live.profile_id.clear();
+        auto firefox = live;
+        firefox.family = "firefox";
+        const QVector<browser_capture_window> snapshots{closed, saved, live, firefox};
+        const QVector<qsizetype> expected{2, 1, 0};
+        QCOMPARE(workspace_browser_snapshots(first, snapshots), expected);
+        QCOMPARE(workspace_browser_snapshots(second, snapshots), expected);
+    }
+
     void normalized_work_area() {
         const QVector<workspace_monitor> monitors{{"primary", {-1920, 60, 1920, 1020}, true},
                                                   {"small", {0, 40, 360, 180}, false}};

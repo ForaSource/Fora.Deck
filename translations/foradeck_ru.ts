@@ -476,6 +476,10 @@
         <translation>Сканирование завершено</translation>
     </message>
     <message>
+        <source>Scan complete. Removed: %1.</source>
+        <translation>Сканирование завершено. Удалено: %1.</translation>
+    </message>
+    <message>
         <source>The scenario stopped because an application could not be launched.</source>
         <translation>Сценарий остановлен из-за ошибки запуска.</translation>
     </message>
@@ -2460,8 +2464,8 @@ Technical reason: %3</source>
         <translation>Удалить приложения из библиотеки (%1)? Файлы приложений сохранятся. Связанные шаги сценариев будут удалены; отмена удаления восстановит их.</translation>
     </message>
     <message>
-        <source>Removed applications and scenario links restored.</source>
-        <translation>Удалённые приложения и связи сценариев восстановлены.</translation>
+        <source>Removed applications and links restored.</source>
+        <translation>Удалённые приложения и их связи восстановлены.</translation>
     </message>
     <message>
         <source>Replace name, tags and favorite for matching configurations</source>
@@ -4103,12 +4107,48 @@ Qt: %4
         <translation>Поиск вкладок браузера…</translation>
     </message>
     <message>
-        <source>The browser returned no regular windows.</source>
-        <translation>Браузер не передал обычных окон.</translation>
+        <source>No readable browser tabs were found.</source>
+        <translation>Не удалось найти доступные вкладки браузера.</translation>
     </message>
     <message>
-        <source>No readable saved tabs were found for this browser.</source>
-        <translation>Не удалось найти сохранённые вкладки этого браузера.</translation>
+        <source>Choose which browser window to include.</source>
+        <translation>Выберите окно браузера, из которого нужно добавить вкладки.</translation>
+    </message>
+    <message>
+        <source>Browser tabs for %1</source>
+        <translation>Вкладки браузера для окна «%1»</translation>
+    </message>
+    <message>
+        <source>Do not include browser tabs</source>
+        <translation>Не добавлять вкладки браузера</translation>
+    </message>
+    <message>
+        <source>Saved session</source>
+        <translation>Сохранённая сессия</translation>
+    </message>
+    <message>
+        <source>DevTools</source>
+        <translation>DevTools</translation>
+    </message>
+    <message>
+        <source>Browser extension</source>
+        <translation>Расширение браузера</translation>
+    </message>
+    <message>
+        <source>Unknown profile</source>
+        <translation>Неизвестный профиль</translation>
+    </message>
+    <message>
+        <source>Snapshot %1</source>
+        <translation>Снимок %1</translation>
+    </message>
+    <message>
+        <source> · Browser window %1</source>
+        <translation> · Окно браузера %1</translation>
+    </message>
+    <message>
+        <source>%1 · %2 · %3 · %4</source>
+        <translation>%1 · %2 · %3 · %4</translation>
     </message>
     <message>
         <source>Use browser extension</source>

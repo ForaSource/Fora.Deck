@@ -908,18 +908,23 @@ app_record Application::resolve_application(const QString &path) {
     return result;
 }
 
-QVector<app_record> Application::discover(const bool system_applications, const bool user_applications,
-                                          QVector<discovery_issue> &issues, const std::atomic_bool &cancelled,
+discovery_inventory Application::discover(const bool system_applications, const bool user_applications,
+                                          const std::atomic_bool &cancelled,
                                           const std::function<void(const discovery_progress &)> &progress) {
     if (progress)
         progress({-1, 0, 0, QCoreApplication::translate("Fora.Deck", "Preparing the XDG application list…")});
     QStringList entries;
     QSet<QString> desktop_ids;
+    QHash<QString, discovery_source_kind> entry_sources;
+    discovery_inventory inventory;
+    auto &issues = inventory.issues;
     const auto directories = application_directories();
     for (qsizetype index = 0; index < directories.size(); ++index) {
         const auto &directory = directories[index];
         const QFileInfo directory_info(directory);
+        const auto source = index == 0 ? discovery_source_kind::xdg_user : discovery_source_kind::xdg_system;
         if (directory_info.isDir() && !directory_info.isReadable()) {
+            inventory.incomplete_sources.insert(source);
             issues.append(discovery_issue{
                 directory, QCoreApplication::translate("Fora.Deck", "Cannot access the application folder.")});
             continue;
@@ -942,11 +947,12 @@ QVector<app_record> Application::discover(const bool system_applications, const 
             }
             desktop_ids.insert(desktop_id);
             // Even a disabled source retains user override priority.
-            if ((index == 0 && user_applications) || (index > 0 && system_applications))
+            if ((index == 0 && user_applications) || (index > 0 && system_applications)) {
                 entries.append(path);
+                entry_sources.insert(path, source);
+            }
         }
     }
-    QVector<app_record> result;
     for (qsizetype index = 0; index < entries.size(); ++index) {
         if (cancelled.load())
             return {};
@@ -964,17 +970,37 @@ QVector<app_record> Application::discover(const bool system_applications, const 
                     discovery_issue_kind::skipped});
                 continue;
             }
-            result.append(resolve_application(entry.path));
+            inventory.records.append(resolve_application(entry.path));
         } catch (const std::exception &error) {
+            inventory.incomplete_sources.insert(entry_sources.value(entries[index]));
             issues.append(discovery_issue{entries[index], QString::fromUtf8(error.what())});
         }
     }
     if (progress)
         progress({90, entries.size(), entries.size(),
                   QCoreApplication::translate("Fora.Deck", "Application checks complete")});
-    if (system_applications || user_applications)
-        result += discover_steam(issues, cancelled, progress);
-    return cancelled.load() ? QVector<app_record>{} : result;
+    if (system_applications || user_applications) {
+        const auto first_issue = issues.size();
+        inventory.records += discover_steam(issues, cancelled, progress);
+        if (std::any_of(issues.cbegin() + first_issue, issues.cend(),
+                        [](const discovery_issue &issue) { return issue.kind == discovery_issue_kind::error; }))
+            inventory.incomplete_sources.insert(discovery_source_kind::steam);
+    }
+    return cancelled.load() ? discovery_inventory{} : inventory;
+}
+
+bool Application::discovery_incomplete_for(const app_record &record, const QSet<discovery_source_kind> &sources) {
+    const auto kind = target_kind(record);
+    if (kind == "steam")
+        return sources.contains(discovery_source_kind::steam);
+    if (kind != "desktop")
+        return false;
+    const auto directories = application_directories();
+    const auto path = normalized_path(record.path);
+    for (qsizetype index = 0; index < directories.size(); ++index)
+        if (path.startsWith(normalized_path(directories[index]) + '/'))
+            return sources.contains(index == 0 ? discovery_source_kind::xdg_user : discovery_source_kind::xdg_system);
+    return false;
 }
 
 QVector<app_record> Application::discover_system(QVector<discovery_issue> &, const std::atomic_bool &,

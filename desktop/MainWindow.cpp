@@ -120,8 +120,8 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
 }
 
 MainWindow::MainWindow(DesktopService &service)
-    : service(service), hotkey(this), overlay_hotkey(this), overlay(std::make_unique<SearchOverlay>(service)),
-      tray(this) {
+    : service(service), hotkey("library", this), overlay_hotkey("quick_search", this),
+      overlay(std::make_unique<SearchOverlay>(service)), tray(this) {
     if (!service.settings.contains("shortcuts/overlay")) {
         // The previous default now belongs to quick search; preserve other user assignments.
         if (service.settings.value("shortcuts/global").toString() == "Ctrl+Alt+Space")

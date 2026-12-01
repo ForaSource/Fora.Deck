@@ -20,6 +20,7 @@ foradeck_add_test(core_test core_test.cpp)
 foradeck_add_test(catalog_test catalog_test.cpp)
 foradeck_add_test(file_manager_test file_manager_test.cpp)
 foradeck_add_test(launch_test launch_test.cpp)
+target_link_libraries(launch_test PRIVATE Qt6::Network)
 foradeck_add_test(profile_settings_test profile_settings_test.cpp)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

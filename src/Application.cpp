@@ -90,6 +90,15 @@ QString Application::application_path(const app_record &record) {
 }
 
 void Application::validate_launch_target(const app_record &record) {
+    validate_stored_launch_target(record);
+#ifdef Q_OS_WIN
+    if (file_target(record) && (target_kind(record) != "executable" || !is_windows_launch_file(QFileInfo(record.path))))
+        throw std::invalid_argument(
+            QCoreApplication::translate("Fora.Deck", "Unsupported Windows executable target").toStdString());
+#endif
+}
+
+void Application::validate_stored_launch_target(const app_record &record) {
     const auto kind = target_kind(record);
     if (record.path.isEmpty() || record.path.size() > catalog_limits::text_length ||
         record.path.contains(QChar::Null) || record.arguments.contains(QChar::Null) ||

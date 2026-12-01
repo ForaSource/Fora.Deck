@@ -36,6 +36,7 @@ public:
     static bool file_target(const app_record &record);
     static QString process_path(const app_record &record);
     static QString application_path(const app_record &record);
+    static void validate_stored_launch_target(const app_record &record);
     static void validate_launch_target(const app_record &record);
     static QString launch_key(const app_record &record);
     static QString target_key(const app_record &record);
@@ -58,6 +59,7 @@ public:
 #ifdef Q_OS_WIN
     static bool windows_aumid_available(const QString &aumid);
     static QStringList windows_steam_roots();
+    static bool is_windows_launch_file(const QFileInfo &info);
 #endif
     static QVector<app_record> discover_system(QVector<discovery_issue> &issues, const std::atomic_bool &cancelled,
                                                const std::function<void(const discovery_progress &)> &progress = {});
@@ -71,9 +73,9 @@ public:
     static QString new_instance_error(const app_record &record);
     static bool is_application_file_candidate(const QFileInfo &info);
     static app_record resolve_application(const QString &path);
-    static QVector<app_record> discover(bool system, bool user, QVector<discovery_issue> &issues,
-                                        const std::atomic_bool &cancelled,
+    static discovery_inventory discover(bool system, bool user, const std::atomic_bool &cancelled,
                                         const std::function<void(const discovery_progress &)> &progress = {});
+    static bool discovery_incomplete_for(const app_record &record, const QSet<discovery_source_kind> &sources);
 #ifdef __linux__
     static QProcessEnvironment environment();
     static QString icon_name(const QString &path);

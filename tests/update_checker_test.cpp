@@ -104,6 +104,14 @@ private slots:
         // A previous Preview page cannot leak into a Stable selection.
         QVERIFY(UpdateChecker::select_release_page("[]", "0.6.0", "stable", release("0.9.0", true)).release.isEmpty());
     }
+    void drafts_with_no_publication_date_do_not_hide_published_releases() {
+        const QJsonObject draft{{"draft", true}, {"published_at", QJsonValue::Null}};
+        const auto published = release("0.7.0");
+        const auto result = UpdateChecker::select_release_page(json({draft, published}), "0.6.0", "stable");
+        QVERIFY(result.error.isEmpty());
+        QCOMPARE(result.release, published);
+        QVERIFY(result.update_available);
+    }
     void channel_switch_rejects_reentrant_requests_data() {
         QTest::addColumn<int>("signal");
         QTest::newRow("operation") << 0;
