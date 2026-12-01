@@ -13,6 +13,7 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocalServer>
 #include <QLocalSocket>
 #include <QMimeData>
 #include <QPlainTextEdit>
@@ -25,11 +26,13 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QStandardPaths>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QtTest>
 #include <QUrl>
+#include <QUuid>
 #include <QVariantAnimation>
 
 #include "appearance.h"
@@ -38,6 +41,7 @@
 #include "browser_session_fixture.h"
 #include "DesktopService.h"
 #include "MainWindow.h"
+#include "PathHelpers.h"
 #include "PlatformIntegration.h"
 #include "SearchResults.h"
 #include "WorkspacesView.h"
@@ -298,6 +302,49 @@ private slots:
         QTRY_COMPARE(desktop.service->catalog().applications.size(), 2);
         QTRY_COMPARE(desktop.service->settings.value("sources/dismissed_targets").toStringList(),
                      QStringList{existing_exclusion});
+    }
+
+    void removal_review_requires_explicit_selection() {
+        TestDesktop desktop;
+        desktop.service->settings.setValue("sources/registry", false);
+        desktop.service->settings.setValue("sources/start_menu", false);
+        desktop.service->settings.setValue("sources/remove_unavailable_without_icons", false);
+        QTRY_VERIFY(desktop.service->is_ready());
+        app_record record;
+        record.name = "Uninstalled application";
+        record.path = desktop.application_file("uninstalled");
+        QVERIFY(!record.path.isEmpty());
+        desktop.service->save_application(record);
+        QTRY_VERIFY(desktop.service->settings.value("availability/verified_locations")
+                        .toMap()
+                        .contains(normalized_path(record.path)));
+        QVERIFY(QFile::remove(record.path));
+        const auto roots = desktop.service->settings.value("availability/volume_roots").toStringList();
+        const auto locations = desktop.service->settings.value("availability/verified_locations").toMap();
+        if (Application::removal_reason(record, roots, locations).isEmpty())
+            QSKIP("The temporary directory is not on a local volume eligible for uninstall review.");
+        desktop.service->discover(true);
+        QTRY_VERIFY(desktop.service->is_removal_preview());
+        auto *dialog = desktop.window->findChild<QDialog *>("catalog_review");
+        QVERIFY(dialog);
+        auto *table = dialog->findChild<QTableWidget *>("catalog_review_table");
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(table && buttons);
+        QCOMPARE(table->rowCount(), 1);
+        auto *item = table->item(0, 0);
+        auto *remove = buttons->button(QDialogButtonBox::Ok);
+        QCOMPARE(item->checkState(), Qt::Unchecked);
+        QVERIFY(!remove->isEnabled());
+        item->setCheckState(Qt::Checked);
+        QVERIFY(remove->isEnabled());
+        item->setCheckState(Qt::Unchecked);
+        QVERIFY(!remove->isEnabled());
+        item->setCheckState(Qt::Checked);
+        remove->setFocus();
+        QVERIFY(buttons->button(QDialogButtonBox::Cancel)->isDefault());
+        QTest::keyClick(remove, Qt::Key_Return);
+        QTRY_VERIFY(!desktop.service->is_discovering());
+        QCOMPARE(desktop.service->catalog().applications.size(), 1);
     }
 
     void application_drop_ignores_other_requests_and_can_be_cancelled() {
@@ -905,6 +952,35 @@ private slots:
     }
 
 #ifdef FORADECK_ENABLE_BROWSER_EXTENSION
+    void browser_import_response_has_one_deadline() {
+        const auto code = QUuid::createUuid().toString(QUuid::Id128).left(16);
+        QLocalServer server;
+        server.setSocketOptions(QLocalServer::UserAccessOption);
+        QVERIFY2(server.listen(browser_import::server_name(code)), qPrintable(server.errorString()));
+        QProcess host;
+        host.start(browser_host_program(host), {browser_import::chromium_origin});
+        QVERIFY2(host.waitForStarted(), qPrintable(host.errorString()));
+        const QJsonObject payload{{"version", 1}, {"code", code}, {"browser", "chrome"}, { "source", "tabs" }};
+        const auto message = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+        const auto size = static_cast<quint32>(message.size());
+        host.write(reinterpret_cast<const char *>(&size), sizeof(size));
+        host.write(message);
+        host.closeWriteChannel();
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer = server.nextPendingConnection();
+        QTRY_VERIFY(peer->canReadLine());
+        QCOMPARE(peer->readLine(), message + '\n');
+        QTimer::singleShot(1750, Qt::PreciseTimer, peer, [peer] { peer->write("{\"status\":"); });
+        QTimer::singleShot(3500, Qt::PreciseTimer, peer, [peer] {
+            if (peer->state() == QLocalSocket::ConnectedState)
+                peer->write("\"ok\"}\n");
+        });
+        QTRY_COMPARE(host.state(), QProcess::NotRunning);
+        QCOMPARE(host.exitCode(), 0);
+        const auto expected = QByteArray(R"({"status":"unavailable"})");
+        QCOMPARE(host.readAllStandardOutput().sliced(sizeof(size)), expected);
+    }
+
     void browser_import_requires_review_data() {
         QTest::addColumn<QString>("family");
         QTest::addColumn<QString>("source");

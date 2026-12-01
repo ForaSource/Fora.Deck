@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <memory>
 #include <QCoreApplication>
+#include <QDeadlineTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalSocket>
@@ -82,12 +83,15 @@ bool same_user_server(const QLocalSocket &socket) {
 }
 
 bool send_line(QLocalSocket &socket, const QByteArray &message) {
+    const QDeadlineTimer deadline(2000, Qt::PreciseTimer);
     const auto line = message + '\n';
     if (socket.write(line) != line.size())
         return false;
-    while (socket.bytesToWrite())
-        if (!socket.waitForBytesWritten(2000))
+    while (socket.bytesToWrite()) {
+        const auto remaining = deadline.remainingTime();
+        if (remaining <= 0 || !socket.waitForBytesWritten(static_cast<int>(remaining)))
             return false;
+    }
     return true;
 }
 
@@ -154,14 +158,18 @@ int main(int argc, char **argv) {
         return reply(R"({"status":"invalid"})");
 
     QLocalSocket socket;
+    socket.setReadBufferSize(128);
     socket.connectToServer(endpoint);
     if (!socket.waitForConnected(2000))
         return reply(R"({"status":"no_request"})");
-    if (!send_line(socket, compact))
+    if (!same_user_server(socket) || !send_line(socket, compact))
         return reply(R"({"status":"unavailable"})");
-    socket.setReadBufferSize(128);
-    while (!socket.canReadLine() && socket.bytesAvailable() < 128 && socket.waitForReadyRead(3000)) {
+    const QDeadlineTimer deadline(3000, Qt::PreciseTimer);
+    while (!socket.canReadLine() && socket.bytesAvailable() < 128) {
+        const auto remaining = deadline.remainingTime();
+        if (remaining <= 0 || !socket.waitForReadyRead(static_cast<int>(remaining)))
+            break;
     }
-    const auto response = socket.readLine().trimmed();
+    const auto response = socket.canReadLine() ? socket.readLine().trimmed() : QByteArray{};
     return reply(response.isEmpty() ? QByteArray(R"({"status":"unavailable"})") : response);
 }

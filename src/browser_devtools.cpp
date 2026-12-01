@@ -90,10 +90,7 @@ public:
     explicit DevToolsConnection(std::stop_token stop) : stop(stop) {}
 
     bool open(const devtools_connection &endpoint) {
-        socket.setProxy(QNetworkProxy::NoProxy);
-        socket.setReadBufferSize(message_limit + 16 * 1024);
-        socket.connectToHost(QHostAddress::LocalHost, endpoint.port);
-        if (!socket.waitForConnected(3000))
+        if (!connect_socket(endpoint.port))
             return false;
 
         QByteArray nonce(16, Qt::Uninitialized);
@@ -154,6 +151,34 @@ private:
     std::stop_token stop;
     int last_id = 0;
 
+    bool connect_socket(const quint16 port) {
+        if (stop.stop_requested())
+            return false;
+        socket.setProxy(QNetworkProxy::NoProxy);
+        socket.setReadBufferSize(message_limit + 16 * 1024);
+        QEventLoop connection;
+        QObject::connect(&socket, &QTcpSocket::connected, &connection, &QEventLoop::quit);
+        QObject::connect(&socket, &QTcpSocket::errorOccurred, &connection, &QEventLoop::quit);
+        socket.connectToHost(QHostAddress::LocalHost, port);
+        if (!stop.stop_requested() && (socket.state() == QAbstractSocket::HostLookupState ||
+                                       socket.state() == QAbstractSocket::ConnectingState)) {
+            // waitForConnected() aborts the attempt on each timeout, so let Qt advance it in the event loop.
+            QTimer cancel_check;
+            cancel_check.setTimerType(Qt::PreciseTimer);
+            QObject::connect(&cancel_check, &QTimer::timeout, &connection, [&] {
+                if (stop.stop_requested())
+                    connection.quit();
+            });
+            cancel_check.start(250);
+            QTimer::singleShot(3000, Qt::PreciseTimer, &connection, &QEventLoop::quit);
+            connection.exec();
+        }
+        if (socket.state() == QAbstractSocket::ConnectedState && !stop.stop_requested())
+            return true;
+        socket.abort();
+        return false;
+    }
+
     bool wait_for_input() {
         while (!stop.stop_requested() && !deadline.hasExpired() && socket.state() == QAbstractSocket::ConnectedState)
             if (socket.waitForReadyRead(static_cast<int>(qMin<qint64>(250, deadline.remainingTime()))))
@@ -164,9 +189,14 @@ private:
     bool send_bytes(const QByteArray &bytes) {
         if (stop.stop_requested() || deadline.hasExpired() || socket.write(bytes) != bytes.size())
             return false;
-        while (socket.bytesToWrite() > 0)
-            if (deadline.hasExpired() || !socket.waitForBytesWritten(static_cast<int>(deadline.remainingTime())))
+        while (socket.bytesToWrite() > 0) {
+            const auto remaining = deadline.remainingTime();
+            if (stop.stop_requested() || remaining <= 0 || socket.state() != QAbstractSocket::ConnectedState)
                 return false;
+            if (!socket.waitForBytesWritten(static_cast<int>(qMin<qint64>(250, remaining))) &&
+                socket.error() != QAbstractSocket::SocketTimeoutError)
+                return false;
+        }
         return true;
     }
 
@@ -230,8 +260,9 @@ private:
                 return {};
             quint64 size = second;
             if (second >= 126) {
-                const auto extended = read_bytes(second == 126 ? 2 : 8);
-                if (extended.isEmpty())
+                const auto expected = second == 126 ? 2 : 8;
+                const auto extended = read_bytes(expected);
+                if (extended.size() != expected)
                     return {};
                 size =
                     second == 126 ? qFromBigEndian<quint16>(extended.data()) : qFromBigEndian<quint64>(extended.data());

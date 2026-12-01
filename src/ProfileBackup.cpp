@@ -516,7 +516,14 @@ void ProfileBackup::migrate_storage(const QString &database_path, const bool por
     const auto parent_dir = QFileInfo(target_dir.absolutePath()).dir();
     const QDir previous_dir(portable ? target_dir : QDir(parent_dir.filePath("XLibrary")));
     const auto previous_database = previous_dir.filePath("xlibrary.db");
-    const auto previous_settings = previous_dir.filePath("settings.ini");
+    // Installed XLibrary used AppLocalDataLocation with XLibrary as both organization and application name.
+    const QDir nested_dir(previous_dir.filePath("XLibrary"));
+    const bool nested_profile = !portable && nested_dir.exists();
+    const auto flat_settings = previous_dir.filePath("settings.ini");
+    const auto nested_settings = nested_dir.filePath("settings.ini");
+    const auto previous_settings =
+        nested_profile && (QFileInfo::exists(nested_settings) || !QFileInfo::exists(flat_settings)) ? nested_settings
+                                                                                                    : flat_settings;
     const auto target_exists = [&] { return portable ? QFileInfo::exists(database_path) : target_dir.exists(); };
     const bool has_database = QFileInfo::exists(previous_database);
     const bool has_settings = QFileInfo::exists(previous_settings);
@@ -526,7 +533,10 @@ void ProfileBackup::migrate_storage(const QString &database_path, const bool por
     // Portable startup already holds the shared instance lock in data/.
     QLockFile previous_instance(previous_dir.filePath("instance.lock"));
     previous_instance.setStaleLockTime(0);
-    if (!portable && !previous_instance.tryLock(5000))
+    QLockFile previous_settings_instance(nested_dir.filePath("instance.lock"));
+    previous_settings_instance.setStaleLockTime(0);
+    if (!portable &&
+        (!previous_instance.tryLock(5000) || (nested_profile && !previous_settings_instance.tryLock(5000))))
         fail("Close the previous installation before starting Fora.Deck to migrate its profile.");
     if (target_exists())
         return;

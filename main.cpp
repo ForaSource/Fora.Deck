@@ -65,12 +65,36 @@ int main(int argc, char *argv[]) {
                              : portable            ? application.applicationDirPath() + "/data"
                                                    : QFileInfo(installed_database).absolutePath();
         const auto database_path = installed_database.isEmpty() ? profile + "/foradeck.db" : installed_database;
-        if (!installed_database.isEmpty())
-            ProfileBackup::migrate_storage(database_path, false);
-        if (!QDir().mkpath(profile))
-            throw std::runtime_error(
-                QCoreApplication::translate("Fora.Deck", "Could not create the Fora.Deck settings folder.")
+        const auto ensure_directory = [](const QString &path) {
+            if (!QDir().mkpath(path))
+                throw std::runtime_error(
+                    QCoreApplication::translate("Fora.Deck", "Could not create the Fora.Deck settings folder.")
+                        .toStdString());
+        };
+        const auto lock_error = [] {
+            return std::runtime_error(
+                QCoreApplication::translate(
+                    "Fora.Deck", "Could not write the Fora.Deck profile lock file. Check access permissions.")
                     .toStdString());
+        };
+        if (!installed_database.isEmpty() && !QFileInfo::exists(profile)) {
+            // The migration publishes the whole directory at once, so its lock must live beside it.
+            ensure_directory(QFileInfo(profile).absolutePath());
+            QLockFile initialization_lock(profile + ".init.lock");
+            initialization_lock.setStaleLockTime(0);
+            if (!initialization_lock.tryLock(5000)) {
+                if (initialization_lock.error() != QLockFile::LockFailedError)
+                    throw lock_error();
+                throw std::runtime_error(
+                    QCoreApplication::translate("Fora.Deck",
+                                                "Another instance of Fora.Deck is starting or not responding.")
+                        .toStdString());
+            }
+            ProfileBackup::migrate_storage(database_path, false);
+            ensure_directory(profile);
+        } else {
+            ensure_directory(profile);
+        }
         const auto profile_identity = normalized_path(QFileInfo(profile).canonicalFilePath());
         const auto server_name =
             "foradeck-" +
@@ -80,10 +104,7 @@ int main(int argc, char *argv[]) {
         instance_lock.setStaleLockTime(0);
         if (!instance_lock.tryLock(arguments.contains("--wait-for-profile") ? 5000 : 0)) {
             if (instance_lock.error() != QLockFile::LockFailedError)
-                throw std::runtime_error(
-                    QCoreApplication::translate(
-                        "Fora.Deck", "Could not write the Fora.Deck profile lock file. Check access permissions.")
-                        .toStdString());
+                throw lock_error();
             const auto delivery = foradeck::forward_startup_request(server_name, *invocation);
             if (delivery == foradeck::startup_delivery::queued)
                 return 0;

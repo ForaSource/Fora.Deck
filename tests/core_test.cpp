@@ -434,11 +434,14 @@ private slots:
     }
     void migrate_profile_storage_data() {
         QTest::addColumn<bool>("portable");
-        QTest::newRow("installed") << false;
-        QTest::newRow("portable") << true;
+        QTest::addColumn<bool>("nested_settings");
+        QTest::newRow("installed-flat") << false << false;
+        QTest::newRow("installed-XLibrary") << false << true;
+        QTest::newRow("portable") << true << false;
     }
     void migrate_profile_storage() {
         QFETCH(bool, portable);
+        QFETCH(bool, nested_settings);
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
         const auto previous = temporary.filePath(portable ? "data" : "XLibrary");
@@ -446,7 +449,9 @@ private slots:
         QVERIFY(QDir().mkpath(previous));
         const auto previous_database = previous + "/xlibrary.db";
         const auto database_path = current + "/foradeck.db";
-        const auto previous_settings = previous + "/settings.ini";
+        const auto previous_settings_dir = nested_settings ? previous + "/XLibrary" : previous;
+        QVERIFY(QDir().mkpath(previous_settings_dir));
+        const auto previous_settings = previous_settings_dir + "/settings.ini";
         {
             Database database(previous_database);
             database.save_application(record());

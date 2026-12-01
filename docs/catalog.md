@@ -34,7 +34,8 @@ Undo removes discovery exclusions created by that removal and preserves earlier 
 Use **Settings → Library → Reset discovery exclusions** to make excluded entries eligible again.
 
 **Ask before removing uninstalled applications from the library** is enabled by default in **Settings → Library**.
-Review the names and paths, select entries for removal, or choose **Keep all**. If a scan also shows additions,
+Removal candidates start unchecked. Review the names and paths, then check entries to enable **Remove selected**.
+**Keep all** is the default dialog action. If a scan also shows additions,
 it applies the removals after that final review. Disabling the option removes confirmed missing entries automatically.
 Each removal candidate shows the specific missing file, or the missing Steam manifest and installation folder /
 Linux desktop entry and executable. The reason comes from the same verified-drive checks used to select candidates.
