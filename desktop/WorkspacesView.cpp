@@ -512,7 +512,7 @@ std::optional<workspace_item> edit_browser_set(DesktopService &service, const ui
         const auto family = record ? Application::browser_family(*record) : QString{};
         const auto links = addresses();
         const auto private_mode = mode->currentData().toBool();
-        const bool is_browser = !family.isEmpty();
+        const bool is_browser = record && !family.isEmpty();
         const auto limit = family == "firefox" && private_mode ? 1 : foradeck::workspace_browser_url_limit;
         import->setVisible(is_browser);
         import->setEnabled(is_browser && links.size() < limit);
