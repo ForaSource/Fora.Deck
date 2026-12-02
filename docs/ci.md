@@ -26,7 +26,9 @@ Ordinary CI creates no tags, release Drafts or deployments. Its Linux packages a
 
 ## Diagnostics and limits
 
-Ordinary build/package jobs have **10-minute** timeouts; lint/format jobs have **5 minutes**. Release workflow limits are 5 minutes for validation, 45 for each platform and 15 for Draft assembly. A timeout fails the job.
+Windows Build jobs have a **15-minute** timeout. Linux build and package jobs have **10 minutes**.
+Lint and format jobs have **5 minutes**. Release workflow limits are 5 minutes for validation, 45 for each platform
+and 15 for Draft assembly.
 
 Qt SDK downloads are cached. Linux builds use ccache, capped at 200 MiB per configuration, with keys based on preset, Qt and CMake inputs. Install trees are not cached. Linux build jobs use available runner cores; Windows and packagers use up to four parallel build tasks. Release Windows jobs cache verified Qt source archives, rechecking hashes after restoration.
 
