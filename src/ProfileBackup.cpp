@@ -176,26 +176,27 @@ void ensure_distinct_backup(const QString &backup_path, const QString &database_
 void copy_file(const QString &source, const QString &destination) {
     QFile input(source);
     if (!input.open(QIODevice::ReadOnly))
-        fail("Cannot read profile file: " + source);
+        fail("Cannot read profile file: " + source + "\n" + input.errorString());
     QSaveFile output(destination);
     output.setDirectWriteFallback(false);
     if (!output.open(QIODevice::WriteOnly))
-        fail("Cannot prepare profile file: " + destination);
+        fail("Cannot prepare profile file: " + destination + "\n" + output.errorString());
     output.setPermissions(input.permissions());
     while (!input.atEnd()) {
         const auto bytes = input.read(1024 * 1024);
         if (bytes.isEmpty() && input.error() != QFileDevice::NoError)
-            fail("Cannot read profile file: " + source);
+            fail("Cannot read profile file: " + source + "\n" + input.errorString());
         if (output.write(bytes) != bytes.size())
-            fail("Cannot write profile file: " + destination);
+            fail("Cannot write profile file: " + destination + "\n" + output.errorString());
     }
     if (!output.commit())
-        fail("Cannot commit profile file: " + destination);
+        fail("Cannot commit profile file: " + destination + "\n" + output.errorString());
 }
 
 void remove_file(const QString &path) {
-    if (QFileInfo::exists(path) && !QFile::remove(path))
-        fail("Cannot remove profile file: " + path);
+    QFile file(path);
+    if (file.exists() && !file.remove())
+        fail("Cannot remove profile file: " + path + "\n" + file.errorString());
 }
 
 void require_self_contained(const QString &path) {
@@ -449,8 +450,9 @@ QJsonObject read_json(const QString &path) {
 void rollback_files(const QString &database_path, const QString &recovery_path, const QList<preserved_file> &files) {
     // Каждый повтор начинает с исходной БД и её журналов, даже если прежний rollback тоже прервался.
     for (const auto &file : files) {
-        if (file.existed && !QFileInfo(QDir(recovery_path).filePath(file.saved_name)).isFile())
-            fail("A preserved profile file is missing; recovery directory: " + recovery_path);
+        const auto preserved = QDir(recovery_path).filePath(file.saved_name);
+        if (file.existed && !QFileInfo(preserved).isFile())
+            fail("A preserved profile file is missing: " + preserved);
     }
     for (const auto *suffix : {"-wal", "-shm", "-journal"})
         remove_file(database_path + QLatin1String(suffix));
@@ -488,8 +490,13 @@ void recover_locked(const QString &database_path, const QString &settings_path) 
             fail("Malformed profile recovery journal");
         files[index].existed = entry.value("existed").toBool();
     }
-    if (state == "prepared")
-        rollback_files(database_path, recovery_path, files);
+    if (state == "prepared") {
+        try {
+            rollback_files(database_path, recovery_path, files);
+        } catch (const std::exception &error) {
+            fail(QString::fromUtf8(error.what()) + "\nProfile recovery directory: " + recovery_path);
+        }
+    }
     remove_file(journal);
 }
 

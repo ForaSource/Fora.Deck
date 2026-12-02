@@ -4,6 +4,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -16,6 +18,10 @@
 #include "ProfileSettings.h"
 #include "SearchQuery.h"
 #include "SqliteHelpers.h"
+
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 class CoreTest : public QObject {
     Q_OBJECT
@@ -30,6 +36,58 @@ class CoreTest : public QObject {
         result.default_launch_profile = "profile:Default";
         return result;
     }
+
+    static void seed_recovery_profile(const QString &database_path, const QString &settings_path, const QString &name) {
+        Database database(database_path);
+        auto application = record();
+        application.name = name;
+        const auto application_id = database.save_application(application);
+        database.save_scenario({0, "Recovery scenario", {{application_id, 250, true, {}}}});
+        workspace_item ordinary;
+        ordinary.application_id = application_id;
+        ordinary.placement = workspace_placement{"primary", {0.1, 0.2, 0.5, 0.7}, true};
+        workspace_item browser;
+        browser.application_id = application_id;
+        browser.launch_profile = "profile:Work";
+        browser.reuse_existing = false;
+        browser.browser_set = workspace_browser_set{true, {"https://example.org/b", "https://example.org/a"}};
+        database.save_workspace({0, "Recovery workspace", {ordinary, browser}});
+        QSettings settings(settings_path, QSettings::IniFormat);
+        settings.setValue("fixture", name);
+        settings.sync();
+        QCOMPARE(settings.status(), QSettings::NoError);
+    }
+
+    static void check_recovery_profile(const QString &path, const QString &name) {
+        Database database(path);
+        const auto snapshot = database.read();
+        QCOMPARE(snapshot.applications.size(), 1);
+        QCOMPARE(snapshot.applications.front().id, 1);
+        QCOMPARE(snapshot.applications.front().name, name);
+        QCOMPARE(snapshot.scenarios.size(), 1);
+        QCOMPARE(snapshot.scenarios.front().id, 1);
+        QCOMPARE(snapshot.scenarios.front().steps.size(), 1);
+        QCOMPARE(snapshot.scenarios.front().steps.front().application_id, 1);
+        QCOMPARE(snapshot.workspaces.size(), 1);
+        QCOMPARE(snapshot.workspaces.front().id, 1);
+        const auto &items = snapshot.workspaces.front().items;
+        QCOMPARE(items.size(), 2);
+        QCOMPARE(items[0].id, 1);
+        QCOMPARE(items[0].application_id, 1);
+        QVERIFY(items[0].placement.has_value());
+        QVERIFY(!items[0].browser_set.has_value());
+        QCOMPARE(items[1].id, 2);
+        QCOMPARE(items[1].application_id, 1);
+        QCOMPARE(items[1].launch_profile, QString("profile:Work"));
+        const workspace_browser_set expected_set{true, {"https://example.org/b", "https://example.org/a"}};
+        QCOMPARE(items[1].browser_set, expected_set);
+        foradeck::validate_profile(database.get_connection());
+        foradeck::SqliteStatement integrity(database.get_connection(), "PRAGMA integrity_check;");
+        QVERIFY(integrity.next());
+        QCOMPARE(integrity.qtext(0), QString("ok"));
+        QVERIFY(!integrity.next());
+    }
+
 private slots:
     void initTestCase() { QCoreApplication::setApplicationVersion("0.7.0"); }
     void search_data() {
@@ -205,8 +263,12 @@ private slots:
     void workspace_migration_rolls_back_on_table_collision() {
         QTemporaryDir temporary;
         const auto path = temporary.filePath("v9.db");
+        qint64 application_id = 0;
+        qint64 scenario_id = 0;
         {
             Database previous(path);
+            application_id = previous.save_application(record());
+            scenario_id = previous.save_scenario({0, "Existing scenario", {{application_id, 0, true, {}}}});
             foradeck::sqlite_execute(previous.get_connection(), R"(
                 DROP TABLE workspace_browser_set;
                 DROP TABLE workspace_window;
@@ -217,17 +279,41 @@ private slots:
                 PRAGMA user_version=9;
             )");
         }
-        QVERIFY_THROWS_EXCEPTION(std::runtime_error, Database{path});
-        sqlite3 *raw = nullptr;
-        QCOMPARE(sqlite3_open_v2(path.toUtf8().constData(), &raw, SQLITE_OPEN_READONLY, nullptr), SQLITE_OK);
-        const std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)> connection(raw, sqlite3_close_v2);
-        QCOMPARE(foradeck::read_schema_version(raw), 9);
-        foradeck::SqliteStatement marker(raw, "SELECT legacy_marker FROM workspace_item;");
-        QVERIFY(marker.next());
-        QCOMPARE(marker.qtext(0), QString("original"));
-        foradeck::SqliteStatement rolled_back(raw, "SELECT 1 FROM sqlite_master WHERE name='workspace';");
-        QVERIFY(!rolled_back.next());
-        QCOMPARE(QDir(temporary.path()).entryList({"v9.db.before-schema-v11.*.bak"}, QDir::Files).size(), 1);
+        QString error;
+        try {
+            Database rejected(path);
+        } catch (const std::runtime_error &failure) {
+            error = QString::fromUtf8(failure.what());
+        }
+        QVERIFY2(error.contains("table workspace_item already exists"), qPrintable(error));
+        const auto backups = QDir(temporary.path()).entryList({"v9.db.before-schema-v11.*.bak"}, QDir::Files);
+        QCOMPARE(backups.size(), 1);
+        for (const auto &preserved : {path, temporary.filePath(backups.front())}) {
+            sqlite3 *raw = nullptr;
+            const auto open_result =
+                sqlite3_open_v2(preserved.toUtf8().constData(), &raw, SQLITE_OPEN_READONLY, nullptr);
+            const std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)> connection(raw, sqlite3_close_v2);
+            QCOMPARE(open_result, SQLITE_OK);
+            QCOMPARE(foradeck::read_schema_version(raw), 9);
+            foradeck::SqliteStatement integrity(raw, "PRAGMA integrity_check;");
+            QVERIFY(integrity.next());
+            QCOMPARE(integrity.qtext(0), QString("ok"));
+            QVERIFY(!integrity.next());
+            foradeck::SqliteStatement marker(raw, "SELECT legacy_marker FROM workspace_item;");
+            QVERIFY(marker.next());
+            QCOMPARE(marker.qtext(0), QString("original"));
+            foradeck::SqliteStatement rolled_back(raw, "SELECT 1 FROM sqlite_master WHERE name='workspace';");
+            QVERIFY(!rolled_back.next());
+            foradeck::SqliteStatement linked(raw, R"(
+                SELECT s.id,a.id FROM desktop_scenario_step step
+                JOIN desktop_scenario s ON s.id=step.scenario_id
+                JOIN applications a ON a.id=step.application_id;
+            )");
+            QVERIFY(linked.next());
+            QCOMPARE(linked.number(0), scenario_id);
+            QCOMPARE(linked.number(1), application_id);
+            QVERIFY(!linked.next());
+        }
     }
 
     void workspace_persistence() {
@@ -390,48 +476,158 @@ private slots:
         QVERIFY(executable != applications.end());
         QCOMPARE(executable->default_launch_profile, QString("profile:Default"));
     }
+    void interrupted_restore_recovery_data() {
+        QTest::addColumn<QString>("state");
+        QTest::addColumn<bool>("block_replacement");
+        QTest::addColumn<bool>("lock_held");
+        QTest::newRow("prepared-database-replaced") << "prepared" << false << false;
+        QTest::newRow("committed-cleanup-pending") << "committed" << false << false;
+        QTest::newRow("prepared-file-replacement-blocked") << "prepared" << true << false;
+        QTest::newRow("prepared-profile-busy") << "prepared" << false << true;
+    }
     void interrupted_restore_recovery() {
+        QFETCH(QString, state);
+        QFETCH(bool, block_replacement);
+        QFETCH(bool, lock_held);
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("profile.db");
         const auto settings_path = temporary.filePath("settings.ini");
-        const auto recovery = temporary.filePath(".foradeck-recovery-fixture");
-        QVERIFY(QDir().mkpath(recovery));
-        {
-            Database db(path);
-            db.save_application(record());
+        const auto source = temporary.filePath("source.db");
+        const auto source_settings = temporary.filePath("source.ini");
+        const auto archive = temporary.filePath("source.foradeckprofile");
+        seed_recovery_profile(path, settings_path, "Original application");
+        seed_recovery_profile(source, source_settings, "Replacement application");
+        ProfileBackup::create(archive, source, source_settings);
+        const auto manifest = ProfileBackup::inspect(archive);
+        const QDir recovery(ProfileBackup::restore(archive, path, settings_path, manifest.fingerprint));
+        const auto preserved_database = recovery.filePath("database.sqlite");
+        const auto preserved_settings = recovery.filePath("settings.ini");
+        const auto previous_snapshot = recovery.filePath("previous.foradeckprofile");
+        QCOMPARE(ProfileBackup::inspect(previous_snapshot).counts.value("workspace_browser_set"), 1);
+        check_recovery_profile(previous_snapshot, "Original application");
+        QVERIFY(!QTest::currentTestFailed());
+
+        if (state == "prepared" && !block_replacement) {
+            // The profile database was replaced, but settings replacement did not run yet.
+            QVERIFY(QFile::remove(settings_path));
+            QVERIFY(QFile::copy(preserved_settings, settings_path));
         }
-        {
-            QSettings settings(settings_path, QSettings::IniFormat);
-            settings.setValue("fixture", "original");
-            settings.sync();
-        }
-        QVERIFY(QFile::copy(path, recovery + "/database.sqlite"));
-        QVERIFY(QFile::copy(settings_path, recovery + "/settings.ini"));
         QJsonArray files;
         for (const auto *name : {"database.sqlite", "database.sqlite-wal", "database.sqlite-shm",
                                  "database.sqlite-journal", "settings.ini"})
-            files.append(QJsonObject{
-                {"name", name}, {"existed", QString(name) == "database.sqlite" || QString(name) == "settings.ini"}});
+            files.append(QJsonObject{{"name", name}, {"existed", recovery.exists(name)}});
         const QJsonObject journal{{"version", 1},
                                   {"database_path", path},
                                   {"settings_path", settings_path},
-                                  {"recovery_path", recovery},
-                                  {"state", "prepared"},
+                                  {"recovery_path", recovery.path()},
+                                  {"state", state},
                                   {"files", files}};
         QFile journal_file(path + ".profile-restore.json");
         QVERIFY(journal_file.open(QIODevice::WriteOnly));
-        journal_file.write(QJsonDocument(journal).toJson());
+        const auto journal_bytes = QJsonDocument(journal).toJson();
+        QCOMPARE(journal_file.write(journal_bytes), journal_bytes.size());
         journal_file.close();
-        {
-            Database changed(path);
-            changed.remove_application(changed.read().applications.front().id);
+
+        QLockFile lock(path + ".profile-restore.lock");
+        if (lock_held) {
+            QVERIFY(lock.tryLock(0));
+            QVERIFY_THROWS_EXCEPTION(std::runtime_error,
+                                     ProfileBackup::restore(archive, path, settings_path, manifest.fingerprint));
         }
+        const auto blocked_file = path + "-wal";
+        if (block_replacement)
+            QVERIFY(QDir().mkdir(blocked_file));
+        if (block_replacement || lock_held) {
+            QString error;
+            try {
+                ProfileBackup::recover(path, settings_path);
+            } catch (const std::runtime_error &failure) {
+                error = QString::fromUtf8(failure.what());
+            }
+            QVERIFY(QFile::exists(journal_file.fileName()));
+            check_recovery_profile(preserved_database, "Original application");
+            QVERIFY(!QTest::currentTestFailed());
+            QCOMPARE(QSettings(preserved_settings, QSettings::IniFormat).value("fixture").toString(),
+                     QString("Original application"));
+            if (block_replacement) {
+                QVERIFY(QDir().rmdir(blocked_file));
+                QVERIFY2(error.contains("Cannot remove profile file: " + blocked_file), qPrintable(error));
+                QVERIFY2(error.contains(recovery.path()), qPrintable(error));
+            } else {
+                lock.unlock();
+                QVERIFY2(error.contains("Another profile recovery operation is running"), qPrintable(error));
+            }
+            check_recovery_profile(path, "Replacement application");
+            QVERIFY(!QTest::currentTestFailed());
+        }
+
+        const QString expected = state == "committed" ? "Replacement application" : "Original application";
         ProfileBackup::recover(path, settings_path);
-        QCOMPARE(Database(path).read().applications.size(), 1);
+        check_recovery_profile(path, expected);
+        QVERIFY(!QTest::currentTestFailed());
+        QCOMPARE(QSettings(settings_path, QSettings::IniFormat).value("fixture").toString(), expected);
         QVERIFY(!QFile::exists(journal_file.fileName()));
         ProfileBackup::recover(path, settings_path);
-        QCOMPARE(Database(path).read().applications.size(), 1);
+        check_recovery_profile(path, expected);
+        QVERIFY(!QTest::currentTestFailed());
+        QCOMPARE(QSettings(settings_path, QSettings::IniFormat).value("fixture").toString(), expected);
+        QVERIFY(QFile::exists(previous_snapshot));
     }
+#ifdef Q_OS_WIN
+    void restore_retries_after_settings_replacement_fails() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto path = temporary.filePath("profile.db");
+        const auto settings_path = temporary.filePath("settings.ini");
+        const auto source = temporary.filePath("source.db");
+        const auto source_settings = temporary.filePath("source.ini");
+        const auto archive = temporary.filePath("source.foradeckprofile");
+        seed_recovery_profile(path, settings_path, "Original application");
+        seed_recovery_profile(source, source_settings, "Replacement application");
+        ProfileBackup::create(archive, source, source_settings);
+        const auto manifest = ProfileBackup::inspect(archive);
+
+        QString error;
+        {
+            // Read sharing lets restore preserve the settings, while denying their atomic replacement.
+            const auto native_settings = QDir::toNativeSeparators(settings_path).toStdWString();
+            const auto handle = CreateFileW(native_settings.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            QVERIFY(handle != INVALID_HANDLE_VALUE);
+            const auto release_handle = qScopeGuard([handle] { CloseHandle(handle); });
+            try {
+                (void)ProfileBackup::restore(archive, path, settings_path, manifest.fingerprint);
+            } catch (const std::runtime_error &failure) {
+                error = QString::fromUtf8(failure.what());
+            }
+            QVERIFY2(error.contains("Cannot commit profile file: " + settings_path), qPrintable(error));
+            QVERIFY2(error.contains("Rollback is incomplete:"), qPrintable(error));
+            QVERIFY(QFile::exists(path + ".profile-restore.json"));
+            check_recovery_profile(path, "Original application");
+            QVERIFY(!QTest::currentTestFailed());
+        }
+        const QDir profile(temporary.path());
+        const auto copies = profile.entryList({".foradeck-recovery-*"}, QDir::Dirs | QDir::Hidden);
+        QCOMPARE(copies.size(), 1);
+        const QDir recovery(profile.filePath(copies.front()));
+        QVERIFY2(error.contains(recovery.path()), qPrintable(error));
+        check_recovery_profile(recovery.filePath("database.sqlite"), "Original application");
+        QVERIFY(!QTest::currentTestFailed());
+        QVERIFY(QFile::exists(recovery.filePath("previous.foradeckprofile")));
+        QCOMPARE(QSettings(recovery.filePath("settings.ini"), QSettings::IniFormat).value("fixture").toString(),
+                 QString("Original application"));
+
+        ProfileBackup::recover(path, settings_path);
+        QVERIFY(!QFile::exists(path + ".profile-restore.json"));
+        const auto retry_recovery = ProfileBackup::restore(archive, path, settings_path, manifest.fingerprint);
+        QVERIFY(retry_recovery != recovery.path());
+        check_recovery_profile(path, "Replacement application");
+        QVERIFY(!QTest::currentTestFailed());
+        QCOMPARE(QSettings(settings_path, QSettings::IniFormat).value("fixture").toString(),
+                 QString("Replacement application"));
+    }
+#endif
     void migrate_profile_storage_data() {
         QTest::addColumn<bool>("portable");
         QTest::addColumn<bool>("nested_settings");

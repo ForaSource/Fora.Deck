@@ -7,11 +7,8 @@
 #include <QLockFile>
 #include <QSet>
 #endif
-#include <QNetworkAccessManager>
-#include <QPersistentModelIndex>
 #include <QStringList>
 #include <QStringView>
-#include <QUrl>
 #include <QVector>
 
 #include "browser_session.h"
@@ -24,18 +21,11 @@ struct ui_context;
 
 class BrowserTabIcons {
 public:
-    explicit BrowserTabIcons(QTreeWidget &tree);
-    void set(QTreeWidgetItem &item, const browser_capture_link &link);
+    explicit BrowserTabIcons(const QTreeWidget &tree);
+    void set(QTreeWidgetItem &item, const browser_capture_link &link) const;
 
 private:
-    struct entry {
-        QIcon icon;
-        QList<QPersistentModelIndex> waiting;
-    };
-    QTreeWidget &tree;
     QIcon web_icon;
-    QHash<QUrl, entry> entries;
-    QNetworkAccessManager network;
 };
 
 #ifdef FORADECK_ENABLE_BROWSER_EXTENSION

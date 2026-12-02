@@ -135,7 +135,13 @@ Linux system Qt sources, including distribution patches, come from matching `apt
 [Prepare Release Draft](../.github/workflows/release.yml) runs manually from **main**. It reads `VERSION`, requires an unused `v<full-version>` tag and builds both platforms at one immutable source SHA. A prerelease suffix sets GitHub's prerelease flag; build metadata alone does not.
 
 Windows uses MinGW 13.1, Qt 6.8.3 and Inno Setup 6.3.3. Linux uses Debian 13 system Qt. Platform jobs check packages, startup and installation/removal.
-The Windows release job also upgrades a verified XLibrary 0.8.1 installation, checks that `XLibrary.exe` is removed, and verifies that Fora.Deck starts and preserves the catalog and settings.
+Run [Windows Release Packages](../.github/workflows/windows-release-packages.yml) manually on a candidate ref
+to verify its Windows assets independently of the Draft. The same workflow gates Draft assembly.
+It upgrades verified XLibrary 0.8.1 and Fora.Deck 0.9.0 installers and checks that `XLibrary.exe` is removed.
+It verifies the Start menu and desktop shortcut targets through upgrade and removal, including preservation
+of an existing desktop shortcut when the upgrade's desktop icon task is unchecked.
+The installed app checks catalog readiness after migration and restart in a disposable profile. The job checks
+schema, SQLite integrity, application, scenario and workspace links, and profile preservation through uninstall.
 Draft assembly checks names, hashes, versions, architecture, Release, source SHA and `source_dirty=false`, including ZIP/AppImage embedded metadata and the actual DEB version.
 
 Only after both platforms pass does it create the tag and an **unpublished Draft**, containing seven assets:

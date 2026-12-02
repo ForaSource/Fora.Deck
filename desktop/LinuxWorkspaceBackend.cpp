@@ -218,8 +218,6 @@ public:
             return true;
 
         const auto id = static_cast<xcb_window_t>(window.handle);
-        if (!can_move(id, maximized))
-            return false;
         if (current->maximized_horz || current->maximized_vert) {
             if (!send_message(id, atoms.state, {0, atoms.maximized_horz, atoms.maximized_vert, 2}))
                 return false;
@@ -234,6 +232,9 @@ public:
                 return false;
         }
 
+        // Some window managers advertise resize only after leaving the maximized state.
+        if (!can_move(id, maximized))
+            return false;
         const auto client = frame.marginsRemoved(current->decorations);
         if (!client.isValid() || client.width() > std::numeric_limits<uint16_t>::max() ||
             client.height() > std::numeric_limits<uint16_t>::max())

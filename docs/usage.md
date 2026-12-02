@@ -241,7 +241,8 @@ debugging in the browser and approve the connection if prompted. Fora.Deck reads
 default browser context reported by that connection. If the browser uses a separate data directory, choose
 its `DevToolsActivePort` file in the connection dialog.
 
-Fora.Deck shows the tab's favicon when the browser reports one or keeps a usable image in its local cache.
+Fora.Deck shows the tab's favicon when the browser supplies an embedded image or has a usable image in its local cache.
+Tabs with only a web address for the favicon, or with an unusable image, show the standard web icon.
 Check the window and the tabs you want to reopen. Clearing a window keeps its tab choices available if you check it again.
 The workspace saves selected HTTP(S) links in the preview order, along with any captured window placement.
 

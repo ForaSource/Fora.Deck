@@ -16,6 +16,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMimeData>
+#include <QNetworkProxy>
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
@@ -27,6 +28,7 @@
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QTableWidget>
+#include <QTcpServer>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QTreeWidget>
@@ -720,6 +722,139 @@ private slots:
     }
 #endif
 #endif
+
+    void browser_previews_use_only_local_favicons() {
+        QTemporaryDir profiles;
+        QVERIFY(profiles.isValid());
+#ifdef Q_OS_WIN
+        constexpr auto variable = "APPDATA";
+        const auto root = profiles.filePath("Mozilla/Firefox");
+#else
+        constexpr auto variable = "HOME";
+        const auto root = profiles.filePath(".mozilla/firefox");
+#endif
+        const auto previous_home = qgetenv(variable);
+        QVERIFY(qputenv(variable, QFile::encodeName(profiles.path())));
+        const auto restore_home =
+            qScopeGuard([&] { previous_home.isNull() ? qunsetenv(variable) : qputenv(variable, previous_home); });
+        const auto previous_proxy = QNetworkProxy::applicationProxy();
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        const auto restore_proxy = qScopeGuard([&] { QNetworkProxy::setApplicationProxy(previous_proxy); });
+        QTcpServer icon_server;
+        QVERIFY(icon_server.listen(QHostAddress::LocalHost));
+        QSignalSpy favicon_connections(&icon_server, &QTcpServer::newConnection);
+        const auto origin = QString("http://127.0.0.1:%1").arg(icon_server.serverPort());
+        const QColor favicon_color("#0ca67f");
+        const auto png = [&](const QSize size) {
+            QImage image(size, QImage::Format_ARGB32);
+            image.fill(favicon_color);
+            QByteArray bytes;
+            QBuffer buffer(&bytes);
+            if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG"))
+                return QByteArray{};
+            return bytes;
+        };
+        const auto valid_png = png({16, 16});
+        QVERIFY(!valid_png.isEmpty());
+        const auto oversized_png = png({1025, 1});
+        QVERIFY(!oversized_png.isEmpty());
+        QJsonArray tabs;
+        const auto add_tab = [&](const QString &path, const QString &icon) {
+            const QJsonArray entries{QJsonObject{{"title", path}, {"url", origin + '/' + path}}};
+            tabs.append(QJsonObject{{"index", 1}, {"entries", entries}, {"image", icon}});
+        };
+        add_tab("remote", origin + "/favicon.png");
+        add_tab("embedded", "data:image/png;base64," + QString::fromLatin1(valid_png.toBase64()));
+        add_tab("missing", {});
+        add_tab("percent", "data:image/png," + QString::fromLatin1(valid_png.toPercentEncoding()));
+        add_tab("corrupt", "data:image/png;base64,!!!!");
+        add_tab("too-wide", "data:image/png;base64," + QString::fromLatin1(oversized_png.toBase64()));
+        const QJsonArray windows{QJsonObject{{"selected", 2}, {"tabs", tabs}}};
+        const auto session = firefox_session_fixture(QJsonDocument(QJsonObject{{"windows", windows}}).toJson());
+        QVERIFY(QDir().mkpath(root + "/test-profile"));
+        const auto write = [](const QString &path, const QByteArray &data) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+        };
+        QVERIFY(write(root + "/profiles.ini", "[Profile0]\nName=Fixture\nIsRelative=1\nPath=test-profile\n"));
+        QVERIFY(write(root + "/test-profile/sessionstore.jsonlz4", session));
+
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        ui_context context;
+        context.settings = &desktop.service->settings;
+        app_record browser;
+#ifdef Q_OS_WIN
+        browser.path = desktop.file("firefox.exe", "browser fixture");
+#else
+        browser.path = desktop.application_file("firefox");
+#endif
+        browser.name = "Firefox";
+        QVERIFY(!browser.path.isEmpty());
+        desktop.service->save_application(browser);
+        QTRY_COMPARE(desktop.service->catalog().applications.size(), 1);
+
+        const auto check_icons = [&](const auto &row) {
+            QCOMPARE(row(0)->text(0), QString("remote"));
+            const auto fallback = row(2)->icon(0);
+            QVERIFY(!fallback.isNull());
+            for (const int index : {0, 4, 5})
+                QCOMPARE(row(index)->icon(0).cacheKey(), fallback.cacheKey());
+            QVERIFY2(favicon_connections.isEmpty() && !favicon_connections.wait(250),
+                     "A browser preview connected to the favicon address");
+            for (const int index : {1, 3})
+                QTRY_COMPARE(row(index)->icon(0).pixmap(16, 16).toImage().pixelColor(8, 8), favicon_color);
+        };
+        QTimer::singleShot(0, this, [&] {
+            auto *dialog = desktop.window->findChild<QDialog *>("browser_import_dialog");
+            QVERIFY(dialog);
+            const auto close = qScopeGuard([dialog] {
+                if (dialog->result() != QDialog::Accepted)
+                    dialog->reject();
+            });
+            auto *read = dialog->findChild<QPushButton *>("read_saved_browser_tabs");
+            auto *preview = dialog->findChild<QTreeWidget *>("browser_import_links");
+            QVERIFY(read && preview);
+            read->click();
+            QTRY_COMPARE(preview->topLevelItemCount(), tabs.size());
+            check_icons([preview](const int index) { return preview->topLevelItem(index); });
+            preview->topLevelItem(1)->setCheckState(0, Qt::Checked);
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            QVERIFY(buttons);
+            for (auto *button : buttons->buttons())
+                if (buttons->buttonRole(button) == QDialogButtonBox::AcceptRole) {
+                    QVERIFY(button->isEnabled());
+                    button->click();
+                    return;
+                }
+            QFAIL("Browser import has no confirmation action");
+        });
+        QCOMPARE(import_browser_links(context, desktop.window.get(), browser, 64), QStringList{origin + "/embedded"});
+
+        workspace_capture_candidate candidate;
+        candidate.window.executable = browser.path;
+        candidate.window.title = "embedded — Mozilla Firefox";
+        candidate.item.emplace();
+        candidate.item->application_id = desktop.service->catalog().applications.front().id;
+        favicon_connections.clear();
+        QTimer::singleShot(0, this, [&] {
+            auto *dialog = desktop.window->findChild<QDialog *>("workspace_capture_preview");
+            QVERIFY(dialog);
+            const auto close = qScopeGuard([dialog] { dialog->reject(); });
+            auto *tree = dialog->findChild<QTreeWidget *>("workspace_capture_tree");
+            auto *source = dialog->findChild<QComboBox *>("workspace_capture_browser_window");
+            auto *summary = dialog->findChild<QLabel *>("workspace_capture_summary");
+            QVERIFY(tree && source && summary && tree->topLevelItem(0));
+            QTRY_COMPARE(source->count(), 2);
+            source->setCurrentIndex(1);
+            auto *root_row = tree->topLevelItem(0);
+            QCOMPARE(root_row->childCount(), tabs.size() + 1);
+            check_icons([root_row](const int index) { return root_row->child(index); });
+            root_row->child(0)->setCheckState(0, Qt::Unchecked);
+            QCOMPARE(summary->text(), QString("Windows: 1 · Tabs: 5"));
+        });
+        show_workspace_capture(*desktop.service, context, desktop.window.get(), {candidate});
+    }
 
     void captures_and_imports_saved_tabs_without_extension() {
         QTemporaryDir profiles;

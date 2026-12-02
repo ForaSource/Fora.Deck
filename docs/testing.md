@@ -37,9 +37,12 @@ The interactive checks below cover OS integrations such as installers, mounted d
 ## Workspaces
 
 `core_test` exercises schema migration, workspace edits, seeding and restoring complete backups and deleted app
-references. `workspaces_test` uses a fake window backend for capture confidence, normalized geometry,
+references. Recovery fixtures cover interrupted and committed restores, repeat recovery, a busy profile and
+file replacement failures. They check SQLite integrity and links to applications, scenarios and browser sets.
+`workspaces_test` uses a fake window backend for capture confidence, normalized geometry,
 preflight, typed resource dispatch, ambiguity, PID filtering, cancellation, stale results and readiness timeouts.
 `desktop_motion_test` exercises `@` search through the quick-search keyboard path and imports saved sessions from fixtures.
+Both browser import dialogs are checked for local icons, standard icons, tab selection and absence of favicon requests.
 With `FORADECK_ENABLE_BROWSER_EXTENSION=ON`, it also sends test snapshots through the native host for capture and import.
 The Windows and Linux extension jobs repeat those cases using the executable from the CMake install tree.
 `launch_test` checks browser set arguments and `core_test` checks browser set persistence and profile recovery.
@@ -79,6 +82,7 @@ Before public distribution, use a clean Windows system without Qt or the compile
 5. Verify upgrade from an older MinGW installation and the [update scenarios](#updates). A successful installer launch is not proof of completed installation or preserved data.
 
 Portable and installed profiles are separate. Back up and stop the application before manual profile moves or upgrade checks.
+Run the [Windows package workflow](ci.md#events-and-coverage) for automated upgrade coverage on a disposable runner.
 
 ## Linux packages and desktop
 

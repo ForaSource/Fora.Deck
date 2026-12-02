@@ -457,7 +457,7 @@ void DesktopService::publish_result(const operation_result &result) {
         library_status = result.state;
         opening_error = result.error;
         emit catalog_changed();
-        if (is_ready() && startup_inventory_pending && !QCoreApplication::arguments().contains("--check-startup")) {
+        if (is_ready() && startup_inventory_pending && !application_paths::startup_check()) {
             QTimer::singleShot(0, this, [this] {
                 if (!startup_inventory_pending)
                     return;

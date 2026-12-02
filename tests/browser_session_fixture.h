@@ -5,6 +5,25 @@
 
 #include "SqliteHelpers.h"
 
+inline QByteArray firefox_session_fixture(const QByteArray &json) {
+    QByteArray bytes("mozLz40\0", 8);
+    char encoded[4];
+    qToLittleEndian<quint32>(json.size(), encoded);
+    bytes.append(encoded, 4);
+    const auto literals = qMin<qsizetype>(json.size(), 15);
+    bytes.append(static_cast<char>(literals << 4));
+    if (literals == 15) {
+        auto extra_length = json.size() - literals;
+        while (extra_length >= 255) {
+            bytes.append(static_cast<char>(255));
+            extra_length -= 255;
+        }
+        bytes.append(static_cast<char>(extra_length));
+    }
+    bytes.append(json);
+    return bytes;
+}
+
 inline QByteArray chromium_session_fixture(const QByteArray &first_url = "https://example.org/first",
                                            const qint64 last_active = 0) {
     QByteArray bytes = QByteArray::fromHex("534e535303000000");

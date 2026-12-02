@@ -13,6 +13,7 @@ PR events are the default `opened`, `synchronize` and `reopened`. Title/descript
 | [Windows Build](../.github/workflows/windows-build.yml) | Windows 2022 x64, Qt 6.8.3. MSVC Debug/Release and MinGW 13.1 Debug/Release with the browser extension `OFF`, plus MSVC Release with it `ON`. CTest runs in each configuration. |
 | Windows MSVC Debug | clang-tidy during compilation with Ninja/MSVC environment |
 | Windows MSVC Release | PowerShell syntax in the `OFF` job. CMake install, Qt DLL/plugin checks and isolated startup in both jobs. The `ON` job exercises the installed native host from the Unicode/space install path. |
+| [Windows Release Packages](../.github/workflows/windows-release-packages.yml) | Disposable Windows 2022 runner packages and checks MinGW ZIP/setup, then exercises migration, restart and uninstall. Runs manually for the selected ref and also gates Draft assembly. |
 | [Linux Build](../.github/workflows/linux-build.yml) | Ubuntu 24.04 with Qt SDK 6.8.3. GCC/Clang Debug/Release with the extension `OFF`, plus GCC Debug with it `ON`. CTest, X11/Xvfb startup and installed offscreen startup run in each configuration. The `ON` job exercises the installed native host. |
 | Linux Clang Debug | clang-tidy during compilation |
 | Linux package job | Debian 13 build container with system Qt 6.8.2. Builds AppImage and DEB, checks package checksums and starts the AppImage offscreen and on X11/Xvfb. |

@@ -4,7 +4,6 @@
 #include <QLocalSocket>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QTemporaryDir>
-#include <QtEndian>
 #include <QTimer>
 #include <QtTest>
 #include <QUuid>
@@ -182,21 +181,7 @@ private slots:
             "\"entries\":[{\"url\":\"https://example.org/second\",\"title\":\"Second\"}]},"
             "{\"index\":1,\"entries\":[{\"url\":\"about:config\"}]}]},"
             "{\"isPrivate\":true,\"tabs\":[{\"index\":1,\"entries\":[{\"url\":\"https://example.org/private\"}]}]}]}";
-        QByteArray bytes("mozLz40\0", 8);
-        const auto append_int = [&bytes](const quint32 value) {
-            char encoded[4];
-            qToLittleEndian(value, encoded);
-            bytes.append(encoded, 4);
-        };
-        append_int(json.size());
-        bytes.append(static_cast<char>(0xf0));
-        auto extra_length = json.size() - 15;
-        while (extra_length >= 255) {
-            bytes.append(static_cast<char>(255));
-            extra_length -= 255;
-        }
-        bytes.append(static_cast<char>(extra_length));
-        bytes.append(json);
+        const auto bytes = firefox_session_fixture(json);
         QFile file(directory.filePath("sessionstore-backups/recovery.jsonlz4"));
         QVERIFY(file.open(QIODevice::WriteOnly));
         QCOMPARE(file.write(bytes), bytes.size());

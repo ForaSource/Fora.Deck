@@ -49,72 +49,7 @@ jobs:
 
   windows:
     needs: validation
-    runs-on: windows-2022
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - name: Checkout exact source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.validation.outputs.source_sha }}
-          persist-credentials: false
-
-      - name: Install Qt
-        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
-        with:
-          version: '6.8.3'
-          arch: win64_mingw
-          tools: tools_mingw1310,qt.tools.win64_mingw1310
-          cache: true
-
-      - name: Cache verified Qt source archives
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: build/windows-packaging-cache/*.tar.xz
-          key: qt-sources-windows-v1-${{ hashFiles('packaging/qt_sources.json') }}
-
-      - name: Install Inno Setup
-        run: |
-          choco install innosetup --version=6.3.3 --yes --no-progress --allow-downgrade
-          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed.' }
-          $iscc = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
-          if (-not (Test-Path -LiteralPath $iscc -PathType Leaf)) { throw 'ISCC.exe is missing.' }
-
-      - name: Configure portable Release
-        run: |
-          $toolchain = Join-Path $env:IQTA_TOOLS 'mingw1310_64/bin'
-          cmake -S . -B build/release-mingw -G Ninja -DCMAKE_BUILD_TYPE=Release -DFORADECK_NATIVE_CPU=OFF `
-            "-DCMAKE_C_COMPILER=$toolchain/gcc.exe" "-DCMAKE_CXX_COMPILER=$toolchain/g++.exe"
-          if ($LASTEXITCODE -ne 0) { throw 'Release configuration failed.' }
-
-      - name: Build and package Windows
-        run: |
-          ./packaging/build_release.ps1 -BuildPath build/release-mingw -OutputPath release/windows -Installer `
-            -InnoCompiler "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
-
-      - name: Check ZIP and installed setup
-        env:
-          RELEASE_VERSION: ${{ needs.validation.outputs.version }}
-          SOURCE_SHA: ${{ needs.validation.outputs.source_sha }}
-        run: |
-          ./.github/scripts/check_release_windows.ps1 -PackageDirectory release/windows `
-            -Version $env:RELEASE_VERSION -SourceCommit $env:SOURCE_SHA
-
-      - name: Upload verified Windows packages
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-windows
-          path: |
-            release/windows/*-portable.zip
-            release/windows/*-setup.exe
-            release/windows/SHA256SUMS.txt
-            release/windows/build-info.json
-          if-no-files-found: error
-          compression-level: 0
-          overwrite: true
-          retention-days: 14
+    uses: ./.github/workflows/windows-release-packages.yml
 
   linux:
     needs: validation

@@ -33,8 +33,8 @@ current selection.
 to that port on loopback after the user requests it and reads the tab metadata for the browser's default context.
 The browser may prompt for approval. The connection closes when the preview has been collected. DevTools
 may lack reliable active-tab titles, last-use times, and tab strip order. Fora.Deck uses the creation order of
-DevTools windows when activity times are unavailable. Favicons come from the browser's tab metadata or local cache,
-with the page's declared favicon used when DevTools does not report one directly.
+DevTools windows when activity times are unavailable. Both import dialogs use locally available favicon data.
+Tabs with missing, invalid or oversized favicon data show the standard icon. The preview loads no remote icons.
 
 Development builds configured with `FORADECK_ENABLE_BROWSER_EXTENSION=ON` can also bundle the browser
 extension and native host. The extension sends a snapshot of regular HTTP(S) tabs or bookmarks through the native host.
@@ -51,8 +51,10 @@ After the browser saves the session,
 read its tabs in both **Capture open windows** and **From browser**. In capture, choose the same-titled snapshots
 from two different profiles and inspect their tabs and profile labels. Check that a late result preserves a
 chosen snapshot and tab checkboxes, then select one tab and run the workspace. Verify that the tab icons come
-from the browser and that the selected profile and address are used. Repeat with a private window and a browser
-settings page.
+from the browser and that the selected profile and address are used. In both dialogs, repeat offline with a saved
+session containing a cached icon and a tab with only a remote icon URL. Check that the cached icon remains visible,
+the other tab shows the standard icon, and checking either tab still works. Repeat with a private window and a
+browser settings page.
 With Chrome or Edge running and its extension disabled, enable local remote debugging. Choose **Read live tabs**
 and confirm the browser's permission prompt. Verify the default context's separate windows and their selected links.
 For extension testing, use an opt-in development build or installed package and a clean browser profile.
@@ -112,16 +114,34 @@ test ambiguity, cancellation, readiness and placement independently of window
 manager policy. Offscreen startup checks cover initialization. The interactive
 matrix and pilot are required for release readiness.
 
+### v0.10.0 release acceptance
+
+Use the candidate SHA and the packages built from that SHA. Compare package hashes with `SHA256SUMS.txt`
+and source metadata with `build-info.json`. Check the candidate ref, PR head and hosted workflow runs
+before accepting their results. Record the source or artifact and its hash, OS and desktop session,
+compiler and Qt version, fixture, scenario, expected result and actual result for each check.
+Report build, CTest, startup, installation and interactive checks separately. Mark unavailable checks as pending.
+
+| Source or artifact | Environment | Checks |
+| --- | --- | --- |
+| Candidate source and CMake install tree | [Windows Build](../.github/workflows/windows-build.yml), [Linux Build](../.github/workflows/linux-build.yml) | Build and CTest. Verify browser host and extension contents for `ON` and `OFF`. With `ON`, run both import paths through the installed host. |
+| Windows MinGW ZIP | Clean Windows, Unicode path with spaces | Verify package metadata, dependencies and startup. Open portable normally, save data, move the entire folder, then restart and verify persistence. |
+| Windows MinGW setup EXE | [Windows Release Packages](../.github/workflows/windows-release-packages.yml) and clean interactive Windows | Check XLibrary and Fora.Deck upgrades with profile fixtures, startup after migration, restart, shortcuts and uninstall. Verify the input profile remains available. |
+| Linux DEB | [Debian 13 runtime job](../.github/workflows/deb-runtime.yml), without Qt SDK or build packages | Install, check startup offscreen, in Xvfb and in headless Weston, then remove the package. |
+| Linux AppImage | Linux x86_64 with a separate portable profile | Check startup, then launch normally, save a workspace, restart, and repeat after moving the image together with its profile. |
+
+Use the [distribution scenarios](testing.md#windows-distribution-and-profile) for package details.
+Run the interactive checks below on the candidate packages. Xvfb and headless Weston startup cover initialization.
 
 ### Interactive matrix
 
 | Session | Checks |
 | --- | --- |
-| Windows 11, one monitor | Create, edit, capture, run, reuse a unique window and cancel during readiness. |
-| Windows 11, two monitors | Capture and restore at 100%, 125% and 150% scaling. Move the displays, disconnect the saved monitor and verify placement on the primary. |
-| Windows 10 | Check installed and portable profiles, repeat run, minimized windows and a protected window. |
+| Windows 11, one monitor | Create, edit, capture, run, reuse a unique window and cancel during readiness. Repeat capture and restore at 100%, 125% and 150% scaling. |
+| Windows 11, two monitors | Capture and restore at 100%, 125% and 150% scaling. Move the displays, disconnect the saved monitor, rerun and verify placement on the primary. |
+| Windows 10 | Check installed and portable profiles, repeat launch, and verify that minimized and protected windows are handled safely. |
 | XFCE on X11 | Capture, activation, move and resize, maximized restore, WM refusal and monitor fallback. |
-| KDE on Wayland | Create and run an application, file, folder and URL. Check the capture and placement explanatory state. |
+| KDE on Wayland | Launch an application, file, folder and URL. Test the configured shortcut through the desktop portal. Confirm the UI explains that capture and placement are unavailable. |
 
 On each session, check EN and RU, light and dark palettes, keyboard ordering and selection, large text and narrow
 windows. Use a disposable v9 profile with an app and scenario. Check the pre-migration snapshot, restart with the
@@ -130,8 +150,8 @@ should show its missing application after deletion and regain the link and layou
 
 ### Five-person opt-in pilot
 
-Use test packages from the `rebranding` commit under review and assign one tester to each matrix row.
-Record the commit, OS/session, display count and scale for each participant, plus any unrepresented environment.
+Use v0.10.0 candidate packages and assign one tester to each interactive matrix row.
+Record the package, commit, OS/session, display count and scale for each participant, plus any unrepresented environment.
 Use a separate test profile or export a full backup first. Ask each tester to share only observations and any
 run diagnostics they choose to export. The export contains status codes and durations. Paths, window titles,
 workspace names, and URL contents stay local.
@@ -151,4 +171,5 @@ workspace names, and URL contents stay local.
 | Zero data loss, unexpected termination, unsafe moves, critical crashes, corruption or unintended launches | Incident count, details and disposition |
 
 Collect raw counts and qualitative observations. The sample size is five. Review the feedback and repeat the
-affected checks before integrating the single v0.9.0 pull request. Pilot observations are pending.
+affected checks on the final candidate. The original workspace release was
+[Fora.Deck v0.9.0](https://github.com/ForaSource/Fora.Deck/releases/tag/v0.9.0).

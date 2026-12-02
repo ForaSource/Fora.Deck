@@ -2,6 +2,7 @@
 #include <exception>
 #include <QApplication>
 #include <QBuffer>
+#include <QByteArrayView>
 #include <QClipboard>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -16,7 +17,6 @@
 #include <QLineEdit>
 #include <QLocalServer>
 #include <QLocalSocket>
-#include <QNetworkReply>
 #include <QPainter>
 #include <QRandomGenerator>
 #include <QSaveFile>
@@ -95,7 +95,26 @@ QString import_code() {
 }
 #endif
 
+constexpr qsizetype favicon_byte_limit = 256 * 1024;
+
+QByteArray embedded_favicon(const QUrl &source) {
+    if (source.scheme() != "data")
+        return {};
+    const auto encoded = source.toEncoded(QUrl::RemoveFragment);
+    if (encoded.size() > favicon_byte_limit || !encoded.startsWith("data:image/"))
+        return {};
+    const auto separator = encoded.indexOf(',');
+    if (separator < 0)
+        return {};
+    const auto data = QByteArray::fromPercentEncoding(encoded.sliced(separator + 1));
+    if (QByteArrayView(encoded).first(separator).endsWith(";base64"))
+        return QByteArray::fromBase64(data, QByteArray::AbortOnBase64DecodingErrors);
+    return data;
+}
+
 QIcon read_favicon(QByteArray bytes) {
+    if (bytes.isEmpty() || bytes.size() > favicon_byte_limit)
+        return {};
     QBuffer buffer(&bytes);
     buffer.open(QIODevice::ReadOnly);
     QImageReader reader(&buffer);
@@ -148,60 +167,15 @@ QUrl capture_favicon(const QJsonArray &favicons, const int index, const QString 
 #endif
 }
 
-BrowserTabIcons::BrowserTabIcons(QTreeWidget &tree)
-    : tree(tree), web_icon(appearance::icon("web", tree.palette().color(QPalette::PlaceholderText))) {
+BrowserTabIcons::BrowserTabIcons(const QTreeWidget &tree)
+    : web_icon(appearance::icon("web", tree.palette().color(QPalette::PlaceholderText))) {
 }
 
-void BrowserTabIcons::set(QTreeWidgetItem &item, const browser_capture_link &link) {
-    item.setIcon(0, web_icon);
-    if (!link.favicon_data.isEmpty()) {
-        const auto icon = read_favicon(link.favicon_data);
-        if (!icon.isNull()) {
-            item.setIcon(0, icon);
-            return;
-        }
-    }
-    const auto source = link.favicon;
-    if (source.isEmpty() || !source.isValid())
-        return;
-    const auto pending_row = QPersistentModelIndex(tree.indexFromItem(&item));
-    if (auto found = entries.find(source); found != entries.end()) {
-        if (!found->icon.isNull())
-            item.setIcon(0, found->icon);
-        else if (!found->waiting.isEmpty())
-            found->waiting.append(pending_row);
-        return;
-    }
-    entries.insert(source, {{}, {pending_row}});
-    QNetworkRequest request(source);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
-    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
-    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
-    request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
-    auto *reply = network.get(request);
-    constexpr qsizetype icon_limit = 256 * 1024;
-    reply->setReadBufferSize(icon_limit + 1);
-    QTimer::singleShot(5000, reply, [reply] {
-        if (reply->isRunning())
-            reply->abort();
-    });
-    QObject::connect(reply, &QNetworkReply::readyRead, &network, [reply] {
-        if (reply->bytesAvailable() > icon_limit)
-            reply->abort();
-    });
-    QObject::connect(reply, &QNetworkReply::finished, &network, [this, source, reply] {
-        auto &cached = entries[source];
-        if (reply->error() == QNetworkReply::NoError && reply->bytesAvailable() <= icon_limit)
-            cached.icon = read_favicon(reply->readAll());
-        if (!cached.icon.isNull()) {
-            const QSignalBlocker block(&tree);
-            for (const auto &index : cached.waiting)
-                if (auto *row = tree.itemFromIndex(index))
-                    row->setIcon(0, cached.icon);
-        }
-        cached.waiting.clear();
-        reply->deleteLater();
-    });
+void BrowserTabIcons::set(QTreeWidgetItem &item, const browser_capture_link &link) const {
+    auto icon = read_favicon(link.favicon_data);
+    if (icon.isNull())
+        icon = read_favicon(embedded_favicon(link.favicon));
+    item.setIcon(0, icon.isNull() ? web_icon : icon);
 }
 
 #ifdef FORADECK_ENABLE_BROWSER_EXTENSION
