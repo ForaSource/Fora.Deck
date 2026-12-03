@@ -213,8 +213,14 @@ function install_upgrade([string]$previous_setup, [string]$setup, [string]$insta
 }
 
 function uninstall_candidate([string]$install_path, [string]$label) {
-    invoke_installer "$install_path/unins000.exe" `
+    $uninstaller = Join-Path $install_path 'unins000.exe'
+    invoke_installer $uninstaller `
         "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$scratch/$label-uninstall.log`""
+    # Inno Setup's second process deletes the original executable after it exits.
+    $cleanup = [Diagnostics.Stopwatch]::StartNew()
+    while ($cleanup.Elapsed.TotalSeconds -lt 10 -and (Test-Path -LiteralPath $uninstaller)) {
+        Start-Sleep -Milliseconds 100
+    }
     foreach ($file in @('foradeck.exe', 'XLibrary.exe', 'unins000.exe')) {
         if (Test-Path -LiteralPath "$install_path/$file") { throw "${label}: Uninstall left '$file' installed." }
     }
