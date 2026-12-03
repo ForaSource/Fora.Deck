@@ -52,8 +52,11 @@ if(FORADECK_ENABLE_BROWSER_EXTENSION)
     target_compile_definitions(desktop_motion_test PRIVATE
         FORADECK_BROWSER_HOST="$<TARGET_FILE:foradeck-browser-host>")
 endif()
-# The combined GUI scenarios can take more than a minute with debug Qt on Windows.
+# Keep a separate budget for the combined GUI scenarios under MSVC Debug.
 set_tests_properties(desktop_motion_test PROPERTIES TIMEOUT 120)
+if(MSVC)
+    set_tests_properties(desktop_motion_test PROPERTIES TIMEOUT "$<IF:$<CONFIG:Debug>,240,120>")
+endif()
 
 foradeck_add_test(notification_banner_test notification_banner_test.cpp
     ../desktop/NotificationBanner.cpp ../desktop/appearance.cpp)
