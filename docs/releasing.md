@@ -19,6 +19,14 @@ DEB uses a SemVer-to-Debian conversion from [cmake/version.cmake](../cmake/versi
 
 Public packages should come from the intended commit with a clean working tree and `source_dirty=false`. `build-info.json` records version, platform, architecture, Qt/compiler versions, configuration, source commit, dirty state and UTC packaging time. This records build inputs; it does not promise identical archive bytes between builds. Leave `FORADECK_NATIVE_CPU=OFF` for distributed binaries.
 
+Default builds omit the browser extension and its native host. For a development build of this integration,
+configure with `-DFORADECK_ENABLE_BROWSER_EXTENSION=ON`.
+To bundle a one-click Firefox install in that build, place the Mozilla-signed XPI for `browser-extension/` at
+`packaging/foradeck.xpi` before configuring the build or running the packager. CMake also accepts
+`-DFORADECK_FIREFOX_ADDON=/path/to/signed.xpi` to use an explicit package. The build and install
+steps place it alongside the development extension as `foradeck.xpi`. Verify installation from
+**Connect to browser** in a clean Firefox profile.
+
 ## Combined packaging from Windows
 
 Use PowerShell 7, a configured Windows Release build, Inno Setup 6.3+, and Docker Desktop running Linux x86_64 containers:
@@ -65,7 +73,9 @@ MSVC needs an x64 developer shell or `-MsvcRuntimePath <CRT directory>`; the def
 
 ## Linux compatibility baseline
 
-Public Linux packages target **Debian 13 x86_64**, its system **Qt 6.8.2** and **glibc 2.41**. DEB must use distribution-managed shared Qt, not a Qt SDK, testing/unstable or a newer distribution. Package ownership alone does not establish compatibility. Qt newer than 6.8.2 is rejected for DEB.
+Public Linux packages target **Debian 13 x86_64**, its system **Qt 6.8.2** and **glibc 2.41**.
+The CPack DEB generator verifies the native x86_64 build and the packaging environment, including Debian release, glibc and
+distribution-managed shared Qt. An SDK Qt build can be packaged separately as AppImage.
 
 Do not lower generated DEB dependencies: `dpkg-shlibdeps` derives them from the actual linked symbols. A DEB requiring newer Qt must be rebuilt with the baseline system Qt in a clean directory. Changing Qt or the base distribution always requires a clean build directory. Windows CI's Qt 6.8.3 is not the DEB baseline.
 
@@ -95,13 +105,15 @@ Find the generated names in the output directory, then run or install the select
 # If FUSE is unavailable:
 ./Fora.Deck-<VERSION>-linux-x86_64.AppImage --appimage-extract-and-run
 sudo apt install ./foradeck_<debian_version>_amd64.deb
-Fora.Deck
+foradeck
 sudo apt remove foradeck
 ```
 
 Replace placeholders with the actual filenames. AppImage's writable profile is `<AppImage filename>.data`; move it with the unchanged filename. DEB uses the normal XDG profile. See [profile handling](profile.md).
 
-Before publication, install the DEB in a **clean Debian 13 without Qt SDK or build packages** and run `QT_QPA_PLATFORM=offscreen foradeck --check-startup`. Checks inside the build container do not replace this requirement.
+The release workflow verifies installation, offscreen startup, X11/Xvfb startup, Wayland/Weston startup and removal of
+the DEB in a **clean Debian 13 without Qt SDK or build packages** before Draft assembly. Apply the same
+[runtime checks](testing.md#linux-packages-and-desktop) when creating packages locally.
 
 ## Dependency materials
 
@@ -122,7 +134,15 @@ Linux system Qt sources, including distribution patches, come from matching `apt
 
 [Prepare Release Draft](../.github/workflows/release.yml) runs manually from **main**. It reads `VERSION`, requires an unused `v<full-version>` tag and builds both platforms at one immutable source SHA. A prerelease suffix sets GitHub's prerelease flag; build metadata alone does not.
 
-Windows uses MinGW 13.1, Qt 6.8.3 and Inno Setup 6.3.3. Linux uses Debian 13 system Qt. Platform jobs check packages, startup and installation/removal. Draft assembly checks names, hashes, versions, architecture, Release, source SHA and `source_dirty=false`, including ZIP/AppImage embedded metadata and the actual DEB version.
+Windows uses MinGW 13.1, Qt 6.8.3 and Inno Setup 6.3.3. Linux uses Debian 13 system Qt. Platform jobs check packages, startup and installation/removal.
+Run [Windows Release Packages](../.github/workflows/windows-release-packages.yml) manually on a candidate ref
+to verify its Windows assets independently of the Draft. The same workflow gates Draft assembly.
+It upgrades verified XLibrary 0.8.1 and Fora.Deck 0.9.0 installers and checks that `XLibrary.exe` is removed.
+It verifies the Start menu and desktop shortcut targets through upgrade and removal, including preservation
+of an existing desktop shortcut when the upgrade's desktop icon task is unchecked.
+The installed app checks catalog readiness after migration and restart in a disposable profile. The job checks
+schema, SQLite integrity, application, scenario and workspace links, and profile preservation through uninstall.
+Draft assembly checks names, hashes, versions, architecture, Release, source SHA and `source_dirty=false`, including ZIP/AppImage embedded metadata and the actual DEB version.
 
 Only after both platforms pass does it create the tag and an **unpublished Draft**, containing seven assets:
 

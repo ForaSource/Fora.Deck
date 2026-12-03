@@ -83,6 +83,31 @@ private slots:
         QVERIFY(workspace_capture({}, {test_app}).isEmpty());
     }
 
+    void browser_snapshots_are_ranked_without_assigning_windows() {
+        workspace_window first = window();
+        first.executable = "chrome.exe";
+        first.title = "Research - Google Chrome";
+        auto second = first;
+        ++second.handle;
+        browser_capture_window saved{"chrome", {}, "Research", {{"Research", "https://example.org/research", {}}}};
+        saved.source = browser_capture_source::saved_session;
+        saved.profile_id = "profile:Research";
+        saved.last_active_ms = 100;
+        auto closed = saved;
+        closed.active_title = "Closed window";
+        closed.profile_id = "profile:Other";
+        closed.last_active_ms = 200;
+        auto live = saved;
+        live.source = browser_capture_source::devtools;
+        live.profile_id.clear();
+        auto firefox = live;
+        firefox.family = "firefox";
+        const QVector<browser_capture_window> snapshots{closed, saved, live, firefox};
+        const QVector<qsizetype> expected{2, 1, 0};
+        QCOMPARE(workspace_browser_snapshots(first, snapshots), expected);
+        QCOMPARE(workspace_browser_snapshots(second, snapshots), expected);
+    }
+
     void normalized_work_area() {
         const QVector<workspace_monitor> monitors{{"primary", {-1920, 60, 1920, 1020}, true},
                                                   {"small", {0, 40, 360, 180}, false}};
@@ -106,7 +131,8 @@ private slots:
         auto *controlled = backend.get();
         int launch_count = 0;
         WorkspaceCoordinator runs(
-            std::move(backend), [&](const auto &, const auto &, bool, quint64, const auto &) { return ++launch_count; },
+            std::move(backend),
+            [&](const auto &, const auto &, bool, quint64, const auto &, const auto &) { return ++launch_count; },
             [](const auto &) { return false; });
         auto item = app_item();
         item.placement = workspace_placement{"removed", {0.5, 0, 0.5, 1}, false};
@@ -124,7 +150,8 @@ private slots:
         auto backend = std::make_unique<FakeBackend>(desktop_with_windows({window(), window(2)}));
         int launches = 0;
         WorkspaceCoordinator runs(
-            std::move(backend), [&](const auto &, const auto &, bool, quint64, const auto &) { return ++launches; },
+            std::move(backend),
+            [&](const auto &, const auto &, bool, quint64, const auto &, const auto &) { return ++launches; },
             [](const auto &) { return false; });
         const auto id = runs.prepare({1, "Work", {app_item()}}, {application()});
         QTRY_VERIFY(runs.awaiting_confirmation());
@@ -138,7 +165,8 @@ private slots:
         auto backend = std::make_unique<FakeBackend>(desktop_with_windows({window()}));
         int launches = 0;
         WorkspaceCoordinator runs(
-            std::move(backend), [&](const auto &, const auto &, bool, quint64, const auto &) { return ++launches; },
+            std::move(backend),
+            [&](const auto &, const auto &, bool, quint64, const auto &, const auto &) { return ++launches; },
             [](const auto &) { return false; });
         auto configured = application();
         configured.id++;
@@ -157,7 +185,7 @@ private slots:
         auto backend = std::make_unique<FakeBackend>(desktop_with_windows());
         WorkspaceCoordinator runs(
             std::move(backend),
-            [&](const auto &, const auto &, bool, quint64, const auto &token) {
+            [&](const auto &, const auto &, bool, quint64, const auto &token, const auto &) {
                 old_token = token;
                 return ++launch_count;
             },
@@ -186,7 +214,7 @@ private slots:
     void waits_for_a_window_then_times_out() {
         auto backend = std::make_unique<FakeBackend>(desktop_with_windows());
         WorkspaceCoordinator runs(
-            std::move(backend), [](const auto &, const auto &, bool, quint64, const auto &) { return 1; },
+            std::move(backend), [](const auto &, const auto &, bool, quint64, const auto &, const auto &) { return 1; },
             [](const auto &) { return false; }, 50);
         const auto id = runs.prepare({1, "Work", {app_item()}}, {application()});
         QTRY_VERIFY(runs.awaiting_confirmation());
@@ -204,7 +232,7 @@ private slots:
         int requests = 0;
         WorkspaceCoordinator runs(
             std::move(backend),
-            [&](const auto &, const auto &, bool fresh, quint64, const auto &) {
+            [&](const auto &, const auto &, bool fresh, quint64, const auto &, const auto &) {
                 requests += fresh;
                 return 7;
             },
@@ -248,7 +276,7 @@ private slots:
         QString profile;
         WorkspaceCoordinator runs(
             std::make_unique<FakeBackend>(workspace_desktop{}),
-            [&](const auto &, const QString &selected, bool, quint64, const auto &) {
+            [&](const auto &, const QString &selected, bool, quint64, const auto &, const auto &) {
                 profile = selected;
                 return 9;
             },

@@ -8,6 +8,11 @@
 #include <stdexcept>
 
 namespace application_paths {
+inline bool startup_check() {
+    const auto arguments = QCoreApplication::arguments();
+    return arguments.contains("--check-startup") || arguments.contains("--check-installed-startup");
+}
+
 inline bool portable_mode() {
     return QFileInfo(QCoreApplication::applicationDirPath() + "/portable.flag").isFile();
 }

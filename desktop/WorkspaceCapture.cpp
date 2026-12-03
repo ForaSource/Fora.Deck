@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
+#include <QSet>
 
 #include "Application.h"
 #include "WorkspaceCapture.h"
@@ -32,6 +33,25 @@ const workspace_monitor *monitor_for_frame(const QRect &frame, const QVector<wor
         }
     }
     return best;
+}
+
+QString browser_caption(const QString &text) {
+    return text.simplified().normalized(QString::NormalizationForm_C).toCaseFolded();
+}
+
+bool browser_title_matches(const QString &caption, const browser_capture_window &window) {
+    if (caption.isEmpty())
+        return false;
+    if (caption == browser_caption(window.title))
+        return true;
+    const auto active = browser_caption(window.active_title);
+    if (active.isEmpty())
+        return false;
+    const auto suffix = window.family == "firefox" ? QStringLiteral("mozilla firefox")
+                        : window.family == "edge"  ? QStringLiteral("microsoft edge")
+                        : window.family == "brave" ? QStringLiteral("brave")
+                                                   : QStringLiteral("google chrome");
+    return caption == active || caption == active + " - " + suffix || caption == active + " — " + suffix;
 }
 }
 
@@ -119,6 +139,38 @@ QVector<workspace_capture_candidate> workspace_capture(const workspace_desktop &
         candidates.append(std::move(row));
     }
     return candidates;
+}
+
+QString workspace_browser_family(const workspace_window &window) {
+    app_record app;
+    app.path = window.executable;
+    app.target_kind = QStringLiteral("executable");
+    return Application::browser_family(app);
+}
+
+QVector<qsizetype> workspace_browser_snapshots(const workspace_window &window,
+                                               const QVector<browser_capture_window> &snapshots) {
+    const auto family = workspace_browser_family(window);
+    const auto caption = browser_caption(window.title);
+    QVector<qsizetype> options;
+    if (family.isEmpty())
+        return options;
+    QSet<qsizetype> title_matches;
+    for (qsizetype index = 0; index < snapshots.size(); ++index) {
+        const auto &snapshot = snapshots[index];
+        if (snapshot.family != family || snapshot.links.isEmpty())
+            continue;
+        options.append(index);
+        if (browser_title_matches(caption, snapshot))
+            title_matches.insert(index);
+    }
+    // Titles can recur across profiles and saved windows may already be closed. Rank the choices without assigning one.
+    std::stable_sort(options.begin(), options.end(), [&](const auto left, const auto right) {
+        if (title_matches.contains(left) != title_matches.contains(right))
+            return title_matches.contains(left);
+        return foradeck::newer_browser_window(snapshots[left], snapshots[right]);
+    });
+    return options;
 }
 
 std::optional<workspace_placement> workspace_capture_placement(const workspace_window &window,

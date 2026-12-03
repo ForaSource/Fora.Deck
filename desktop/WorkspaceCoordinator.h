@@ -45,8 +45,8 @@ class WorkspaceCoordinator : public QObject {
     Q_OBJECT
 public:
     using launch_token = std::shared_ptr<std::atomic<quint64>>;
-    using app_launcher =
-        std::function<quint64(const app_record &, const QString &, bool, quint64, const launch_token &)>;
+    using app_launcher = std::function<quint64(const app_record &, const QString &, bool, quint64, const launch_token &,
+                                               const std::optional<workspace_browser_set> &)>;
     using resource_launcher = std::function<bool(const QUrl &)>;
 
     WorkspaceCoordinator(std::unique_ptr<WorkspaceWindowBackend> backend, app_launcher launch_app,

@@ -1,0 +1,21 @@
+{
+  "name": { "message": "Fora.Deck — импорт в рабочую среду" },
+  "captureLabel": { "message": "Показывать вкладки в захвате окон" },
+  "captureHint": { "message": "Обычные веб-вкладки передаются в приложение Fora.Deck только при выборе окон для рабочего пространства." },
+  "captureSettingFailed": { "message": "Не удалось сохранить настройку захвата." },
+  "description": { "message": "Выбирайте открытые вкладки и закладки для рабочей среды Fora.Deck." },
+  "codeLabel": { "message": "Код импорта" },
+  "instructions": { "message": "Скопируйте код из окна «Из браузера» в редакторе рабочей среды Fora.Deck." },
+  "filterLabel": { "message": "Поиск по закладкам (необязательно)" },
+  "windowTabs": { "message": "Вкладки этого окна" },
+  "tabs": { "message": "Все открытые вкладки" },
+  "bookmarks": { "message": "Закладки" },
+  "reading": { "message": "Подготовка ссылок…" },
+  "permissionDenied": { "message": "Доступ отклонён. Ссылки можно вставить прямо в браузерный набор." },
+  "unsupported": { "message": "Откройте расширение в обычном окне Chrome, Edge или Firefox." },
+  "empty": { "message": "Подходящих ссылок HTTP(S) нет." },
+  "sent": { "message": "Ссылки готовы к просмотру в Fora.Deck." },
+  "requestMissing": { "message": "Откройте «Из браузера» в Fora.Deck и скопируйте текущий код импорта." },
+  "wrongBrowser": { "message": "Откройте расширение в браузере, указанном в Fora.Deck." },
+  "connectionFailed": { "message": "Связь не установлена. Нажмите «Подключить к браузеру» в Fora.Deck и проверьте код." }
+}

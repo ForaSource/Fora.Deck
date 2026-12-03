@@ -19,6 +19,7 @@
 #include "Database.h"
 #include "DesktopService.h"
 #include "GithubTokenStore.h"
+#include "LaunchArguments.h"
 #include "localization.h"
 #include "Manager.h"
 #include "PathHelpers.h"
@@ -70,17 +71,19 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
     workspaces = std::make_unique<WorkspaceCoordinator>(
         make_workspace_window_backend(QGuiApplication::platformName()),
         [this](const app_record &app, const QString &selected, const bool fresh, const quint64 generation,
-               const WorkspaceCoordinator::launch_token &token) {
+               const WorkspaceCoordinator::launch_token &token,
+               const std::optional<workspace_browser_set> &browser_set) {
             if (!is_ready() || profile_busy() || restart_pending || launching.contains(app.id))
                 return quint64{0};
             launching.insert(app.id);
             const auto request = enqueue(
                 "workspace_launch",
                 [id = app.id, context = launch_context{launch_origin::workspace, generation, app.configuration_id},
-                 token, profile = selected,
+                 token, profile = selected, browser_set,
                  mode = fresh && Application::file_target(app) ? Application::launch_mode::new_instance
                                                                : Application::launch_mode::launch](Manager &manager) {
-                    manager.launch_record(id, mode, context, token, desktop_platform::launch_application, profile);
+                    manager.launch_record(id, mode, context, token, desktop_platform::launch_application, profile,
+                                          browser_set);
                 },
                 operation_error_source::platform);
             workspace_launches.insert(request, app.id);
@@ -181,11 +184,17 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
     connect(worker, &Manager::result, this, &DesktopService::publish_result);
     connect(worker, &Manager::notification, this, &DesktopService::message);
     connect(worker, &Manager::discovery_dismissed, this, [this](const QStringList &dismissed) {
-        if (profile_busy() || restart_pending)
+        last_removal_exclusions.clear();
+        if (dismissed.isEmpty() || profile_busy() || restart_pending)
             return;
         auto targets = settings.value("sources/dismissed_targets").toStringList();
-        targets.append(dismissed);
-        targets.removeDuplicates();
+        for (const auto &target : dismissed)
+            if (!targets.contains(target)) {
+                targets.append(target);
+                last_removal_exclusions.append(target);
+            }
+        if (last_removal_exclusions.isEmpty())
+            return;
         settings.setValue("sources/dismissed_targets", targets);
         settings.sync();
         if (settings.status() != QSettings::NoError)
@@ -207,14 +216,18 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
             });
     connect(worker, &Manager::inventory_ready, this,
             [this](const quint64 id, const QVector<app_record> &records, const QVector<app_record> &removed,
-                   const QVector<discovery_issue> &issues) {
+                   const QVector<app_record> &cleanup, const QVector<discovery_issue> &issues) {
                 if (id != discovery_request_id || !is_discovering())
                     return;
                 if (discovery_cancelled->requested.load()) {
+                    scan_report = discovery_details(
+                        QCoreApplication::translate("Fora.Deck", "Scan cancelled; changes were not saved."), issues);
+                    emit discovery_report_changed();
                     publish_result({id, preview_operation, operation_state::cancelled, {}});
                     return;
                 }
                 missing_records = removed;
+                pending_inventory = inventory_choices{records, {}, cleanup};
                 present_catalog_preview(records, issues);
             });
     connect(worker, &Manager::undo_changed, this, [this](const bool available) {
@@ -395,6 +408,17 @@ quint64 DesktopService::begin_operation(const QString &operation) {
 }
 
 void DesktopService::publish_result(const operation_result &result) {
+    if (result.operation == "undo_removal" && result.state == operation_state::completed &&
+        !last_removal_exclusions.isEmpty()) {
+        auto targets = settings.value("sources/dismissed_targets").toStringList();
+        for (const auto &target : std::as_const(last_removal_exclusions))
+            targets.removeAll(target);
+        last_removal_exclusions.clear();
+        settings.setValue("sources/dismissed_targets", targets);
+        settings.sync();
+        if (settings.status() != QSettings::NoError)
+            notify(QCoreApplication::translate("Fora.Deck", "Could not save discovery exclusions."));
+    }
     if (pending_exclusions_request_id != 0 && result.id == pending_exclusions_request_id &&
         (result.state == operation_state::completed || result.state == operation_state::cancelled ||
          result.state == operation_state::error)) {
@@ -433,7 +457,7 @@ void DesktopService::publish_result(const operation_result &result) {
         library_status = result.state;
         opening_error = result.error;
         emit catalog_changed();
-        if (is_ready() && startup_inventory_pending && !QCoreApplication::arguments().contains("--check-startup")) {
+        if (is_ready() && startup_inventory_pending && !application_paths::startup_check()) {
             QTimer::singleShot(0, this, [this] {
                 if (!startup_inventory_pending)
                     return;
@@ -443,19 +467,14 @@ void DesktopService::publish_result(const operation_result &result) {
             });
         }
     }
-    if (result.id == missing_removal_request_id && result.state != operation_state::loading) {
-        missing_removal_request_id = 0;
-        missing_records.clear();
-        reviewing_missing = false;
-        if (result.state == operation_state::completed)
-            continue_inventory_review();
-        else
-            publish_result({discovery_request_id, preview_operation, result.state, {}});
-    }
     if (result.id == discovery_request_id) {
         discovery_state = result.state;
-        if (result.state != operation_state::loading)
+        if (result.state != operation_state::loading) {
             reviewing = false;
+            reviewing_missing = false;
+            missing_records.clear();
+            pending_inventory.reset();
+        }
         if (result.state == operation_state::completed) {
             scan_progress.percent = 100;
             scan_progress.stage = QCoreApplication::translate("Fora.Deck", "Scan complete");
@@ -471,8 +490,7 @@ void DesktopService::publish_result(const operation_result &result) {
     emit operation_changed(result);
     // Ошибку запуска уже показывает отдельный результат launch; сценарий сохраняет её для своих подписчиков.
     if (result.state == operation_state::error && result.operation != "run_scenario" &&
-        result.operation != "workspace_launch" &&
-        !(startup_scan && (result.id == discovery_request_id || result.operation == "remove_missing")) &&
+        result.operation != "workspace_launch" && !(startup_scan && result.id == discovery_request_id) &&
         !result.error.user_message.isEmpty())
         emit message(result.error.user_message);
     if (result.state != operation_state::loading)
@@ -662,7 +680,14 @@ quint64 DesktopService::prepare_workspace(const qint64 id) {
         return 0;
     }
     const auto found = std::ranges::find(snapshot.workspaces, id, &workspace_record::id);
-    return found == snapshot.workspaces.cend() ? 0 : workspaces->prepare(*found, snapshot.applications);
+    if (found == snapshot.workspaces.cend()) {
+        notify(QCoreApplication::translate("Workspaces", "The workspace was removed."));
+        return 0;
+    }
+    const auto run_id = workspaces->prepare(*found, snapshot.applications);
+    if (run_id)
+        emit workspace_prepared(id);
+    return run_id;
 }
 
 quint64 DesktopService::export_workspace_diagnostics(const QString &path) {
@@ -959,6 +984,7 @@ bool DesktopService::begin_catalog_preview(const QString &operation, const bool 
     preview_records.clear();
     preview_issues.clear();
     missing_records.clear();
+    pending_inventory.reset();
     reviewing_missing = false;
     startup_scan = at_startup;
     discovery_state = operation_state::loading;
@@ -1019,12 +1045,7 @@ void DesktopService::present_catalog_preview(QVector<app_record> records, QVecto
 
 void DesktopService::continue_inventory_review() {
     if (is_scan_preview() && preview_records.isEmpty()) {
-        scan_report =
-            discovery_details(QCoreApplication::translate("Fora.Deck", "No new applications found."), preview_issues);
-        emit discovery_report_changed();
-        publish_result({discovery_request_id, preview_operation, operation_state::completed, {}});
-        if (!startup_scan)
-            notify(QCoreApplication::translate("Fora.Deck", "No new applications found."));
+        apply_catalog_preview({}, false);
         return;
     }
     reviewing = true;
@@ -1035,7 +1056,7 @@ void DesktopService::continue_inventory_review() {
 }
 
 void DesktopService::keep_missing_applications() {
-    if (!reviewing_missing || missing_removal_request_id)
+    if (!reviewing_missing)
         return;
     reviewing_missing = false;
     missing_records.clear();
@@ -1056,6 +1077,7 @@ void DesktopService::clear_discovery_exclusions() {
         return;
     settings.remove("sources/excluded_configurations");
     settings.remove("sources/dismissed_targets");
+    last_removal_exclusions.clear();
     settings.sync();
     notify(QCoreApplication::translate("Fora.Deck", "Discovery exclusions cleared."));
 }
@@ -1071,16 +1093,11 @@ void DesktopService::apply_catalog_preview(const QVector<int> &rows, const bool 
             keep_missing_applications();
             return;
         }
-        QVector<app_record> removed;
+        auto &removed = pending_inventory->confirmed_removals;
         for (int row = 0; row < missing_records.size(); ++row)
             if (selected_rows.contains(row))
                 removed.append(missing_records[row]);
-        reviewing = false;
-        missing_removal_request_id =
-            enqueue("remove_missing", [removed, cancelled = discovery_cancelled](Manager &worker) {
-                worker.remove_missing_applications(removed, cancelled);
-            });
-        emit discovery_changed();
+        keep_missing_applications();
         return;
     }
     QVector<app_record> applications;
@@ -1112,6 +1129,10 @@ void DesktopService::apply_catalog_preview(const QVector<int> &rows, const bool 
     emit discovery_progress_changed();
     if (!is_json_preview())
         policy = import_conflict_policy::skip;
+    if (pending_inventory && is_scenario_active()) {
+        pending_inventory->confirmed_removals.clear();
+        pending_inventory->cleanup_candidates.clear();
+    }
     const auto report_progress = [this, request_id = discovery_request_id,
                                   last_percent = -1](const qsizetype processed, const qsizetype total) mutable {
         const auto percent = total > 0 ? 90 + static_cast<int>(9.0 * processed / total) : 99;
@@ -1132,8 +1153,9 @@ void DesktopService::apply_catalog_preview(const QVector<int> &rows, const bool 
     enqueue(
         preview_operation,
         [applications = std::move(applications), issues = std::move(issues), cancelled = discovery_cancelled, policy,
-         report_progress, quiet = startup_scan](Manager &worker) mutable {
-            worker.apply_catalog_preview(applications, std::move(issues), cancelled, policy, report_progress, quiet);
+         report_progress, quiet = startup_scan, inventory = std::move(pending_inventory)](Manager &worker) mutable {
+            worker.apply_catalog_preview(applications, std::move(issues), cancelled, policy, report_progress, quiet,
+                                         inventory);
         },
         operation_error_source::sqlite, discovery_request_id);
 }
@@ -1178,15 +1200,15 @@ void DesktopService::discover(const bool at_startup) {
                 },
                 Qt::QueuedConnection);
         };
-    auto *watcher = new QFutureWatcher<std::pair<QVector<app_record>, QVector<discovery_issue>>>(this);
+    auto *watcher = new QFutureWatcher<discovery_inventory>(this);
     connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher] {
         try {
             auto result = watcher->result();
             if (discovery_cancelled->requested.load()) {
                 const auto message = discovery_summary(
-                    0, result.second,
+                    0, result.issues,
                     QCoreApplication::translate("Fora.Deck", "Scan cancelled; changes were not saved."));
-                scan_report = discovery_details(message, result.second);
+                scan_report = discovery_details(message, result.issues);
                 emit discovery_report_changed();
                 publish_result({discovery_request_id, "discover", operation_state::cancelled, {}});
                 if (!startup_scan)
@@ -1198,10 +1220,8 @@ void DesktopService::discover(const bool at_startup) {
                 !is_scenario_active() && settings.value("sources/remove_unavailable_without_icons", true).toBool();
             enqueue(
                 "discover",
-                [records = std::move(result.first), issues = std::move(result.second), cancelled = discovery_cancelled,
-                 remove_without_icons](Manager &worker) {
-                    worker.review_inventory(records, issues, cancelled, remove_without_icons);
-                },
+                [inventory = std::move(result), cancelled = discovery_cancelled, remove_without_icons](
+                    Manager &worker) { worker.review_inventory(inventory, cancelled, remove_without_icons); },
                 operation_error_source::filesystem, discovery_request_id);
         } catch (const DiscoveryCancelled &) {
             const auto message = discovery_summary(
@@ -1224,12 +1244,10 @@ void DesktopService::discover(const bool at_startup) {
         }
         watcher->deleteLater();
     });
-    watcher->setFuture(QtConcurrent::run(&discovery_pool, [registry, start_menu, cancelled = discovery_cancelled,
-                                                           report_progress] {
-        QVector<discovery_issue> issues;
-        auto applications = Application::discover(registry, start_menu, issues, cancelled->requested, report_progress);
-        return std::make_pair(std::move(applications), std::move(issues));
-    }));
+    watcher->setFuture(
+        QtConcurrent::run(&discovery_pool, [registry, start_menu, cancelled = discovery_cancelled, report_progress] {
+            return Application::discover(registry, start_menu, cancelled->requested, report_progress);
+        }));
 }
 
 void DesktopService::cancel_discovery() {
@@ -1245,7 +1263,9 @@ void DesktopService::cancel_discovery() {
         missing_records.clear();
         reviewing_missing = false;
         scan_report = discovery_details(
-            QCoreApplication::translate("Fora.Deck", "Import cancelled; changes were not saved."), preview_issues);
+            is_scan_preview() ? QCoreApplication::translate("Fora.Deck", "Scan cancelled; changes were not saved.")
+                              : QCoreApplication::translate("Fora.Deck", "Import cancelled; changes were not saved."),
+            preview_issues);
         emit discovery_report_changed();
         publish_result({discovery_request_id, preview_operation, operation_state::cancelled, {}});
         return;
@@ -1474,16 +1494,27 @@ bool DesktopService::reset_settings() {
 void DesktopService::restart_application() {
     if (profile_busy())
         return;
-    auto arguments = QCoreApplication::arguments().mid(1);
-    arguments.removeAll("--check-startup");
-    if (!arguments.contains("--wait-for-profile"))
-        arguments.append("--wait-for-profile");
-    if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), arguments,
-                                 QCoreApplication::applicationDirPath())) {
-        notify(QCoreApplication::translate("Fora.Deck", "Could not restart Fora.Deck. Close and open it manually."));
-        return;
+    try {
+        QProcess process;
+        const auto image = application_paths::appimage_file();
+        const auto program = image.isEmpty() ? QCoreApplication::applicationFilePath() : image;
+        process.setProgram(program);
+        process.setWorkingDirectory(QFileInfo(program).absolutePath());
+        process.setArguments(foradeck::restart_arguments(QCoreApplication::arguments().mid(1)));
+#ifdef Q_OS_LINUX
+        if (!image.isEmpty()) {
+            // The running AppImage's mount may disappear when this process exits.
+            process.setProcessEnvironment(Application::environment());
+        }
+#endif
+        if (process.startDetached()) {
+            QCoreApplication::quit();
+            return;
+        }
+    } catch (const std::exception &error) {
+        qWarning("%s", error.what());
     }
-    QCoreApplication::quit();
+    notify(QCoreApplication::translate("Fora.Deck", "Could not restart Fora.Deck. Close and open it manually."));
 }
 
 namespace {
@@ -1646,13 +1677,15 @@ bool DesktopService::set_target_shortcut(const bool scenario, const qint64 id, c
     const auto key = shortcut_target_key(scenario, id);
     if (previous == sequence && (sequence.isEmpty() || registered_target_shortcuts.value(key) == sequence))
         return true;
-    auto candidate = std::make_unique<GlobalHotkey>();
+    auto candidate = std::make_unique<GlobalHotkey>(key);
     connect(candidate.get(), &GlobalHotkey::registration_failed, this,
             [this, key, source = candidate.get()](const QString &message) {
                 shortcut_registration_failed(source, key, message);
             });
-    connect(candidate.get(), &GlobalHotkey::activated, this, [this, scenario, id] {
-        if (!is_ready() || profile_busy() || restart_pending)
+    connect(candidate.get(), &GlobalHotkey::activated, this, [this, key, source = candidate.get(), scenario, id] {
+        const auto current = target_hotkeys.find(key);
+        if (!is_ready() || profile_busy() || restart_pending || current == target_hotkeys.end() ||
+            current->second.get() != source)
             return;
         if (scenario)
             run_scenario(id);
@@ -1741,14 +1774,16 @@ void DesktopService::sync_target_hotkeys() {
         }
         auto &hotkey = target_hotkeys[key];
         if (!hotkey) {
-            hotkey = std::make_unique<GlobalHotkey>();
+            hotkey = std::make_unique<GlobalHotkey>(key);
             connect(hotkey.get(), &GlobalHotkey::registration_failed, this,
                     [this, key, source = hotkey.get()](const QString &message) {
                         shortcut_registration_failed(source, key, message);
                     });
             connect(hotkey.get(), &GlobalHotkey::activated, this,
-                    [this, scenario = binding.scenario, id = binding.target_id] {
-                        if (!is_ready() || profile_busy() || restart_pending)
+                    [this, key, source = hotkey.get(), scenario = binding.scenario, id = binding.target_id] {
+                        const auto current = target_hotkeys.find(key);
+                        if (!is_ready() || profile_busy() || restart_pending || current == target_hotkeys.end() ||
+                            current->second.get() != source)
                             return;
                         if (scenario)
                             run_scenario(id);

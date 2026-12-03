@@ -18,8 +18,9 @@ The contract is defined by [UiRegistry.h](../desktop/UiRegistry.h). Modules impl
 to replace registered widget factories or append styles. Build against matching Fora.Deck headers, architecture, compiler, and runtime ABI.
 Qt also applies its own platform/build checks.
 
-Before instantiation, Fora.Deck requires Qt's embedded IID `io.github.ForaSource.ForaDeck.UiPlugin/1.0`, a matching Qt major version,
-and a required Qt minor version no newer than the running application. These checks cannot prove binary compatibility.
+Before instantiation, Fora.Deck accepts Qt's embedded IID `io.github.ForaSource.ForaDeck.UiPlugin/1.0` or the XLibrary IID
+`org.xlibrary.desktop.UiPlugin/1.0`. The Qt major version must match and the required Qt minor version must be no newer
+than the running application's. These checks cannot prove binary compatibility.
 Existing IID 1.0 modules do not need custom metadata. Optional custom `MetaData` strings `name`, `version`, and `author`
 (also accepted as `Name`, `Version`, and `Author`) appear in settings; absent names fall back to filenames.
 

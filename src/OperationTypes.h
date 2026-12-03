@@ -91,6 +91,7 @@ inline QString discovery_summary(const qsizetype added, const QVector<discovery_
             ++duplicates;
             break;
         case discovery_issue_kind::skipped:
+        case discovery_issue_kind::missing_target:
             ++skipped;
             break;
         case discovery_issue_kind::error:
@@ -111,8 +112,8 @@ inline QString discovery_details(const QString &summary, const QVector<discovery
     for (const auto &issue : issues) {
         const auto kind =
             issue.kind == discovery_issue_kind::duplicate ? QCoreApplication::translate("Fora.Deck", "Duplicate")
-            : issue.kind == discovery_issue_kind::skipped ? QCoreApplication::translate("Fora.Deck", "Skipped")
-                                                          : QCoreApplication::translate("Fora.Deck", "Error");
+            : issue.kind == discovery_issue_kind::error   ? QCoreApplication::translate("Fora.Deck", "Error")
+                                                          : QCoreApplication::translate("Fora.Deck", "Skipped");
         details.append(QString("[%1] %2: %3").arg(kind, issue.source, issue.reason));
     }
     return details.join('\n');

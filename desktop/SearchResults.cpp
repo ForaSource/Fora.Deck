@@ -158,6 +158,7 @@ public:
             entry.type == search_entry::kind::application                                                    ? "app"
             : (entry.type == search_entry::kind::directory || entry.type == search_entry::kind::open_folder) ? "folder"
             : entry.type == search_entry::kind::calculation ? "calculator"
+            : entry.type == search_entry::kind::workspace   ? "workspaces"
                                                             : "file";
         auto icon = appearance::icon(icon_name, option.palette.color(QPalette::PlaceholderText));
         if (entry.type == search_entry::kind::application) {
@@ -199,8 +200,9 @@ public:
             painter->setFont(option.font);
             painter->setPen(option.palette.color(QPalette::Text));
         }
-        const auto path = QDir::toNativeSeparators(entry.path);
-        if (!compact && !path.isEmpty() && path != entry.title) {
+        const auto detail =
+            entry.type == search_entry::kind::workspace ? entry.path : QDir::toNativeSeparators(entry.path);
+        if ((!compact || entry.type == search_entry::kind::workspace) && !detail.isEmpty() && detail != entry.title) {
             const auto title_rect = text_rect.adjusted(0, 0, 0, -text_rect.height() / 2);
             painter->drawText(
                 title_rect, Qt::AlignBottom | Qt::AlignLeft,
@@ -211,7 +213,7 @@ public:
             painter->setPen(option.palette.color(QPalette::PlaceholderText));
             const auto path_rect = text_rect.adjusted(0, text_rect.height() / 2 + 2, 0, 0);
             painter->drawText(path_rect, Qt::AlignTop | Qt::AlignLeft,
-                              QFontMetrics(detail_font).elidedText(path, Qt::ElideMiddle, path_rect.width()));
+                              QFontMetrics(detail_font).elidedText(detail, Qt::ElideMiddle, path_rect.width()));
         } else {
             painter->drawText(
                 text_rect, Qt::AlignVCenter | Qt::AlignLeft,
@@ -288,6 +290,10 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
     });
     connect(&service.model, &QAbstractItemModel::dataChanged, viewport(), qOverload<>(&QWidget::update));
     connect(&service, &DesktopService::catalog_changed, this, [this] {
+        if (this->compact && this->input.text().trimmed().startsWith('@')) {
+            update_query();
+            return;
+        }
         if (files_enabled)
             return;
         if (special) {
@@ -376,6 +382,8 @@ void SearchResults::replace_entries(QVector<search_entry> entries) {
     const auto scroll_position = visible_view->verticalScrollBar()->value();
     const auto previous = currentIndex().isValid() ? results->entries[currentIndex().row()] : search_entry{};
     const auto same_entry = [](const search_entry &a, const search_entry &b) {
+        if (a.type == search_entry::kind::workspace || b.type == search_entry::kind::workspace)
+            return a.type == b.type && a.workspace_id == b.workspace_id;
         return a.type == b.type && a.path == b.path && a.application_id == b.application_id;
     };
     results->replace(std::move(entries));
@@ -489,6 +497,37 @@ void SearchResults::update_query(const bool debounce_files) {
         return;
     }
     const auto text = input.text().trimmed();
+    if (compact && text.startsWith('@')) {
+        special = true;
+        rendered_file_query.reset();
+        file_matches.clear();
+        const SearchQuery query(text.mid(1).trimmed());
+        QVector<search_entry> entries;
+        for (const auto &workspace : service.catalog().workspaces) {
+            const auto rank = query.rank(SearchQuery::prepare(workspace.name, {}, {}), false);
+            if (rank >= 0) {
+                const auto count = static_cast<int>(workspace.items.size());
+                const auto detail =
+                    count == 1
+                        ? QCoreApplication::translate("Workspaces", "Run workspace · 1 resource")
+                        : QCoreApplication::translate("Workspaces", "Run workspace · %n resources", nullptr, count);
+                search_entry entry{search_entry::kind::workspace, workspace.name, detail};
+                entry.rank = rank;
+                entry.workspace_id = workspace.id;
+                entries.append(std::move(entry));
+            }
+        }
+        std::stable_sort(entries.begin(), entries.end(),
+                         [](const auto &left, const auto &right) { return left.rank < right.rank; });
+        if (entries.isEmpty())
+            entries.append({search_entry::kind::message,
+                            service.catalog().workspaces.isEmpty()
+                                ? QCoreApplication::translate("Workspaces", "Create a workspace in Fora.Deck first.")
+                                : QCoreApplication::translate("Workspaces", "No workspaces match your search."),
+                            {}});
+        replace_entries(std::move(entries));
+        return;
+    }
     special = files_enabled && search_query::is_path(text);
     if (special) {
         rendered_file_query.reset();
@@ -637,6 +676,9 @@ void SearchResults::activate_current() {
         input.setFocus();
     } else if (entry.type == search_entry::kind::application) {
         pending_launch = service.request_launch(entry.application_id);
+    } else if (entry.type == search_entry::kind::workspace) {
+        if (service.prepare_workspace(entry.workspace_id))
+            emit workspace_activated();
     } else if ((entry.type == search_entry::kind::file || entry.type == search_entry::kind::working_file)) {
         if (!entry.available || (entry.type == search_entry::kind::working_file &&
                                  !FileManager::can_open(entry.path, entry.volume_root, entry.volume_device))) {

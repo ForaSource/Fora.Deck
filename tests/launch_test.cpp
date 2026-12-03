@@ -1,12 +1,92 @@
+#include <QFuture>
+#include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest>
+#include <QUuid>
 
+#include "browser_session.h"
+#include "browser_session_fixture.h"
 #include "LaunchArguments.h"
 #include "Manager.h"
 
 class LaunchTest : public QObject {
     Q_OBJECT
 private slots:
+    void startup_restart_keeps_only_persistent_options() {
+        using namespace foradeck;
+        const auto launch = startup_request({"--background", "--launch-id", "9007199254740993", "--safe-mode"});
+        QVERIFY(launch);
+        QCOMPARE(launch->value("command").toString(), QString("launch"));
+        QCOMPARE(launch->value("id").toString(), QString("9007199254740993"));
+        const auto scenario = startup_request({"--scenario-id", "12"});
+        QVERIFY(scenario);
+        QCOMPARE(scenario->value("command").toString(), QString("scenario"));
+        QVERIFY(!startup_request({"--launch-id", "1", "--scenario-id", "2"}));
+        QVERIFY(!startup_request({"--launch-id", "1", "--launch-id", "2"}));
+        QVERIFY(!startup_request({"--scenario-id", "0"}));
+        QVERIFY(!startup_request({"--overlay", "--scenario-id", "2"}));
+        for (const auto &option : {"--launch-id", "--scenario-id"}) {
+            const auto restarted = restart_arguments(
+                {"--background", option, "12", "--safe-mode", "--overlay", "--wait-for-profile", "--check-startup"});
+            QCOMPARE(restarted, (QStringList{"--background", "--safe-mode", "--wait-for-profile"}));
+            const auto next = startup_request(restarted);
+            QVERIFY(next);
+            QCOMPARE(next->value("command").toString(), QString("show"));
+            QVERIFY(!next->contains("id"));
+        }
+    }
+
+    void startup_channel_acknowledges_only_queued_commands() {
+        using namespace foradeck;
+        const auto name = "foradeck-test-" + QUuid::createUuid().toString(QUuid::Id128);
+        QLocalServer server;
+        QList<QJsonObject> queued;
+        accept_startup_requests(server, server, [&](QJsonObject request) { queued.append(std::move(request)); });
+        auto forward = [name](QJsonObject request) {
+            return QtConcurrent::run([name, request] { return forward_startup_request(name, request, 1500); });
+        };
+        auto early = forward(*startup_request({"--launch-id", "12"}));
+        QTest::qWait(75);
+        QVERIFY(!early.isFinished());
+        QVERIFY(server.listen(name));
+        QTRY_VERIFY(early.isFinished());
+        QCOMPARE(early.result(), startup_delivery::queued);
+        QCOMPARE(queued.size(), 1);
+        QCOMPARE(queued.front().value("id").toString(), QString("12"));
+
+        auto invalid = forward(QJsonObject{{"command", "scenario"}, {"id", "0"}});
+        QTRY_VERIFY(invalid.isFinished());
+        QCOMPARE(invalid.result(), startup_delivery::rejected);
+        QCOMPARE(queued.size(), 1);
+    }
+
+    void startup_channel_requires_confirmation() {
+        using namespace foradeck;
+        const auto name = "foradeck-test-" + QUuid::createUuid().toString(QUuid::Id128);
+        QLocalServer server;
+        bool disconnected = false;
+        QVERIFY(server.listen(name));
+        connect(&server, &QLocalServer::newConnection, &server, [&] {
+            auto *socket = server.nextPendingConnection();
+            const auto drop = [&disconnected, socket] {
+                disconnected = true;
+                socket->disconnectFromServer();
+            };
+            connect(socket, &QLocalSocket::readyRead, &server, drop);
+            if (socket->bytesAvailable())
+                drop();
+        });
+        auto request =
+            QtConcurrent::run([name] { return forward_startup_request(name, *startup_request({"--overlay"}), 1200); });
+        QTRY_VERIFY(request.isFinished());
+        QVERIFY(disconnected);
+        QCOMPARE(request.result(), startup_delivery::unconfirmed);
+    }
+
     void split_arguments_data() {
         QTest::addColumn<QByteArray>("input");
         QTest::addColumn<QByteArrayList>("expected");
@@ -56,6 +136,88 @@ private slots:
             << true << false << true << operation_state::error << operation_error_source::validation;
         QTest::newRow("launcher-failed") << true << true << false << operation_state::error
                                          << operation_error_source::platform;
+    }
+
+    void browser_set_launch_arguments() {
+        app_record browser;
+#ifdef Q_OS_WIN
+        browser.path = "C:/Program Files/Browser/msedge.exe";
+#else
+        browser.path = "/usr/bin/microsoft-edge";
+#endif
+        browser.default_launch_profile = "private";
+        const QStringList links{"https://example.org/b?q=one%20two", "https://example.org/a#top"};
+        const auto normal = Application::with_workspace_browser_set(browser, {}, {false, links});
+        QCOMPARE(normal.arguments.trimmed(), QString("--new-window \"https://example.org/b?q=one%20two\" "
+                                                     "\"https://example.org/a#top\""));
+        QVERIFY(normal.default_launch_profile.isEmpty());
+        const auto private_set = Application::with_workspace_browser_set(browser, {}, {true, links});
+        QVERIFY(private_set.arguments.trimmed().startsWith("--new-window --inprivate "));
+        browser.arguments = "--profile-directory=Different";
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,
+                                 Application::with_workspace_browser_set(browser, {}, {false, links}));
+        browser.arguments.clear();
+#ifdef Q_OS_WIN
+        browser.path = "C:/Program Files/Browser/firefox.exe";
+#else
+        browser.path = "/usr/bin/firefox";
+#endif
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument,
+                                 Application::with_workspace_browser_set(browser, {}, {true, links}));
+        QCOMPARE(Application::with_workspace_browser_set(browser, {}, {true, {links.front()}}).arguments.trimmed(),
+                 QString("-private-window \"https://example.org/b?q=one%20two\""));
+    }
+
+    void reads_firefox_session_tabs() {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        QDir directory(profile.path());
+        QVERIFY(directory.mkpath("sessionstore-backups"));
+        const QByteArray json =
+            "{\"windows\":[{\"selected\":2,\"tabs\":["
+            "{\"index\":2,\"entries\":[{\"url\":\"https://example.org/old\"},"
+            "{\"url\":\"https://example.org/first\",\"title\":\"First\"}]},"
+            "{\"index\":1,\"lastAccessed\":1795876799000,\"image\":\"data:image/png;base64,YQ==\","
+            "\"entries\":[{\"url\":\"https://example.org/second\",\"title\":\"Second\"}]},"
+            "{\"index\":1,\"entries\":[{\"url\":\"about:config\"}]}]},"
+            "{\"isPrivate\":true,\"tabs\":[{\"index\":1,\"entries\":[{\"url\":\"https://example.org/private\"}]}]}]}";
+        const auto bytes = firefox_session_fixture(json);
+        QFile file(directory.filePath("sessionstore-backups/recovery.jsonlz4"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(bytes), bytes.size());
+        file.close();
+
+        const auto windows = foradeck::read_browser_session(profile.path(), "firefox");
+        QCOMPARE(windows.size(), 1);
+        QCOMPARE(windows.front().active_title, "Second");
+        QCOMPARE(windows.front().last_active_ms, qint64{1795876799000});
+        QCOMPARE(windows.front().links.size(), 2);
+        QCOMPARE(windows.front().links.front().url, "https://example.org/first");
+        QCOMPARE(windows.front().links.back().url, "https://example.org/second");
+        QCOMPARE(windows.front().links.back().favicon, QUrl("data:image/png;base64,YQ=="));
+    }
+
+    void reads_chromium_session_tabs() {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        QDir directory(profile.path());
+        QVERIFY(directory.mkpath("Sessions"));
+        const auto bytes = chromium_session_fixture();
+        QFile file(directory.filePath("Sessions/Session_100"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(bytes), bytes.size());
+        file.close();
+        QVERIFY(write_chromium_favicon_fixture(profile.filePath("Favicons"), QByteArray("image")));
+
+        for (const auto family : {"chrome", "edge", "brave"}) {
+            const auto windows = foradeck::read_browser_session(profile.path(), family);
+            QCOMPARE(windows.size(), 1);
+            QCOMPARE(windows.front().active_title, "page");
+            QCOMPARE(windows.front().links.size(), 2);
+            QCOMPARE(windows.front().links.front().url, "https://example.org/first");
+            QCOMPARE(windows.front().links.back().url, "https://example.org/second");
+            QCOMPARE(windows.front().links.back().favicon_data, QByteArray("image"));
+        }
     }
 
     void workspace_launch() {

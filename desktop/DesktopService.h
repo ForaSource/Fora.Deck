@@ -65,10 +65,10 @@ private:
     QStringList pending_exclusions;
     quint64 pending_exclusions_request_id = 0;
     QVector<app_record> missing_records;
+    std::optional<inventory_choices> pending_inventory;
     bool reviewing_missing = false;
     bool startup_inventory_pending = true;
     bool startup_scan = false;
-    quint64 missing_removal_request_id = 0;
     void continue_inventory_review();
     discovery_progress scan_progress;
     QString scan_report;
@@ -91,6 +91,7 @@ private:
                                          const QKeySequence &candidate, QString &error) const;
     bool reviewing = false;
     bool undo_available = false;
+    QStringList last_removal_exclusions;
     QVector<qint64> selected_ids;
     std::shared_ptr<discovery_control> discovery_cancelled = std::make_shared<discovery_control>();
     operation_state library_status = operation_state::loading;
@@ -163,8 +164,7 @@ public:
         return is_discovering() && discovery_cancelled->phase.load() == discovery_phase::cancelling;
     }
     bool can_cancel_discovery() const {
-        return is_discovering() && !missing_removal_request_id &&
-               discovery_cancelled->phase.load() == discovery_phase::running;
+        return is_discovering() && discovery_cancelled->phase.load() == discovery_phase::running;
     }
     const discovery_progress &discovery_status() const { return scan_progress; }
     QString discovery_report() const { return scan_report; }
@@ -271,6 +271,7 @@ signals:
     void application_saved(quint64 request_id, qint64 id);
     void application_resolved(quint64 request_id, const QString &requested_path, const app_record &record);
     void workspace_saved(quint64 request_id, qint64 id);
+    void workspace_prepared(qint64 id);
     void scenario_saved(quint64 request_id, qint64 id);
     void discovery_changed();
     void discovery_progress_changed();

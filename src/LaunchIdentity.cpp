@@ -135,6 +135,14 @@ sqlite3_int64 foradeck::ensure_launch_configuration(sqlite3 *const connection, c
                                         filesystem_path(record.working_directory));
     } else {
         const auto key = (kind == "aumid" ? record.path.toCaseFolded() : record.path).toStdString();
+        SqliteStatement existing(connection, "SELECT c.id FROM launch_configuration c "
+                                             "JOIN launch_target t ON t.id=c.target_id "
+                                             "WHERE t.kind=? AND t.identity_key=? AND c.invocation_key=?;");
+        existing.bind(1, kind);
+        existing.bind(2, key);
+        existing.bind(3, key);
+        if (existing.next())
+            return existing.number(0);
         SqliteStatement create_target(
             connection,
             "INSERT INTO launch_target(kind,identity_key) VALUES(?,?) ON CONFLICT(kind,identity_key) DO NOTHING;");
@@ -165,14 +173,5 @@ sqlite3_int64 foradeck::ensure_launch_configuration(sqlite3 *const connection, c
                 QCoreApplication::translate("Fora.Deck", "Launch configuration was not saved").toStdString());
         configuration_id = find.number(0);
     }
-    // Location is discovery metadata: moving a Steam library must preserve the card and target IDs.
-    SqliteStatement metadata(
-        connection,
-        "UPDATE launch_configuration SET installation_directory=?,icon_path=?,executable_path=? WHERE id=?;");
-    metadata.bind(1, record.installation_directory);
-    metadata.bind(2, record.icon_path);
-    metadata.bind(3, record.executable_path);
-    metadata.bind(4, configuration_id);
-    metadata.next();
     return configuration_id;
 }

@@ -95,7 +95,7 @@ void show_catalog_review(const ui_context &context) {
             known.contains(launch_configuration_key(record.path, record.arguments, record.working_directory));
         auto *name = new QTableWidgetItem(record.name);
         name->setFlags(name->flags() | Qt::ItemIsUserCheckable);
-        name->setCheckState(Qt::Checked);
+        name->setCheckState(removal ? Qt::Unchecked : Qt::Checked);
         if (duplicate && !removal)
             name->setToolTip(
                 QCoreApplication::translate("Fora.Deck", "This launch configuration is already in the library."));
@@ -113,6 +113,9 @@ void show_catalog_review(const ui_context &context) {
         }
     }
     layout->addWidget(table, 1);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    auto *confirm = buttons->button(QDialogButtonBox::Ok);
+    auto *cancel = buttons->button(QDialogButtonBox::Cancel);
     const auto update_count = [=] {
         int selected = 0;
         int visible = 0;
@@ -124,6 +127,8 @@ void show_catalog_review(const ui_context &context) {
                            .arg(selected)
                            .arg(table->rowCount())
                            .arg(visible));
+        if (removal)
+            confirm->setEnabled(selected > 0);
     };
     QObject::connect(table, &QTableWidget::itemChanged, dialog, [=] { update_count(); });
     const auto set_visible_checked = [=](const Qt::CheckState state) {
@@ -159,15 +164,16 @@ void show_catalog_review(const ui_context &context) {
     remember->setChecked(true);
     remember->setVisible(scan && !removal);
     layout->addWidget(remember);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    buttons->button(QDialogButtonBox::Ok)
-        ->setText(removal ? QCoreApplication::translate("Fora.Deck", "Remove selected")
-                  : scan  ? QCoreApplication::translate("Fora.Deck", "Add selected")
-                          : QCoreApplication::translate("Fora.Deck", "Import selected"));
-    buttons->button(QDialogButtonBox::Cancel)
-        ->setText(removal ? QCoreApplication::translate("Fora.Deck", "Keep all")
-                          : QCoreApplication::translate("Fora.Deck", "Cancel"));
+    confirm->setText(removal ? QCoreApplication::translate("Fora.Deck", "Remove selected")
+                     : scan  ? QCoreApplication::translate("Fora.Deck", "Add selected")
+                             : QCoreApplication::translate("Fora.Deck", "Import selected"));
+    cancel->setText(removal ? QCoreApplication::translate("Fora.Deck", "Keep all")
+                            : QCoreApplication::translate("Fora.Deck", "Cancel"));
     layout->addWidget(buttons);
+    if (removal) {
+        confirm->setAutoDefault(false);
+        cancel->setDefault(true);
+    }
     QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=] {
         QVector<int> rows;
         for (int row = 0; row < table->rowCount(); ++row)

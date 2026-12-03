@@ -90,6 +90,15 @@ QString Application::application_path(const app_record &record) {
 }
 
 void Application::validate_launch_target(const app_record &record) {
+    validate_stored_launch_target(record);
+#ifdef Q_OS_WIN
+    if (file_target(record) && (target_kind(record) != "executable" || !is_windows_launch_file(QFileInfo(record.path))))
+        throw std::invalid_argument(
+            QCoreApplication::translate("Fora.Deck", "Unsupported Windows executable target").toStdString());
+#endif
+}
+
+void Application::validate_stored_launch_target(const app_record &record) {
     const auto kind = target_kind(record);
     if (record.path.isEmpty() || record.path.size() > catalog_limits::text_length ||
         record.path.contains(QChar::Null) || record.arguments.contains(QChar::Null) ||
@@ -179,6 +188,64 @@ bool Application::target_available(const app_record &record) {
 #endif
 }
 
+namespace {
+QStorageInfo storage_for_path(const QString &path) {
+    // Windows Qt cannot look up a volume from a missing path. Resolve its nearest existing ancestor.
+    QFileInfo entry(path);
+    while (!entry.exists()) {
+        const auto parent = entry.dir().absolutePath();
+        if (parent == entry.absoluteFilePath())
+            break;
+        entry.setFile(parent);
+    }
+    return QStorageInfo(entry.absoluteFilePath());
+}
+
+bool matches_location(const QStorageInfo &volume, const QStringList &location) {
+    return location.size() == 2 && volume.isValid() && volume.isReady() &&
+           normalized_path(volume.rootPath()) == location[0] &&
+           QString::fromLatin1(volume.device().toHex()) == location[1];
+}
+}
+
+bool Application::volume_unavailable(const app_record &record, const QStringList &known_volume_roots,
+                                     const QVariantMap &verified_locations) {
+    const auto path_volume_unavailable = [&](const QString &path) {
+        if (!QFileInfo(path).isAbsolute())
+            return false;
+        const auto clean = normalized_path(path);
+        const auto verified = verified_locations.value(clean).toStringList();
+        if (verified.size() == 2 && !matches_location(storage_for_path(path), verified))
+            return true;
+
+        auto roots = known_volume_roots;
+#ifdef Q_OS_WIN
+        if (clean.size() >= 3 && clean[1] == ':')
+            roots.append(clean.left(3));
+        else if (clean.startsWith("//")) {
+            if (const auto end = clean.indexOf('/', clean.indexOf('/', 2) + 1); end > 2)
+                roots.append(clean.left(end));
+        }
+#endif
+        return std::ranges::any_of(roots, [&](const QString &root) {
+            const auto normalized_root = normalized_path(root);
+            const auto prefix = normalized_root.endsWith('/') ? normalized_root : normalized_root + '/';
+            if (clean != normalized_root && !clean.startsWith(prefix))
+                return false;
+            const QStorageInfo volume(root);
+            return !volume.isValid() || !volume.isReady() || normalized_path(volume.rootPath()) != normalized_root;
+        });
+    };
+
+    const auto kind = target_kind(record);
+    if (kind == "steam")
+        return path_volume_unavailable(record.installation_directory) ||
+               path_volume_unavailable(record.discovery_source);
+    if (kind == "desktop")
+        return path_volume_unavailable(record.path) || path_volume_unavailable(record.executable_path);
+    return kind == "executable" && path_volume_unavailable(record.path);
+}
+
 bool Application::definitely_removed(const app_record &record, const QStringList &known_volume_roots,
                                      const QVariantMap &verified_locations) {
     return !removal_reason(record, known_volume_roots, verified_locations).isEmpty();
@@ -188,28 +255,16 @@ QString Application::removal_reason(const app_record &record, const QStringList 
                                     const QVariantMap &verified_locations) {
     // Shell activation failures and a missing desktop shortcut alone do not prove an uninstall.
     const auto kind = target_kind(record);
-    if (kind != "executable" && kind != "steam" && kind != "desktop")
+    if ((kind != "executable" && kind != "steam" && kind != "desktop") ||
+        volume_unavailable(record, known_volume_roots, verified_locations))
         return {};
     const auto absent_on_local_volume = [&](const QString &text) {
         if (!QFileInfo(text).isAbsolute())
             return false;
-        const auto clean = normalized_path(text);
-        for (const auto &root : known_volume_roots) {
-            const auto prefix = normalized_path(root.endsWith('/') ? root : root + '/');
-            if (clean == prefix || clean.startsWith(prefix.endsWith('/') ? prefix : prefix + '/')) {
-                const QStorageInfo volume(root);
-                if (!volume.isValid() || !volume.isReady() ||
-                    normalized_path(volume.rootPath()) != normalized_path(root))
-                    return false;
-            }
-        }
-        const QStorageInfo volume(text);
-        if (!volume.isValid() || !volume.isReady())
-            return false;
-        const auto verified = verified_locations.value(clean).toStringList();
+        const auto volume = storage_for_path(text);
+        const auto verified = verified_locations.value(normalized_path(text)).toStringList();
         // The nearest surviving parent can belong to a different disk after an unmount.
-        if (verified.size() != 2 || verified[0] != normalized_path(volume.rootPath()) ||
-            verified[1] != QString::fromLatin1(volume.device().toHex()))
+        if (!matches_location(volume, verified))
             return false;
 #ifdef Q_OS_WIN
         if (GetDriveTypeW(QDir::toNativeSeparators(volume.rootPath()).toStdWString().c_str()) != DRIVE_FIXED)
@@ -223,8 +278,9 @@ QString Application::removal_reason(const app_record &record, const QStringList 
         auto path = filesystem_path(text);
         std::error_code error;
         const auto status = std::filesystem::symlink_status(path, error);
-        if (status.type() != std::filesystem::file_type::not_found ||
-            (error && error != std::errc::no_such_file_or_directory))
+        // MinGW can return file_type::none with ENOENT for a missing path.
+        if (error ? error != std::errc::no_such_file_or_directory
+                  : status.type() != std::filesystem::file_type::not_found)
             return false;
         // A broken symlink, inaccessible ancestor or unavailable mount must be kept.
         bool readable_parent = false;
@@ -788,12 +844,20 @@ QVector<app_record> Application::discover_steam(const QStringList &roots, QVecto
 #include <QJsonObject>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QUrl>
 
-namespace {
-QString browser_family(const app_record &record) {
+#include "browser_session.h"
+#include "WorkspaceTypes.h"
+
+QString Application::browser_family(const app_record &record) {
     if (!Application::file_target(record))
         return {};
-    const auto filename = QFileInfo(record.path).completeBaseName().toCaseFolded();
+    const QFileInfo target(record.path);
+#ifdef Q_OS_WIN
+    if (target.suffix().compare("exe", Qt::CaseInsensitive) != 0)
+        return {};
+#endif
+    const auto filename = target.completeBaseName().toCaseFolded();
     if (filename == "chrome" || filename.startsWith("google-chrome") || filename == "com.google.chrome")
         return "chrome";
     if (filename == "msedge" || filename.startsWith("microsoft-edge") || filename == "com.microsoft.edge")
@@ -804,6 +868,8 @@ QString browser_family(const app_record &record) {
         return "firefox";
     return {};
 }
+
+namespace {
 QString browser_data_root(const QString &family) {
 #ifdef Q_OS_WIN
     if (family == "firefox")
@@ -908,6 +974,35 @@ QVector<launch_profile> Application::launch_profiles(const app_record &record) {
     return profiles;
 }
 
+QVector<browser_capture_window> foradeck::saved_browser_windows(const app_record &browser, const QString &profile) {
+    const auto family = Application::browser_family(browser);
+    const auto root = browser_data_root(family);
+    if (root.isEmpty())
+        return {};
+
+    QVector<browser_capture_window> result;
+    for (const auto &option : Application::launch_profiles(browser)) {
+        if (!option.id.startsWith("profile:") || (!profile.isEmpty() && option.id != profile))
+            continue;
+        const auto name = option.id.mid(8);
+        const auto directory = family == "firefox" ? name : QDir(root).filePath(name);
+        auto windows = read_browser_session(directory, family);
+        for (auto &window : windows) {
+            window.profile_id = option.id;
+            window.source = browser_capture_source::saved_session;
+            result.append(std::move(window));
+        }
+    }
+    return result;
+}
+
+QString foradeck::browser_devtools_file(const app_record &browser) {
+    const auto family = Application::browser_family(browser);
+    if (family != "chrome" && family != "edge" && family != "brave")
+        return {};
+    return QDir(browser_data_root(family)).filePath("DevToolsActivePort");
+}
+
 bool Application::requires_fresh_launch(const app_record &record) {
     if (browser_family(record).isEmpty())
         return false;
@@ -953,6 +1048,49 @@ app_record Application::with_launch_profile(const app_record &record, const QStr
     } else
         arguments = family == "firefox" ? "-new-window about:blank" : "--new-window";
     result.arguments = arguments + (record.arguments.isEmpty() ? QString{} : ' ' + record.arguments);
+    result.default_launch_profile.clear();
+    return result;
+}
+
+app_record Application::with_workspace_browser_set(const app_record &record, const QString &profile,
+                                                   const workspace_browser_set &set) {
+    if (const auto issue = foradeck::workspace_browser_set_issue(set); !issue.isEmpty())
+        throw std::invalid_argument(issue.toStdString());
+    const auto family = browser_family(record);
+    if (family.isEmpty())
+        throw std::invalid_argument(
+            QCoreApplication::translate("Workspaces", "Choose a supported browser from the library.").toStdString());
+    static const QRegularExpression conflicting_option(
+        "(?:^|\\s)[\"']?(?:--(?:guest|app(?:-id)?|no-startup-window)|--?private|--)(?=[=\\s\"']|$)");
+    if (!record.arguments.trimmed().isEmpty() || requires_fresh_launch(record) ||
+        conflicting_option.match(configured_arguments(record)).hasMatch())
+        throw std::invalid_argument(
+            QCoreApplication::translate("BrowserSet", "Choose a browser entry without custom launch arguments.")
+                .toStdString());
+    auto result = with_launch_profile(record, profile);
+    if (family == "firefox") {
+        // Firefox forwards to the selected profile. The removed no-remote flag can consume the first link.
+        if (profile.startsWith("profile:"))
+            result.arguments = "-profile " + profile_argument(profile.mid(8));
+        if (set.private_window && set.urls.size() != 1)
+            throw std::invalid_argument(
+                QCoreApplication::translate("Workspaces", "Firefox can open one link per private browser set.")
+                    .toStdString());
+        if (set.private_window)
+            result.arguments += " -private-window";
+        else if (set.urls.size() == 1)
+            result.arguments += " -new-window";
+    } else {
+        result.arguments += " --new-window";
+        if (set.private_window)
+            result.arguments += family == "edge" ? " --inprivate" : " --incognito";
+    }
+    for (const auto &address : set.urls)
+        result.arguments += ' ' + profile_argument(QString::fromLatin1(QUrl(address, QUrl::StrictMode).toEncoded()));
+    if (result.arguments.size() + record.path.size() > 30000)
+        throw std::invalid_argument(
+            QCoreApplication::translate("Workspaces", "These links are too long to open together. Split the set.")
+                .toStdString());
     result.default_launch_profile.clear();
     return result;
 }

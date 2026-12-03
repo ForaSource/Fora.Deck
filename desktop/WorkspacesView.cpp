@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <functional>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -8,19 +9,26 @@
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QFutureWatcher>
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QItemSelectionModel>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QPlainTextEdit>
 #include <QProgressBar>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QtConcurrentRun>
+#include <QTimer>
 #include <QTreeView>
 #include <QTreeWidget>
+#include <QUrl>
 
+#include "browser_import.h"
 #include "DesktopService.h"
 #include "editors.h"
 #include "PathHelpers.h"
@@ -80,6 +88,10 @@ QIcon resource_icon(const workspace_item &item, const LibraryModel &model) {
         if (const auto *app = model.find(item.application_id))
             return model.application_icon(*app);
     return appearance::icon(kind_icon(item.kind));
+}
+
+QString resource_kind_name(const workspace_item &item) {
+    return item.browser_set ? QCoreApplication::translate("Workspaces", "Browser set") : kind_name(item.kind);
 }
 
 void setup_table(QTreeWidget *list, const QStringList &headers, const QString &name) {
@@ -426,9 +438,211 @@ std::optional<workspace_item> edit_item(DesktopService &service, const ui_contex
     return result;
 }
 
+std::optional<workspace_item> edit_browser_set(DesktopService &service, const ui_context &context, QWidget *parent,
+                                               workspace_item item) {
+    const auto tr = [](const char *text) { return QCoreApplication::translate("BrowserSet", text); };
+    QDialog dialog(parent);
+    dialog.setObjectName("browser_set_editor");
+    dialog.setWindowTitle(item.browser_set ? tr("Edit browser set") : tr("Add browser set"));
+    prepare_dialog(&dialog, context, {640, 590}, {370, 415});
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *form = new QWidget;
+    auto *fields = new QVBoxLayout(form);
+    fields->setContentsMargins(0, 0, 0, 0);
+    auto *browser = new QComboBox;
+    browser->setObjectName("browser_set_browser");
+    field(fields, tr("Browser"), browser);
+    auto *add_browser = button(tr("Add browser to library…"), "quiet", "add_app");
+    fields->addWidget(add_browser, 0, Qt::AlignLeft);
+    auto *profile = new QComboBox;
+    field(fields, tr("Launch profile"), profile);
+    auto *mode = new QComboBox;
+    mode->addItem(tr("Normal window"), false);
+    mode->addItem(tr("Private window"), true);
+    mode->setCurrentIndex(item.browser_set && item.browser_set->private_window ? 1 : 0);
+    field(fields, tr("Mode"), mode);
+    auto *name = new QLineEdit;
+    name->setMaxLength(128);
+    name->setPlaceholderText(tr("Use the browser name"));
+    if (item.browser_set) {
+        const auto *record = service.model.find(item.application_id);
+        if (!record || record->name != item.display_name)
+            name->setText(item.display_name);
+    }
+    field(fields, tr("Set name (optional)"), name);
+    QCheckBox *restore_layout = nullptr;
+    if (item.placement) {
+        restore_layout = new QCheckBox(tr("Restore captured window layout"));
+        restore_layout->setChecked(true);
+        fields->addWidget(restore_layout);
+    }
+    auto *urls = new QPlainTextEdit(item.browser_set ? item.browser_set->urls.join('\n') : QString{});
+    urls->setObjectName("browser_set_urls");
+    urls->setPlaceholderText(tr("Paste one web address per line in the order you want to open them."));
+    urls->setMinimumHeight(110);
+    auto *import = button(tr("From browser…"), nullptr, "import");
+    auto *links_header = new QHBoxLayout;
+    auto *links_label = label(tr("Web links"), "subheading");
+    links_label->setBuddy(urls);
+    urls->setAccessibleName(links_label->text());
+    links_header->addWidget(links_label, 1);
+    links_header->addWidget(import);
+    fields->addLayout(links_header);
+    fields->addWidget(urls, 1);
+    layout->addWidget(ui_helpers::scroll(form), 1);
+    auto *status = label({}, "muted");
+    layout->addWidget(status);
+    auto *save = button(item.browser_set ? tr("Apply") : tr("Add to workspace"), "primary", "save");
+    auto *buttons = dialog_buttons(save);
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    const auto addresses = [urls] {
+        auto links = urls->toPlainText().split('\n', Qt::SkipEmptyParts);
+        for (auto &link : links)
+            link = link.trimmed();
+        links.removeAll(QString{});
+        return links;
+    };
+    const auto selected_browser = [&] { return service.model.find(browser->currentData().toLongLong()); };
+    const auto refresh_status = [&] {
+        const auto *record = selected_browser();
+        if (restore_layout)
+            restore_layout->setVisible(record && record->id == item.application_id);
+        const auto family = record ? Application::browser_family(*record) : QString{};
+        const auto links = addresses();
+        const auto private_mode = mode->currentData().toBool();
+        const bool is_browser = record && !family.isEmpty();
+        const auto limit = family == "firefox" && private_mode ? 1 : foradeck::workspace_browser_url_limit;
+        import->setVisible(is_browser);
+        import->setEnabled(is_browser && links.size() < limit);
+        QString hint;
+        if (!is_browser)
+            hint = tr("Choose a browser from your library. Add it first if it is missing.");
+        else if (limit == 1)
+            hint = tr("Firefox can open one link per private browser set.");
+        else
+            hint = tr("%1 / %2 links · one per line").arg(links.size()).arg(limit);
+        if (is_browser && !record->arguments.trimmed().isEmpty()) {
+            hint = tr("Choose a browser entry without custom launch arguments.");
+            save->setEnabled(false);
+        } else if (is_browser && !links.isEmpty() && links.size() <= limit) {
+            if (const auto issue = foradeck::workspace_browser_set_issue({private_mode, links}); !issue.isEmpty()) {
+                hint = issue;
+                save->setEnabled(false);
+            } else if (!profile->currentData(Qt::UserRole + 1).toBool()) {
+                save->setEnabled(true);
+            } else {
+                hint = tr("Choose an available browser profile.");
+                save->setEnabled(false);
+            }
+        } else {
+            save->setEnabled(false);
+        }
+        status->setText(hint);
+    };
+
+    QHash<qint64, QString> profiles{{item.application_id, item.launch_profile}};
+    QObject::connect(profile, &QComboBox::activated, &dialog, [&](int) {
+        profiles.insert(browser->currentData().toLongLong(), profile->currentData().toString());
+        refresh_status();
+    });
+    const auto refresh_profiles = [&] {
+        const auto *record = selected_browser();
+        const auto selected = profiles.value(browser->currentData().toLongLong());
+        profile->clear();
+        profile->addItem(tr("Browser default"), QString{});
+        if (record) {
+            for (const auto &option : service.launch_profiles(*record))
+                if (option.kind == "user")
+                    profile->addItem(option.name, option.id);
+        }
+        if (!selected.isEmpty() && profile->findData(selected) < 0) {
+            profile->addItem(tr("Unavailable profile · %1").arg(selected.mid(8)), selected);
+            profile->setItemData(profile->count() - 1, true, Qt::UserRole + 1);
+        }
+        profile->setCurrentIndex(qMax(0, profile->findData(selected)));
+        profile->setEnabled(record != nullptr);
+        refresh_status();
+    };
+    const auto refresh_browsers = [&](const qint64 selected, const bool allow_default = false) {
+        const QSignalBlocker blocked(browser);
+        browser->clear();
+        browser->addItem(tr("Choose a browser"), 0);
+        for (const auto &record : service.catalog().applications)
+            if (!Application::browser_family(record).isEmpty())
+                browser->addItem(service.model.application_icon(record), record.name, record.id);
+        auto browser_index = qMax(0, browser->findData(selected));
+        if (!selected && allow_default && browser->count() == 2)
+            browser_index = 1;
+        browser->setCurrentIndex(browser_index);
+        refresh_profiles();
+    };
+    QObject::connect(browser, &QComboBox::currentIndexChanged, &dialog, refresh_profiles);
+    QObject::connect(&service, &DesktopService::launch_profiles_changed, &dialog, refresh_profiles);
+    QObject::connect(&service, &DesktopService::catalog_changed, &dialog,
+                     [&] { refresh_browsers(browser->currentData().toLongLong()); });
+    QObject::connect(mode, &QComboBox::currentIndexChanged, &dialog, refresh_status);
+    QObject::connect(urls, &QPlainTextEdit::textChanged, &dialog, refresh_status);
+    QObject::connect(add_browser, &QPushButton::clicked, &dialog, [&] {
+        const auto path = QFileDialog::getOpenFileName(&dialog, tr("Choose the browser application"));
+        if (!path.isEmpty()) {
+            const auto id = add_application_from_file(service, path, &dialog);
+            if (id)
+                refresh_browsers(id);
+        }
+    });
+    QObject::connect(import, &QPushButton::clicked, &dialog, [&] {
+        const auto *record = selected_browser();
+        if (!record)
+            return;
+        const auto browser_snapshot = *record;
+        const auto profile_id = profile->currentData().toString();
+        const bool profile_available = !profile->currentData(Qt::UserRole + 1).toBool();
+        const auto family = Application::browser_family(browser_snapshot);
+        const auto limit =
+            family == "firefox" && mode->currentData().toBool() ? 1 : foradeck::workspace_browser_url_limit;
+        auto links = addresses();
+        const auto preview = import_browser_links(context, &dialog, browser_snapshot, limit - links.size(), profile_id);
+        if (preview.isEmpty())
+            return;
+        const auto *current = selected_browser();
+        const bool profile_became_unavailable = profile_available && profile->currentData(Qt::UserRole + 1).toBool();
+        if (!current || current->id != browser_snapshot.id ||
+            current->configuration_id != browser_snapshot.configuration_id || current->path != browser_snapshot.path ||
+            profile->currentData().toString() != profile_id || profile_became_unavailable) {
+            status->setText(tr("The browser or profile changed. Open the import again."));
+            return;
+        }
+        links.append(preview);
+        urls->setPlainText(links.join('\n'));
+        urls->moveCursor(QTextCursor::End);
+    });
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        refresh_status();
+        if (save->isEnabled())
+            dialog.accept();
+    });
+    refresh_browsers(item.application_id, !item.browser_set);
+    if (dialog.exec() != QDialog::Accepted || !save->isEnabled())
+        return std::nullopt;
+    const auto *record = selected_browser();
+    if (!record)
+        return std::nullopt;
+    if (restore_layout && (!restore_layout->isChecked() || item.application_id != record->id))
+        item.placement.reset();
+    item.application_id = record->id;
+    item.display_name = name->text().trimmed();
+    item.launch_profile = profile->currentData().toString();
+    item.reuse_existing = false;
+    item.browser_set = workspace_browser_set{mode->currentData().toBool(), addresses()};
+    return item;
+}
+
 bool edit_workspace(DesktopService &service, const ui_context &context, QWidget *parent, workspace_record record,
                     const bool from_capture = false) {
     QDialog dialog(parent);
+    dialog.setObjectName("workspace_editor");
     dialog.setWindowTitle(record.id ? QCoreApplication::translate("Workspaces", "Edit workspace")
                                     : QCoreApplication::translate("Workspaces", "New workspace"));
     prepare_dialog(&dialog, context, {700, 580}, {390, 440});
@@ -450,6 +664,9 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
         add_actions->addWidget(add, position / 2, position % 2);
         add_buttons.append(add);
     }
+    auto *add_set = button(QCoreApplication::translate("Workspaces", "Browser set"), nullptr, "external");
+    add_set->setObjectName("add_browser_set");
+    add_actions->addWidget(add_set, 2, 0, 1, 2);
     layout->addSpacing(6);
     auto *resource_hint = label(
         QCoreApplication::translate("Workspaces", "Drag to reorder. Clear a checkbox to skip that resource."), "muted");
@@ -501,6 +718,7 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
         const auto index = selected();
         for (auto *add : add_buttons)
             add->setEnabled(!save_request && record.items.size() < foradeck::workspace_item_limit);
+        add_set->setEnabled(!save_request && record.items.size() < foradeck::workspace_item_limit);
         save->setEnabled(!save_request && !record.items.isEmpty() && !name->text().trimmed().isEmpty());
         edit->setEnabled(!save_request && index >= 0);
         remove->setEnabled(edit->isEnabled());
@@ -519,7 +737,7 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
             auto text = workspace_item_label(item, service.catalog().applications);
             if (item.kind == workspace_item_kind::application && !item.application_id)
                 text = QCoreApplication::translate("Workspaces", "Missing application · %1").arg(text);
-            auto *entry = row(items, {text, kind_name(item.kind)});
+            auto *entry = row(items, {text, resource_kind_name(item)});
             entry->setCheckState(0, item.enabled ? Qt::Checked : Qt::Unchecked);
             entry->setFlags(entry->flags() | Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled);
         }
@@ -549,10 +767,18 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
                 fill(static_cast<int>(record.items.size() - 1));
             }
         });
+    QObject::connect(add_set, &QPushButton::clicked, &dialog, [&] {
+        if (auto item = edit_browser_set(service, context, &dialog, {})) {
+            record.items.append(std::move(*item));
+            fill(static_cast<int>(record.items.size() - 1));
+        }
+    });
     const auto edit_selected = [&] {
         const auto index = selected();
         if (index >= 0 && !save_request)
-            if (auto item = edit_item(service, context, &dialog, record.items[index], true)) {
+            if (auto item = record.items[index].browser_set
+                                ? edit_browser_set(service, context, &dialog, record.items[index])
+                                : edit_item(service, context, &dialog, record.items[index], true)) {
                 record.items[index] = std::move(*item);
                 fill(index);
             }
@@ -615,24 +841,33 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     return dialog.exec() == QDialog::Accepted;
 }
 
-void capture_preview(DesktopService &service, const ui_context &context, QWidget *parent,
-                     const QVector<workspace_capture_candidate> &candidates) {
+}
+
+void show_workspace_capture(DesktopService &service, const ui_context &context, QWidget *parent,
+                            const QVector<workspace_capture_candidate> &candidates) {
+    const auto tr = [](const char *text) { return QCoreApplication::translate("Workspaces", text); };
     QDialog dialog(parent);
-    dialog.setWindowTitle(QCoreApplication::translate("Workspaces", "Capture open windows"));
-    prepare_dialog(&dialog, context, {780, 540}, {400, 320});
+    dialog.setObjectName("workspace_capture_preview");
+    dialog.setWindowTitle(tr("Capture open windows"));
+    prepare_dialog(&dialog, context, {760, 460}, {410, 310});
     auto *layout = new QVBoxLayout(&dialog);
-    layout->addWidget(label(QCoreApplication::translate("Workspaces", "Choose windows to save"), "heading"));
-    layout->addWidget(
-        label(QCoreApplication::translate(
-                  "Workspaces", "Check one window per application. Where prompted, choose a library launch option."),
-              "muted"));
-    auto *list = table({QCoreApplication::translate("Workspaces", "Detected window"),
-                        QCoreApplication::translate("Workspaces", "Library application or status")},
-                       QCoreApplication::translate("Workspaces", "Detected windows"));
-    list->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    layout->setContentsMargins(16, 14, 16, 14);
+    layout->setSpacing(10);
+    layout->addWidget(label(tr("Choose windows and tabs"), "heading"));
+    layout->addWidget(label(tr("Check one window per application and the browser tabs you want to reopen."), "muted"));
+    auto *list = table({tr("Window or tab"), tr("Application or site")}, tr("Windows and browser tabs"));
+    list->setObjectName("workspace_capture_tree");
+    list->setRootIsDecorated(true);
+    list->setIndentation(appearance::scaled(service.settings, 22));
+    list->header()->setSectionResizeMode(1, QHeaderView::Interactive);
+    list->header()->setMinimumSectionSize(appearance::scaled(service.settings, 110));
+    list->setAlternatingRowColors(false);
+    list->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     list->setUniformRowHeights(false);
     layout->addWidget(list, 1);
     list->setVisible(!candidates.isEmpty());
+    BrowserTabIcons tab_icons(*list);
     if (candidates.isEmpty())
         layout->addWidget(
             empty_card(QCoreApplication::translate("Workspaces", "No eligible windows were found."),
@@ -646,39 +881,151 @@ void capture_preview(DesktopService &service, const ui_context &context, QWidget
               "muted");
     manual_hint->hide();
     layout->addWidget(manual_hint);
+    auto *footer = new QHBoxLayout;
     auto *status = label({}, "muted");
-    layout->addWidget(status);
+    status->setObjectName("workspace_capture_summary");
+    footer->addWidget(status, 1);
     auto *next = button({}, "primary", "chevron_right");
+    next->setObjectName("workspace_capture_continue");
     auto *buttons = dialog_buttons(next);
-    layout->addWidget(buttons);
+    footer->addWidget(buttons);
+    layout->addLayout(footer);
+
+    const auto fit_preview = [&] {
+        if (candidates.isEmpty())
+            return;
+        const auto screen = dialog.screen()->availableGeometry();
+        const auto available = (screen.size() - QSize(32, 64)).expandedTo({1, 1});
+        const auto scaled = [&](const int value) { return appearance::scaled(service.settings, value); };
+        int title_width = scaled(200);
+        int details_width = scaled(220);
+        int controls_width = 0;
+        list->doItemsLayout();
+        for (auto *item = list->topLevelItem(0); item; item = list->itemBelow(item)) {
+            if (item->isFirstColumnSpanned())
+                continue;
+            const int indentation = list->indentation() * (item->parent() ? 2 : 1);
+            // Rows with embedded controls set an explicit height hint with a zero width.
+            const int title_hint = list->sizeHintForIndex(list->indexFromItem(item, 0)).width();
+            const int title_text = list->fontMetrics().horizontalAdvance(item->text(0));
+            const int title_content = qMax(title_hint, title_text + list->iconSize().width() + scaled(24));
+            title_width = qMax(title_width, title_content + indentation);
+            if (const auto *control = list->itemWidget(item, 1))
+                controls_width = qMax(controls_width, control->sizeHint().width());
+            else
+                details_width = qMax(details_width, list->sizeHintForIndex(list->indexFromItem(item, 1)).width());
+        }
+        const int scrollbar = list->verticalScrollBar()->sizeHint().width();
+        const int horizontal_inset =
+            layout->contentsMargins().left() + layout->contentsMargins().right() + 2 * list->frameWidth() + scrollbar;
+        const int second_column = qMax(controls_width, qMin(details_width, available.width() / 2));
+        list->header()->resizeSection(1, second_column);
+        const int width = qBound(qMin(dialog.minimumWidth(), available.width()),
+                                 title_width + second_column + horizontal_inset, available.width());
+        dialog.resize(width, dialog.height());
+        layout->activate();
+        list->doItemsLayout();
+        int rows_height = 0;
+        for (auto *item = list->topLevelItem(0); item && rows_height < available.height(); item = list->itemBelow(item))
+            rows_height += list->visualItemRect(item).height();
+        const int height = dialog.height() - list->viewport()->height() + rows_height;
+        dialog.resize(width, qBound(qMin(dialog.minimumHeight(), available.height()), height, available.height()));
+        if (dialog.isVisible()) {
+            const auto frame = dialog.frameGeometry();
+            dialog.move(qBound(screen.left(), frame.x(), qMax(screen.left(), screen.right() - frame.width() + 1)),
+                        qBound(screen.top(), frame.y(), qMax(screen.top(), screen.bottom() - frame.height() + 1)));
+        }
+    };
+    const auto refit = [&] { QTimer::singleShot(0, &dialog, fit_preview); };
+    QObject::connect(list, &QTreeWidget::itemExpanded, &dialog, refit);
+    QObject::connect(list, &QTreeWidget::itemCollapsed, &dialog, refit);
 
     QVector<std::optional<workspace_item>> assignments(candidates.size());
     QVector<QComboBox *> choices(candidates.size(), nullptr);
     QVector<workspace_item> selected;
+    struct branch {
+        QString family;
+        qsizetype snapshot = -1;
+        QTreeWidgetItem *controls = nullptr;
+        QComboBox *sources = nullptr;
+        QLabel *hint = nullptr;
+        QPushButton *live = nullptr;
+        QPushButton *extension = nullptr;
+    };
+    QVector<branch> branches;
+    QSet<QString> families;
+    QHash<QString, app_record> browsers;
+    for (const auto &candidate : candidates) {
+        const auto family = workspace_browser_family(candidate.window);
+        branches.append({family});
+        if (family.isEmpty())
+            continue;
+#ifdef FORADECK_ENABLE_BROWSER_EXTENSION
+        if (browser_extension_supported(family))
+            families.insert(family);
+#endif
+        app_record browser;
+        browser.path = candidate.window.executable;
+        browsers.insert(family, browser);
+    }
+    QVector<browser_capture_window> snapshots;
+    QSet<QString> connected;
+    QSet<QString> devtools_families;
+    bool fetching_saved = !browsers.isEmpty();
+    bool fetching_live = !families.isEmpty();
+
     const auto refresh_selection = [&] {
+        const QSignalBlocker block(list);
         selected.clear();
         QSet<qint64> used;
         bool duplicate = false;
+        qsizetype tab_count = 0;
+        QString issue;
         for (int index = 0; index < list->topLevelItemCount(); ++index) {
-            const auto &item = assignments[index];
-            if (!item || list->topLevelItem(index)->checkState(0) != Qt::Checked)
+            auto item = assignments[index];
+            auto *root = list->topLevelItem(index);
+            const bool included = item && root->checkState(0) == Qt::Checked;
+            const auto *app = included ? service.model.find(item->application_id) : nullptr;
+            const bool use_tabs = app && !branches[index].family.isEmpty() && app->arguments.trimmed().isEmpty() &&
+                                  Application::browser_family(*app) == branches[index].family;
+            QStringList urls;
+            for (int child_index = 0; child_index < root->childCount(); ++child_index) {
+                auto *child = root->child(child_index);
+                const auto url = child->data(0, Qt::UserRole).toString();
+                if (url.isEmpty())
+                    continue;
+                child->setDisabled(!use_tabs);
+                if (use_tabs && child->checkState(0) == Qt::Checked)
+                    urls.append(url);
+            }
+            if (!included)
                 continue;
             duplicate = duplicate || used.contains(item->application_id);
             used.insert(item->application_id);
-            selected.append(*item);
+            if (use_tabs && !urls.isEmpty()) {
+                if (issue.isEmpty())
+                    issue = foradeck::workspace_browser_set_issue({false, urls});
+                tab_count += urls.size();
+                item->browser_set = workspace_browser_set{false, std::move(urls)};
+                const auto snapshot = branches[index].snapshot;
+                const auto profile = snapshot >= 0 ? snapshots[snapshot].profile_id : QString{};
+                item->launch_profile = profile.startsWith("profile:") ? profile : QString{};
+                item->reuse_existing = false;
+            }
+            selected.append(std::move(*item));
         }
         const bool over_limit = selected.size() > foradeck::workspace_item_limit;
-        next->setEnabled(!duplicate && !over_limit);
-        next->setText(selected.isEmpty() ? QCoreApplication::translate("Workspaces", "Create manually")
-                                         : QCoreApplication::translate("Workspaces", "Review workspace"));
+        next->setEnabled(!duplicate && !over_limit && issue.isEmpty());
+        next->setText(selected.isEmpty() ? tr("Create manually") : tr("Review workspace"));
         if (duplicate)
             status->setText(QCoreApplication::translate("Workspaces", "Select only one window for each application."));
         else if (over_limit)
             status->setText(QCoreApplication::translate("Workspaces", "Select up to %1 windows.")
                                 .arg(foradeck::workspace_item_limit));
+        else if (!issue.isEmpty())
+            status->setText(issue);
         else
-            status->setText(
-                QCoreApplication::translate("Workspaces", "Applications selected: %1").arg(selected.size()));
+            status->setText(tr("Windows: %1 · Tabs: %2").arg(selected.size()).arg(tab_count));
         status->setVisible(!candidates.isEmpty());
     };
     const auto refresh_icons = [&] {
@@ -708,6 +1055,7 @@ void capture_preview(DesktopService &service, const ui_context &context, QWidget
         }
         refresh_selection();
         refresh_icons();
+        fit_preview();
     };
 
     QSet<qint64> preselected;
@@ -720,6 +1068,7 @@ void capture_preview(DesktopService &service, const ui_context &context, QWidget
         if (candidate.item && candidate.item->placement)
             app += " · " + QCoreApplication::translate("Workspaces", "Window layout");
         auto *entry = row(list, {title, app});
+        entry->setForeground(1, list->palette().brush(QPalette::PlaceholderText));
         if (!candidate.window.executable.isEmpty())
             entry->setToolTip(0, (title + '\n' + candidate.window.executable).toHtmlEscaped());
         if (candidate.item) {
@@ -817,6 +1166,194 @@ void capture_preview(DesktopService &service, const ui_context &context, QWidget
     }
     QObject::connect(&service.model, &LibraryModel::icon_ready, &dialog, refresh_icons);
     QObject::connect(list, &QTreeWidget::itemChanged, &dialog, refresh_selection);
+    QObject::connect(&service, &DesktopService::catalog_changed, &dialog, refresh_selection);
+
+    const auto note = [&](QTreeWidgetItem *root, const QString &text) {
+        auto *child = new QTreeWidgetItem(root, {text});
+        child->setFirstColumnSpanned(true);
+        child->setForeground(0, list->palette().brush(QPalette::PlaceholderText));
+        child->setToolTip(0, text.toHtmlEscaped());
+        child->setFlags(Qt::ItemIsEnabled);
+        return child;
+    };
+    const auto fill_tabs = [&](const int index, const qsizetype snapshot) {
+        const QSignalBlocker block(list);
+        auto *root = list->topLevelItem(index);
+        const auto *controls = branches[index].controls;
+        for (auto child_index = root->childCount() - 1; child_index >= 0; --child_index)
+            if (root->child(child_index) != controls)
+                delete root->takeChild(child_index);
+        if (snapshot < 0)
+            return;
+        const auto &window = snapshots[snapshot];
+        QStringList checked;
+        bool selection_limited = false;
+        int tab_index = 0;
+        for (const auto &link : window.links) {
+            const auto site = QUrl(link.url).host();
+            const auto title = link.title.simplified();
+            auto *child = new QTreeWidgetItem(QStringList{title.isEmpty() ? site : title, site});
+            root->insertChild(tab_index++, child);
+            tab_icons.set(*child, link);
+            child->setData(0, Qt::UserRole, link.url);
+            child->setToolTip(0, (title + '\n' + link.url).toHtmlEscaped());
+            child->setToolTip(1, link.url.toHtmlEscaped());
+            child->setForeground(1, list->palette().brush(QPalette::PlaceholderText));
+            auto trial = checked;
+            trial.append(link.url);
+            const bool fits = foradeck::workspace_browser_set_issue({false, trial}).isEmpty();
+            child->setCheckState(0, fits ? Qt::Checked : Qt::Unchecked);
+            if (fits)
+                checked = std::move(trial);
+            selection_limited |= !fits;
+        }
+        if (window.truncated || selection_limited)
+            note(root, tr("Tab limit reached. Choose the links you want to keep."));
+        root->setExpanded(true);
+    };
+
+    std::function<void(const QString &)> update_branches;
+    for (int index = 0; index < branches.size(); ++index) {
+        auto &branch = branches[index];
+        if (branch.family.isEmpty())
+            continue;
+        auto *root = list->topLevelItem(index);
+        branch.controls = note(root, {});
+        auto *content = new QWidget;
+        auto *controls = new QVBoxLayout(content);
+        controls->setContentsMargins(4, 3, 4, 3);
+        controls->setSpacing(4);
+        branch.hint = label({}, "muted");
+        controls->addWidget(branch.hint);
+        branch.sources = new QComboBox;
+        branch.sources->setObjectName("workspace_capture_browser_window");
+        branch.sources->setAccessibleName(tr("Browser tabs for %1").arg(root->text(0)));
+        branch.sources->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        branch.sources->setMinimumContentsLength(14);
+        controls->addWidget(branch.sources);
+        QObject::connect(branch.sources, &QComboBox::currentIndexChanged, &dialog, [&, index] {
+            auto &current = branches[index];
+            current.snapshot = current.sources->currentData().toLongLong();
+            fill_tabs(index, current.snapshot);
+            refresh_selection();
+            fit_preview();
+        });
+        const auto family = branch.family;
+        if (family != "firefox") {
+            branch.live = button(tr("Read live tabs"), "quiet", "workspaces");
+            branch.live->setAutoDefault(false);
+            controls->addWidget(branch.live, 0, Qt::AlignLeft);
+            QObject::connect(branch.live, &QPushButton::clicked, content, [&, family] {
+                auto windows = import_live_browser_windows(context, &dialog, browsers.value(family));
+                if (!windows.isEmpty()) {
+                    devtools_families.insert(family);
+                    snapshots.append(windows);
+                    update_branches(family);
+                }
+            });
+        }
+#ifdef FORADECK_ENABLE_BROWSER_EXTENSION
+        if (families.contains(family)) {
+            branch.extension = button(tr("Use browser extension"), "quiet", "settings");
+            branch.extension->setObjectName("connect_capture_browser");
+            branch.extension->setAutoDefault(false);
+            controls->addWidget(branch.extension, 0, Qt::AlignLeft);
+            QObject::connect(branch.extension, &QPushButton::clicked, content,
+                             [&, index, content, path = candidates[index].window.executable] {
+                                 app_record target;
+                                 target.path = path;
+                                 auto &current = branches[index];
+                                 current.hint->setText(setup_browser_extension(target));
+                                 current.controls->setSizeHint(0, {0, content->sizeHint().height()});
+                                 fit_preview();
+                             });
+        }
+#endif
+        list->setItemWidget(branch.controls, 0, content);
+        root->setExpanded(true);
+    }
+
+    update_branches = [&](const QString &family) {
+        for (int index = 0; index < branches.size(); ++index) {
+            const auto &branch = branches[index];
+            if (!branch.sources || (!family.isEmpty() && branch.family != family))
+                continue;
+            const auto options = workspace_browser_snapshots(candidates[index].window, snapshots);
+            const QSignalBlocker block(branch.sources);
+            branch.sources->clear();
+            branch.sources->addItem(tr("Do not include browser tabs"), qlonglong(-1));
+            for (const auto option : options) {
+                const auto &window = snapshots[option];
+                const auto title = (!window.title.isEmpty() ? window.title : window.active_title).simplified();
+                const auto caption = title.isEmpty() ? tr("Untitled window") : title.left(128);
+                const auto source = window.source == browser_capture_source::saved_session ? tr("Saved session")
+                                    : window.source == browser_capture_source::devtools    ? tr("DevTools")
+                                                                                           : tr("Browser extension");
+                const auto profile = window.profile_id.startsWith("profile:")
+                                         ? QFileInfo(window.profile_id.mid(8)).fileName()
+                                         : tr("Unknown profile");
+                auto identity = tr("Snapshot %1").arg(option + 1);
+                if (window.window_id >= 0)
+                    identity += tr(" · Browser window %1").arg(window.window_id);
+                const auto details = tr("%1 · %2 · %3 · %4").arg(caption, source, profile, identity);
+                branch.sources->addItem(details, qlonglong(option));
+                branch.sources->setItemData(branch.sources->count() - 1, details.toHtmlEscaped(), Qt::ToolTipRole);
+            }
+            // Snapshot indexes only grow during this dialog. Keep a chosen snapshot and its checked tabs intact.
+            branch.sources->setCurrentIndex(qMax(0, branch.sources->findData(qlonglong(branch.snapshot))));
+            branch.sources->setVisible(!options.isEmpty());
+            if (branch.live)
+                branch.live->setVisible(!devtools_families.contains(branch.family));
+            if (branch.extension)
+                branch.extension->setVisible(!connected.contains(branch.family));
+            if (!options.isEmpty())
+                branch.hint->setText(tr("Choose which browser window to include."));
+            else if (fetching_saved || (fetching_live && families.contains(branch.family)))
+                branch.hint->setText(tr("Looking for browser tabs…"));
+            else
+                branch.hint->setText(tr("No readable browser tabs were found."));
+            const auto *content = list->itemWidget(branch.controls, 0);
+            branch.controls->setSizeHint(0, {0, content->sizeHint().height()});
+        }
+        refresh_selection();
+        fit_preview();
+    };
+#ifdef FORADECK_ENABLE_BROWSER_EXTENSION
+    BrowserCaptureSession tab_session(
+        families, [&](const QString &family, QVector<browser_capture_window> windows, const bool limited) {
+            connected.insert(family);
+            if (limited)
+                for (auto &window : windows)
+                    window.truncated = true;
+            snapshots.append(windows);
+            update_branches(family);
+        });
+    if (tab_session.listening()) {
+        QTimer::singleShot(950, &dialog, [&] {
+            fetching_live = false;
+            update_branches({});
+        });
+    } else {
+        fetching_live = false;
+    }
+#endif
+    if (fetching_saved) {
+        auto *watcher = new QFutureWatcher<QVector<browser_capture_window>>(&dialog);
+        QObject::connect(watcher, &QFutureWatcherBase::finished, &dialog, [&, watcher] {
+            fetching_saved = false;
+            snapshots.append(watcher->result());
+            update_branches({});
+        });
+        watcher->setFuture(QtConcurrent::run([browsers] {
+            QVector<browser_capture_window> result;
+            for (const auto &browser : browsers)
+                result.append(foradeck::saved_browser_windows(browser));
+            return result;
+        }));
+    }
+    update_branches({});
+    if (list->topLevelItemCount())
+        list->setCurrentItem(list->topLevelItem(0));
     refresh_icons();
     refresh_selection();
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -824,9 +1361,11 @@ void capture_preview(DesktopService &service, const ui_context &context, QWidget
         if (edit_workspace(service, context, &dialog, {0, {}, selected}, true))
             dialog.accept();
     });
+    refit();
     dialog.exec();
 }
 
+namespace {
 bool confirm_run(const ui_context &context, QWidget *parent, const QStringList &warnings) {
     if (warnings.isEmpty())
         return true;
@@ -961,7 +1500,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
         if (workspace)
             for (const auto &item : workspace->items) {
                 auto status =
-                    !item.enabled ? QCoreApplication::translate("Workspaces", "Disabled") : kind_name(item.kind);
+                    !item.enabled ? QCoreApplication::translate("Workspaces", "Disabled") : resource_kind_name(item);
                 if (item.kind == workspace_item_kind::application &&
                     std::ranges::find(apps, item.application_id, &app_record::id) == apps.cend())
                     status = QCoreApplication::translate("Workspaces", "Missing application");
@@ -1048,6 +1587,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
 
     QObject::connect(service, &DesktopService::catalog_changed, page, [=] { reload(0); });
     QObject::connect(service, &DesktopService::workspace_saved, page, [=](quint64, const qint64 id) { reload(id); });
+    QObject::connect(service, &DesktopService::workspace_prepared, page, reload);
     QObject::connect(service, &DesktopService::profile_state_changed, page, sync_controls);
     QObject::connect(service, &DesktopService::scenario_changed, page, sync_controls);
     QObject::connect(list, &QTreeWidget::itemSelectionChanged, page, show_selected);
@@ -1099,7 +1639,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     });
     QObject::connect(runs, &WorkspaceCoordinator::capture_ready, page, [=](quint64, const auto &candidates) {
         if (runs->desktop().can_capture)
-            capture_preview(*service, context, page, candidates);
+            show_workspace_capture(*service, context, page, candidates);
     });
     QObject::connect(export_report, &QPushButton::clicked, page, [=] {
         const auto path = QFileDialog::getSaveFileName(

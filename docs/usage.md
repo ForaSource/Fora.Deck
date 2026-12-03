@@ -212,19 +212,39 @@ Stopping skips remaining steps and leaves already opened applications running.
 ## Workspaces
 
 Open **Workspaces** next to **Scenarios**. Choose **New workspace**, enter a name and use the resource buttons
-to add up to 32 library applications, files, folders or HTTP(S) links. Use **Application** to search the library.
+to add up to 32 resources, including library applications, files, folders, HTTP(S) links and browser sets.
+Use **Application** to search the library.
 Drag items or use **Move up** and **Move down** to set launch order. Clear an item's checkbox to skip it during
 runs. Use **Launch and window options** to choose a supported browser profile or set a window position.
+
+In quick search, enter `@` to list workspaces or type a name after it, for example `@fora`. Select a result
+and press **Enter** to open Workspaces and run the same preflight and launch as **Run workspace**.
 
 On Windows or a compatible local X11 session, choose **Capture open windows**. Fora.Deck preselects one window per
 unambiguously matched library application. If several launch entries share that executable, choose the one to use.
 For windows without a match, **Add file to library** opens the application editor with the detected executable path.
 The saved application is selected in the workspace preview. **Choose application** selects an existing library entry
-without copying the position of the detected window.
+without copying the position of the detected window. The preview fits the visible rows and controls within the
+monitor's available area. Scroll the list when it exceeds that area.
 
 Select **Review workspace** to name the workspace and add other resources before saving. **Back to windows** keeps
 your selection. If no windows are selected, **Create manually** opens an empty editor. Window placement is saved
 relative to the monitor's usable area. When a saved monitor is disconnected, Fora.Deck tries the primary monitor.
+
+In window capture, choose the browser snapshot under the desktop window and check the tabs to reopen.
+The choices show the source and profile when known. Fora.Deck can read the last saved session without an extension
+when Firefox, Chrome, Edge or Brave keeps a readable session file in a detected profile. Recently opened, changed
+or closed tabs may differ from that snapshot. On Windows, Chromium-based browsers can lock this file while running.
+
+In Chrome, Edge and Brave, **Read live tabs** uses the browser's local DevTools connection. Enable remote
+debugging in the browser and approve the connection if prompted. Fora.Deck reads web tabs from the
+default browser context reported by that connection. If the browser uses a separate data directory, choose
+its `DevToolsActivePort` file in the connection dialog.
+
+Fora.Deck shows the tab's favicon when the browser supplies an embedded image or has a usable image in its local cache.
+Tabs with only a web address for the favicon, or with an unusable image, show the standard web icon.
+Check the window and the tabs you want to reopen. Clearing a window keeps its tab choices available if you check it again.
+The workspace saves selected HTTP(S) links in the preview order, along with any captured window placement.
 
 Select a saved workspace and choose **Run workspace**. Review any preflight warnings and confirm. **Last run** shows each
 resource's outcome, including a missing target, an accepted open request, a reused window or verified positioning.
@@ -239,6 +259,24 @@ The operating system and each application manage the contents of opened windows.
 **Duplicate** opens an editable copy. **Delete** removes the workspace and its layout from the profile.
 Complete backups include workspaces. **Export run diagnostics** writes the last run's status, counts and timing to a
 JSON file you choose. See the [support and pilot matrix](workspaces.md).
+
+### Browser sets
+
+Choose **Browser set** in the workspace editor. Select a library browser, its window mode and a launch profile if
+available. Paste one HTTP(S) address per line in launch order. A set can hold up to 64 links, subject to the
+browser command length. Firefox supports one link in a private set. Use a browser entry without custom launch arguments.
+
+Use **From browser** and choose **Read saved tabs** or **Read live tabs**, depending on the browser.
+The preview opens the newest available browser window from that source. Select the links, add them to the set
+and save the workspace. **Run workspace** opens those links through
+the browser's normal launch command without an extension. This workflow also works on Wayland.
+
+Private tabs and non-web addresses are excluded from browser import. You can select a launch profile
+separately when saving the set.
+
+An opt-in build with the browser extension also offers **Connect to browser** in the editor or **Use browser
+extension** in window capture. Use the installed package or development build for the extension integration.
+AppImage uses saved sessions and local DevTools. See [browser setup and verification](workspaces.md#browser-set-import).
 
 ## Linux setup
 
@@ -259,5 +297,6 @@ or add a system shortcut running `foradeck --overlay`. Use the full executable o
 
 Desktop labels can vary. Portal registration needs a compatible desktop backend and user approval; a refused binding can remain saved but inactive.
 Clear or replace it to request another binding. A notification explains registration failures or lost sessions.
+The desktop may request approval again on the first run with the new stable shortcut IDs.
 X11 uses native hotkeys. Wayland activation and fullscreen stacking follow compositor policy; if activation is refused, click the search field
 or use a system shortcut. See the [verification guide](testing.md) for desktop checks that need a real interactive session.

@@ -1,4 +1,7 @@
+#include <algorithm>
+#include <cstring>
 #include <QApplication>
+#include <QBuffer>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -6,26 +9,44 @@
 #include <QDragEnterEvent>
 #include <QFile>
 #include <QFileDialog>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QMimeData>
+#include <QNetworkProxy>
+#include <QPlainTextEdit>
+#include <QProcess>
 #include <QPushButton>
+#include <QScopeGuard>
+#include <QScreen>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QSlider>
 #include <QSpinBox>
 #include <QStandardPaths>
+#include <QTableWidget>
+#include <QTcpServer>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QtTest>
 #include <QUrl>
+#include <QUuid>
 #include <QVariantAnimation>
 
 #include "appearance.h"
+#include "browser_import.h"
+#include "browser_import_protocol.h"
+#include "browser_session_fixture.h"
 #include "DesktopService.h"
 #include "MainWindow.h"
+#include "PathHelpers.h"
 #include "PlatformIntegration.h"
 #include "SearchResults.h"
+#include "WorkspacesView.h"
 
 namespace {
 void capture_widget(QWidget *widget, const QString &filename) {
@@ -33,6 +54,23 @@ void capture_widget(QWidget *widget, const QString &filename) {
     if (!directory.isEmpty())
         QVERIFY(widget->grab().save(QDir(directory).filePath(filename)));
 }
+
+#ifdef FORADECK_ENABLE_BROWSER_EXTENSION
+QString browser_host_program(QProcess &host) {
+    const auto installed = qEnvironmentVariable("FORADECK_TEST_BROWSER_HOST");
+    if (installed.isEmpty())
+        return FORADECK_BROWSER_HOST;
+    host.setWorkingDirectory(QDir::tempPath());
+#ifdef Q_OS_WIN
+    // Only the test executable needs the SDK. The host must use the installed DLLs.
+    auto environment = QProcessEnvironment::systemEnvironment();
+    const auto system_root = environment.value("SystemRoot");
+    environment.insert("PATH", system_root + "/System32;" + system_root);
+    host.setProcessEnvironment(environment);
+#endif
+    return installed;
+}
+#endif
 
 class TestDesktop {
     QTemporaryDir profile;
@@ -232,6 +270,85 @@ private slots:
         QVERIFY(desktop.service->files->persisted_saved_paths().isEmpty());
     }
 
+    void undo_removal_preserves_existing_discovery_exclusions() {
+        TestDesktop desktop;
+        desktop.service->settings.setValue("sources/registry", false);
+        desktop.service->settings.setValue("sources/start_menu", false);
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.service->discover(true);
+        QVERIFY(desktop.service->is_discovering());
+        QTRY_VERIFY(!desktop.service->is_discovering() && !desktop.service->discovery_report().isEmpty());
+        QVERIFY(desktop.service->discovery_report().contains(
+            QCoreApplication::translate("Fora.Deck", "Scan complete. Removed: %1.").arg(0)));
+        app_record first;
+        first.name = "First";
+        first.path = desktop.application_file("first-program");
+        QVERIFY(!first.path.isEmpty());
+        app_record second;
+        second.name = "Second";
+        second.path = desktop.application_file("second-program");
+        QVERIFY(!second.path.isEmpty());
+        const auto existing_exclusion = Application::target_key(first);
+        const auto added_exclusion = Application::target_key(second);
+        desktop.service->settings.setValue("sources/dismissed_targets", QStringList{existing_exclusion});
+        desktop.service->save_application(first);
+        desktop.service->save_application(second);
+        QTRY_COMPARE(desktop.service->catalog().applications.size(), 2);
+        const auto &applications = desktop.service->catalog().applications;
+        desktop.service->remove_applications({applications.front().id, applications.back().id});
+        QTRY_VERIFY(desktop.service->catalog().applications.isEmpty() && desktop.service->can_undo_removal());
+        QCOMPARE(desktop.service->settings.value("sources/dismissed_targets").toStringList(),
+                 (QStringList{existing_exclusion, added_exclusion}));
+
+        desktop.service->undo_removal();
+        QTRY_COMPARE(desktop.service->catalog().applications.size(), 2);
+        QTRY_COMPARE(desktop.service->settings.value("sources/dismissed_targets").toStringList(),
+                     QStringList{existing_exclusion});
+    }
+
+    void removal_review_requires_explicit_selection() {
+        TestDesktop desktop;
+        desktop.service->settings.setValue("sources/registry", false);
+        desktop.service->settings.setValue("sources/start_menu", false);
+        desktop.service->settings.setValue("sources/remove_unavailable_without_icons", false);
+        QTRY_VERIFY(desktop.service->is_ready());
+        app_record record;
+        record.name = "Uninstalled application";
+        record.path = desktop.application_file("uninstalled");
+        QVERIFY(!record.path.isEmpty());
+        desktop.service->save_application(record);
+        QTRY_VERIFY(desktop.service->settings.value("availability/verified_locations")
+                        .toMap()
+                        .contains(normalized_path(record.path)));
+        QVERIFY(QFile::remove(record.path));
+        const auto roots = desktop.service->settings.value("availability/volume_roots").toStringList();
+        const auto locations = desktop.service->settings.value("availability/verified_locations").toMap();
+        if (Application::removal_reason(record, roots, locations).isEmpty())
+            QSKIP("The temporary directory is not on a local volume eligible for uninstall review.");
+        desktop.service->discover(true);
+        QTRY_VERIFY(desktop.service->is_removal_preview());
+        auto *dialog = desktop.window->findChild<QDialog *>("catalog_review");
+        QVERIFY(dialog);
+        auto *table = dialog->findChild<QTableWidget *>("catalog_review_table");
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(table && buttons);
+        QCOMPARE(table->rowCount(), 1);
+        auto *item = table->item(0, 0);
+        auto *remove = buttons->button(QDialogButtonBox::Ok);
+        QCOMPARE(item->checkState(), Qt::Unchecked);
+        QVERIFY(!remove->isEnabled());
+        item->setCheckState(Qt::Checked);
+        QVERIFY(remove->isEnabled());
+        item->setCheckState(Qt::Unchecked);
+        QVERIFY(!remove->isEnabled());
+        item->setCheckState(Qt::Checked);
+        remove->setFocus();
+        QVERIFY(buttons->button(QDialogButtonBox::Cancel)->isDefault());
+        QTest::keyClick(remove, Qt::Key_Return);
+        QTRY_VERIFY(!desktop.service->is_discovering());
+        QCOMPARE(desktop.service->catalog().applications.size(), 1);
+    }
+
     void application_drop_ignores_other_requests_and_can_be_cancelled() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());
@@ -339,6 +456,756 @@ private slots:
         QCOMPARE(favorite->accessibleName(), QString("Remove from favorites"));
         capture_widget(favorite->window(), "application-details.png");
     }
+
+    void quick_search_runs_selected_workspace() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        workspace_item link;
+        link.kind = workspace_item_kind::url;
+        link.target = "https://example.org/";
+        link.enabled = false;
+        desktop.service->save_workspace({0, "Fora.Deck", {link}});
+        desktop.service->save_workspace({0, "Research", {link}});
+        QTRY_COMPARE(desktop.service->catalog().workspaces.size(), 2);
+        desktop.window->show_overlay();
+        auto *overlay = desktop.window->findChild<QWidget *>("search_overlay");
+        if (!overlay)
+            for (auto *widget : QApplication::topLevelWidgets())
+                if (widget->objectName() == "search_overlay")
+                    overlay = widget;
+        QVERIFY(overlay);
+        auto *input = overlay->findChild<QLineEdit *>("overlay_search_input");
+        auto *results = overlay->findChild<SearchResults *>();
+        QVERIFY(input && results);
+        input->setText("@");
+        QCOMPARE(results->result_count(), 2);
+        QTest::keyClick(input, Qt::Key_Down);
+        QCOMPARE(results->currentIndex().data().toString(), QString("Research"));
+        emit desktop.service->appearance_changed();
+        QCOMPARE(results->currentIndex().data().toString(), QString("Research"));
+        input->setText("@unmatched workspace");
+        QCOMPARE(results->result_count(), 0);
+        input->setText("@fora");
+        QCOMPARE(results->result_count(), 1);
+        QCOMPARE(results->model()->index(0, 0).data().toString(), QString("Fora.Deck"));
+        capture_widget(overlay, "workspace-search.png");
+        QTest::keyClick(input, Qt::Key_Return);
+        QTRY_COMPARE(desktop.service->workspace_runs().name(), QString("Fora.Deck"));
+        QCOMPARE(desktop.service->section(), QString("workspaces"));
+        QTRY_VERIFY(!overlay->isVisible());
+    }
+
+#ifdef FORADECK_ENABLE_BROWSER_EXTENSION
+    void capture_tree_saves_checked_browser_tabs() {
+        QTemporaryDir profiles;
+        QVERIFY(profiles.isValid());
+#ifdef Q_OS_WIN
+        constexpr auto variable = "APPDATA";
+#else
+        constexpr auto variable = "HOME";
+#endif
+        const auto previous = qgetenv(variable);
+        QVERIFY(qputenv(variable, QFile::encodeName(profiles.path())));
+        const auto restore_environment =
+            qScopeGuard([&] { previous.isNull() ? qunsetenv(variable) : qputenv(variable, previous); });
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        app_record browser;
+#ifdef Q_OS_WIN
+        browser.path = desktop.file("firefox.exe", "browser fixture");
+#else
+        browser.path = desktop.application_file("firefox");
+#endif
+        browser.name = "Firefox";
+        browser.default_launch_profile = "profile:Preferred";
+        QVERIFY(!browser.path.isEmpty());
+        desktop.service->save_application(browser);
+        QTRY_COMPARE(desktop.service->catalog().applications.size(), 1);
+        workspace_item item;
+        item.application_id = desktop.service->catalog().applications.front().id;
+        item.display_name = browser.name;
+        item.placement = workspace_placement{"primary", {0, 0, 0.5, 0.5}, false};
+        workspace_capture_candidate candidate;
+        candidate.window.executable = browser.path;
+        candidate.window.title = "First — Reference — Mozilla Firefox";
+        candidate.item = item;
+        ui_context context;
+        context.settings = &desktop.service->settings;
+        QProcess host;
+        QByteArray frames;
+        const auto send = [&](const QJsonObject &object) {
+            const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
+            const auto size = static_cast<quint32>(bytes.size());
+            host.write(reinterpret_cast<const char *>(&size), sizeof(size));
+            host.write(bytes);
+        };
+        connect(&host, &QProcess::readyReadStandardOutput, this, [&] {
+            frames += host.readAllStandardOutput();
+            quint32 size = 0;
+            if (frames.size() < static_cast<qsizetype>(sizeof(size)))
+                return;
+            std::memcpy(&size, frames.constData(), sizeof(size));
+            if (frames.size() < static_cast<qsizetype>(sizeof(size) + size))
+                return;
+            const auto request = QJsonDocument::fromJson(frames.mid(sizeof(size), size)).object();
+            frames.remove(0, sizeof(size) + size);
+            QCOMPARE(request.value("op").toString(), QString("capture"));
+            const QColor favicon_color("#0ca67f");
+            QImage favicon(16, 16, QImage::Format_ARGB32);
+            favicon.fill(favicon_color);
+            QByteArray png;
+            QBuffer image_buffer(&png);
+            QVERIFY(image_buffer.open(QIODevice::WriteOnly) && favicon.save(&image_buffer, "PNG"));
+            const QJsonArray favicons{QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64())};
+            const QJsonArray tabs{QJsonObject{{"title", "First"},
+                                              {"url", "https://example.org/first"},
+                                              { "favicon",
+                                                0 }},
+                                  QJsonObject{{"title", "Second"},
+                                              { "url",
+                                                "https://example.org/second" }},
+                                  QJsonObject {
+                                      {"title", "Local file"},
+                                      { "url",
+                                        "file:///local" }
+                                  }};
+            const QJsonArray windows{QJsonObject{{"active_title", "First — Reference"},
+                                                 {"window_id", 12},
+                                                 { "tabs",
+                                                   tabs }},
+                                     QJsonObject {
+                                         {"active_title", "First"},
+                                         { "tabs",
+                                           QJsonArray {
+                                               QJsonObject {
+                                                   {"title", "Elsewhere"},
+                                                   { "url",
+                                                     "https://example.org/unrelated" }
+                                               }
+                                           } }
+                                     }};
+            send({{"op", "capture_snapshot"},
+                  {"version", 1},
+                  {"browser", "firefox"},
+                  {"code", request.value("code")},
+                  {"favicons", favicons},
+                  { "windows",
+                    windows }});
+        });
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        connect(&timeout, &QTimer::timeout, this, [&] {
+            if (auto *editor = desktop.window->findChild<QDialog *>("workspace_editor"))
+                editor->reject();
+            if (auto *capture = desktop.window->findChild<QDialog *>("workspace_capture_preview"))
+                capture->reject();
+        });
+        timeout.start(10000);
+        QTimer::singleShot(0, this, [&] {
+            auto *capture = desktop.window->findChild<QDialog *>("workspace_capture_preview");
+            QVERIFY(capture);
+            auto *tree = capture->findChild<QTreeWidget *>("workspace_capture_tree");
+            auto *next = capture->findChild<QPushButton *>("workspace_capture_continue");
+            auto *summary = capture->findChild<QLabel *>("workspace_capture_summary");
+            QVERIFY(tree && next && summary);
+            QVERIFY(!capture->findChild<QPushButton *>("capture_window_tabs"));
+            QTRY_VERIFY(capture->findChild<QPushButton *>("connect_capture_browser"));
+            host.start(browser_host_program(host), {"manifest.json", browser_import::firefox_id});
+            QVERIFY2(host.waitForStarted(), qPrintable(host.errorString()));
+            send({{"op", "subscribe_capture"}, {"version", 1}, { "browser", "firefox" }});
+            auto *root = tree->topLevelItem(0);
+            QVERIFY(root);
+            auto *source = capture->findChild<QComboBox *>("workspace_capture_browser_window");
+            QVERIFY(source);
+            QTRY_COMPARE_WITH_TIMEOUT(source->count(), 3, 5000);
+            QCOMPARE(source->currentIndex(), 0);
+            QVERIFY(source->itemText(1).contains("First — Reference"));
+            QVERIFY(source->itemText(1).contains("Unknown profile"));
+            QVERIFY(source->itemText(1).contains("Browser window 12"));
+            source->setCurrentIndex(1);
+            QCOMPARE(root->child(0)->data(0, Qt::UserRole).toString(), QString("https://example.org/first"));
+            QCOMPARE(root->childCount(), 3);
+            QCOMPARE(root->child(0)->text(0), QString("First"));
+            QCOMPARE(root->child(1)->text(0), QString("Second"));
+            QTRY_COMPARE(root->child(0)->icon(0).pixmap(16, 16).toImage().pixelColor(8, 8), QColor("#0ca67f"));
+            QVERIFY(!root->child(1)->icon(0).isNull());
+            QVERIFY(root->isExpanded());
+            root->child(0)->setCheckState(0, Qt::Unchecked);
+            QCOMPARE(summary->text(), QString("Windows: 1 · Tabs: 1"));
+            root->setCheckState(0, Qt::Unchecked);
+            QVERIFY(root->child(1)->isDisabled());
+            root->setCheckState(0, Qt::Checked);
+            QCOMPARE(root->child(0)->checkState(0), Qt::Unchecked);
+            QCOMPARE(root->child(1)->checkState(0), Qt::Checked);
+            const auto chosen = source->currentData();
+            QLocalSocket late;
+            late.connectToServer(browser_import::capture_server_name());
+            QVERIFY(late.waitForConnected());
+            const auto send_late = [&](const QJsonObject &message) {
+                late.write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
+            };
+            send_late({{"op", "subscribe_capture"}, {"version", 1}, { "browser", "firefox" }});
+            QTRY_VERIFY(late.canReadLine());
+            const auto request = QJsonDocument::fromJson(late.readLine()).object();
+            QCOMPARE(request.value("op").toString(), QString("capture"));
+            const QJsonArray late_tabs{QJsonObject { {"title", "Late"}, { "url", "https://example.org/late" } }};
+            const QJsonArray late_windows{QJsonObject { {"title", candidate.window.title}, { "tabs", late_tabs } }};
+            send_late({{"op", "capture_snapshot"},
+                       {"version", 1},
+                       {"browser", "firefox"},
+                       {"code", request.value("code")},
+                       { "windows",
+                         late_windows }});
+            QTRY_COMPARE(source->count(), 4);
+            QCOMPARE(source->currentData(), chosen);
+            QCOMPARE(root->child(0)->checkState(0), Qt::Unchecked);
+            QCOMPARE(root->child(1)->checkState(0), Qt::Checked);
+            QCOMPARE(root->child(1)->text(0), QString("Second"));
+            capture_widget(capture, "workspace-capture-tree.png");
+            QTimer::singleShot(0, this, [&] {
+                auto *editor = desktop.window->findChild<QDialog *>("workspace_editor");
+                QVERIFY(editor);
+                auto *name = editor->findChild<QLineEdit *>();
+                auto *buttons = editor->findChild<QDialogButtonBox *>();
+                QVERIFY(name && buttons);
+                name->setText("Selected browser tabs");
+                for (auto *button : buttons->buttons())
+                    if (buttons->buttonRole(button) == QDialogButtonBox::AcceptRole) {
+                        button->click();
+                        return;
+                    }
+                QFAIL("Workspace editor has no save action");
+            });
+            next->click();
+        });
+        show_workspace_capture(*desktop.service, context, desktop.window.get(), {candidate});
+        host.closeWriteChannel();
+        QTRY_COMPARE_WITH_TIMEOUT(host.state(), QProcess::NotRunning, 4000);
+        QCOMPARE(desktop.service->catalog().workspaces.size(), 1);
+        const auto &saved = desktop.service->catalog().workspaces.front().items.front();
+        QVERIFY(saved.browser_set.has_value());
+        QCOMPARE(saved.browser_set->urls, QStringList{"https://example.org/second"});
+        QCOMPARE(saved.placement, item.placement);
+        QVERIFY(saved.launch_profile.isEmpty());
+        QTimer::singleShot(0, this, [&] {
+            auto *capture = desktop.window->findChild<QDialog *>("workspace_capture_preview");
+            QVERIFY(capture);
+            capture->reject();
+        });
+        timeout.start(10000);
+        show_workspace_capture(*desktop.service, context, desktop.window.get(), {candidate});
+        QCOMPARE(desktop.service->catalog().workspaces.size(), 1);
+    }
+#ifdef Q_OS_LINUX
+    void appimage_hides_browser_extension_actions() {
+        QTemporaryDir app_dir;
+        QVERIFY(app_dir.isValid());
+        const auto bin = app_dir.filePath("usr/bin");
+        QVERIFY(QDir().mkpath(bin));
+        const auto executable = bin + "/foradeck";
+        QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), executable));
+        QFile portable(bin + "/portable.flag");
+        QVERIFY(portable.open(QIODevice::WriteOnly));
+        portable.close();
+
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("APPDIR", app_dir.path());
+        environment.insert("FORADECK_APPIMAGE", QString{});
+        environment.insert("FORADECK_TEST_BROWSER_APPIMAGE", "1");
+        QProcess child;
+        child.setProcessEnvironment(environment);
+        child.start(executable, {"captures_and_imports_saved_tabs_without_extension"});
+        QVERIFY2(child.waitForStarted(), qPrintable(child.errorString()));
+        QVERIFY2(child.waitForFinished(30000), qPrintable(child.errorString()));
+        const auto log = child.readAllStandardOutput() + child.readAllStandardError();
+        QVERIFY2(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0, log.constData());
+    }
+#endif
+#endif
+
+    void browser_previews_use_only_local_favicons() {
+        QTemporaryDir profiles;
+        QVERIFY(profiles.isValid());
+#ifdef Q_OS_WIN
+        constexpr auto variable = "APPDATA";
+        const auto root = profiles.filePath("Mozilla/Firefox");
+#else
+        constexpr auto variable = "HOME";
+        const auto root = profiles.filePath(".mozilla/firefox");
+#endif
+        const auto previous_home = qgetenv(variable);
+        QVERIFY(qputenv(variable, QFile::encodeName(profiles.path())));
+        const auto restore_home =
+            qScopeGuard([&] { previous_home.isNull() ? qunsetenv(variable) : qputenv(variable, previous_home); });
+        const auto previous_proxy = QNetworkProxy::applicationProxy();
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        const auto restore_proxy = qScopeGuard([&] { QNetworkProxy::setApplicationProxy(previous_proxy); });
+        QTcpServer icon_server;
+        QVERIFY(icon_server.listen(QHostAddress::LocalHost));
+        QSignalSpy favicon_connections(&icon_server, &QTcpServer::newConnection);
+        const auto origin = QString("http://127.0.0.1:%1").arg(icon_server.serverPort());
+        const QColor favicon_color("#0ca67f");
+        const auto png = [&](const QSize size) {
+            QImage image(size, QImage::Format_ARGB32);
+            image.fill(favicon_color);
+            QByteArray bytes;
+            QBuffer buffer(&bytes);
+            if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG"))
+                return QByteArray{};
+            return bytes;
+        };
+        const auto valid_png = png({16, 16});
+        QVERIFY(!valid_png.isEmpty());
+        const auto oversized_png = png({1025, 1});
+        QVERIFY(!oversized_png.isEmpty());
+        QJsonArray tabs;
+        const auto add_tab = [&](const QString &path, const QString &icon) {
+            const QJsonArray entries{QJsonObject{{"title", path}, {"url", origin + '/' + path}}};
+            tabs.append(QJsonObject{{"index", 1}, {"entries", entries}, {"image", icon}});
+        };
+        add_tab("remote", origin + "/favicon.png");
+        add_tab("embedded", "data:image/png;base64," + QString::fromLatin1(valid_png.toBase64()));
+        add_tab("missing", {});
+        add_tab("percent", "data:image/png," + QString::fromLatin1(valid_png.toPercentEncoding()));
+        add_tab("corrupt", "data:image/png;base64,!!!!");
+        add_tab("too-wide", "data:image/png;base64," + QString::fromLatin1(oversized_png.toBase64()));
+        const QJsonArray windows{QJsonObject{{"selected", 2}, {"tabs", tabs}}};
+        const auto session = firefox_session_fixture(QJsonDocument(QJsonObject{{"windows", windows}}).toJson());
+        QVERIFY(QDir().mkpath(root + "/test-profile"));
+        const auto write = [](const QString &path, const QByteArray &data) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+        };
+        QVERIFY(write(root + "/profiles.ini", "[Profile0]\nName=Fixture\nIsRelative=1\nPath=test-profile\n"));
+        QVERIFY(write(root + "/test-profile/sessionstore.jsonlz4", session));
+
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        ui_context context;
+        context.settings = &desktop.service->settings;
+        app_record browser;
+#ifdef Q_OS_WIN
+        browser.path = desktop.file("firefox.exe", "browser fixture");
+#else
+        browser.path = desktop.application_file("firefox");
+#endif
+        browser.name = "Firefox";
+        QVERIFY(!browser.path.isEmpty());
+        desktop.service->save_application(browser);
+        QTRY_COMPARE(desktop.service->catalog().applications.size(), 1);
+
+        const auto check_icons = [&](const auto &row) {
+            QCOMPARE(row(0)->text(0), QString("remote"));
+            const auto fallback = row(2)->icon(0);
+            QVERIFY(!fallback.isNull());
+            for (const int index : {0, 4, 5})
+                QCOMPARE(row(index)->icon(0).cacheKey(), fallback.cacheKey());
+            QVERIFY2(favicon_connections.isEmpty() && !favicon_connections.wait(250),
+                     "A browser preview connected to the favicon address");
+            for (const int index : {1, 3})
+                QTRY_COMPARE(row(index)->icon(0).pixmap(16, 16).toImage().pixelColor(8, 8), favicon_color);
+        };
+        QTimer::singleShot(0, this, [&] {
+            auto *dialog = desktop.window->findChild<QDialog *>("browser_import_dialog");
+            QVERIFY(dialog);
+            const auto close = qScopeGuard([dialog] {
+                if (dialog->result() != QDialog::Accepted)
+                    dialog->reject();
+            });
+            auto *read = dialog->findChild<QPushButton *>("read_saved_browser_tabs");
+            auto *preview = dialog->findChild<QTreeWidget *>("browser_import_links");
+            QVERIFY(read && preview);
+            read->click();
+            QTRY_COMPARE(preview->topLevelItemCount(), tabs.size());
+            check_icons([preview](const int index) { return preview->topLevelItem(index); });
+            preview->topLevelItem(1)->setCheckState(0, Qt::Checked);
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            QVERIFY(buttons);
+            for (auto *button : buttons->buttons())
+                if (buttons->buttonRole(button) == QDialogButtonBox::AcceptRole) {
+                    QVERIFY(button->isEnabled());
+                    button->click();
+                    return;
+                }
+            QFAIL("Browser import has no confirmation action");
+        });
+        QCOMPARE(import_browser_links(context, desktop.window.get(), browser, 64), QStringList{origin + "/embedded"});
+
+        workspace_capture_candidate candidate;
+        candidate.window.executable = browser.path;
+        candidate.window.title = "embedded — Mozilla Firefox";
+        candidate.item.emplace();
+        candidate.item->application_id = desktop.service->catalog().applications.front().id;
+        favicon_connections.clear();
+        QTimer::singleShot(0, this, [&] {
+            auto *dialog = desktop.window->findChild<QDialog *>("workspace_capture_preview");
+            QVERIFY(dialog);
+            const auto close = qScopeGuard([dialog] { dialog->reject(); });
+            auto *tree = dialog->findChild<QTreeWidget *>("workspace_capture_tree");
+            auto *source = dialog->findChild<QComboBox *>("workspace_capture_browser_window");
+            auto *summary = dialog->findChild<QLabel *>("workspace_capture_summary");
+            QVERIFY(tree && source && summary && tree->topLevelItem(0));
+            QTRY_COMPARE(source->count(), 2);
+            source->setCurrentIndex(1);
+            auto *root_row = tree->topLevelItem(0);
+            QCOMPARE(root_row->childCount(), tabs.size() + 1);
+            check_icons([root_row](const int index) { return root_row->child(index); });
+            root_row->child(0)->setCheckState(0, Qt::Unchecked);
+            QCOMPARE(summary->text(), QString("Windows: 1 · Tabs: 5"));
+        });
+        show_workspace_capture(*desktop.service, context, desktop.window.get(), {candidate});
+    }
+
+    void captures_and_imports_saved_tabs_without_extension() {
+        QTemporaryDir profiles;
+        QVERIFY(profiles.isValid());
+#ifdef Q_OS_WIN
+        constexpr auto variable = "LOCALAPPDATA";
+        const QString root = profiles.filePath("Google/Chrome/User Data");
+#else
+        constexpr auto variable = "XDG_CONFIG_HOME";
+        const QString root = profiles.filePath("google-chrome");
+#endif
+        const auto previous = qgetenv(variable);
+        QVERIFY(qputenv(variable, QFile::encodeName(profiles.path())));
+        const auto restore_environment =
+            qScopeGuard([&] { previous.isNull() ? qunsetenv(variable) : qputenv(variable, previous); });
+        const auto write = [&](const QString &path, const QByteArray &data) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+        };
+        QVERIFY(QDir().mkpath(root + "/Profile 1/Sessions"));
+        QVERIFY(QDir().mkpath(root + "/Profile 2/Sessions"));
+        QVERIFY(write(root + "/Local State", "{\"profile\":{\"info_cache\":{\"Profile 1\":{\"name\":\"Old profile\"},"
+                                             "\"Profile 2\":{\"name\":\"Recent profile\"}}}}"));
+        QVERIFY(write(root + "/Profile 1/Sessions/Session_100",
+                      chromium_session_fixture("https://example.org/older", 13440349000000000)));
+        QVERIFY(write(root + "/Profile 2/Sessions/Session_200",
+                      chromium_session_fixture("https://example.org/first", 13440350000000000)));
+        QFile older_session(root + "/Profile 1/Sessions/Session_100");
+        QVERIFY(older_session.open(QIODevice::ReadWrite));
+        QVERIFY(older_session.setFileTime(QDateTime::currentDateTime().addSecs(60), QFileDevice::FileModificationTime));
+        older_session.close();
+        QImage favicon(16, 16, QImage::Format_ARGB32);
+        favicon.fill(QColor("#0ca67f"));
+        QByteArray png;
+        QBuffer buffer(&png);
+        QVERIFY(buffer.open(QIODevice::WriteOnly) && favicon.save(&buffer, "PNG"));
+        QVERIFY(write_chromium_favicon_fixture(root + "/Profile 2/Favicons", png));
+
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        ui_context context;
+        context.settings = &desktop.service->settings;
+        app_record browser;
+#ifdef Q_OS_WIN
+        browser.path = desktop.file("chrome.exe", "browser fixture");
+#else
+        browser.path = desktop.application_file("google-chrome");
+#endif
+        browser.name = "Chrome";
+        QVERIFY(!browser.path.isEmpty());
+        desktop.service->save_application(browser);
+        QTRY_COMPARE(desktop.service->catalog().applications.size(), 1);
+
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        connect(&timeout, &QTimer::timeout, this, [&] {
+            for (auto *dialog : desktop.window->findChildren<QDialog *>())
+                if (dialog->isModal() && dialog->isVisible())
+                    dialog->reject();
+        });
+        const auto confirm = [](QDialog *dialog) {
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            QVERIFY(buttons);
+            for (auto *button : buttons->buttons())
+                if (buttons->buttonRole(button) == QDialogButtonBox::AcceptRole) {
+                    QVERIFY(button->isEnabled());
+                    button->click();
+                    return;
+                }
+            QFAIL("Dialog has no confirmation action");
+        };
+#ifdef FORADECK_ENABLE_BROWSER_EXTENSION
+        const bool offer_extension = !qEnvironmentVariableIsSet("FORADECK_TEST_BROWSER_APPIMAGE");
+#else
+        constexpr bool offer_extension = false;
+#endif
+        QTimer::singleShot(0, this, [&] {
+            auto *dialog = desktop.window->findChild<QDialog *>("browser_import_dialog");
+            QVERIFY(dialog);
+            QCOMPARE(dialog->findChild<QLineEdit *>("browser_import_code") != nullptr, offer_extension);
+            auto *read = dialog->findChild<QPushButton *>("read_saved_browser_tabs");
+            auto *preview = dialog->findChild<QTreeWidget *>("browser_import_links");
+            QVERIFY(read && preview);
+            read->click();
+            QTRY_COMPARE(preview->topLevelItemCount(), 2);
+            QVERIFY(!dialog->findChild<QComboBox *>("saved_browser_windows"));
+            QCOMPARE(preview->topLevelItem(1)->icon(0).pixmap(16, 16).toImage().pixelColor(8, 8), QColor("#0ca67f"));
+            preview->topLevelItem(0)->setCheckState(0, Qt::Checked);
+            confirm(dialog);
+        });
+        timeout.start(10000);
+        const auto imported = import_browser_links(context, desktop.window.get(), browser, 64);
+        QCOMPARE(imported, QStringList{"https://example.org/first"});
+
+        workspace_capture_candidate candidate;
+        candidate.window.executable = browser.path;
+        candidate.window.title = "page - Google Chrome";
+        candidate.item.emplace();
+        candidate.item->application_id = desktop.service->catalog().applications.front().id;
+        QVector<workspace_capture_candidate> candidates{candidate};
+        workspace_capture_candidate unmatched;
+        unmatched.window.title = "Application window with a longer title and no library match";
+        unmatched.window.executable = desktop.application_file("uncatalogued-tool");
+        QVERIFY(!unmatched.window.executable.isEmpty());
+        unmatched.issue = "No matching library application";
+        candidates.append(unmatched);
+        for (int index = 0; index < 5; ++index) {
+            auto another = candidate;
+            another.window.executable.clear();
+            another.window.title = QString("Another opened window %1").arg(index);
+            candidates.append(std::move(another));
+        }
+        candidates.append(candidate);
+        QTimer::singleShot(0, this, [&] {
+            auto *capture = desktop.window->findChild<QDialog *>("workspace_capture_preview");
+            QVERIFY(capture);
+            auto *tree = capture->findChild<QTreeWidget *>("workspace_capture_tree");
+            QVERIFY(tree && tree->topLevelItem(0));
+            auto *root = tree->topLevelItem(0);
+            const auto sources = capture->findChildren<QComboBox *>("workspace_capture_browser_window");
+            QCOMPARE(sources.size(), 2);
+            QTRY_COMPARE(sources[0]->count(), 3);
+            QCOMPARE(sources[1]->count(), 3);
+            QCOMPARE(sources[0]->currentIndex(), 0);
+            QCOMPARE(sources[1]->currentIndex(), 0);
+            auto *summary = capture->findChild<QLabel *>("workspace_capture_summary");
+            QVERIFY(summary);
+            QCOMPARE(summary->text(), QString("Windows: 1 · Tabs: 0"));
+            int recent_profile = -1;
+            for (int index = 1; index < sources[0]->count(); ++index)
+                if (sources[0]->itemText(index).contains("Profile 2"))
+                    recent_profile = index;
+            QVERIFY(recent_profile > 0);
+            sources[0]->setCurrentIndex(recent_profile);
+            QCOMPARE(capture->findChild<QPushButton *>("connect_capture_browser") != nullptr, offer_extension);
+            auto *manual = tree->itemWidget(tree->topLevelItem(1), 1);
+            QVERIFY(manual);
+            QVERIFY(tree->columnWidth(1) >= manual->minimumSizeHint().width());
+            const auto available = capture->screen()->availableGeometry().size();
+            QVERIFY(capture->width() <= available.width());
+            QVERIFY(capture->height() <= available.height());
+            const auto title_width = tree->fontMetrics().horizontalAdvance(unmatched.window.title);
+            if (available.width() >= title_width + tree->columnWidth(1) + 120)
+                QVERIFY(tree->columnWidth(0) >= title_width + tree->indentation() + tree->iconSize().width());
+            QTRY_VERIFY(tree->verticalScrollBar()->maximum() == 0 || capture->height() >= available.height() - 64);
+            capture_widget(capture, "workspace-capture-fit.png");
+            QCOMPARE(root->child(0)->data(0, Qt::UserRole).toString(), "https://example.org/first");
+            QCOMPARE(root->child(1)->data(0, Qt::UserRole).toString(), "https://example.org/second");
+            QCOMPARE(root->child(1)->icon(0).pixmap(16, 16).toImage().pixelColor(8, 8), QColor("#0ca67f"));
+            root->child(0)->setCheckState(0, Qt::Unchecked);
+            QTimer::singleShot(0, this, [&] {
+                auto *editor = desktop.window->findChild<QDialog *>("workspace_editor");
+                QVERIFY(editor);
+                auto *name = editor->findChild<QLineEdit *>();
+                QVERIFY(name);
+                name->setText("Saved session");
+                confirm(editor);
+            });
+            auto *next = capture->findChild<QPushButton *>("workspace_capture_continue");
+            QVERIFY(next);
+            next->click();
+        });
+        timeout.start(10000);
+        show_workspace_capture(*desktop.service, context, desktop.window.get(), candidates);
+        QTRY_COMPARE(desktop.service->catalog().workspaces.size(), 1);
+        const auto &saved = desktop.service->catalog().workspaces.front().items.front();
+        QVERIFY(saved.browser_set.has_value());
+        QCOMPARE(saved.browser_set->urls, QStringList{"https://example.org/second"});
+        QCOMPARE(saved.launch_profile, "profile:Profile 2");
+        const auto launch = Application::with_workspace_browser_set(browser, saved.launch_profile, *saved.browser_set);
+        QVERIFY(launch.arguments.contains("--profile-directory=\"Profile 2\""));
+        QVERIFY(launch.arguments.endsWith("\"https://example.org/second\""));
+
+        desktop.service->navigate("workspaces");
+        auto *page = desktop.window->findChild<QWidget *>("workspaces");
+        QVERIFY(page);
+        const auto workspace_buttons = page->findChildren<QPushButton *>();
+        const auto create = std::ranges::find(workspace_buttons, QString("New workspace"), &QPushButton::text);
+        QVERIFY(create != workspace_buttons.end());
+        auto renamed = desktop.service->catalog().applications.front();
+        renamed.name = "Renamed Chrome";
+        auto replacement = renamed;
+#ifdef Q_OS_WIN
+        replacement.path = desktop.file("msedge.exe", "browser fixture");
+#else
+        replacement.path = desktop.application_file("microsoft-edge");
+#endif
+        QVERIFY(!replacement.path.isEmpty());
+        replacement.name = "Edge";
+        bool confirmed_import = false;
+        QTimer::singleShot(0, this, [&] {
+            auto *workspace = desktop.window->findChild<QDialog *>("workspace_editor");
+            QVERIFY(workspace);
+            auto *add_set = workspace->findChild<QPushButton *>("add_browser_set");
+            QVERIFY(add_set);
+            QTimer::singleShot(0, this, [&] {
+                auto *editor = workspace->findChild<QDialog *>("browser_set_editor");
+                QVERIFY(editor);
+                auto *urls = editor->findChild<QPlainTextEdit *>("browser_set_urls");
+                const auto editor_buttons = editor->findChildren<QPushButton *>();
+                const auto from_browser =
+                    std::ranges::find(editor_buttons, QString("From browser…"), &QPushButton::text);
+                QVERIFY(urls && from_browser != editor_buttons.end());
+                QTimer::singleShot(0, this, [&] {
+                    auto *import = editor->findChild<QDialog *>("browser_import_dialog");
+                    QVERIFY(import);
+                    auto *read = import->findChild<QPushButton *>("read_saved_browser_tabs");
+                    auto *preview = import->findChild<QTreeWidget *>("browser_import_links");
+                    QVERIFY(read && preview);
+                    desktop.service->save_application(renamed);
+                    QTRY_COMPARE(desktop.service->catalog().applications.front().name, renamed.name);
+                    read->click();
+                    QTRY_COMPARE(preview->topLevelItemCount(), 2);
+                    preview->topLevelItem(0)->setCheckState(0, Qt::Checked);
+                    desktop.service->save_application(replacement);
+                    QTRY_COMPARE(desktop.service->catalog().applications.front().path, replacement.path);
+                    confirm(import);
+                    confirmed_import = import->result() == QDialog::Accepted;
+                });
+                (*from_browser)->click();
+                editor->reject();
+                QVERIFY(urls->toPlainText().isEmpty());
+            });
+            add_set->click();
+            workspace->reject();
+        });
+        timeout.start(10000);
+        (*create)->click();
+        QVERIFY(confirmed_import);
+    }
+
+#ifdef FORADECK_ENABLE_BROWSER_EXTENSION
+    void browser_import_response_has_one_deadline() {
+        const auto code = QUuid::createUuid().toString(QUuid::Id128).left(16);
+        QLocalServer server;
+        server.setSocketOptions(QLocalServer::UserAccessOption);
+        QVERIFY2(server.listen(browser_import::server_name(code)), qPrintable(server.errorString()));
+        QProcess host;
+        host.start(browser_host_program(host), {browser_import::chromium_origin});
+        QVERIFY2(host.waitForStarted(), qPrintable(host.errorString()));
+        const QJsonObject payload{{"version", 1}, {"code", code}, {"browser", "chrome"}, { "source", "tabs" }};
+        const auto message = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+        const auto size = static_cast<quint32>(message.size());
+        host.write(reinterpret_cast<const char *>(&size), sizeof(size));
+        host.write(message);
+        host.closeWriteChannel();
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer = server.nextPendingConnection();
+        QTRY_VERIFY(peer->canReadLine());
+        QCOMPARE(peer->readLine(), message + '\n');
+        QTimer::singleShot(1750, Qt::PreciseTimer, peer, [peer] { peer->write("{\"status\":"); });
+        QTimer::singleShot(3500, Qt::PreciseTimer, peer, [peer] {
+            if (peer->state() == QLocalSocket::ConnectedState)
+                peer->write("\"ok\"}\n");
+        });
+        QTRY_COMPARE(host.state(), QProcess::NotRunning);
+        QCOMPARE(host.exitCode(), 0);
+        const auto expected = QByteArray(R"({"status":"unavailable"})");
+        QCOMPARE(host.readAllStandardOutput().sliced(sizeof(size)), expected);
+    }
+
+    void browser_import_requires_review_data() {
+        QTest::addColumn<QString>("family");
+        QTest::addColumn<QString>("source");
+        QTest::newRow("profile-tabs") << QString("chrome") << QString("tabs");
+        QTest::newRow("firefox-window-tabs") << QString("firefox") << QString("window_tabs");
+    }
+
+    void browser_import_requires_review() {
+        QFETCH(QString, family);
+        QFETCH(QString, source);
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        ui_context context;
+        context.settings = &desktop.service->settings;
+        QProcess host;
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        connect(&timeout, &QTimer::timeout, this, [&] {
+            if (auto *dialog = desktop.window->findChild<QDialog *>("browser_import_dialog"))
+                dialog->reject();
+        });
+        timeout.start(6000);
+        QTimer::singleShot(0, this, [&] {
+            auto *dialog = desktop.window->findChild<QDialog *>("browser_import_dialog");
+            QVERIFY(dialog);
+            auto *code = dialog->findChild<QLineEdit *>("browser_import_code");
+            auto *preview = dialog->findChild<QTreeWidget *>("browser_import_links");
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            QVERIFY(code && preview && buttons);
+            const QJsonArray links{QJsonObject{{"title", "First"},
+                                               { "url",
+                                                 "https://example.org/first" }},
+                                   QJsonObject{{"title", "Local"},
+                                               { "url",
+                                                 "file:///local" }},
+                                   QJsonObject {
+                                       {"title", "Second"},
+                                       { "url",
+                                         "https://example.org/second" }
+                                   }};
+            const QJsonObject payload{{"version", 1}, {"code", code->text()}, {"browser", family}, {"source", source}, {
+                                          "links",
+                                          links
+                                      }};
+            const auto json = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+            const auto size = static_cast<quint32>(json.size());
+            host.start(browser_host_program(host), family == "firefox"
+                                                       ? QStringList{"manifest.json", browser_import::firefox_id}
+                                                       : QStringList{browser_import::chromium_origin});
+            QVERIFY2(host.waitForStarted(), qPrintable(host.errorString()));
+            host.write(reinterpret_cast<const char *>(&size), sizeof(size));
+            host.write(json);
+            host.closeWriteChannel();
+            QTRY_COMPARE(preview->topLevelItemCount(), 2);
+            const auto candidates = buttons->buttons();
+            const auto accept = std::ranges::find_if(
+                candidates, [&](auto *button) { return buttons->buttonRole(button) == QDialogButtonBox::AcceptRole; });
+            QVERIFY(accept != candidates.end());
+            QVERIFY(!(*accept)->isEnabled());
+            capture_widget(dialog, "browser-import.png");
+            preview->topLevelItem(1)->setCheckState(0, Qt::Checked);
+            QVERIFY((*accept)->isEnabled());
+            (*accept)->click();
+        });
+        app_record browser;
+        browser.name = family;
+#ifdef Q_OS_WIN
+        browser.path = desktop.file(family + ".exe", "browser fixture");
+#else
+        browser.path = desktop.application_file(family);
+#endif
+        QVERIFY(!browser.path.isEmpty());
+        const auto selected = import_browser_links(context, desktop.window.get(), browser, 64);
+        QCOMPARE(selected, QStringList{"https://example.org/second"});
+        QTRY_COMPARE(host.state(), QProcess::NotRunning);
+        QVERIFY(host.readAllStandardOutput().contains(R"({"status":"ok"})"));
+        desktop.service->save_application(browser);
+        QTRY_COMPARE(desktop.service->catalog().applications.size(), 1);
+        workspace_item item;
+        item.application_id = desktop.service->catalog().applications.front().id;
+        item.reuse_existing = false;
+        item.browser_set = workspace_browser_set{false, selected};
+        desktop.service->save_workspace({0, "Saved tabs", { item }});
+        QTRY_COMPARE(desktop.service->catalog().workspaces.size(), 1);
+        const auto &saved = desktop.service->catalog().workspaces.front().items.front();
+        QVERIFY(saved.browser_set.has_value());
+        QCOMPARE(saved.browser_set->urls, selected);
+        QCOMPARE(saved.placement, item.placement);
+    }
+#endif
 
     void search_hint_tracks_remapped_shortcut() {
         TestDesktop desktop;

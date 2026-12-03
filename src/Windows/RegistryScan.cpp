@@ -173,7 +173,7 @@ void scan_app_paths(const registry_scope scope, scan_result<discovered_applicati
                       const DWORD attributes = GetFileAttributesW(path.c_str());
                       if (attributes == INVALID_FILE_ATTRIBUTES) {
                           const auto error = static_cast<LSTATUS>(GetLastError());
-                          result.issues.push_back({source, L"GetFileAttributesW", error});
+                          result.issues.push_back({source, L"GetFileAttributesW", error, absent(error)});
                           return;
                       }
                       if ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0)

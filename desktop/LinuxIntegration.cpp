@@ -313,10 +313,10 @@ public:
         timeout.setInterval(120000); // A portal may wait for the user's permission dialog.
         connect(&timeout, &QTimer::timeout, this, &LinuxHotkeyState::fail);
     }
-    void start_portal(const QKeySequence &value, const int id) {
+    void start_portal(const QKeySequence &value, const QString &key_id) {
         qDBusRegisterMetaType<PortalShortcut>();
         qDBusRegisterMetaType<PortalShortcuts>();
-        action_id = "foradeck_action_" + QString::number(id);
+        action_id = "foradeck_" + QString(key_id).replace('/', '_');
         const auto combination = value[0];
         const auto modifiers = combination.keyboardModifiers();
         if (modifiers & Qt::ControlModifier)
@@ -434,7 +434,7 @@ bool WindowManager::activate_window(const app_record &record) {
     return false;
 }
 
-GlobalHotkey::GlobalHotkey(QObject *const parent) : QObject(parent) {
+GlobalHotkey::GlobalHotkey(QString key, QObject *const parent) : QObject(parent), action_key(std::move(key)) {
     connect(this, &GlobalHotkey::registration_failed, this, [this] { sequence = {}; });
 }
 
@@ -514,10 +514,8 @@ bool GlobalHotkey::set_sequence(const QKeySequence &value, QString &error) {
             return false;
         }
         linux_state = std::make_unique<LinuxHotkeyState>(this);
-        if (!current_id)
-            current_id = next_id++;
         sequence = value;
-        linux_state->start_portal(value, current_id);
+        linux_state->start_portal(value, action_key);
         return true; // Submission only; registration_failed reports asynchronous refusal.
     }
 #ifdef FORADECK_HAVE_X11

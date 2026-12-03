@@ -5,19 +5,34 @@
 #include <functional>
 #include <memory>
 #include <QHash>
+#include <QSet>
 #include <sqlite3.h>
 #include <vector>
 
 #include "Application.h"
 #include "CatalogTypes.h"
 
+struct discovery_changes {
+    QVector<app_record> discovered;
+    QVector<qint64> removals;
+};
+
 class Database {
 private:
-    catalog_snapshot last_removal;
-    QHash<qint64, qint64> removal_configurations;
+    struct removal_snapshot {
+        catalog_snapshot catalog;
+        QHash<qint64, qint64> configurations;
+    };
+    removal_snapshot last_removal;
+    removal_snapshot delete_applications(const QVector<qint64> &ids);
     void write_metadata(qint64 id, const app_record &record);
+    void write_launch_location(qint64 configuration_id, const QString &directory, const QString &icon,
+                               const QString &executable);
     void update_filter_tags(const QString &old_name, const QString &new_name);
     void write_source(qint64 configuration_id, const app_record &record);
+    void write_discovery_locations(const QVector<app_record> &records, const discovery_control *control);
+    bool merge_duplicate_application(app_record &survivor, const app_record &duplicate, QSet<qint64> &shortcuts);
+    void consolidate_duplicate_applications(catalog_snapshot snapshot);
     void consolidate_discovered_application(qint64 configuration_id, const app_record &record);
 
     bool drop_on_add_error = true;
@@ -56,10 +71,11 @@ public:
     static void validate_application(const app_record &record);
     static QString restore_backup(const QString &source, const QString &destination);
     catalog_snapshot read() const;
+    void consolidate_duplicate_applications();
     qint64 save_application(const app_record &record);
     void remove_application(qint64 id);
     void remove_applications(const QVector<qint64> &ids);
-    bool can_undo_removal() const { return !last_removal.applications.isEmpty(); }
+    bool can_undo_removal() const { return !last_removal.catalog.applications.isEmpty(); }
     void undo_removal();
     void update_metadata(const QVector<qint64> &ids, const QStringList &add_tags, const QStringList &remove_tags,
                          int favorite);
@@ -78,9 +94,9 @@ public:
     catalog_import_result import_records(const QVector<app_record> &records, discovery_control *control = nullptr,
                                          const std::function<void(qsizetype, qsizetype)> &progress = {},
                                          QVector<discovery_issue> *issues = nullptr,
-                                         import_conflict_policy policy = import_conflict_policy::skip);
+                                         import_conflict_policy policy = import_conflict_policy::skip,
+                                         const discovery_changes *changes = nullptr);
     QString path() const;
-    void refresh_discovery_metadata(const QVector<app_record> &records, const discovery_control &control);
 };
 
 #endif //FORADECK_DATABASE_H

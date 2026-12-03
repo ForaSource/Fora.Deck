@@ -1,17 +1,73 @@
 # Workspaces 2.0 design and verification
 
-Workspaces save up to 32 ordered catalog applications, files, folders and HTTP(S)
-URLs in the active profile. Scenarios retain their existing sequencing and launch
+Workspaces save up to 32 ordered resources in the active profile. Resources include
+catalog applications, files, folders, HTTP(S) URLs and browser sets. Scenarios retain their sequencing and launch
 behavior. Both use the application launch pipeline and only one automation run
 can be active at a time.
 
 ## Persistence and ownership
 
-The catalog worker performs workspace CRUD. Schema 10 adds workspace, item and
-placement tables through the existing migration, rollback and pre-migration
+The catalog worker performs workspace CRUD. The workspace, item, placement and
+browser set tables use the existing migration, rollback and pre-migration
 backup. Complete profile backups include these tables. A deleted application clears its link and leaves the item and display
 name available for repair. A display name never becomes an executable target.
 Updates preserve assigned item IDs and replace the ordered contents atomically.
+
+## Browser set import
+
+The desktop can import the last saved regular HTTP(S) tabs from detected Chrome, Edge, Firefox and Brave profiles
+without an extension. Firefox writes session recovery snapshots. Chromium-based browsers write a session command log,
+which Fora.Deck reads when its cleartext version is available. In window capture, choose a browser snapshot under
+the corresponding desktop window before selecting tabs. The list shows the snapshot source, browser window
+identifier when available, and profile. Titles help order the choices. Saved sessions can contain a window that
+is already closed, and different profiles can show the same title. New snapshots add choices without replacing
+the chosen snapshot or its checked tabs. Fora.Deck saves a known source profile for reopening. An unknown profile
+uses the browser default unless you select a profile in the workspace editor. The browser set editor displays the
+newest available window from the requested source and lets you choose the launch profile. Session files may lag
+behind the browser and may be missing, unsupported, or encrypted.
+Fora.Deck reads the session files locally and leaves them untouched. It saves only the links that the user selects.
+If the selected browser or profile changes while the import dialog is open, reopen **From browser** to import for the
+current selection.
+
+**Read live tabs** is available for Chromium-based browsers that expose `DevToolsActivePort`. Fora.Deck connects
+to that port on loopback after the user requests it and reads the tab metadata for the browser's default context.
+The browser may prompt for approval. The connection closes when the preview has been collected. DevTools
+may lack reliable active-tab titles, last-use times, and tab strip order. Fora.Deck uses the creation order of
+DevTools windows when activity times are unavailable. Both import dialogs use locally available favicon data.
+Tabs with missing, invalid or oversized favicon data show the standard icon. The preview loads no remote icons.
+
+Development builds configured with `FORADECK_ENABLE_BROWSER_EXTENSION=ON` can also bundle the browser
+extension and native host. The extension sends a snapshot of regular HTTP(S) tabs or bookmarks through the native host.
+Fora.Deck opens a current-user local endpoint for one import dialog. The import code ties the request to
+that dialog. The extension sees the browser profile it runs in. Fora.Deck can show the source and its
+session-local window identifier, and labels the profile unknown when the source does not identify it for launch.
+The browser and profile selected for launching the set are saved with the ordered URLs. The preview keeps
+titles and browser window identifiers in memory for the current dialog. The host can only submit a preview.
+It has no workspace launch or management commands. AppImage runs use saved sessions and DevTools for import.
+To connect the extension, use an opt-in installed package or development build.
+
+For an interactive check of the default build, put two tabs in each of two windows in a detected profile.
+After the browser saves the session,
+read its tabs in both **Capture open windows** and **From browser**. In capture, choose the same-titled snapshots
+from two different profiles and inspect their tabs and profile labels. Check that a late result preserves a
+chosen snapshot and tab checkboxes, then select one tab and run the workspace. Verify that the tab icons come
+from the browser and that the selected profile and address are used. In both dialogs, repeat offline with a saved
+session containing a cached icon and a tab with only a remote icon URL. Check that the cached icon remains visible,
+the other tab shows the standard icon, and checking either tab still works. Repeat with a private window and a
+browser settings page.
+With Chrome or Edge running and its extension disabled, enable local remote debugging. Choose **Read live tabs**
+and confirm the browser's permission prompt. Verify the default context's separate windows and their selected links.
+For extension testing, use an opt-in development build or installed package and a clean browser profile.
+Repeat the setup separately in Chrome and Edge using **Use browser extension** in window capture and the copied
+folder path. In Firefox, confirm the signed XPI if the package provides one or load the temporary add-on from the
+copied path in a development build. In each browser, confirm the preview and save selected tabs. Check that a
+deliberate opt-out survives an extension update. Keep a second normal window open and make sure you can choose
+its snapshot separately. Clear and recheck a browser row,
+change child checkboxes, then save and reopen the workspace. Check the link order and captured placement. Placement can be verified only
+for a new window with verified process identity. The browser connection remains idle until Fora.Deck opens a
+capture dialog. Titles and links are used for that preview, and only selected links are stored with the workspace.
+Run the saved set after disabling the extension. Check that the report distinguishes an accepted browser
+launch from verified window readiness. See [setup and usage](usage.md#browser-sets).
 
 ## Capture and execution
 
@@ -58,16 +114,34 @@ test ambiguity, cancellation, readiness and placement independently of window
 manager policy. Offscreen startup checks cover initialization. The interactive
 matrix and pilot are required for release readiness.
 
+### v0.10.0 release acceptance
+
+Use the candidate SHA and the packages built from that SHA. Compare package hashes with `SHA256SUMS.txt`
+and source metadata with `build-info.json`. Check the candidate ref, PR head and hosted workflow runs
+before accepting their results. Record the source or artifact and its hash, OS and desktop session,
+compiler and Qt version, fixture, scenario, expected result and actual result for each check.
+Report build, CTest, startup, installation and interactive checks separately. Mark unavailable checks as pending.
+
+| Source or artifact | Environment | Checks |
+| --- | --- | --- |
+| Candidate source and CMake install tree | [Windows Build](../.github/workflows/windows-build.yml), [Linux Build](../.github/workflows/linux-build.yml) | Build and CTest. Verify browser host and extension contents for `ON` and `OFF`. With `ON`, run both import paths through the installed host. |
+| Windows MinGW ZIP | Clean Windows, Unicode path with spaces | Verify package metadata, dependencies and startup. Open portable normally, save data, move the entire folder, then restart and verify persistence. |
+| Windows MinGW setup EXE | [Windows Release Packages](../.github/workflows/windows-release-packages.yml) and clean interactive Windows | Check XLibrary and Fora.Deck upgrades with profile fixtures, startup after migration, restart, shortcuts and uninstall. Verify the input profile remains available. |
+| Linux DEB | [Debian 13 runtime job](../.github/workflows/deb-runtime.yml), without Qt SDK or build packages | Install, check startup offscreen, in Xvfb and in headless Weston, then remove the package. |
+| Linux AppImage | Linux x86_64 with a separate portable profile | Check startup, then launch normally, save a workspace, restart, and repeat after moving the image together with its profile. |
+
+Use the [distribution scenarios](testing.md#windows-distribution-and-profile) for package details.
+Run the interactive checks below on the candidate packages. Xvfb and headless Weston startup cover initialization.
 
 ### Interactive matrix
 
 | Session | Checks |
 | --- | --- |
-| Windows 11, one monitor | Create, edit, capture, run, reuse a unique window and cancel during readiness. |
-| Windows 11, two monitors | Capture and restore at 100%, 125% and 150% scaling. Move the displays, disconnect the saved monitor and verify placement on the primary. |
-| Windows 10 | Check installed and portable profiles, repeat run, minimized windows and a protected window. |
+| Windows 11, one monitor | Create, edit, capture, run, reuse a unique window and cancel during readiness. Repeat capture and restore at 100%, 125% and 150% scaling. |
+| Windows 11, two monitors | Capture and restore at 100%, 125% and 150% scaling. Move the displays, disconnect the saved monitor, rerun and verify placement on the primary. |
+| Windows 10 | Check installed and portable profiles, repeat launch, and verify that minimized and protected windows are handled safely. |
 | XFCE on X11 | Capture, activation, move and resize, maximized restore, WM refusal and monitor fallback. |
-| KDE on Wayland | Create and run an application, file, folder and URL. Check the capture and placement explanatory state. |
+| KDE on Wayland | Launch an application, file, folder and URL. Test the configured shortcut through the desktop portal. Confirm the UI explains that capture and placement are unavailable. |
 
 On each session, check EN and RU, light and dark palettes, keyboard ordering and selection, large text and narrow
 windows. Use a disposable v9 profile with an app and scenario. Check the pre-migration snapshot, restart with the
@@ -76,8 +150,8 @@ should show its missing application after deletion and regain the link and layou
 
 ### Five-person opt-in pilot
 
-Use test packages from the `rebranding` commit under review and assign one tester to each matrix row.
-Record the commit, OS/session, display count and scale for each participant, plus any unrepresented environment.
+Use v0.10.0 candidate packages and assign one tester to each interactive matrix row.
+Record the package, commit, OS/session, display count and scale for each participant, plus any unrepresented environment.
 Use a separate test profile or export a full backup first. Ask each tester to share only observations and any
 run diagnostics they choose to export. The export contains status codes and durations. Paths, window titles,
 workspace names, and URL contents stay local.
@@ -97,4 +171,5 @@ workspace names, and URL contents stay local.
 | Zero data loss, unexpected termination, unsafe moves, critical crashes, corruption or unintended launches | Incident count, details and disposition |
 
 Collect raw counts and qualitative observations. The sample size is five. Review the feedback and repeat the
-affected checks before integrating the single v0.9.0 pull request. Pilot observations are pending.
+affected checks on the final candidate. The original workspace release was
+[Fora.Deck v0.9.0](https://github.com/ForaSource/Fora.Deck/releases/tag/v0.9.0).

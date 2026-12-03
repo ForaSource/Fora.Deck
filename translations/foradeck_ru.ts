@@ -476,6 +476,10 @@
         <translation>Сканирование завершено</translation>
     </message>
     <message>
+        <source>Scan complete. Removed: %1.</source>
+        <translation>Сканирование завершено. Удалено: %1.</translation>
+    </message>
+    <message>
         <source>The scenario stopped because an application could not be launched.</source>
         <translation>Сценарий остановлен из-за ошибки запуска.</translation>
     </message>
@@ -2460,8 +2464,8 @@ Technical reason: %3</source>
         <translation>Удалить приложения из библиотеки (%1)? Файлы приложений сохранятся. Связанные шаги сценариев будут удалены; отмена удаления восстановит их.</translation>
     </message>
     <message>
-        <source>Removed applications and scenario links restored.</source>
-        <translation>Удалённые приложения и связи сценариев восстановлены.</translation>
+        <source>Removed applications and links restored.</source>
+        <translation>Удалённые приложения и их связи восстановлены.</translation>
     </message>
     <message>
         <source>Replace name, tags and favorite for matching configurations</source>
@@ -3763,7 +3767,461 @@ Qt: %4
     </message>
 </context>
 <context>
+    <name>BrowserSet</name>
+    <message>
+        <source>Restore captured window layout</source>
+        <translation>Восстановить сохранённое расположение окна</translation>
+    </message>
+    <message>
+        <source>Edit browser set</source>
+        <translation>Изменить браузерный набор</translation>
+    </message>
+    <message>
+        <source>Add browser set</source>
+        <translation>Добавить браузерный набор</translation>
+    </message>
+    <message>
+        <source>Browser</source>
+        <translation>Браузер</translation>
+    </message>
+    <message>
+        <source>Choose a browser</source>
+        <translation>Выберите браузер</translation>
+    </message>
+    <message>
+        <source>Add browser to library…</source>
+        <translation>Добавить браузер в библиотеку…</translation>
+    </message>
+    <message>
+        <source>Launch profile</source>
+        <translation>Профиль для запуска</translation>
+    </message>
+    <message>
+        <source>Normal window</source>
+        <translation>Обычное окно</translation>
+    </message>
+    <message>
+        <source>Private window</source>
+        <translation>Приватное окно</translation>
+    </message>
+    <message>
+        <source>Mode</source>
+        <translation>Режим</translation>
+    </message>
+    <message>
+        <source>Use the browser name</source>
+        <translation>Использовать название браузера</translation>
+    </message>
+    <message>
+        <source>Set name (optional)</source>
+        <translation>Название набора (необязательно)</translation>
+    </message>
+    <message>
+        <source>Paste one web address per line in the order you want to open them.</source>
+        <translation>Вставьте веб-адреса в порядке открытия, по одному на строку.</translation>
+    </message>
+    <message>
+        <source>From browser…</source>
+        <translation>Из браузера…</translation>
+    </message>
+    <message>
+        <source>The browser or profile changed. Open the import again.</source>
+        <translation>Браузер или профиль изменился. Откройте импорт снова.</translation>
+    </message>
+    <message>
+        <source>Web links</source>
+        <translation>Веб-ссылки</translation>
+    </message>
+    <message>
+        <source>Apply</source>
+        <translation>Применить</translation>
+    </message>
+    <message>
+        <source>Add to workspace</source>
+        <translation>Добавить в пространство</translation>
+    </message>
+    <message>
+        <source>Choose a browser from your library. Add it first if it is missing.</source>
+        <translation>Выберите браузер из библиотеки. Если его там нет, сначала добавьте.</translation>
+    </message>
+    <message>
+        <source>Choose a browser entry without custom launch arguments.</source>
+        <translation>Выберите браузер без дополнительных аргументов запуска.</translation>
+    </message>
+    <message>
+        <source>Firefox can open one link per private browser set.</source>
+        <translation>Firefox может открыть одну ссылку из набора в приватном режиме.</translation>
+    </message>
+    <message>
+        <source>%1 / %2 links · one per line</source>
+        <translation>Ссылки: %1 из %2 · по одной на строку</translation>
+    </message>
+    <message>
+        <source>Choose an available browser profile.</source>
+        <translation>Выберите доступный профиль браузера.</translation>
+    </message>
+    <message>
+        <source>Browser default</source>
+        <translation>Профиль по умолчанию</translation>
+    </message>
+    <message>
+        <source>Unavailable profile · %1</source>
+        <translation>Профиль недоступен · %1</translation>
+    </message>
+    <message>
+        <source>Choose the browser application</source>
+        <translation>Выберите исполняемый файл браузера</translation>
+    </message>
+</context>
+<context>
+    <name>BrowserImport</name>
+    <message>
+        <source>From browser</source>
+        <translation>Из браузера</translation>
+    </message>
+    <message>
+        <source>Choose links from %1</source>
+        <translation>Выберите ссылки из %1</translation>
+    </message>
+    <message>
+        <source>Read saved tabs</source>
+        <translation>Прочитать сохранённые вкладки</translation>
+    </message>
+    <message>
+        <source>Browser window</source>
+        <translation>Окно браузера</translation>
+    </message>
+    <message>
+        <source>Saved tabs</source>
+        <translation>Сохранённые вкладки</translation>
+    </message>
+    <message>
+        <source>Reading saved browser tabs…</source>
+        <translation>Чтение сохранённых вкладок…</translation>
+    </message>
+    <message>
+        <source>No readable saved tabs were found for this browser. You can paste links into the set.</source>
+        <translation>Не удалось найти сохранённые вкладки этого браузера. Ссылки можно вставить в набор вручную.</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>%1 (window %2)</source>
+        <translation>%1 (окно %2)</translation>
+    </message>
+    <message>
+        <source>Live browser tabs</source>
+        <translation>Открытые вкладки браузера</translation>
+    </message>
+    <message>
+        <source>Read live tabs</source>
+        <translation>Получить открытые вкладки</translation>
+    </message>
+    <message>
+        <source>Enable remote debugging in %1 and approve the connection if the browser asks.</source>
+        <translation>Включите удалённую отладку на странице %1 и подтвердите подключение, если браузер запросит разрешение.</translation>
+    </message>
+    <message>
+        <source>Choose DevToolsActivePort file…</source>
+        <translation>Выбрать файл DevToolsActivePort…</translation>
+    </message>
+    <message>
+        <source>Choose DevToolsActivePort file</source>
+        <translation>Выберите файл DevToolsActivePort</translation>
+    </message>
+    <message>
+        <source>No DevTools connection file found. If you use a custom browser data folder, choose its DevToolsActivePort file.</source>
+        <translation>Файл подключения DevTools не найден. Если у браузера отдельная папка данных, выберите в ней файл DevToolsActivePort.</translation>
+    </message>
+    <message>
+        <source>Waiting for the browser to allow the connection…</source>
+        <translation>Ожидание разрешения от браузера…</translation>
+    </message>
+    <message>
+        <source>No live web tabs were returned. Check the browser's remote debugging setting and retry.</source>
+        <translation>Браузер не передал открытые веб-вкладки. Проверьте настройку удалённой отладки и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Open the Fora.Deck extension in the profile to import from. Paste this code, then choose tabs or bookmarks.</source>
+        <translation>Откройте расширение Fora.Deck в профиле, откуда хотите взять ссылки. Вставьте код и выберите вкладки или закладки.</translation>
+    </message>
+    <message>
+        <source>Tabs in this window</source>
+        <translation>Вкладки этого окна</translation>
+    </message>
+    <message>
+        <source>Import code</source>
+        <translation>Код импорта</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <translation>Копировать код</translation>
+    </message>
+    <message>
+        <source>Connect to browser</source>
+        <translation>Подключить к браузеру</translation>
+    </message>
+    <message>
+        <source>Waiting for browser…</source>
+        <translation>Ожидание браузера…</translation>
+    </message>
+    <message>
+        <source>Links from browser</source>
+        <translation>Ссылки из браузера</translation>
+    </message>
+    <message>
+        <source>Title</source>
+        <translation>Название</translation>
+    </message>
+    <message>
+        <source>Web address</source>
+        <translation>Веб-адрес</translation>
+    </message>
+    <message>
+        <source>Add selected links</source>
+        <translation>Добавить выбранные ссылки</translation>
+    </message>
+    <message>
+        <source>Use the installed package to connect this browser.</source>
+        <translation>Для подключения браузера используйте установленную версию Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>Could not prepare the browser connection.</source>
+        <translation>Не удалось подготовить подключение к браузеру.</translation>
+    </message>
+    <message>
+        <source>Could not open the browser.</source>
+        <translation>Не удалось открыть браузер.</translation>
+    </message>
+    <message>
+        <source>Confirm the Fora.Deck add-on installation in Firefox, then return here.</source>
+        <translation>Подтвердите установку дополнения Fora.Deck в Firefox и вернитесь сюда.</translation>
+    </message>
+    <message>
+        <source>In Firefox, click Load Temporary Add-on and paste the copied file path.</source>
+        <translation>В Firefox нажмите «Загрузить временное дополнение» и вставьте скопированный путь к файлу.</translation>
+    </message>
+    <message>
+        <source>In the browser, turn on Developer mode, click Load unpacked, and paste the copied folder path.</source>
+        <translation>В браузере включите режим разработчика, нажмите «Загрузить распакованное расширение» и вставьте скопированный путь к папке.</translation>
+    </message>
+    <message>
+        <source>Could not start the import. You can still paste links into the set.</source>
+        <translation>Не удалось начать импорт. Вы можете вставить ссылки в набор вручную.</translation>
+    </message>
+    <message>
+        <source>Select up to %1 more links for this set.</source>
+        <translation>Для этого набора можно выбрать ещё до %1 ссылок.</translation>
+    </message>
+    <message>
+        <source>%1 · %2 selected</source>
+        <translation>%1 · выбрано %2</translation>
+    </message>
+    <message>
+        <source>This preview reached its limit.</source>
+        <translation>В предпросмотре показана только часть ссылок.</translation>
+    </message>
+    <message>
+        <source>The browser returned no matching web links. Try another source.</source>
+        <translation>Подходящих веб-ссылок нет. Попробуйте другой источник.</translation>
+    </message>
+    <message>
+        <source>Open tabs</source>
+        <translation>Открытые вкладки</translation>
+    </message>
+    <message>
+        <source>Bookmarks</source>
+        <translation>Закладки</translation>
+    </message>
+    <message>
+        <source>Check the links to add. They will be saved as a snapshot.</source>
+        <translation>Отметьте ссылки для набора. Сохранится их текущий список.</translation>
+    </message>
+</context>
+<context>
     <name>Workspaces</name>
+    <message>
+        <source>%1 (window %2)</source>
+        <translation>%1 (окно %2)</translation>
+    </message>
+    <message>
+        <source>Choose windows and tabs</source>
+        <translation>Выберите окна и вкладки</translation>
+    </message>
+    <message>
+        <source>Check one window per application and the browser tabs you want to reopen.</source>
+        <translation>Отметьте по одному окну на приложение и вкладки, которые хотите открыть снова.</translation>
+    </message>
+    <message>
+        <source>Window or tab</source>
+        <translation>Окно или вкладка</translation>
+    </message>
+    <message>
+        <source>Application or site</source>
+        <translation>Приложение или сайт</translation>
+    </message>
+    <message>
+        <source>Windows and browser tabs</source>
+        <translation>Окна и вкладки браузера</translation>
+    </message>
+    <message>
+        <source>Windows: %1 · Tabs: %2</source>
+        <translation>Окон: %1 · Вкладок: %2</translation>
+    </message>
+    <message>
+        <source>No web tabs in this window.</source>
+        <translation>В этом окне нет веб-вкладок.</translation>
+    </message>
+    <message>
+        <source>Tab limit reached. Choose the links you want to keep.</source>
+        <translation>Достигнут предел. Выберите ссылки, которые хотите сохранить.</translation>
+    </message>
+    <message>
+        <source>Choose the browser window…</source>
+        <translation>Выберите окно браузера…</translation>
+    </message>
+    <message>
+        <source>Choose a saved browser window…</source>
+        <translation>Выберите сохранённое окно браузера…</translation>
+    </message>
+    <message>
+        <source>Read live tabs</source>
+        <translation>Получить открытые вкладки</translation>
+    </message>
+    <message>
+        <source>%1 · Live tabs</source>
+        <translation>%1 · открытые вкладки</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>%1 web links</source>
+        <translation>Веб-ссылок: %1</translation>
+    </message>
+    <message>
+        <source>Looking for browser tabs…</source>
+        <translation>Поиск вкладок браузера…</translation>
+    </message>
+    <message>
+        <source>No readable browser tabs were found.</source>
+        <translation>Не удалось найти доступные вкладки браузера.</translation>
+    </message>
+    <message>
+        <source>Choose which browser window to include.</source>
+        <translation>Выберите окно браузера, из которого нужно добавить вкладки.</translation>
+    </message>
+    <message>
+        <source>Browser tabs for %1</source>
+        <translation>Вкладки браузера для окна «%1»</translation>
+    </message>
+    <message>
+        <source>Do not include browser tabs</source>
+        <translation>Не добавлять вкладки браузера</translation>
+    </message>
+    <message>
+        <source>Saved session</source>
+        <translation>Сохранённая сессия</translation>
+    </message>
+    <message>
+        <source>DevTools</source>
+        <translation>DevTools</translation>
+    </message>
+    <message>
+        <source>Browser extension</source>
+        <translation>Расширение браузера</translation>
+    </message>
+    <message>
+        <source>Unknown profile</source>
+        <translation>Неизвестный профиль</translation>
+    </message>
+    <message>
+        <source>Snapshot %1</source>
+        <translation>Снимок %1</translation>
+    </message>
+    <message>
+        <source> · Browser window %1</source>
+        <translation> · Окно браузера %1</translation>
+    </message>
+    <message>
+        <source>%1 · %2 · %3 · %4</source>
+        <translation>%1 · %2 · %3 · %4</translation>
+    </message>
+    <message>
+        <source>Use browser extension</source>
+        <translation>Использовать расширение</translation>
+    </message>
+    <message>
+        <source>Search · @ for workspaces</source>
+        <translation>Поиск · @ для рабочих пространств</translation>
+    </message>
+    <message>
+        <source>Create a workspace in Fora.Deck first.</source>
+        <translation>Сначала создайте рабочее пространство в Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>No workspaces match your search.</source>
+        <translation>Рабочие пространства не найдены.</translation>
+    </message>
+    <message>
+        <source>Browser set</source>
+        <translation>Браузерный набор</translation>
+    </message>
+    <message>
+        <source>Browser launch request accepted.</source>
+        <translation>Запрос на запуск браузера принят.</translation>
+    </message>
+    <message>
+        <source>Choose a supported browser from the library.</source>
+        <translation>Выберите поддерживаемый браузер из библиотеки.</translation>
+    </message>
+    <message>
+        <source>Firefox can open one link per private browser set.</source>
+        <translation>Firefox может открыть одну ссылку из набора в приватном режиме.</translation>
+    </message>
+    <message>
+        <source>Add between 1 and %1 web links.</source>
+        <translation>Добавьте от 1 до %1 ссылок.</translation>
+    </message>
+    <message>
+        <source>Link %1 needs an HTTP or HTTPS URL without credentials.</source>
+        <translation>Укажите для ссылки %1 адрес HTTP или HTTPS без логина и пароля.</translation>
+    </message>
+    <message>
+        <source>These links are too long to open together. Split the set.</source>
+        <translation>Ссылки слишком длинные для совместного запуска. Разделите набор.</translation>
+    </message>
+    <message>
+        <source>Invalid browser set options.</source>
+        <translation>Недопустимые параметры браузерного набора.</translation>
+    </message>
+    <message numerus="yes">
+        <source>Run workspace · %n resources</source>
+        <translation>
+            <numerusform>Запустить пространство · %n ресурс</numerusform>
+            <numerusform>Запустить пространство · %n ресурса</numerusform>
+            <numerusform>Запустить пространство · %n ресурсов</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Run workspace · 1 resource</source>
+        <translation>Запустить пространство · 1 ресурс</translation>
+    </message>
+    <message>
+        <source>%1 · 1 web link</source>
+        <translation>%1 · 1 ссылка</translation>
+    </message>
+    <message numerus="yes">
+        <source>%1 · %n web links</source>
+        <translation>
+            <numerusform>%1 · %n ссылка</numerusform>
+            <numerusform>%1 · %n ссылки</numerusform>
+            <numerusform>%1 · %n ссылок</numerusform>
+        </translation>
+    </message>
     <message>
         <source>Add an application to the library first.</source>
         <translation>Сначала добавьте приложение в библиотеку.</translation>
@@ -3805,20 +4263,12 @@ Qt: %4
         <translation>Выбрать открытые окна</translation>
     </message>
     <message>
-        <source>Check one window per application. Where prompted, choose a library launch option.</source>
-        <translation>Отметьте по одному окну на приложение. Если доступен список вариантов запуска, выберите нужный.</translation>
-    </message>
-    <message>
         <source>Choose launch option…</source>
         <translation>Выбрать способ запуска…</translation>
     </message>
     <message>
         <source>Choose application…</source>
         <translation>Выбрать приложение…</translation>
-    </message>
-    <message>
-        <source>Choose windows to save</source>
-        <translation>Какие окна сохранить</translation>
     </message>
     <message>
         <source>Create manually</source>
@@ -3839,10 +4289,6 @@ Qt: %4
     <message>
         <source>Launch and window options</source>
         <translation>Параметры запуска и окна</translation>
-    </message>
-    <message>
-        <source>Library application or status</source>
-        <translation>Приложение или состояние</translation>
     </message>
     <message>
         <source>Library applications</source>
@@ -3903,10 +4349,6 @@ Qt: %4
     <message>
         <source>Window layout</source>
         <translation>С раскладкой окна</translation>
-    </message>
-    <message>
-        <source>Applications selected: %1</source>
-        <translation>Выбрано приложений: %1</translation>
     </message>
     <message>
         <source>You can still build a workspace manually.</source>
@@ -4369,16 +4811,8 @@ Qt: %4
         <translation>Выберите по одному окну для каждого приложения. Перед сохранением можно добавить другие ресурсы.</translation>
     </message>
     <message>
-        <source>Detected window</source>
-        <translation>Обнаруженное окно</translation>
-    </message>
-    <message>
         <source>Application and monitor</source>
         <translation>Приложение и монитор</translation>
-    </message>
-    <message>
-        <source>Detected windows</source>
-        <translation>Обнаруженные окна</translation>
     </message>
     <message>
         <source>Untitled window</source>

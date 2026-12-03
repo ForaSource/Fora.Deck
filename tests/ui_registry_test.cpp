@@ -92,6 +92,8 @@ private slots:
         const QJsonObject current{{"IID", FORADECK_UI_PLUGIN_IID}, {"version", QT_VERSION}};
         QTest::newRow("IID 1.0 without custom metadata") << current << true;
         auto metadata = current;
+        metadata["IID"] = "org.xlibrary.desktop.UiPlugin/1.0";
+        QTest::newRow("XLibrary IID 1.0") << metadata << true;
         metadata["IID"] = "io.github.ForaSource.ForaDeck.UiPlugin/2.0";
         QTest::newRow("different interface") << metadata << false;
         metadata = current;

@@ -54,7 +54,7 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
     row->setSpacing(8);
     input->setObjectName("overlay_search_input");
     input->setMaxLength(static_cast<int>(catalog_limits::text_length));
-    input->setPlaceholderText(QCoreApplication::translate("Fora.Deck", "Search"));
+    input->setPlaceholderText(QCoreApplication::translate("Workspaces", "Search · @ for workspaces"));
     input->setAccessibleName(
         QCoreApplication::translate("Fora.Deck", "Search applications and files, calculate or enter a path"));
     input->setToolTip(
@@ -90,6 +90,10 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
     connect(results, &SearchResults::height_changed, this, &SearchOverlay::update_height);
     connect(results, &SearchResults::dismissed, this, &QWidget::hide);
     connect(results, &SearchResults::application_activated, this, &QWidget::hide);
+    connect(results, &SearchResults::workspace_activated, this, [this] {
+        hide();
+        emit open_workspaces();
+    });
     connect(&service, &DesktopService::appearance_changed, this, &SearchOverlay::refresh_appearance);
     reveal->setDuration(200);
     reveal->setStartValue(0.0);

@@ -51,6 +51,7 @@ option(FORADECK_NATIVE_CPU
 )
 
 option(FORADECK_ENABLE_CLANG_TIDY "Analyze the project's C++ sources with clang-tidy" OFF)
+option(FORADECK_ENABLE_BROWSER_EXTENSION "Build and bundle the optional browser extension" OFF)
 
 # ------------------------------------------------------------
 # Dependencies
@@ -104,6 +105,8 @@ target_link_libraries(sqlite3 PUBLIC
 # ------------------------------------------------------------
 
 add_library(foradeck_core STATIC
+        src/browser_session.h src/browser_session.cpp
+        src/browser_devtools.cpp
         src/WorkspaceTypes.h src/WorkspaceTypes.cpp
         src/CatalogTypes.h
         src/OperationTypes.h
@@ -170,7 +173,7 @@ target_link_libraries(foradeck_core PUBLIC
         Qt6::Core Qt6::Gui Qt6::Concurrent
         sqlite3
         Threads::Threads
-
+    PRIVATE Qt6::Network
 )
 
 add_library(foradeck_desktop STATIC
@@ -187,6 +190,7 @@ add_library(foradeck_desktop STATIC
         desktop/WorkspaceCapture.h desktop/WorkspaceCapture.cpp
         desktop/WorkspaceCoordinator.h desktop/WorkspaceCoordinator.cpp
         desktop/WorkspacesView.h desktop/WorkspacesView.cpp
+        desktop/browser_import.h desktop/browser_import.cpp
         desktop/appearance.h desktop/appearance.cpp
         desktop/SelectionButton.h desktop/SelectionButton.cpp
         desktop/LibrarySplitter.h desktop/LibrarySplitter.cpp
@@ -201,6 +205,53 @@ add_library(foradeck_desktop STATIC
 )
 set_target_properties(foradeck_desktop PROPERTIES AUTOMOC ON)
 qt_add_executable(foradeck WIN32 main.cpp)
+if(FORADECK_ENABLE_BROWSER_EXTENSION)
+    add_executable(foradeck-browser-host src/browser_import_host.cpp src/browser_import_protocol.h)
+    target_link_libraries(foradeck-browser-host PRIVATE Qt6::Network)
+    if(WIN32)
+        target_link_libraries(foradeck-browser-host PRIVATE advapi32)
+    endif()
+    add_dependencies(foradeck foradeck-browser-host)
+
+    set(browser_extension_files manifest.json open_import.js workspace_links.js import.html import.css import.js
+            _locales/en/messages.json _locales/ru/messages.json)
+    foreach(extension_file IN LISTS browser_extension_files)
+        file(GENERATE OUTPUT "$<TARGET_FILE_DIR:foradeck>/browser-extension/${extension_file}"
+                INPUT "${CMAKE_CURRENT_SOURCE_DIR}/browser-extension/${extension_file}")
+    endforeach()
+    set(FORADECK_FIREFOX_ADDON "" CACHE FILEPATH "Mozilla-signed Fora.Deck add-on to bundle")
+    set(firefox_addon "${FORADECK_FIREFOX_ADDON}")
+    set(bundled_firefox_addon "${CMAKE_CURRENT_SOURCE_DIR}/packaging/foradeck.xpi")
+    if(NOT firefox_addon AND EXISTS "${bundled_firefox_addon}")
+        set(firefox_addon "${bundled_firefox_addon}")
+    endif()
+    if(firefox_addon)
+        if(NOT firefox_addon MATCHES "\\.[xX][pP][iI]$"
+                OR NOT EXISTS "${firefox_addon}" OR IS_DIRECTORY "${firefox_addon}")
+            message(FATAL_ERROR "FORADECK_FIREFOX_ADDON must point to the Mozilla-signed .xpi file")
+        endif()
+        add_custom_target(foradeck_firefox_addon
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${firefox_addon}"
+                        "$<TARGET_FILE_DIR:foradeck>/browser-extension/foradeck.xpi"
+                DEPENDS "${firefox_addon}"
+                VERBATIM)
+        add_dependencies(foradeck foradeck_firefox_addon)
+    endif()
+    if(WIN32)
+        set(browser_extension_directory browser-extension)
+    else()
+        set(browser_extension_directory "${CMAKE_INSTALL_DATADIR}/foradeck/browser-extension")
+    endif()
+    if(IS_ABSOLUTE "${browser_extension_directory}")
+        set(browser_extension_install_path "${browser_extension_directory}")
+    else()
+        file(RELATIVE_PATH browser_extension_install_path "${CMAKE_INSTALL_FULL_BINDIR}"
+                "${CMAKE_INSTALL_PREFIX}/${browser_extension_directory}")
+    endif()
+    target_compile_definitions(foradeck_desktop
+            PUBLIC FORADECK_ENABLE_BROWSER_EXTENSION
+            PRIVATE FORADECK_EXTENSION_INSTALL_PATH="${browser_extension_install_path}")
+endif()
 qt_add_lrelease(foradeck TS_FILES translations/foradeck_ru.ts translations/qt_widgets_ru.ts
         QM_FILES_OUTPUT_VARIABLE foradeck_qm_files)
 qt_add_resources(foradeck application_translations
@@ -260,7 +311,11 @@ if(WIN32)
     configure_file(packaging/build_config.json.in packaging-config.json @ONLY)
 endif()
 
-foreach(foradeck_target IN ITEMS foradeck foradeck_desktop foradeck_core)
+set(foradeck_targets foradeck foradeck_desktop foradeck_core)
+if(FORADECK_ENABLE_BROWSER_EXTENSION)
+    list(APPEND foradeck_targets foradeck-browser-host)
+endif()
+foreach(foradeck_target IN LISTS foradeck_targets)
     if(MSVC)
         target_compile_options(${foradeck_target} PRIVATE /utf-8 /W4)
     else()
@@ -301,6 +356,14 @@ if(FORADECK_ENABLE_CLANG_TIDY)
 endif()
 
 install(TARGETS foradeck RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(FORADECK_ENABLE_BROWSER_EXTENSION)
+    install(TARGETS foradeck-browser-host RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(DIRECTORY browser-extension/ DESTINATION ${browser_extension_directory})
+    if(firefox_addon)
+        install(FILES "${firefox_addon}" DESTINATION "${browser_extension_directory}"
+                RENAME foradeck.xpi)
+    endif()
+endif()
 if(WIN32)
     install(FILES assets/fonts/OFL.txt DESTINATION licenses/inter)
 else()

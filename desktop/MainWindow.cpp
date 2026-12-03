@@ -11,6 +11,7 @@
 #include <QStyleHints>
 
 #include "appearance.h"
+#include "ApplicationPaths.h"
 #include "CatalogReview.h"
 #include "editors.h"
 #include "GithubTokenStore.h"
@@ -120,8 +121,8 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
 }
 
 MainWindow::MainWindow(DesktopService &service)
-    : service(service), hotkey(this), overlay_hotkey(this), overlay(std::make_unique<SearchOverlay>(service)),
-      tray(this) {
+    : service(service), hotkey("library", this), overlay_hotkey("quick_search", this),
+      overlay(std::make_unique<SearchOverlay>(service)), tray(this) {
     if (!service.settings.contains("shortcuts/overlay")) {
         // The previous default now belongs to quick search; preserve other user assignments.
         if (service.settings.value("shortcuts/global").toString() == "Ctrl+Alt+Space")
@@ -179,6 +180,10 @@ MainWindow::MainWindow(DesktopService &service)
         this->service.navigate("library");
         if (auto *search = findChild<QLineEdit *>("search_input"))
             search->setText(query);
+    });
+    connect(overlay.get(), &SearchOverlay::open_workspaces, this, [this] {
+        show_library();
+        this->service.navigate("workspaces");
     });
     connect(&service, &DesktopService::selection_changed, this, &MainWindow::refresh_actions);
     connect(&service, &DesktopService::file_selection_changed, this, &MainWindow::refresh_actions);
@@ -538,9 +543,10 @@ void MainWindow::show_overlay() {
 }
 
 void MainWindow::start() {
-    const auto offer_welcome = [this] {
-        if (welcome_offered || !service.is_ready() || service.profile_busy() || service.restart_required() ||
-            QCoreApplication::arguments().contains("--check-startup"))
+    const bool startup_check = application_paths::startup_check();
+    const auto offer_welcome = [this, startup_check] {
+        if (startup_check || welcome_offered || !service.is_ready() || service.profile_busy() ||
+            service.restart_required())
             return;
         welcome_offered = true;
         if (!service.settings.value("onboarding/completed", false).toBool())
@@ -548,19 +554,18 @@ void MainWindow::start() {
     };
     connect(&service, &DesktopService::catalog_changed, this, offer_welcome);
     QTimer::singleShot(0, this, offer_welcome);
-    if (service.safe_mode() && !QCoreApplication::arguments().contains("--check-startup"))
+    if (service.safe_mode() && !startup_check)
         QTimer::singleShot(0, &service, [this] {
             service.notify(
                 QCoreApplication::translate("Fora.Deck", "Safe mode: user plugins are disabled for this session."));
         });
     const bool background = QCoreApplication::arguments().contains("--background") ||
                             service.settings.value("behavior/startup", "show").toString() == "tray";
-    if (QCoreApplication::arguments().contains("--overlay") &&
-        !QCoreApplication::arguments().contains("--check-startup"))
+    if (!startup_check && QCoreApplication::arguments().contains("--overlay"))
         show_overlay();
-    else if (service.safe_mode() || !background || !tray.isVisible())
+    else if (startup_check || service.safe_mode() || !background || !tray.isVisible())
         show_library();
-    if (!QCoreApplication::arguments().contains("--check-startup")) {
+    if (!startup_check) {
         QTimer::singleShot(0, this, [this] {
             if (service.updates.is_busy())
                 return;

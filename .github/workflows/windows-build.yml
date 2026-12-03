@@ -19,9 +19,9 @@ env:
 
 jobs:
   windows-build:
-    name: windows-${{ matrix.compiler }}-${{ matrix.configuration }}
+    name: windows-${{ matrix.compiler }}-${{ matrix.configuration }}${{ matrix.browser_extension == 'ON' && '-browser-extension' || '' }}
     runs-on: windows-2022
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -30,18 +30,27 @@ jobs:
             configuration: Release
             qt_arch: win64_msvc2022_64
             tools: ''
+            browser_extension: 'OFF'
           - compiler: msvc
             configuration: Debug
             qt_arch: win64_msvc2022_64
             tools: ''
+            browser_extension: 'OFF'
           - compiler: mingw
             configuration: Release
             qt_arch: win64_mingw
             tools: tools_mingw1310,qt.tools.win64_mingw1310
+            browser_extension: 'OFF'
           - compiler: mingw
             configuration: Debug
             qt_arch: win64_mingw
             tools: tools_mingw1310,qt.tools.win64_mingw1310
+            browser_extension: 'OFF'
+          - compiler: msvc
+            configuration: Release
+            qt_arch: win64_msvc2022_64
+            tools: ''
+            browser_extension: 'ON'
 
     defaults:
       run:
@@ -54,7 +63,7 @@ jobs:
           persist-credentials: false
 
       - name: Check PowerShell syntax
-        if: matrix.compiler == 'msvc' && matrix.configuration == 'Release'
+        if: matrix.compiler == 'msvc' && matrix.configuration == 'Release' && matrix.browser_extension == 'OFF'
         run: |
           $failed = $false
           foreach ($file in (git ls-files -- '*.ps1')) {
@@ -87,8 +96,10 @@ jobs:
         env:
           BUILD_CONFIGURATION: ${{ matrix.configuration }}
           BUILD_COMPILER: ${{ matrix.compiler }}
+          BROWSER_EXTENSION: ${{ matrix.browser_extension }}
         run: |
-          $arguments = @('-S', '.', '-B', 'build', '-DFORADECK_NATIVE_CPU=OFF')
+          $arguments = @('-S', '.', '-B', 'build', '-DFORADECK_NATIVE_CPU=OFF',
+            "-DFORADECK_ENABLE_BROWSER_EXTENSION=$env:BROWSER_EXTENSION")
           if ($env:BUILD_COMPILER -eq 'msvc') {
             if ($env:BUILD_CONFIGURATION -eq 'Debug') {
               # Ninja позволяет CMake запускать clang-tidy с окружением активного MSVC.
@@ -124,17 +135,39 @@ jobs:
       - name: MSVC Release install smoke test
         if: matrix.compiler == 'msvc' && matrix.configuration == 'Release'
         timeout-minutes: 2
+        env:
+          BROWSER_EXTENSION: ${{ matrix.browser_extension }}
         run: |
           $install_path = Join-Path $env:RUNNER_TEMP 'Fora.Deck установка с пробелами'
           cmake --install build --config Release --prefix $install_path
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./.github/scripts/check_install.ps1 -InstallPath $install_path
+          $browser_host = Join-Path $install_path 'foradeck-browser-host.exe'
+          $extension = Join-Path $install_path 'browser-extension'
+          if ($env:BROWSER_EXTENSION -ne 'ON') {
+            if ((Test-Path -LiteralPath $browser_host) -or (Test-Path -LiteralPath $extension)) {
+              throw 'A disabled browser extension was installed.'
+            }
+            exit 0
+          }
+          if (-not (Test-Path -LiteralPath $browser_host -PathType Leaf) -or
+              -not (Test-Path -LiteralPath (Join-Path $extension 'manifest.json') -PathType Leaf)) {
+            throw 'The native host or extension manifest is missing from the install tree.'
+          }
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:FORADECK_TEST_BROWSER_HOST = $browser_host
+          $test_log = Join-Path $PWD 'build/install-check/browser-host.log'
+          & ./build/tests/Release/desktop_motion_test.exe capture_tree_saves_checked_browser_tabs `
+            browser_import_requires_review -o "$test_log,txt"
+          $exit_code = $LASTEXITCODE
+          if (Test-Path -LiteralPath $test_log) { Get-Content -LiteralPath $test_log }
+          exit $exit_code
 
       - name: Upload failure diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: diagnostics-${{ matrix.compiler }}-${{ matrix.configuration }}-${{ github.run_attempt }}
+          name: diagnostics-${{ matrix.compiler }}-${{ matrix.configuration }}-${{ matrix.browser_extension }}-${{ github.run_attempt }}
           path: |
             build/Testing/Temporary/LastTest.log
             build/CMakeCache.txt

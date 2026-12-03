@@ -138,12 +138,15 @@ UpdateChecker::release_selection UpdateChecker::select_release_page(const QByteA
             break;
         }
         const auto release = value.toObject();
-        if (!release.value("draft").isBool() || !release.value("prerelease").isBool() ||
-            !release.value("tag_name").isString() || !release.value("published_at").isString()) {
+        const auto draft = release.value("draft");
+        if (draft.isBool() && draft.toBool())
+            continue;
+        if (!draft.isBool() || !release.value("prerelease").isBool() || !release.value("tag_name").isString() ||
+            !release.value("published_at").isString()) {
             result.error = "invalid_release_fields";
             break;
         }
-        if (release.value("draft").toBool() || release.value("published_at").toString().isEmpty() ||
+        if (release.value("published_at").toString().isEmpty() ||
             (channel != "preview" && release.value("prerelease").toBool()))
             continue;
         const auto tag = release.value("tag_name").toString();

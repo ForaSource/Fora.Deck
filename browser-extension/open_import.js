@@ -1,0 +1,159 @@
+const api = globalThis.browser ?? chrome;
+if (typeof importScripts === "function") importScripts("workspace_links.js");
+
+const host = "io.github.forasource.foradeck";
+const captureAlarm = "workspaceCapture";
+const snapshotBudget = 380 * 1024;
+const faviconBudget = 120 * 1024;
+const tabPermission = { permissions: ["tabs"] };
+const encoder = new TextEncoder();
+let capturePort;
+
+async function rasterFavicon(source) {
+  if (!source.startsWith("data:image/svg+xml") || typeof Image === "undefined") return source;
+  try {
+    const image = new Image(32, 32);
+    image.src = source;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 32;
+    canvas.getContext("2d").drawImage(image, 0, 0, 32, 32);
+    return canvas.toDataURL();
+  } catch {
+    return "";
+  }
+}
+
+async function snapshotWindows() {
+  const windows = [];
+  const tabIcons = [];
+  let bytes = 0;
+  let count = 0;
+  let truncated = false;
+  for (const window of await api.windows.getAll({ populate: true, windowTypes: ["normal"] })) {
+    if (window.incognito || window.type !== "normal") continue;
+    if (windows.length === 64) {
+      truncated = true;
+      break;
+    }
+    const tabs = (window.tabs ?? []).filter((tab) => !tab.incognito).sort((a, b) => a.index - b.index);
+    const active = tabs.find((tab) => tab.active);
+    const shareTitle = active && webAddress(active.url);
+    const snapshot = {
+      title: shareTitle ? (window.title ?? "").slice(0, 512) : "",
+      active_title: shareTitle ? (active.title ?? "").slice(0, 512) : "",
+      tabs: [], truncated: false,
+    };
+    if (Number.isSafeInteger(window.id) && window.id >= 0) snapshot.window_id = window.id;
+    const headerLength = encoder.encode(JSON.stringify(snapshot)).byteLength + 1;
+    if (bytes + headerLength > snapshotBudget) {
+      truncated = true;
+      break;
+    }
+    bytes += headerLength;
+    for (const tab of tabs) {
+      const url = webAddress(tab.url);
+      if (!url) continue;
+      const link = { title: (tab.title ?? "").slice(0, 256), url };
+      const length = encoder.encode(JSON.stringify(link)).byteLength + 1;
+      if (count === 256 || bytes + length > snapshotBudget) {
+        snapshot.truncated = true;
+        break;
+      }
+      ++count;
+      bytes += length;
+      snapshot.tabs.push(link);
+      const icon = tab.favIconUrl;
+      if (typeof icon === "string" && icon.length <= 32 * 1024 &&
+          (icon.startsWith("data:image/") || (webAddress(icon) && new URL(icon).origin === new URL(url).origin))) {
+        tabIcons.push([link, icon]);
+      }
+    }
+    windows.push(snapshot);
+  }
+  // Keep optional images within a separate budget so they cannot displace tabs.
+  const sources = [...new Set(tabIcons.map(([, icon]) => icon))];
+  const rasterized = new Map(await Promise.all(sources.map(async (source) => [source, await rasterFavicon(source)])));
+  const favicons = [];
+  const iconIndexes = new Map();
+  let iconBytes = 0;
+  for (const [link, source] of tabIcons) {
+    const icon = rasterized.get(source);
+    if (!icon) continue;
+    let index = iconIndexes.get(icon);
+    if (index === undefined) {
+      const length = encoder.encode(JSON.stringify(icon)).byteLength + 1;
+      if (iconBytes + length > faviconBudget) continue;
+      iconBytes += length;
+      index = favicons.length;
+      favicons.push(icon);
+      iconIndexes.set(icon, index);
+    }
+    link.favicon = index;
+  }
+  return { windows, truncated, favicons };
+}
+
+async function syncCapture() {
+  try {
+    const { shareCaptureTabs } = await api.storage.local.get("shareCaptureTabs");
+    const enabled = shareCaptureTabs && await api.permissions.contains(tabPermission);
+    if (!enabled) {
+      capturePort?.disconnect();
+      capturePort = undefined;
+      await api.alarms.clear(captureAlarm);
+      return;
+    }
+    if (!await api.alarms.get(captureAlarm)) await api.alarms.create(captureAlarm, { periodInMinutes: 1 });
+    const browser = await browserFamily(api);
+    if (!browser || capturePort) return;
+    const port = api.runtime.connectNative(host);
+    capturePort = port;
+    port.onDisconnect.addListener(() => {
+      void api.runtime.lastError;
+      if (capturePort === port) capturePort = undefined;
+    });
+    port.onMessage.addListener(async (request) => {
+      if (request?.op !== "capture" || !/^[0-9a-f]{16}$/.test(request.code)) return;
+      try {
+        const { shareCaptureTabs } = await api.storage.local.get("shareCaptureTabs");
+        if (capturePort !== port || !shareCaptureTabs || !await api.permissions.contains(tabPermission)) return;
+        const snapshot = await snapshotWindows();
+        if (capturePort === port && await api.permissions.contains(tabPermission)) {
+          port.postMessage({ op: "capture_snapshot", version: 1, browser, code: request.code, ...snapshot });
+        }
+      } catch {
+        // The request belongs to this open capture dialog; a closed port discards it.
+      }
+    });
+    port.postMessage({ op: "subscribe_capture", version: 1, browser });
+  } catch {
+    // A later alarm or a toolbar click can reconnect the native host after setup.
+  }
+}
+
+api.runtime.onStartup.addListener(syncCapture);
+api.runtime.onInstalled.addListener(async ({ reason }) => {
+  if (reason === "install") {
+    try {
+      const { shareCaptureTabs } = await api.storage.local.get("shareCaptureTabs");
+      // Older Firefox versions need the user to opt in through the extension page.
+      const browserConsent = !api.runtime.getBrowserInfo || (await api.permissions.getAll()).data_collection;
+      if (browserConsent && shareCaptureTabs === undefined) await api.storage.local.set({ shareCaptureTabs: true });
+    } catch {
+      // The user can retry from the toolbar if browser storage is unavailable.
+    }
+  }
+  await syncCapture();
+});
+api.permissions.onRemoved.addListener(syncCapture);
+api.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.shareCaptureTabs) syncCapture();
+});
+api.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === captureAlarm) syncCapture();
+});
+
+api.action.onClicked.addListener(async (tab) => {
+  await Promise.all([syncCapture(), api.tabs.create({ windowId: tab.windowId, url: api.runtime.getURL("import.html") })]);
+});
