@@ -39,10 +39,56 @@ function require_absent_shortcuts([string[]]$paths) {
     }
 }
 
+# WScript's TargetPath can lose characters outside the runner's ANSI code page.
+# Read the filesystem path from the shortcut's stored shell item ID instead.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+
+public static class ReleaseShortcut
+{
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellLinkW
+    {
+        // Keep GetPath in its vtable slot before GetIDList.
+        void GetPath(IntPtr buffer, int size, IntPtr findData, uint flags);
+        void GetIDList(out IntPtr target);
+    }
+
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    private static extern int SHGetNameFromIDList(IntPtr item, uint nameType, out IntPtr name);
+
+    public static string ReadTarget(string path)
+    {
+        const uint FileSystemPath = 0x80058000; // SIGDN_FILESYSPATH
+        var shellLink = Activator.CreateInstance(Type.GetTypeFromCLSID(
+            new Guid("00021401-0000-0000-C000-000000000046")));
+        IntPtr item = IntPtr.Zero;
+        IntPtr name = IntPtr.Zero;
+        try
+        {
+            ((IPersistFile)shellLink).Load(path, 0); // STGM_READ
+            ((IShellLinkW)shellLink).GetIDList(out item);
+            if (item == IntPtr.Zero)
+                throw new InvalidOperationException("Shortcut has no target shell item: " + path);
+            Marshal.ThrowExceptionForHR(SHGetNameFromIDList(item, FileSystemPath, out name));
+            return Marshal.PtrToStringUni(name);
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(name);
+            Marshal.FreeCoTaskMem(item);
+            Marshal.ReleaseComObject(shellLink);
+        }
+    }
+}
+'@
+
 function check_shortcut([string]$path, [string]$target) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing shortcut: '$path'." }
-    $shell = New-Object -ComObject WScript.Shell
-    $actual = $shell.CreateShortcut($path).TargetPath
+    $actual = [ReleaseShortcut]::ReadTarget($path)
     if ($actual -ine $target) { throw "Shortcut '$path' points to '$actual' instead of '$target'." }
 }
 
