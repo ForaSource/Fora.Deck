@@ -864,6 +864,20 @@ QString Application::browser_family(const app_record &record) {
         return "edge";
     if (filename == "brave" || filename.startsWith("brave-browser") || filename == "com.brave.browser")
         return "brave";
+#ifdef Q_OS_WIN
+    if (filename == "opera" || filename == "launcher") {
+        const auto directories = QDir::fromNativeSeparators(target.absolutePath()).toCaseFolded().split('/');
+        if (directories.contains("opera gx") || directories.contains("opera gx stable"))
+            return "opera-gx";
+        if (filename == "opera" || directories.contains("opera") || directories.contains("opera stable"))
+            return "opera";
+    }
+#else
+    if (filename == "opera-gx" || (filename == "opera" && target.dir().dirName() == "opera-gx"))
+        return "opera-gx";
+    if (filename == "opera" || filename == "opera-stable")
+        return "opera";
+#endif
     if (filename.startsWith("firefox") || filename == "org.mozilla.firefox")
         return "firefox";
     return {};
@@ -874,6 +888,12 @@ QString browser_data_root(const QString &family) {
 #ifdef Q_OS_WIN
     if (family == "firefox")
         return qEnvironmentVariable("APPDATA") + "/Mozilla/Firefox";
+    if (family == "opera" || family == "opera-gx") {
+        const auto roaming = qEnvironmentVariable("APPDATA");
+        if (roaming.isEmpty())
+            return {};
+        return roaming + (family == "opera" ? "/Opera Software/Opera Stable" : "/Opera Software/Opera GX Stable");
+    }
     const auto local = qEnvironmentVariable("LOCALAPPDATA");
     if (family == "chrome")
         return local + "/Google/Chrome/User Data";
@@ -891,6 +911,8 @@ QString browser_data_root(const QString &family) {
         return config + "/microsoft-edge";
     if (family == "brave")
         return config + "/BraveSoftware/Brave-Browser";
+    if (family == "opera" || family == "opera-gx")
+        return QDir(config).filePath(family);
 #endif
     return {};
 }
@@ -922,8 +944,11 @@ QVector<launch_profile> Application::launch_profiles(const app_record &record) {
     auto profiles = launch_modes(record);
     if (profiles.isEmpty())
         return {};
+    const auto mode_count = profiles.size();
     const auto family = browser_family(record);
     const auto root = browser_data_root(family);
+    if (root.isEmpty())
+        return profiles;
     if (family == "firefox") {
         const auto metadata = root + "/profiles.ini";
         if (QFileInfo(metadata).size() > 8 * 1024 * 1024)
@@ -970,6 +995,16 @@ QVector<launch_profile> Application::launch_profiles(const app_record &record) {
                 profiles.append({"profile:" + directory, name, "user", icon});
             }
         }
+        if ((family == "opera" || family == "opera-gx") && profiles.size() == mode_count) {
+            const QDir data(root);
+            if (QFileInfo(data.filePath("Default")).isDir())
+                profiles.append(
+                    {"profile:Default", QCoreApplication::translate("Fora.Deck", "Default"), "user", record.icon_path});
+            // Older Opera profiles store the session directly in the data root.
+            else if (QFileInfo(data.filePath("Sessions")).isDir())
+                profiles.append(
+                    {"profile:.", QCoreApplication::translate("Fora.Deck", "Default"), "user", record.icon_path});
+        }
     }
     return profiles;
 }
@@ -998,9 +1033,10 @@ QVector<browser_capture_window> foradeck::saved_browser_windows(const app_record
 
 QString foradeck::browser_devtools_file(const app_record &browser) {
     const auto family = Application::browser_family(browser);
-    if (family != "chrome" && family != "edge" && family != "brave")
+    if (family.isEmpty() || family == "firefox")
         return {};
-    return QDir(browser_data_root(family)).filePath("DevToolsActivePort");
+    const auto root = browser_data_root(family);
+    return root.isEmpty() ? QString{} : QDir(root).filePath("DevToolsActivePort");
 }
 
 bool Application::requires_fresh_launch(const app_record &record) {
@@ -1041,7 +1077,7 @@ app_record Application::with_launch_profile(const app_record &record, const QStr
     QString arguments;
     if (profile == "private")
         arguments = family == "firefox" ? "-private-window" : family == "edge" ? "--inprivate" : "--incognito";
-    else if (profile.startsWith("profile:")) {
+    else if (profile.startsWith("profile:") && profile != "profile:.") {
         const auto directory = profile.mid(8);
         arguments = family == "firefox" ? "-no-remote -profile " + profile_argument(directory)
                                         : "--profile-directory=" + profile_argument(directory);

@@ -386,7 +386,7 @@ QVector<browser_capture_window> foradeck::read_browser_session(const QString &pr
         load_browser_favicons(profile_directory, family, windows);
         return windows;
     }
-    if (family != "chrome" && family != "edge" && family != "brave")
+    if (family != "chrome" && family != "edge" && family != "brave" && family != "opera" && family != "opera-gx")
         return {};
 
     const QDir sessions(profile_directory + "/Sessions");

@@ -233,13 +233,15 @@ relative to the monitor's usable area. When a saved monitor is disconnected, For
 
 In window capture, choose the browser snapshot under the desktop window and check the tabs to reopen.
 The choices show the source and profile when known. Fora.Deck can read the last saved session without an extension
-when Firefox, Chrome, Edge or Brave keeps a readable session file in a detected profile. Recently opened, changed
-or closed tabs may differ from that snapshot. On Windows, Chromium-based browsers can lock this file while running.
+when Firefox, Chrome, Edge, Brave, Opera or Opera GX keeps a readable session file in a detected profile.
+Recently opened, changed or closed tabs may differ from that snapshot. On Windows, Chromium-based browsers
+can lock this file while running.
 
-In Chrome, Edge and Brave, **Read live tabs** uses the browser's local DevTools connection. Enable remote
-debugging in the browser and approve the connection if prompted. Fora.Deck reads web tabs from the
+In Chrome, Edge, Brave, Opera and Opera GX, **Read live tabs** uses the browser's local DevTools connection.
+Enable remote debugging in the browser and approve the connection if prompted. Fora.Deck reads web tabs from the
 default browser context reported by that connection. If the browser uses a separate data directory, choose
-its `DevToolsActivePort` file in the connection dialog.
+its `DevToolsActivePort` file in the connection dialog. For Opera and Opera GX, start the browser with
+`--remote-debugging-port=0` and select the file from its data directory.
 
 Fora.Deck shows the tab's favicon when the browser supplies an embedded image or has a usable image in its local cache.
 Tabs with only a web address for the favicon, or with an unusable image, show the standard web icon.
