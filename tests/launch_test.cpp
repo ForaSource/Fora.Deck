@@ -174,7 +174,14 @@ private slots:
 #ifdef Q_OS_WIN
         browser.path = "C:/Program Files/Opera GX/opera.exe";
 #else
-        browser.path = "/usr/share/applications/opera-gx.desktop";
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QFile launcher(directory.filePath("opera-gx.desktop"));
+        QVERIFY(launcher.open(QIODevice::WriteOnly));
+        const QByteArray entry = "[Desktop Entry]\nType=Application\nName=Opera GX\nExec=opera-gx %U\n";
+        QCOMPARE(launcher.write(entry), entry.size());
+        launcher.close();
+        browser.path = launcher.fileName();
 #endif
         QCOMPARE(Application::browser_family(browser), "opera-gx");
         const auto private_set = Application::with_workspace_browser_set(browser, {}, {true, {"https://example.org/"}});
