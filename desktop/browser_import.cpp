@@ -315,6 +315,7 @@ QVector<browser_capture_window> import_live_browser_windows(const ui_context &co
     if (path.isEmpty())
         return {};
     const auto family = Application::browser_family(browser);
+    const bool opera = family == "opera" || family == "opera-gx";
     const auto settings_page = family == "edge"    ? QStringLiteral("edge://inspect")
                                : family == "brave" ? QStringLiteral("brave://inspect")
                                                    : QStringLiteral("chrome://inspect/#remote-debugging");
@@ -322,9 +323,10 @@ QVector<browser_capture_window> import_live_browser_windows(const ui_context &co
     dialog.setWindowTitle(tr("Live browser tabs"));
     ui_helpers::prepare_dialog(&dialog, context, {560, 260}, {360, 220});
     auto *layout = new QVBoxLayout(&dialog);
-    auto *instructions =
-        label(tr("Enable remote debugging in %1 and approve the connection if the browser asks.").arg(settings_page),
-              "muted");
+    auto *instructions = label(
+        opera ? tr("Start the browser with --remote-debugging-port=0 and choose its DevToolsActivePort file below.")
+              : tr("Enable remote debugging in %1 and approve the connection if the browser asks.").arg(settings_page),
+        "muted");
     instructions->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(instructions);
     auto *browse = button(tr("Choose DevToolsActivePort file…"), "quiet", "folder");

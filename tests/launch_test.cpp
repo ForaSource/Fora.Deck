@@ -2,6 +2,7 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QScopeGuard>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -168,6 +169,81 @@ private slots:
                  QString("-private-window \"https://example.org/b?q=one%20two\""));
     }
 
+    void opera_launch_targets() {
+        app_record browser;
+#ifdef Q_OS_WIN
+        browser.path = "C:/Program Files/Opera GX/opera.exe";
+#else
+        browser.path = "/usr/share/applications/opera-gx.desktop";
+#endif
+        QCOMPARE(Application::browser_family(browser), "opera-gx");
+        const auto private_set = Application::with_workspace_browser_set(browser, {}, {true, {"https://example.org/"}});
+        QCOMPARE(private_set.arguments.trimmed(), QString("--new-window --incognito \"https://example.org/\""));
+#ifdef Q_OS_WIN
+        browser.path = "C:/Program Files/Opera/launcher.exe";
+#else
+        browser.path = "/usr/share/applications/opera.desktop";
+#endif
+        QCOMPARE(Application::browser_family(browser), "opera");
+        QVERIFY(!foradeck::browser_devtools_file(browser).isEmpty());
+#ifdef Q_OS_WIN
+        browser.path = "C:/Program Files/Other/launcher.exe";
+        QVERIFY(Application::browser_family(browser).isEmpty());
+#else
+        browser.path = "/usr/lib/opera-gx/opera";
+        QCOMPARE(Application::browser_family(browser), "opera-gx");
+#endif
+    }
+
+    void reads_opera_default_sessions() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+#ifdef Q_OS_WIN
+        const char *config_variable = "APPDATA";
+        const auto opera_root = directory.filePath("Opera Software/Opera Stable");
+        const auto gx_root = directory.filePath("Opera Software/Opera GX Stable");
+        const QString opera_target = "C:/Program Files/Opera/opera.exe";
+        const QString gx_target = "C:/Program Files/Opera GX/opera.exe";
+#else
+        const char *config_variable = "XDG_CONFIG_HOME";
+        const auto opera_root = directory.filePath("opera");
+        const auto gx_root = directory.filePath("opera-gx");
+        const QString opera_target = "/usr/bin/opera";
+        const QString gx_target = "/usr/bin/opera-gx";
+#endif
+        const auto original_config = qgetenv(config_variable);
+        const auto restore_config = qScopeGuard([&] {
+            if (original_config.isNull())
+                qunsetenv(config_variable);
+            else
+                qputenv(config_variable, original_config);
+        });
+        QVERIFY(qputenv(config_variable, QFile::encodeName(directory.path())));
+        const auto bytes = chromium_session_fixture();
+        for (const auto &profile : {opera_root + "/Default", gx_root}) {
+            QVERIFY(QDir().mkpath(profile + "/Sessions"));
+            QFile file(profile + "/Sessions/Session_100");
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(bytes), bytes.size());
+        }
+
+        app_record browser;
+        browser.path = opera_target;
+        auto windows = foradeck::saved_browser_windows(browser, {});
+        QCOMPARE(windows.size(), 1);
+        QCOMPARE(windows.front().family, "opera");
+        QCOMPARE(windows.front().profile_id, "profile:Default");
+        QCOMPARE(foradeck::browser_devtools_file(browser), opera_root + "/DevToolsActivePort");
+
+        browser.path = gx_target;
+        windows = foradeck::saved_browser_windows(browser, {});
+        QCOMPARE(windows.size(), 1);
+        QCOMPARE(windows.front().family, "opera-gx");
+        QCOMPARE(windows.front().profile_id, "profile:.");
+        QCOMPARE(foradeck::browser_devtools_file(browser), gx_root + "/DevToolsActivePort");
+        QCOMPARE(Application::with_launch_profile(browser, windows.front().profile_id).arguments, "--new-window");
+    }
+
     void reads_firefox_session_tabs() {
         QTemporaryDir profile;
         QVERIFY(profile.isValid());
@@ -209,9 +285,10 @@ private slots:
         file.close();
         QVERIFY(write_chromium_favicon_fixture(profile.filePath("Favicons"), QByteArray("image")));
 
-        for (const auto family : {"chrome", "edge", "brave"}) {
+        for (const auto family : {"chrome", "edge", "brave", "opera", "opera-gx"}) {
             const auto windows = foradeck::read_browser_session(profile.path(), family);
             QCOMPARE(windows.size(), 1);
+            QCOMPARE(windows.front().family, QString(family));
             QCOMPARE(windows.front().active_title, "page");
             QCOMPARE(windows.front().links.size(), 2);
             QCOMPARE(windows.front().links.front().url, "https://example.org/first");

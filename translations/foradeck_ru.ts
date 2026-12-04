@@ -3924,6 +3924,10 @@ Qt: %4
         <translation>Включите удалённую отладку на странице %1 и подтвердите подключение, если браузер запросит разрешение.</translation>
     </message>
     <message>
+        <source>Start the browser with --remote-debugging-port=0 and choose its DevToolsActivePort file below.</source>
+        <translation>Запустите браузер с параметром --remote-debugging-port=0 и выберите его файл DevToolsActivePort ниже.</translation>
+    </message>
+    <message>
         <source>Choose DevToolsActivePort file…</source>
         <translation>Выбрать файл DevToolsActivePort…</translation>
     </message>

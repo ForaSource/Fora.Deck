@@ -47,10 +47,12 @@ bool browser_title_matches(const QString &caption, const browser_capture_window 
     const auto active = browser_caption(window.active_title);
     if (active.isEmpty())
         return false;
-    const auto suffix = window.family == "firefox" ? QStringLiteral("mozilla firefox")
-                        : window.family == "edge"  ? QStringLiteral("microsoft edge")
-                        : window.family == "brave" ? QStringLiteral("brave")
-                                                   : QStringLiteral("google chrome");
+    const auto suffix = window.family == "firefox"    ? QStringLiteral("mozilla firefox")
+                        : window.family == "edge"     ? QStringLiteral("microsoft edge")
+                        : window.family == "brave"    ? QStringLiteral("brave")
+                        : window.family == "opera"    ? QStringLiteral("opera")
+                        : window.family == "opera-gx" ? QStringLiteral("opera gx")
+                                                      : QStringLiteral("google chrome");
     return caption == active || caption == active + " - " + suffix || caption == active + " — " + suffix;
 }
 }

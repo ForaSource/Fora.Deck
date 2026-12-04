@@ -15,8 +15,9 @@ Updates preserve assigned item IDs and replace the ordered contents atomically.
 
 ## Browser set import
 
-The desktop can import the last saved regular HTTP(S) tabs from detected Chrome, Edge, Firefox and Brave profiles
-without an extension. Firefox writes session recovery snapshots. Chromium-based browsers write a session command log,
+The desktop can import the last saved regular HTTP(S) tabs from detected Chrome, Edge, Firefox, Brave, Opera and Opera GX
+profiles without an extension. Opera and Opera GX use separate data directories. Firefox writes session recovery
+snapshots. Chromium-based browsers write a session command log,
 which Fora.Deck reads when its cleartext version is available. In window capture, choose a browser snapshot under
 the corresponding desktop window before selecting tabs. The list shows the snapshot source, browser window
 identifier when available, and profile. Titles help order the choices. Saved sessions can contain a window that
