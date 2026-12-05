@@ -884,9 +884,13 @@ QString Application::browser_family(const app_record &record) {
             return "opera";
     }
 #else
-    if (filename == "opera-gx" || (filename == "opera" && target.dir().dirName() == "opera-gx"))
+    if (filename == "opera-gx")
         return "opera-gx";
-    if (filename == "opera" || filename == "opera-stable")
+    if (filename == "opera") {
+        const auto directory = target.dir().dirName();
+        return directory == "opera-gx" || directory == "opera-gx-stable" ? "opera-gx" : "opera";
+    }
+    if (filename == "opera-stable")
         return "opera";
 #endif
     if (filename.startsWith("firefox") || filename == "org.mozilla.firefox")

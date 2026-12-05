@@ -286,6 +286,8 @@ private slots:
 #else
         browser.path = "/usr/lib/opera-gx/opera";
         QCOMPARE(Application::browser_family(browser), "opera-gx");
+        browser.path = "/usr/lib/x86_64-linux-gnu/opera-gx-stable/opera";
+        QCOMPARE(Application::browser_family(browser), "opera-gx");
 #endif
     }
 
