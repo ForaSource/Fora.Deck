@@ -4907,8 +4907,8 @@ Qt: %4
         <translation>Ресурсы выбранного пространства</translation>
     </message>
     <message>
-        <source>Last run</source>
-        <translation>Последний запуск</translation>
+        <source>Last run across workspaces</source>
+        <translation>Последний запуск среди всех пространств</translation>
     </message>
     <message>
         <source>Workspace run progress</source>

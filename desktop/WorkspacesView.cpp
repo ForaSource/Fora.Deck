@@ -1445,7 +1445,8 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     tabs->addTab(resources, QCoreApplication::translate("Workspaces", "Resources"));
     auto *last_run = new QWidget;
     auto *run_layout = new QVBoxLayout(last_run);
-    const auto run_tab = tabs->addTab(last_run, QCoreApplication::translate("Workspaces", "Last run"));
+    const auto run_tab =
+        tabs->addTab(last_run, QCoreApplication::translate("Workspaces", "Last run across workspaces"));
     auto *progress_title = label({}, "heading");
     run_layout->addWidget(progress_title);
     auto *progress = new QProgressBar;
