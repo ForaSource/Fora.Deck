@@ -4,9 +4,17 @@
 
 ## Installing and enabling packages
 
-Put each API v1 package in its own directory under `addons/` in the active profile. A package consists of a
-`manifest.json` and one entry file: `main.js` for JavaScript, `plugin.dll` on Windows or `plugin.so` on Linux for C++.
-Open **Plugins** in the sidebar and enable the package. JavaScript starts or stops immediately. Native modules load
+A package consists of a JSON manifest and one entry file beside it: `main.js` for JavaScript, `plugin.dll` on
+Windows or `plugin.so` on Linux for C++.
+
+- Open **Plugins** in the sidebar, choose **Add plugin manifest…**, and select the JSON file from any directory.
+  Fora.Deck remembers the absolute path in the active profile and reads the package from that location on each start.
+  If you move the files, use **Remove manifest from list** and add the manifest from its new location.
+  Removing a manifest from the list leaves the package files on disk.
+- For automatic discovery, place each package in its own directory under `addons/` in the active profile and
+  name the manifest `manifest.json`.
+
+Enable the package from **Plugins**. JavaScript starts or stops immediately. Native module changes take effect
 after restarting Fora.Deck. A changed package requires approval again.
 
 A JavaScript plugin can change presentation without reading personal data. The user can grant basic or sensitive

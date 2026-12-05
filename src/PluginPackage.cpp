@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStringDecoder>
 
 #include "PluginPackage.h"
@@ -45,10 +46,17 @@ QByteArray package_file(const QDir &directory, const QString &name, const qint64
     return content;
 }
 
-plugin_package inspect_package(const QDir &directory, QByteArray *entry_bytes = nullptr) {
+plugin_package inspect_package(const QString &manifest_path, QByteArray *entry_bytes = nullptr) {
     plugin_package result;
-    result.directory = directory.absolutePath();
-    const auto manifest_bytes = package_file(directory, "manifest.json", manifest_limit);
+    result.manifest_path = manifest_path;
+    const QFileInfo manifest_file(manifest_path);
+    const auto directory = manifest_file.absoluteDir();
+    if (!manifest_file.isAbsolute() ||
+        QFileInfo(directory.absolutePath()).canonicalFilePath() != directory.absolutePath()) {
+        result.error = message("Invalid plugin manifest.");
+        return result;
+    }
+    const auto manifest_bytes = package_file(directory, manifest_file.fileName(), manifest_limit);
     const auto manifest = QJsonDocument::fromJson(manifest_bytes).object();
     result.id = manifest.value("id").toString();
     result.name = manifest.value("name").toString().trimmed();
@@ -100,21 +108,34 @@ QString foradeck::plugin_entry_name(const plugin_kind kind) {
 #endif
 }
 
-QVector<foradeck::plugin_package> foradeck::scan_plugin_packages(const QString &profile_directory) {
-    QVector<plugin_package> packages;
+foradeck::plugin_package foradeck::read_plugin_package(const QString &manifest_path) {
+    return inspect_package(manifest_path);
+}
+
+QVector<foradeck::plugin_package> foradeck::scan_plugin_packages(const QString &profile_directory,
+                                                                 const QStringList &external_manifests) {
+    QStringList manifest_paths;
     const auto profile_path = QFileInfo(profile_directory).canonicalFilePath();
-    if (profile_path.isEmpty())
-        return packages;
-    const QFileInfo addons(QDir(profile_path).filePath("addons"));
-    if (!addons.isDir() || addons.isSymLink() || addons.canonicalPath() != profile_path)
-        return packages;
+    if (!profile_path.isEmpty()) {
+        const QFileInfo addons(QDir(profile_path).filePath("addons"));
+        if (addons.isDir() && !addons.isSymLink() && addons.canonicalPath() == profile_path) {
+            const auto directories =
+                QDir(addons.filePath()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+            for (const auto &directory : directories)
+                if (directory.canonicalPath() == addons.filePath())
+                    manifest_paths.append(QDir(directory.filePath()).filePath("manifest.json"));
+        }
+    }
+    manifest_paths.append(external_manifests);
+
+    QVector<plugin_package> packages;
     QHash<QString, qsizetype> ids;
-    const auto directories =
-        QDir(addons.filePath()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
-    for (const auto &directory : directories) {
-        if (directory.canonicalPath() != addons.filePath())
+    QSet<QString> seen_paths;
+    for (const auto &path : manifest_paths) {
+        if (seen_paths.contains(path))
             continue;
-        auto package = inspect_package(QDir(directory.filePath()));
+        seen_paths.insert(path);
+        auto package = inspect_package(path);
         if (valid_id(package.id)) {
             const auto prior = ids.constFind(package.id);
             if (prior == ids.cend()) {
@@ -130,10 +151,9 @@ QVector<foradeck::plugin_package> foradeck::scan_plugin_packages(const QString &
 }
 
 QByteArray foradeck::verified_plugin_entry(const plugin_package &package) {
-    if (!package.error.isEmpty() || package.digest.isEmpty() || QFileInfo(package.directory).isSymLink() ||
-        QFileInfo(package.directory).canonicalFilePath() != package.directory)
+    if (!package.error.isEmpty() || package.digest.isEmpty())
         return {};
     QByteArray bytes;
-    const auto current = inspect_package(QDir(package.directory), &bytes);
+    const auto current = inspect_package(package.manifest_path, &bytes);
     return current.id == package.id && current.digest == package.digest ? bytes : QByteArray{};
 }

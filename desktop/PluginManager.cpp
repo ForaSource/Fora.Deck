@@ -5,7 +5,9 @@
 #include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QJsonValue>
 #include <QLabel>
 #include <QListWidget>
@@ -27,6 +29,7 @@
 #include "PluginRunner.h"
 
 namespace {
+const QString external_manifests_key = QStringLiteral("sources/external_manifests");
 using foradeck::plugin_kind;
 using foradeck::plugin_package;
 using foradeck::plugin::PluginHost;
@@ -232,11 +235,13 @@ QSet<QString> PluginManager::grants(const plugin_package &package) const {
 }
 
 void PluginManager::refresh() {
-    packages = foradeck::scan_plugin_packages(profile_directory);
+    packages =
+        foradeck::scan_plugin_packages(profile_directory, approvals.value(external_manifests_key).toStringList());
     QStringList stale;
     for (const auto &[id, session] : sessions) {
         const auto current = std::ranges::find_if(packages, [&](const auto &entry) {
-            return entry.id == id && entry.error.isEmpty() && entry.digest == session->package.digest;
+            return entry.id == id && entry.error.isEmpty() && entry.digest == session->package.digest &&
+                   entry.manifest_path == session->package.manifest_path;
         });
         if (current == packages.end() && session->runner)
             stale.append(id);
@@ -245,6 +250,48 @@ void PluginManager::refresh() {
         stop(id);
     synchronize();
     emit status_changed();
+}
+
+void PluginManager::add_external_manifest(const QString &path) {
+    if (path.isEmpty() || profile_invalidated || profile_suspended || service.profile_busy())
+        return;
+    const QFileInfo file(path);
+    const auto directory = QFileInfo(file.absolutePath()).canonicalFilePath();
+    const auto manifest =
+        foradeck::read_plugin_package(directory.isEmpty() ? path : QDir(directory).filePath(file.fileName()));
+    if (!manifest.error.isEmpty()) {
+        service.notify(manifest.error);
+        return;
+    }
+
+    auto paths = approvals.value(external_manifests_key).toStringList();
+    const auto current = foradeck::scan_plugin_packages(profile_directory, paths);
+    if (std::ranges::find(current, manifest.manifest_path, &plugin_package::manifest_path) != current.end())
+        return;
+    if (std::ranges::find(current, manifest.id, &plugin_package::id) != current.end()) {
+        service.notify(message("Duplicate plugin identifier."));
+        return;
+    }
+    paths.append(manifest.manifest_path);
+    save_external_manifests(paths);
+}
+
+bool PluginManager::save_external_manifests(const QStringList &paths) {
+    if (profile_invalidated || profile_suspended || service.profile_busy())
+        return false;
+    const auto previous = approvals.value(external_manifests_key);
+    approvals.setValue(external_manifests_key, paths);
+    approvals.sync();
+    if (approvals.status() != QSettings::NoError) {
+        if (previous.isValid())
+            approvals.setValue(external_manifests_key, previous);
+        else
+            approvals.remove(external_manifests_key);
+        service.notify(message("Could not save plugin settings."));
+        return false;
+    }
+    refresh();
+    return true;
 }
 
 void PluginManager::synchronize() {
@@ -526,8 +573,20 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
     heading->setProperty("heading", true);
     layout->addWidget(heading);
     auto *reload = new QPushButton(message("Refresh plugins"), page);
-    layout->addWidget(reload, 0, Qt::AlignLeft);
+    reload->setObjectName("refresh_plugins");
+    auto *add = new QPushButton(message("Add plugin manifest…"), page);
+    add->setObjectName("add_plugin_manifest");
+    auto *actions = new QHBoxLayout;
+    actions->addWidget(add);
+    actions->addWidget(reload);
+    actions->addStretch();
+    layout->addLayout(actions);
     connect(reload, &QPushButton::clicked, this, &PluginManager::refresh);
+    connect(add, &QPushButton::clicked, this, [this, page] {
+        const auto path =
+            QFileDialog::getOpenFileName(page, message("Select a plugin manifest"), {}, message("JSON files (*.json)"));
+        add_external_manifest(path);
+    });
     if (service.safe_mode())
         layout->addWidget(plain_label(message("Safe mode skips all plugins. You can disable modules here."), page));
     auto *list = new QListWidget(page);
@@ -599,6 +658,25 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
                     const auto current_error = package.error.isEmpty() ? errors.value(id) : package.error;
                     if (!package.version.isEmpty())
                         content->addWidget(plain_label(message("Version %1").arg(package.version)));
+                    const auto path = package.manifest_path;
+                    if (approvals.value(external_manifests_key).toStringList().contains(path)) {
+                        auto *location = plain_label(QDir::toNativeSeparators(path));
+                        location->setTextInteractionFlags(Qt::TextSelectableByMouse);
+                        content->addWidget(location);
+                        auto *remove = new QPushButton(message("Remove manifest from list"), details);
+                        remove->setObjectName("remove_plugin_manifest");
+                        remove->setEnabled(!profile_invalidated);
+                        connect(remove, &QPushButton::clicked, this, [this, path] {
+                            const bool running_native = std::ranges::any_of(sessions, [&](const auto &entry) {
+                                const auto &active = entry.second->package;
+                                return active.kind == plugin_kind::native && active.manifest_path == path;
+                            });
+                            auto paths = approvals.value(external_manifests_key).toStringList();
+                            if (paths.removeAll(path) && save_external_manifests(paths) && running_native)
+                                service.notify(message("Restart to apply the change."));
+                        });
+                        content->addWidget(remove, 0, Qt::AlignLeft);
+                    }
                     auto *toggle =
                         new QCheckBox(native ? message("Enable after restart") : message("Enabled"), details);
                     toggle->setChecked(enabled);
@@ -638,7 +716,8 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
                 }
             }
         } else {
-            content->addWidget(plain_label(message("Place plugin packages in the profile's addons folder.")));
+            content->addWidget(
+                plain_label(message("Add a plugin manifest or place a package in the profile's addons folder.")));
         }
 
         auto *appearance = new QFormLayout;
@@ -666,19 +745,23 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
     };
     connect(list, &QListWidget::currentRowChanged, page, show_details);
     const auto update_list = [=, this] {
-        const auto selected = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toString() : QString{};
+        add->setEnabled(!profile_invalidated && !profile_suspended && !service.profile_busy());
+        const auto selected = list->currentItem() ? list->currentItem()->data(Qt::UserRole + 3).toString() : QString{};
         const auto legacy_selected = list->currentItem() && list->currentItem()->data(Qt::UserRole + 1).toBool();
         const QSignalBlocker block(list);
         list->clear();
         int selected_row = 0;
         for (qsizetype row = 0; row < packages.size(); ++row) {
             const auto &entry = packages.at(row);
-            auto *item =
-                new QListWidgetItem(entry.name.isEmpty() ? QFileInfo(entry.directory).fileName() : entry.name, list);
+            const QFileInfo manifest(entry.manifest_path);
+            const auto fallback =
+                manifest.fileName() == "manifest.json" ? manifest.dir().dirName() : manifest.fileName();
+            auto *item = new QListWidgetItem(entry.name.isEmpty() ? fallback : entry.name, list);
             item->setData(Qt::UserRole, entry.id);
             item->setData(Qt::UserRole + 1, false);
             item->setData(Qt::UserRole + 2, row);
-            if (entry.id == selected && !legacy_selected)
+            item->setData(Qt::UserRole + 3, entry.manifest_path);
+            if (entry.manifest_path == selected && !legacy_selected)
                 selected_row = list->count() - 1;
         }
         for (const auto &id : legacy_files) {
@@ -687,6 +770,7 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
             auto *item = new QListWidgetItem(title.isEmpty() ? id : title, list);
             item->setData(Qt::UserRole, id);
             item->setData(Qt::UserRole + 1, true);
+            item->setData(Qt::UserRole + 3, id);
             if (id == selected && legacy_selected)
                 selected_row = list->count() - 1;
         }
@@ -695,6 +779,8 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
         show_details();
     };
     connect(this, &PluginManager::status_changed, page, update_list, Qt::QueuedConnection);
+    connect(&service, &DesktopService::profile_state_changed, add,
+            [this, add] { add->setEnabled(!profile_invalidated && !profile_suspended && !service.profile_busy()); });
     connect(&presentation, &PluginPresentation::changed, page, [this] { update_presentation(); }, Qt::QueuedConnection);
     update_list();
     return page;

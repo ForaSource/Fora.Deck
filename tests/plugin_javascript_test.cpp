@@ -1,9 +1,14 @@
 #include <QCheckBox>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QLabel>
+#include <QListWidget>
 #include <QProcess>
+#include <QPushButton>
+#include <QScopeGuard>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest>
 
 #include "Database.h"
@@ -14,6 +19,82 @@
 class PluginJavaScriptTest : public QObject {
     Q_OBJECT
 private slots:
+    void remembers_external_manifest_when_reopening_profile() {
+        QTemporaryDir profile;
+        QTemporaryDir external;
+        QVERIFY(profile.isValid());
+        QVERIFY(external.isValid());
+        const QDir source(QString::fromUtf8(SAMPLE_JS_DIR));
+        const auto manifest = external.filePath("sample manifest.json");
+        QVERIFY(QFile::copy(source.filePath("manifest.json"), manifest));
+        QVERIFY(QFile::copy(source.filePath("main.js"), external.filePath("main.js")));
+        const auto database_path = profile.filePath("foradeck.db");
+
+        const bool native_dialogs_disabled = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+        const auto restore_dialogs = qScopeGuard([native_dialogs_disabled] {
+            QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, native_dialogs_disabled);
+        });
+        {
+            DesktopService service(nullptr, profile.path(), database_path);
+            MainWindow window(service);
+            auto *page = window.findChild<QWidget *>("plugins_page");
+            QVERIFY(page);
+            auto *list = page->findChild<QListWidget *>("plugin_list");
+            auto *add = page->findChild<QPushButton *>("add_plugin_manifest");
+            QVERIFY(list);
+            QVERIFY(add);
+            QCOMPARE(list->count(), 0);
+
+            QTimer::singleShot(0, page, [&] {
+                auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                dialog->selectFile(manifest);
+                QVERIFY(QMetaObject::invokeMethod(dialog, "accept"));
+            });
+            QTimer dialog_timeout;
+            dialog_timeout.setSingleShot(true);
+            connect(&dialog_timeout, &QTimer::timeout, page, [] {
+                if (auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget()))
+                    dialog->reject();
+            });
+            dialog_timeout.start(3000);
+            add->click();
+            dialog_timeout.stop();
+            QTRY_COMPARE(list->count(), 1);
+            auto *enabled = page->findChild<QCheckBox *>();
+            QVERIFY(enabled);
+            QVERIFY(enabled->isEnabled());
+            QVERIFY(!enabled->isChecked());
+        }
+        {
+            DesktopService service(nullptr, profile.path(), database_path);
+            MainWindow window(service);
+            auto *page = window.findChild<QWidget *>("plugins_page");
+            QVERIFY(page);
+            auto *list = page->findChild<QListWidget *>("plugin_list");
+            QVERIFY(list);
+            QCOMPARE(list->count(), 1);
+            auto *enabled = page->findChild<QCheckBox *>();
+            QVERIFY(enabled);
+            QVERIFY(enabled->isEnabled());
+            QVERIFY(!enabled->isChecked());
+            QVERIFY(QFile::remove(manifest));
+            auto *refresh = page->findChild<QPushButton *>("refresh_plugins");
+            QVERIFY(refresh);
+            refresh->click();
+            const auto is_unavailable = [page] {
+                const auto *enabled = page->findChild<QCheckBox *>();
+                return enabled && !enabled->isEnabled();
+            };
+            QTRY_VERIFY(is_unavailable());
+            auto *remove = page->findChild<QPushButton *>("remove_plugin_manifest");
+            QVERIFY(remove);
+            remove->click();
+            QTRY_COMPARE(list->count(), 0);
+        }
+    }
+
     void enables_and_disables_the_sample_from_the_sidebar() {
 #ifdef Q_OS_LINUX
         QProcess probe;

@@ -23,6 +23,8 @@ private:
     struct Session;
     using Completion = std::function<void(const QJsonObject &)>;
     void refresh();
+    void add_external_manifest(const QString &path);
+    bool save_external_manifests(const QStringList &paths);
     void synchronize();
     void start(const foradeck::plugin_package &package);
     void stop(const QString &id);

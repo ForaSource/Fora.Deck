@@ -3854,6 +3854,18 @@ Qt: %4
         <translation>Обновить список плагинов</translation>
     </message>
     <message>
+        <source>Add plugin manifest…</source>
+        <translation>Добавить манифест плагина…</translation>
+    </message>
+    <message>
+        <source>Select a plugin manifest</source>
+        <translation>Выберите манифест плагина</translation>
+    </message>
+    <message>
+        <source>Remove manifest from list</source>
+        <translation>Удалить манифест из списка</translation>
+    </message>
+    <message>
         <source>Safe mode skips all plugins. You can disable modules here.</source>
         <translation>В безопасном режиме плагины не запускаются. Здесь их можно отключить.</translation>
     </message>
@@ -3874,8 +3886,8 @@ Qt: %4
         <translation>Перезапустите приложение, чтобы применить изменение.</translation>
     </message>
     <message>
-        <source>Place plugin packages in the profile's addons folder.</source>
-        <translation>Поместите пакеты плагинов в папку addons текущего профиля.</translation>
+        <source>Add a plugin manifest or place a package in the profile's addons folder.</source>
+        <translation>Добавьте манифест плагина или поместите пакет в папку addons текущего профиля.</translation>
     </message>
     <message>
         <source>Built-in</source>
