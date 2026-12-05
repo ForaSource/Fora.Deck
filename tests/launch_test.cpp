@@ -88,6 +88,33 @@ private slots:
         QCOMPARE(request.result(), startup_delivery::unconfirmed);
     }
 
+    void startup_channel_rejects_full_unterminated_acknowledgement() {
+        using namespace foradeck;
+        const auto name = "foradeck-test-" + QUuid::createUuid().toString(QUuid::Id128);
+        QLocalServer server;
+        QVERIFY(server.listen(name));
+        int connection_count = 0;
+        bool replied = false;
+        connect(&server, &QLocalServer::newConnection, &server, [&] {
+            ++connection_count;
+            auto *socket = server.nextPendingConnection();
+            const auto reply = [&replied, socket] {
+                if (!socket->canReadLine())
+                    return;
+                socket->readLine();
+                replied = socket->write(QByteArray(32, 'x')) == 32;
+            };
+            connect(socket, &QLocalSocket::readyRead, &server, reply);
+            reply();
+        });
+        auto request =
+            QtConcurrent::run([name] { return forward_startup_request(name, *startup_request({"--overlay"}), 5000); });
+        QTRY_VERIFY_WITH_TIMEOUT(replied, 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(request.isFinished(), 1000);
+        QCOMPARE(request.result(), startup_delivery::unconfirmed);
+        QCOMPARE(connection_count, 1);
+    }
+
     void split_arguments_data() {
         QTest::addColumn<QByteArray>("input");
         QTest::addColumn<QByteArrayList>("expected");

@@ -64,6 +64,7 @@ std::vector<std::string> foradeck::split_launch_arguments(const std::string_view
 
 namespace {
 constexpr qint64 startup_request_limit = 16384;
+constexpr qint64 startup_acknowledgement_limit = 32;
 
 bool valid_startup_request(const QJsonObject &request) {
     const auto command = request.value("command").toString();
@@ -108,7 +109,7 @@ foradeck::startup_delivery foradeck::forward_startup_request(const QString &serv
     QDeadlineTimer deadline(timeout_ms);
     const auto remaining = [&] { return static_cast<int>(deadline.remainingTime()); };
     QLocalSocket socket;
-    socket.setReadBufferSize(32);
+    socket.setReadBufferSize(startup_acknowledgement_limit);
     while (remaining() > 0) {
         socket.connectToServer(server_name);
         if (socket.state() == QLocalSocket::ConnectedState || socket.waitForConnected(remaining()))
@@ -128,11 +129,12 @@ foradeck::startup_delivery foradeck::forward_startup_request(const QString &serv
     if (socket.bytesToWrite() > 0)
         return startup_delivery::unconfirmed;
     // Do not retry a written request: the owner may have queued it before losing the connection.
-    while (!socket.canReadLine() && remaining() > 0 && socket.waitForReadyRead(remaining())) {
+    while (!socket.canReadLine() && socket.bytesAvailable() < startup_acknowledgement_limit && remaining() > 0 &&
+           socket.waitForReadyRead(remaining())) {
     }
     if (!socket.canReadLine())
         return startup_delivery::unconfirmed;
-    const auto reply = socket.readLine();
+    const auto reply = socket.readLine(startup_acknowledgement_limit + 1);
     if (reply == "queued\n")
         return startup_delivery::queued;
     if (reply == "rejected\n")
