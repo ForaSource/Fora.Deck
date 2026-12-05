@@ -2,6 +2,7 @@
 #include <cstring>
 #include <QApplication>
 #include <QBuffer>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -90,6 +91,12 @@ public:
         settings.setValue("shortcuts/overlay", "");
         settings.setValue("search/overlay_rows", 7);
         settings.sync();
+        reopen();
+    }
+
+    void reopen() {
+        window.reset();
+        service.reset();
         service = std::make_unique<DesktopService>(nullptr, profile.path(), profile.filePath("library.sqlite"));
         window = std::make_unique<MainWindow>(*service);
         window->show();
@@ -269,6 +276,97 @@ private slots:
         QVERIFY(desktop.service->catalog().applications.isEmpty());
         QVERIFY(desktop.service->files->persisted_saved_paths().isEmpty());
     }
+
+#ifdef Q_OS_LINUX
+    void discovery_selection_survives_restart_data() {
+        QTest::addColumn<bool>("remember_unchecked");
+        QTest::newRow("offer again") << false;
+        QTest::newRow("remember exclusions") << true;
+    }
+
+    void discovery_selection_survives_restart() {
+        QFETCH(bool, remember_unchecked);
+        QTemporaryDir discovery_home;
+        QVERIFY(discovery_home.isValid());
+        const auto previous_home = qgetenv("HOME");
+        const auto previous_data_home = qgetenv("XDG_DATA_HOME");
+        const auto previous_data_dirs = qgetenv("XDG_DATA_DIRS");
+        const auto restore_environment = qScopeGuard([&] {
+            previous_home.isNull() ? qunsetenv("HOME") : qputenv("HOME", previous_home);
+            previous_data_home.isNull() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", previous_data_home);
+            previous_data_dirs.isNull() ? qunsetenv("XDG_DATA_DIRS") : qputenv("XDG_DATA_DIRS", previous_data_dirs);
+        });
+        QVERIFY(qputenv("HOME", QFile::encodeName(discovery_home.path())));
+        QVERIFY(qputenv("XDG_DATA_HOME", QFile::encodeName(discovery_home.path())));
+        QVERIFY(qputenv("XDG_DATA_DIRS", QFile::encodeName(discovery_home.filePath("system"))));
+        QVERIFY(QDir().mkpath(discovery_home.filePath("applications")));
+        for (const auto *name : {"Keep", "Skip"}) {
+            QFile entry(discovery_home.filePath(QString("applications/%1.desktop").arg(name)));
+            QVERIFY(entry.open(QIODevice::WriteOnly));
+            const auto data = QByteArray("[Desktop Entry]\nType=Application\nExec=/bin/true\nName=") + name + '\n';
+            QCOMPARE(entry.write(data), data.size());
+        }
+
+        TestDesktop desktop;
+        desktop.service->settings.setValue("sources/registry", false);
+        desktop.service->settings.setValue("sources/start_menu", true);
+        QTRY_VERIFY(desktop.service->is_ready());
+        const auto review = [&] { return desktop.window->findChild<QDialog *>("catalog_review"); };
+        const auto table = [&] { return review()->findChild<QTableWidget *>("catalog_review_table"); };
+        const auto button = [&](const QDialogButtonBox::StandardButton type) {
+            return review()->findChild<QDialogButtonBox *>()->button(type);
+        };
+        const auto remember = [&] { return review()->findChild<QCheckBox *>(); };
+
+        desktop.service->discover(false);
+        QTRY_VERIFY(review());
+        QCOMPARE(table()->rowCount(), 2);
+        QVERIFY(remember()->isChecked());
+        for (int row = 0; row < table()->rowCount(); ++row)
+            table()->item(row, 0)->setCheckState(Qt::Unchecked);
+        button(QDialogButtonBox::Cancel)->click();
+        QTRY_VERIFY(!desktop.service->is_discovering() && !review());
+        QVERIFY(desktop.service->catalog().applications.isEmpty());
+        QVERIFY(!desktop.service->settings.contains("sources/excluded_configurations"));
+
+        desktop.service->discover(false);
+        QTRY_VERIFY(review());
+        QCOMPARE(table()->rowCount(), 2);
+        for (int row = 0; row < table()->rowCount(); ++row) {
+            auto *item = table()->item(row, 0);
+            item->setCheckState(item->text() == "Keep" ? Qt::Checked : Qt::Unchecked);
+        }
+        remember()->setChecked(remember_unchecked);
+        button(QDialogButtonBox::Ok)->click();
+        QTRY_VERIFY(!desktop.service->is_discovering() && !review());
+        QTRY_COMPARE(desktop.service->catalog().applications.size(), 1);
+        QCOMPARE(desktop.service->catalog().applications.front().name, QString("Keep"));
+        QCOMPARE(desktop.service->settings.value("sources/excluded_configurations").toStringList().size(),
+                 remember_unchecked ? 1 : 0);
+        QVERIFY(!desktop.service->settings.contains("sources/dismissed_targets"));
+
+        desktop.service->settings.setValue("onboarding/completed", true);
+        desktop.service->settings.sync();
+        desktop.reopen();
+        if (remember_unchecked) {
+            QTRY_VERIFY(!desktop.service->is_discovering() && !desktop.service->discovery_report().isEmpty());
+            QVERIFY(!review());
+        } else {
+            QTRY_VERIFY(review());
+            QVERIFY(desktop.service->is_startup_scan());
+            QCOMPARE(table()->rowCount(), 1);
+            QCOMPARE(table()->item(0, 0)->text(), QString("Skip"));
+            table()->item(0, 0)->setCheckState(Qt::Unchecked);
+            remember()->setChecked(false);
+            button(QDialogButtonBox::Ok)->click();
+            QTRY_VERIFY(!desktop.service->is_discovering() && !review());
+            QVERIFY(!desktop.service->settings.contains("sources/excluded_configurations"));
+        }
+        QCOMPARE(desktop.service->catalog().applications.size(), 1);
+        QCOMPARE(desktop.service->catalog().applications.front().name, QString("Keep"));
+        QVERIFY(!desktop.service->settings.contains("sources/dismissed_targets"));
+    }
+#endif
 
     void undo_removal_preserves_existing_discovery_exclusions() {
         TestDesktop desktop;

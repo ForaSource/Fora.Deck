@@ -159,8 +159,8 @@ void show_catalog_review(const ui_context &context) {
     policy->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Conflict policy"));
     policy->setVisible(service->is_json_preview());
     layout->addWidget(policy);
-    auto *remember =
-        new QCheckBox(QCoreApplication::translate("Fora.Deck", "Do not offer unchecked applications in future scans"));
+    auto *remember = new QCheckBox(
+        QCoreApplication::translate("Fora.Deck", "Hide unchecked applications from future scans after confirming"));
     remember->setChecked(true);
     remember->setVisible(scan && !removal);
     layout->addWidget(remember);

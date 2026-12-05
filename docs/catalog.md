@@ -19,17 +19,20 @@ Cancelling before commit leaves the catalog unchanged. Search and select/clear c
 retaining hidden selections.
 Rejected files have a reason.
 
-At normal startup, Fora.Deck checks selected discovery sources in the background. The **New applications** window offers new configurations;
-existing ones retain their names, tags, favorites, history, and launch options. After the reviews, discovery commits
-location and source updates, selected additions, and checked removals together. A scan without a review applies these
-changes automatically. Once the commit starts, it cannot be cancelled.
+At normal startup, Fora.Deck checks selected discovery sources in the background. The **New applications** window still
+requires **Add selected** to add any new configurations. Existing ones retain their names, tags, favorites, history, and
+launch options. After the reviews, discovery commits location and source updates, selected additions, and checked
+removals together. When nothing needs confirmation, discovery updates existing records and applies the removal
+settings below automatically. Once the commit starts, it cannot be cancelled.
 Startup checks do not show manual scan progress or scan-result notifications; actual catalog changes produce a brief count notification.
 The `--check-startup` maintenance command uses a temporary profile and does not scan the computer.
 
 ## Exclusions and missing applications
 
-Discovery can remember unchecked configurations. Applications removed manually are also remembered and are not offered again,
-including other discovered launch modes for the same target. Cancelling the review does not remember unchecked entries.
+**Hide unchecked applications from future scans after confirming** remembers unchecked launch configurations when you
+choose **Add selected**, even with no rows checked. Turn the option off to skip unchecked entries for this scan and let
+future manual or startup scans offer them again. Cancelling the review saves neither new applications nor exclusions.
+Manually removing an application also excludes other discovered launch modes for the same target.
 Undo removes discovery exclusions created by that removal and preserves earlier exclusions.
 Use **Settings → Library → Reset discovery exclusions** to make excluded entries eligible again.
 

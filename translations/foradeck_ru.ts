@@ -2392,8 +2392,8 @@ Technical reason: %3</source>
         <translation>Импорт завершён, но не удалось сохранить исключения обнаружения.</translation>
     </message>
     <message>
-        <source>Do not offer unchecked applications in future scans</source>
-        <translation>Не предлагать неотмеченные приложения при следующих сканированиях</translation>
+        <source>Hide unchecked applications from future scans after confirming</source>
+        <translation>После подтверждения не предлагать неотмеченные приложения в следующих сканированиях</translation>
     </message>
     <message>
         <source>Drive disconnected or unavailable</source>
