@@ -115,6 +115,66 @@ private slots:
         QCOMPARE(connection_count, 1);
     }
 
+    void startup_channel_waits_for_complete_frame() {
+        using namespace foradeck;
+        const auto name = "foradeck-test-" + QUuid::createUuid().toString(QUuid::Id128);
+        QLocalServer server;
+        QList<QJsonObject> queued;
+        accept_startup_requests(server, server, [&](QJsonObject request) { queued.append(std::move(request)); });
+        QVERIFY(server.listen(name));
+
+        QLocalSocket client;
+        client.connectToServer(name);
+        QTRY_COMPARE(client.state(), QLocalSocket::ConnectedState);
+        const QByteArray first = R"({"command":"launch","id":)";
+        QCOMPARE(client.write(first), first.size());
+        QTRY_VERIFY(server.findChild<QLocalSocket *>());
+        auto *peer = server.findChild<QLocalSocket *>();
+        QTRY_COMPARE(peer->bytesAvailable(), first.size());
+        QVERIFY(queued.isEmpty());
+        QVERIFY(!client.canReadLine());
+
+        const QByteArray last = "\"42\"}\n";
+        QCOMPARE(client.write(last), last.size());
+        QTRY_VERIFY(client.canReadLine());
+        QCOMPARE(client.readLine(), QByteArray("queued\n"));
+        QTRY_COMPARE(client.state(), QLocalSocket::UnconnectedState);
+        QCOMPARE(queued.size(), 1);
+        QCOMPARE(queued.front().value("id").toString(), "42");
+    }
+
+    void startup_channel_validates_frames_data() {
+        QTest::addColumn<QByteArray>("frame");
+        QTest::addColumn<QByteArray>("reply");
+        QTest::addColumn<QString>("command");
+        QTest::newRow("malformed-json") << QByteArray("{not-json}\n") << QByteArray("rejected\n") << QString{};
+        QTest::newRow("oversized-request") << QByteArray(16385, ' ') << QByteArray("rejected\n") << QString{};
+        QTest::newRow("legacy-show") << QByteArray("show") << QByteArray("queued\n") << QString("show");
+        QTest::newRow("legacy-overlay") << QByteArray("overlay") << QByteArray("queued\n") << QString("overlay");
+    }
+
+    void startup_channel_validates_frames() {
+        using namespace foradeck;
+        QFETCH(QByteArray, frame);
+        QFETCH(QByteArray, reply);
+        QFETCH(QString, command);
+        const auto name = "foradeck-test-" + QUuid::createUuid().toString(QUuid::Id128);
+        QLocalServer server;
+        QList<QJsonObject> queued;
+        accept_startup_requests(server, server, [&](QJsonObject request) { queued.append(std::move(request)); });
+        QVERIFY(server.listen(name));
+
+        QLocalSocket client;
+        client.connectToServer(name);
+        QTRY_COMPARE(client.state(), QLocalSocket::ConnectedState);
+        QCOMPARE(client.write(frame), frame.size());
+        QTRY_VERIFY(client.canReadLine());
+        QCOMPARE(client.readLine(), reply);
+        QCOMPARE(queued.size(), command.isEmpty() ? 0 : 1);
+        if (!command.isEmpty())
+            QCOMPARE(queued.front().value("command").toString(), command);
+    }
+
     void split_arguments_data() {
         QTest::addColumn<QByteArray>("input");
         QTest::addColumn<QByteArrayList>("expected");
