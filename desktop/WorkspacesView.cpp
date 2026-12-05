@@ -32,6 +32,7 @@
 #include "DesktopService.h"
 #include "editors.h"
 #include "PathHelpers.h"
+#include "PluginPresentation.h"
 #include "UiHelpers.h"
 #include "WorkspacesView.h"
 
@@ -838,6 +839,10 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     });
     fill(0);
     name->setFocus();
+    if (auto *presentation = service.findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
+        presentation->apply_region("editors", &dialog,
+                                   {{"body", layout->itemAt(layout->indexOf(contents))},
+                                    {"actions", layout->itemAt(layout->indexOf(buttons))}});
     return dialog.exec() == QDialog::Accepted;
 }
 
@@ -1657,5 +1662,10 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     });
     reload(0);
     render_run();
+    if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
+        presentation->apply_region("workspaces", page,
+                                   {{"list", layout->itemAt(layout->indexOf(list))},
+                                    {"actions", layout->itemAt(layout->indexOf(action_panel))},
+                                    {"details", layout->itemAt(layout->indexOf(tabs))}});
     return page;
 }

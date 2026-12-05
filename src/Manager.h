@@ -90,21 +90,21 @@ private:
     discovery_changes prepare_discovery_changes(const inventory_choices &inventory, const discovery_control &control);
 
 public:
-    void save_application(const app_record &record);
+    void save_application(const app_record &record, const catalog_write_check &check = {});
     void resolve_application(const QString &path);
-    void remove_applications(const QVector<qint64> &ids, bool remember = true);
+    void remove_applications(const QVector<qint64> &ids, bool remember = true, const catalog_write_check &check = {});
     void undo_removal();
     void update_metadata(const QVector<qint64> &ids, const QStringList &add_tags, const QStringList &remove_tags,
                          int favorite);
-    void save_filter(const saved_filter &record);
-    void remove_filter(qint64 id);
-    void save_tag(const QString &old_name, const QString &new_name);
-    void remove_tag(const QString &name);
-    void save_workspace(const workspace_record &record);
-    void remove_workspace(qint64 id);
-    void save_scenario(const scenario_record &record);
+    void save_filter(const saved_filter &record, const catalog_write_check &check = {});
+    void remove_filter(qint64 id, const catalog_write_check &check = {});
+    void save_tag(const QString &old_name, const QString &new_name, const catalog_write_check &check = {});
+    void remove_tag(const QString &name, const catalog_write_check &check = {});
+    void save_workspace(const workspace_record &record, const catalog_write_check &check = {});
+    void remove_workspace(qint64 id, const catalog_write_check &check = {});
+    void save_scenario(const scenario_record &record, const catalog_write_check &check = {});
     static QStringList scenario_issues(const scenario_record &record, const QVector<app_record> &applications);
-    void remove_scenario(qint64 id);
+    void remove_scenario(qint64 id, const catalog_write_check &check = {});
     void export_catalog(const QString &path);
     void import_catalog(const QString &path);
     void clear_history();

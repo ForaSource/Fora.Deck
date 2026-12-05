@@ -28,6 +28,7 @@
 #include "DesktopService.h"
 #include "editors.h"
 #include "localization.h"
+#include "PluginPresentation.h"
 #include "UiHelpers.h"
 
 void confirm_application_termination(DesktopService &service, const qint64 id, QWidget *const parent) {
@@ -833,6 +834,12 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
     save->setProperty("primary", true);
     save->setDefault(true);
     root->addWidget(buttons);
+    if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly)) {
+        presentation->apply_region(
+            "editors", dialog,
+            {{"body", root->itemAt(root->indexOf(body))}, {"actions", root->itemAt(root->indexOf(buttons))}});
+        QObject::connect(presentation, &PluginPresentation::changed, dialog, request_fit);
+    }
     const auto focus_name = context.parameters.value("focus_field").toString();
     auto *focus = focus_name.isEmpty() ? nullptr : dialog->findChild<QWidget *>(focus_name);
     if (focus && (launch_page->isAncestorOf(focus) || library_page->isAncestorOf(focus))) {
@@ -846,9 +853,10 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
         if (limit.isEmpty())
             return;
         const int width = qMin(appearance::scaled(*settings, 484), limit.width());
-        const int inner_width = qMax(1, width - 2 * margin);
+        const auto margins = root->contentsMargins();
+        const int inner_width = qMax(1, width - margins.left() - margins.right());
         const int form_width = qMax(inner_width, form->minimumSizeHint().width());
-        int height = 2 * margin;
+        int height = margins.top() + margins.bottom();
         for (int index = 0; index < root->count(); ++index) {
             auto *item = root->itemAt(index);
             if (item->isEmpty())
@@ -1173,6 +1181,10 @@ QDialog *tag_editor(const ui_context &context, QWidget *const parent) {
     buttons->button(QDialogButtonBox::Save)->setProperty("primary", true);
     buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("Fora.Deck", "Cancel"));
     layout->addWidget(buttons);
+    if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
+        presentation->apply_region(
+            "editors", dialog,
+            {{"body", layout->itemAt(layout->indexOf(name))}, {"actions", layout->itemAt(layout->indexOf(buttons))}});
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=] {
         const auto tag = name->text().trimmed();
@@ -1305,7 +1317,8 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
     tools->addWidget(up, 1, 0);
     tools->addWidget(down, 1, 1);
     form_layout->addLayout(tools);
-    root->addWidget(scroll(form), 1);
+    auto *body = scroll(form);
+    root->addWidget(body, 1);
     auto read_steps = [=] {
         QVector<scenario_step> steps;
         for (int row = 0; row < table->rowCount(); ++row) {
@@ -1350,6 +1363,10 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
     save_and_run->setAutoDefault(false);
     root->addWidget(save_and_run);
     root->addWidget(buttons);
+    if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
+        presentation->apply_region(
+            "editors", dialog,
+            {{"body", root->itemAt(root->indexOf(body))}, {"actions", root->itemAt(root->indexOf(buttons))}});
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     auto save_scenario = [=](const bool run) {
         scenario_record updated{dialog->property("saved_scenario_id").isValid()

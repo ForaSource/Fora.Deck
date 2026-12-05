@@ -3761,6 +3761,138 @@ Qt: %4
         <source>File details</source>
         <translation>Сведения о файле</translation>
     </message>
+    <message>
+        <source>Invalid plugin manifest.</source>
+        <translation>Некорректный манифест плагина.</translation>
+    </message>
+    <message>
+        <source>This plugin requires a different API version.</source>
+        <translation>Плагину требуется другая версия API.</translation>
+    </message>
+    <message>
+        <source>Missing or invalid plugin entry.</source>
+        <translation>Файл плагина отсутствует или повреждён.</translation>
+    </message>
+    <message>
+        <source>Duplicate plugin identifier.</source>
+        <translation>Повторяющийся идентификатор плагина.</translation>
+    </message>
+    <message>
+        <source>Read basic data</source>
+        <translation>Читать основные данные</translation>
+    </message>
+    <message>
+        <source>Read sensitive record details</source>
+        <translation>Читать чувствительные сведения записей</translation>
+    </message>
+    <message>
+        <source>Propose additions and edits</source>
+        <translation>Предлагать добавление и правки</translation>
+    </message>
+    <message>
+        <source>Propose changing launch targets</source>
+        <translation>Предлагать изменение целей запуска</translation>
+    </message>
+    <message>
+        <source>Propose removals</source>
+        <translation>Предлагать удаление</translation>
+    </message>
+    <message>
+        <source>Plugin files changed. Review the package before enabling it.</source>
+        <translation>Файлы плагина изменились. Проверьте пакет перед включением.</translation>
+    </message>
+    <message>
+        <source>Invalid plugin request.</source>
+        <translation>Некорректный запрос плагина.</translation>
+    </message>
+    <message>
+        <source>Could not start the isolated JavaScript plugin.</source>
+        <translation>Не удалось запустить изолированный JavaScript-плагин.</translation>
+    </message>
+    <message>
+        <source>Could not prepare the verified native plugin.</source>
+        <translation>Не удалось подготовить проверенный нативный плагин.</translation>
+    </message>
+    <message>
+        <source>This native plugin has an incompatible interface.</source>
+        <translation>Интерфейс нативного плагина несовместим с этой версией.</translation>
+    </message>
+    <message>
+        <source>The native plugin failed to start.</source>
+        <translation>Нативный плагин не запустился.</translation>
+    </message>
+    <message>
+        <source>The native plugin failed to stop.</source>
+        <translation>Не удалось остановить нативный плагин.</translation>
+    </message>
+    <message>
+        <source>The native plugin event handler failed.</source>
+        <translation>Ошибка в обработчике события нативного плагина.</translation>
+    </message>
+    <message>
+        <source>Trust native plugin</source>
+        <translation>Доверие к нативному плагину</translation>
+    </message>
+    <message>
+        <source>Enable %1 only if you trust its author. Its code runs with access to your profile, files and system, using Fora.Deck's permissions.</source>
+        <translation>Включайте %1, только если доверяете его автору. Код плагина получает доступ к профилю, файлам и системе с правами Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>Enable %1 only if you trust its author. It can access your profile, files and system.</source>
+        <translation>Включайте %1, только если доверяете его автору. Плагин получит доступ к профилю, файлам и системе.</translation>
+    </message>
+    <message>
+        <source>Could not save plugin settings.</source>
+        <translation>Не удалось сохранить настройки плагинов.</translation>
+    </message>
+    <message>
+        <source>Could not save plugin permissions.</source>
+        <translation>Не удалось сохранить разрешения плагина.</translation>
+    </message>
+    <message>
+        <source>Refresh plugins</source>
+        <translation>Обновить список плагинов</translation>
+    </message>
+    <message>
+        <source>Safe mode skips all plugins. You can disable modules here.</source>
+        <translation>В безопасном режиме плагины не запускаются. Здесь их можно отключить.</translation>
+    </message>
+    <message>
+        <source>Installed plugins</source>
+        <translation>Установленные плагины</translation>
+    </message>
+    <message>
+        <source>Enable after restart</source>
+        <translation>Включить после перезапуска</translation>
+    </message>
+    <message>
+        <source>Trusted native interface module. It runs with Fora.Deck's permissions.</source>
+        <translation>Доверенный нативный модуль интерфейса работает с правами Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>Restart to apply the change.</source>
+        <translation>Перезапустите приложение, чтобы применить изменение.</translation>
+    </message>
+    <message>
+        <source>Place plugin packages in the profile's addons folder.</source>
+        <translation>Поместите пакеты плагинов в папку addons текущего профиля.</translation>
+    </message>
+    <message>
+        <source>Built-in</source>
+        <translation>Встроенная</translation>
+    </message>
+    <message>
+        <source>Plugin theme</source>
+        <translation>Тема плагина</translation>
+    </message>
+    <message>
+        <source>Could not save plugin settings. Check the settings again after restarting.</source>
+        <translation>Не удалось сохранить настройки плагинов. Проверьте их после перезапуска.</translation>
+    </message>
+    <message>
+        <source>Could not save plugin permissions. Check the settings again after restarting.</source>
+        <translation>Не удалось сохранить разрешения плагина. Проверьте их после перезапуска.</translation>
+    </message>
 </context>
 <context>
     <name>BrowserSet</name>

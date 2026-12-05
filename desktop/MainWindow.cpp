@@ -20,6 +20,7 @@
 #include "localization.h"
 #include "MainWindow.h"
 #include "NotificationBanner.h"
+#include "PluginManager.h"
 #include "ProfileView.h"
 #include "SettingsView.h"
 #include "UiHelpers.h"
@@ -49,6 +50,9 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
     pages->addWidget(context.registry->create("my_files", context, pages));
     pages->addWidget(context.registry->create("file_workspace", context, pages));
     pages->addWidget(context.registry->create("workspaces", context, pages));
+    auto *plugin_manager = context.window->findChild<PluginManager *>(QString{}, Qt::FindDirectChildrenOnly);
+    if (plugin_manager)
+        pages->addWidget(plugin_manager->create_page(context.parameters, pages));
     auto *transition = new PageTransition(pages);
     body->addWidget(transition, 1);
     auto *notice = new NotificationBanner(*context.settings, 20);
@@ -101,16 +105,22 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
         new LibrarySplitter(*context.settings, navigation, center, context.registry->create("details", context, widget),
                             widget, [service] { return !service->profile_busy() && !service->restart_required(); });
     root->addWidget(splitter);
+    if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
+        presentation->apply_region(
+            "shell", widget,
+            {{"search", body->itemAt(body->indexOf(search_bar))}, {"pages", body->itemAt(body->indexOf(transition))}},
+            body);
     QObject::connect(service, &DesktopService::navigation_changed, widget, [=] {
         const auto section = service->section();
-        const bool show_search = section != "workspaces";
+        const bool show_search = section != "workspaces" && section != "plugins";
         if (search_bar->isHidden() == show_search)
             search_bar->setVisible(show_search);
-        const int next = service->file_search_active() ? 3
-                         : section == "scenarios"      ? 1
-                         : section == "files"          ? 2
-                         : section == "workspaces"     ? 4
-                                                       : 0;
+        const int next = service->file_search_active()                ? 3
+                         : section == "scenarios"                     ? 1
+                         : section == "files"                         ? 2
+                         : section == "workspaces"                    ? 4
+                         : section == "plugins" && pages->count() > 5 ? 5
+                                                                      : 0;
         if (next == pages->currentIndex())
             return;
         const int direction = next == 3 ? 1 : pages->currentIndex() == 3 ? -1 : 0;
@@ -121,8 +131,7 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
 }
 
 MainWindow::MainWindow(DesktopService &service)
-    : service(service), hotkey("library", this), overlay_hotkey("quick_search", this),
-      overlay(std::make_unique<SearchOverlay>(service)), tray(this) {
+    : service(service), hotkey("library", this), overlay_hotkey("quick_search", this), tray(this) {
     if (!service.settings.contains("shortcuts/overlay")) {
         // The previous default now belongs to quick search; preserve other user assignments.
         if (service.settings.value("shortcuts/global").toString() == "Ctrl+Alt+Space")
@@ -154,12 +163,16 @@ MainWindow::MainWindow(DesktopService &service)
     registry.add_default("shell", shell);
     create_actions();
     load_plugins();
+    plugin_manager = std::make_unique<PluginManager>(service, *this);
+    overlay = std::make_unique<SearchOverlay>(service);
     appearance::apply(service.settings, registry.style_sheet());
     setCentralWidget(registry.create("shell", context, this));
     auto *tray_menu = new QMenu(this);
     auto *show_action = tray_menu->addAction(QCoreApplication::translate("Fora.Deck", "Open Fora.Deck"));
     connect(show_action, &QAction::triggered, this, &MainWindow::show_library);
     tray_menu->addAction(context.actions.value("settings"));
+    if (!findChild<QWidget *>("plugins_page"))
+        tray_menu->addAction(context.actions.value("plugins"));
     tray_menu->addSeparator();
     tray_menu->addAction(context.actions.value("quit"));
     tray.setIcon(windowIcon());
@@ -246,6 +259,16 @@ void MainWindow::create_actions() {
         if (!isVisible())
             show_library();
         open_dialog("settings", context);
+    });
+    add("plugins", QCoreApplication::translate("Fora.Deck", "Plugins"), "plugin", [this] {
+        if (findChild<QWidget *>("plugins_page")) {
+            show_library();
+            service.navigate("plugins");
+            return;
+        }
+        auto *dialog = registry.create_default("settings_plugins", context, this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->show();
     });
     add("update_settings", QCoreApplication::translate("Fora.Deck", "Update"), "refresh", [this] {
         if (!isVisible())
@@ -524,7 +547,8 @@ void MainWindow::update_layout() {
     if (centralWidget())
         for (auto *splitter : centralWidget()->findChildren<QSplitter *>("library_splitter"))
             if (auto *library = dynamic_cast<LibrarySplitter *>(splitter))
-                library->update_layout((service.section() != "scenarios" && service.section() != "workspaces"));
+                library->update_layout(service.section() != "scenarios" && service.section() != "workspaces" &&
+                                       service.section() != "plugins");
 }
 
 void MainWindow::show_library() {

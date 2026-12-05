@@ -87,9 +87,9 @@ set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
 set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 # Qt platform plugins are loaded dynamically and are invisible to dpkg-shlibdeps.
-set(CPACK_DEBIAN_PACKAGE_DEPENDS "qt6-qpa-plugins, qt6-wayland, xdg-utils, libsecret-1-0")
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "qt6-qpa-plugins, qt6-wayland, xdg-utils, libsecret-1-0, bubblewrap")
 
-foreach(foradeck_qt_module IN ITEMS Core Gui Widgets Concurrent Network DBus)
+foreach(foradeck_qt_module IN ITEMS Core Gui Widgets Concurrent Network DBus Qml)
     get_target_property(foradeck_qt_library Qt6::${foradeck_qt_module} LOCATION)
     list(APPEND CPACK_FORADECK_QT_LIBRARIES "${foradeck_qt_library}")
 endforeach()

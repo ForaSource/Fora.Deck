@@ -352,6 +352,7 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
 }
 
 DesktopService::~DesktopService() {
+    ++*catalog_profile_revision;
     files->shutdown();
     if (!restart_pending) {
         try {
@@ -402,6 +403,8 @@ void DesktopService::restore_library(const QString &path) {
 }
 
 quint64 DesktopService::begin_operation(const QString &operation) {
+    if (operation == "library")
+        ++*catalog_profile_revision;
     const auto id = ++*request_sequence;
     publish_result({id, operation, operation_state::loading, {}});
     return id;
@@ -438,7 +441,7 @@ void DesktopService::publish_result(const operation_result &result) {
             }
         }
     }
-    if (result.state == operation_state::error)
+    if (result.state == operation_state::error && result.operation != "plugin_catalog")
         last_failure = result.error;
     if (result.operation.startsWith("profile_")) {
         if (result.state == operation_state::loading)
@@ -490,8 +493,8 @@ void DesktopService::publish_result(const operation_result &result) {
     emit operation_changed(result);
     // Ошибку запуска уже показывает отдельный результат launch; сценарий сохраняет её для своих подписчиков.
     if (result.state == operation_state::error && result.operation != "run_scenario" &&
-        result.operation != "workspace_launch" && !(startup_scan && result.id == discovery_request_id) &&
-        !result.error.user_message.isEmpty())
+        result.operation != "plugin_catalog" && result.operation != "workspace_launch" &&
+        !(startup_scan && result.id == discovery_request_id) && !result.error.user_message.isEmpty())
         emit message(result.error.user_message);
 }
 
@@ -1475,6 +1478,7 @@ bool DesktopService::reset_settings() {
         notify(QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
         return false;
     }
+    ++*catalog_profile_revision;
     restart_pending = true;
     GithubTokenStore::lock_profile(settings, true);
     emit profile_state_changed();

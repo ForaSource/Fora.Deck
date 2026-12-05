@@ -1,0 +1,139 @@
+#include <algorithm>
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QHash>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QStringDecoder>
+
+#include "PluginPackage.h"
+
+namespace {
+using namespace foradeck;
+constexpr qint64 manifest_limit = 64 * 1024;
+constexpr qint64 script_limit = 1024 * 1024;
+constexpr qint64 library_limit = 32 * script_limit;
+
+QString message(const char *text) {
+    return QCoreApplication::translate("Fora.Deck", text);
+}
+
+bool valid_id(const QString &id) {
+    static const QRegularExpression pattern(R"(\A[a-z0-9]+(?:[.-][a-z0-9]+)*\z)");
+    return id.size() <= 80 && pattern.match(id).hasMatch();
+}
+
+bool valid_display_text(const QString &text, const qsizetype limit) {
+    return !text.isEmpty() && text.size() <= limit && std::ranges::none_of(text, [](const QChar character) {
+        return character.category() == QChar::Other_Control || character.category() == QChar::Other_Format;
+    });
+}
+
+QByteArray package_file(const QDir &directory, const QString &name, const qint64 limit) {
+    const QFileInfo entry(directory.filePath(name));
+    if (entry.isSymLink() || !entry.isFile() || entry.canonicalPath() != directory.absolutePath())
+        return {};
+    QFile file(entry.filePath());
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    auto content = file.read(limit + 1);
+    if (content.isEmpty() || content.size() > limit || file.error() != QFileDevice::NoError)
+        return {};
+    return content;
+}
+
+plugin_package inspect_package(const QDir &directory, QByteArray *entry_bytes = nullptr) {
+    plugin_package result;
+    result.directory = directory.absolutePath();
+    const auto manifest_bytes = package_file(directory, "manifest.json", manifest_limit);
+    const auto manifest = QJsonDocument::fromJson(manifest_bytes).object();
+    result.id = manifest.value("id").toString();
+    result.name = manifest.value("name").toString().trimmed();
+    result.version = manifest.value("version").toString().trimmed();
+    const auto kind = manifest.value("kind").toString();
+    if (!valid_id(result.id) || !valid_display_text(result.name, 120) || !valid_display_text(result.version, 32) ||
+        (kind != "js" && kind != "cpp")) {
+        result.error = message("Invalid plugin manifest.");
+        return result;
+    }
+    if (manifest.value("api_version").toInt(-1) != plugin_api_version) {
+        result.error = message("This plugin requires a different API version.");
+        return result;
+    }
+    result.kind = kind == "js" ? plugin_kind::javascript : plugin_kind::native;
+    const auto bytes = package_file(directory, plugin_entry_name(result.kind),
+                                    result.kind == plugin_kind::javascript ? script_limit : library_limit);
+    QStringDecoder utf8(QStringDecoder::Utf8);
+    if (result.kind == plugin_kind::javascript) {
+        const QString decoded = utf8(bytes);
+        if (decoded.contains(QChar::Null)) {
+            result.error = message("Missing or invalid plugin entry.");
+            return result;
+        }
+    }
+    if (bytes.isNull() || utf8.hasError()) {
+        result.error = message("Missing or invalid plugin entry.");
+        return result;
+    }
+    QCryptographicHash digest(QCryptographicHash::Sha256);
+    digest.addData(QByteArray::number(manifest_bytes.size()));
+    digest.addData(QByteArrayView(":", 1));
+    digest.addData(manifest_bytes);
+    digest.addData(bytes);
+    result.digest = digest.result();
+    if (entry_bytes)
+        *entry_bytes = bytes;
+    return result;
+}
+}
+
+QString foradeck::plugin_entry_name(const plugin_kind kind) {
+    if (kind == plugin_kind::javascript)
+        return QStringLiteral("main.js");
+#ifdef Q_OS_WIN
+    return QStringLiteral("plugin.dll");
+#else
+    return QStringLiteral("plugin.so");
+#endif
+}
+
+QVector<foradeck::plugin_package> foradeck::scan_plugin_packages(const QString &profile_directory) {
+    QVector<plugin_package> packages;
+    const auto profile_path = QFileInfo(profile_directory).canonicalFilePath();
+    if (profile_path.isEmpty())
+        return packages;
+    const QFileInfo addons(QDir(profile_path).filePath("addons"));
+    if (!addons.isDir() || addons.isSymLink() || addons.canonicalPath() != profile_path)
+        return packages;
+    QHash<QString, qsizetype> ids;
+    const auto directories =
+        QDir(addons.filePath()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+    for (const auto &directory : directories) {
+        if (directory.canonicalPath() != addons.filePath())
+            continue;
+        auto package = inspect_package(QDir(directory.filePath()));
+        if (valid_id(package.id)) {
+            const auto prior = ids.constFind(package.id);
+            if (prior == ids.cend()) {
+                ids.insert(package.id, packages.size());
+            } else {
+                package.error = message("Duplicate plugin identifier.");
+                packages[*prior].error = package.error;
+            }
+        }
+        packages.append(std::move(package));
+    }
+    return packages;
+}
+
+QByteArray foradeck::verified_plugin_entry(const plugin_package &package) {
+    if (!package.error.isEmpty() || package.digest.isEmpty() || QFileInfo(package.directory).isSymLink() ||
+        QFileInfo(package.directory).canonicalFilePath() != package.directory)
+        return {};
+    QByteArray bytes;
+    const auto current = inspect_package(QDir(package.directory), &bytes);
+    return current.id == package.id && current.digest == package.digest ? bytes : QByteArray{};
+}

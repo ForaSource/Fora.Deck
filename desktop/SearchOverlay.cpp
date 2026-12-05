@@ -20,6 +20,7 @@
 #include "DesktopService.h"
 #include "NotificationBanner.h"
 #include "PlatformIntegration.h"
+#include "PluginPresentation.h"
 #include "SearchOverlay.h"
 #include "SearchResults.h"
 #include "SearchTools.h"
@@ -69,7 +70,8 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
     open_button->setCursor(Qt::PointingHandCursor);
     row->addWidget(open_button);
     layout->addLayout(row);
-    layout->addWidget(file_search_switch(service, contents), 0, Qt::AlignLeft);
+    auto *mode = file_search_switch(service, contents);
+    layout->addWidget(mode, 0, Qt::AlignLeft);
     layout->addWidget(results);
     layout->addWidget(notice);
     shortcut_hint->setProperty("caption", true);
@@ -127,6 +129,14 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
     });
     connect(height_animation, &QVariantAnimation::finished, this,
             [this] { resize(width(), qMin(qRound(surface_height) + 16, screen()->availableGeometry().height())); });
+    if (auto *presentation = service.findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly)) {
+        presentation->apply_region("quick_search", contents,
+                                   {{"search", row},
+                                    {"mode", layout->itemAt(layout->indexOf(mode))},
+                                    {"results", layout->itemAt(layout->indexOf(results))},
+                                    {"shortcuts", layout->itemAt(layout->indexOf(shortcut_hint))}});
+        connect(presentation, &PluginPresentation::changed, this, [this] { update_height(); }, Qt::QueuedConnection);
+    }
     refresh_appearance();
     hide();
 }
@@ -248,14 +258,16 @@ void SearchOverlay::paintEvent(QPaintEvent *) {
     // The transparent widget stylesheet also clears its Base palette role.
     // Paint from the application palette so only the rounded margins stay transparent.
     auto surface_color = QApplication::palette().color(QPalette::Base);
+    if (const auto *presentation = service.findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
+        surface_color = presentation->theme_background(surface_color);
     surface_color.setAlpha(255);
     painter.setBrush(surface_color);
     painter.setPen(QPen(palette().color(QPalette::Mid), 1));
     painter.drawRoundedRect(surface, radius, radius);
     if (results->isVisible() && progress == 1) {
         painter.setPen(palette().color(QPalette::Mid));
-        painter.drawLine(QPointF(inset, inset + header_height + 2),
-                         QPointF(width() - inset, inset + header_height + 2));
+        const auto separator_y = input->mapTo(this, QPoint(0, header_height + 2)).y();
+        painter.drawLine(QPointF(inset, separator_y), QPointF(width() - inset, separator_y));
     }
 }
 

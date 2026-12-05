@@ -45,6 +45,7 @@
 #include "LibraryViews.h"
 #include "localization.h"
 #include "NotificationBanner.h"
+#include "PluginPresentation.h"
 #include "ProfileView.h"
 #include "SearchResults.h"
 #include "SearchTools.h"
@@ -54,6 +55,12 @@
 
 namespace {
 using namespace ui_helpers;
+
+void apply_plugin_region(DesktopService *service, const QString &region, QWidget *widget,
+                         const QList<PluginPresentation::RegionSlot> &items = {}, QBoxLayout *box = nullptr) {
+    if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
+        presentation->apply_region(region, widget, items, box);
+}
 
 class FavoriteButton final : public QPushButton {
     WidgetMotion burst{this, 190};
@@ -652,13 +659,15 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
     layout->addSpacing(16);
     auto *group = new QButtonGroup(widget);
     group->setExclusive(true);
+    QList<PluginPresentation::RegionSlot> region_items;
     const QList<QStringList> links{
         {"library", QCoreApplication::translate("Fora.Deck", "Library"), "library"},
         {"favorites", QCoreApplication::translate("Fora.Deck", "Favorites"), "favorite"},
         {"running", QCoreApplication::translate("Fora.Deck", "Running applications"), "running"},
         {"scenarios", QCoreApplication::translate("Fora.Deck", "Scenarios"), "scenarios"},
         {"workspaces", QCoreApplication::translate("Workspaces", "Workspaces"), "workspaces"},
-        {"files", QCoreApplication::translate("Fora.Deck", "My files"), "saved_file"}};
+        {"files", QCoreApplication::translate("Fora.Deck", "My files"), "saved_file"},
+        {"plugins", QCoreApplication::translate("Fora.Deck", "Plugins"), "plugin"}};
     for (const auto &link : links) {
         if (link[0] == "scenarios")
             layout->addSpacing(12);
@@ -666,6 +675,8 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         item->setIcon(appearance::icon(link[2]));
         item->setProperty("appearance_icon", link[2]);
         item->setProperty("navigation_section", link[0]);
+        if (link[0] == "plugins")
+            item->setProperty("foradeckPluginProtected", true);
         item->setChecked(link[0] == "library");
         if (link[0] == "library") {
             const auto update_mode = [=] {
@@ -681,6 +692,8 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         item->setMinimumHeight(appearance::scaled(service->settings, 40));
         group->addButton(item);
         layout->addWidget(item);
+        if (link[0] != "plugins")
+            region_items.append({link[0], layout->itemAt(layout->count() - 1)});
         QObject::connect(item, &QPushButton::clicked, widget, [=] { service->navigate(link[0]); });
     }
     layout->addSpacing(20);
@@ -796,6 +809,7 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
     layout->addWidget(action_button(context.actions.value("settings"), true));
     layout->addWidget(action_button(context.actions.value("tutorial"), true));
     rebuild();
+    apply_plugin_region(service, "navigation", widget, region_items);
     return widget;
 }
 
@@ -902,6 +916,8 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
     });
     layout->addLayout(tools);
     reload();
+    apply_plugin_region(service, "my_files", widget,
+                        {{"toolbar", heading}, {"entries", layout->itemAt(layout->indexOf(list))}});
     return widget;
 }
 
@@ -987,6 +1003,10 @@ QWidget *search_bar(const ui_context &context, QWidget *const parent) {
     QObject::connect(service->files, &FileManager::configuration_changed, widget, update_mode);
     QObject::connect(service, &DesktopService::navigation_changed, widget, update_mode);
     update_mode();
+    apply_plugin_region(service, "search_bar", widget,
+                        {{"toolbar", layout},
+                         {"results", root->itemAt(root->indexOf(results))},
+                         {"tools", root->itemAt(root->indexOf(tools))}});
     return widget;
 }
 
@@ -1239,6 +1259,9 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
     QObject::connect(view, &SearchResults::height_changed, widget, update_enabled);
     update_view();
     update_enabled();
+    apply_plugin_region(
+        service, "file_workspace", widget,
+        {{"toolbar", header}, {"results", stack}, {"footer", footer}, {"status", root->itemAt(root->indexOf(status))}});
     return widget;
 }
 
@@ -1648,6 +1671,11 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
         update();
     });
     update();
+    apply_plugin_region(service, "library", widget,
+                        {{"toolbar", header},
+                         {"progress", root->itemAt(root->indexOf(progress))},
+                         {"results", root->itemAt(root->indexOf(library_transition))},
+                         {"footer", selection_tools}});
     return widget;
 }
 
@@ -2096,6 +2124,12 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
     result->setObjectName("details");
     result->setParent(parent);
     result->setProperty("panel", true);
+    apply_plugin_region(service, "details", contents,
+                        {{"identity", identity},
+                         {"actions", identity_tools},
+                         {"metadata", root->itemAt(root->indexOf(process_usage))}});
+    apply_plugin_region(service, "details", file_contents,
+                        {{"identity", file_identity}, {"actions", file_tools}, {"metadata", handler_row}});
     return result;
 }
 
@@ -2461,6 +2495,10 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
         check_selected();
     });
     rebuild();
+    apply_plugin_region(
+        service, "scenarios", widget,
+        {{"list", columns->itemAt(columns->indexOf(master))}, {"detail", columns->itemAt(columns->indexOf(detail))}},
+        columns);
     return widget;
 }
 }

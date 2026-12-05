@@ -23,6 +23,7 @@ private:
     std::unique_ptr<SearchOverlay> overlay;
     QSystemTrayIcon tray;
     std::vector<std::unique_ptr<QPluginLoader>> plugins;
+    std::unique_ptr<class PluginManager> plugin_manager;
     bool quitting = false;
     bool welcome_offered = false;
     void show_welcome();

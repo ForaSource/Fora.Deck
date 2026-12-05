@@ -1,0 +1,56 @@
+#ifndef FORADECK_PLUGIN_MANAGER_H
+#define FORADECK_PLUGIN_MANAGER_H
+
+#include <map>
+#include <memory>
+#include <QSettings>
+
+#include "PluginCatalog.h"
+#include "PluginPackage.h"
+#include "PluginPresentation.h"
+
+class DesktopService;
+class QWidget;
+
+class PluginManager final : public QObject {
+    Q_OBJECT
+public:
+    PluginManager(DesktopService &service, QWidget &window);
+    ~PluginManager() override;
+    QWidget *create_page(const QVariantMap &legacy_context, QWidget *parent);
+
+private:
+    struct Session;
+    using Completion = std::function<void(const QJsonObject &)>;
+    void refresh();
+    void synchronize();
+    void start(const foradeck::plugin_package &package);
+    void stop(const QString &id);
+    void request(const QString &id, const QString &method, const QJsonObject &params, Completion complete);
+    void send_event(std::shared_ptr<Session> session, const QString &event, const QJsonObject &data);
+    void stop_native(Session &session);
+    void update_presentation();
+    bool approved(const foradeck::plugin_package &package) const;
+    QString setting_key(const foradeck::plugin_package &package, const QString &key) const;
+    QSet<QString> grants(const foradeck::plugin_package &package) const;
+    void set_enabled(const QString &id, bool enabled);
+    void set_grant(const QString &id, const QString &capability, bool granted);
+
+    DesktopService &service;
+    QWidget &window;
+    QSettings approvals;
+    QString profile_directory;
+    QVector<foradeck::plugin_package> packages;
+    PluginPresentation presentation;
+    PluginCatalog catalog;
+    QHash<QString, QString> errors;
+    QSet<QString> attempted_native;
+    std::map<QString, std::shared_ptr<Session>> sessions;
+    bool profile_invalidated = false;
+    bool profile_suspended = false;
+
+signals:
+    void status_changed();
+};
+
+#endif
