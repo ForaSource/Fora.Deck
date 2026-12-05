@@ -2456,10 +2456,6 @@ Technical reason: %3</source>
         <translation>Подготовка предпросмотра импорта…</translation>
     </message>
     <message>
-        <source>Preview issues: %1</source>
-        <translation>Замечаний при подготовке: %1</translation>
-    </message>
-    <message>
         <source>Remove %1 applications from the library? Application files will be kept. Linked scenario steps will be removed; Undo can restore them.</source>
         <translation>Удалить приложения из библиотеки (%1)? Файлы приложений сохранятся. Связанные шаги сценариев будут удалены; отмена удаления восстановит их.</translation>
     </message>

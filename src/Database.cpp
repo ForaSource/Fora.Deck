@@ -1,12 +1,23 @@
+#include <algorithm>
 #include <limits>
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSet>
+#include <QTemporaryDir>
 #include <stdexcept>
 #include <string>
 
+#include "Application.h"
 #include "Database.h"
 #include "LaunchIdentity.h"
+#include "PathHelpers.h"
 #include "ProfileSchema.h"
+#include "SearchQuery.h"
 #include "SqliteHelpers.h"
 
 void Database::execute(const char *const sql) const {
@@ -19,11 +30,9 @@ void Database::initialize() const {
     foradeck::migrate_profile(this->connection.get(), this->file_path);
 }
 
-Database::Database() : Database({}, true) {
-}
-
-Database::Database(const std::filesystem::path &path, const bool drop_on_add_error)
-    : drop_on_add_error(drop_on_add_error), file_path(path.empty() ? get_database_path() : path) {
+Database::Database(const QString &database_path) : file_path(filesystem_path(database_path)) {
+    if (file_path.empty())
+        file_path = get_database_path();
     if (!this->file_path.is_absolute())
         throw std::invalid_argument("Database path must be absolute");
     std::filesystem::create_directories(this->file_path.parent_path());
@@ -43,133 +52,8 @@ Database::Database(const std::filesystem::path &path, const bool drop_on_add_err
 
     sqlite3_busy_timeout(this->connection.get(), 1500);
     this->initialize();
+    foradeck::validate_profile(get_connection());
 }
-
-std::filesystem::path Database::setup() const {
-    this->initialize();
-    return this->get_file_path();
-}
-
-bool Database::add_application(const Application &application) const {
-    return this->add_application(application.get_file_title(), application.get_file_path());
-}
-
-bool Database::add_application(const std::string &file_title, const std::filesystem::path &file_path) const {
-    auto *connection = this->connection.get();
-    foradeck::sqlite_execute(connection, "SAVEPOINT backend_application;");
-    try {
-        const auto configuration_id = foradeck::ensure_launch_configuration(connection, file_path);
-        foradeck::SqliteStatement existing(connection, "SELECT 1 FROM applications WHERE configuration_id=? LIMIT 1;");
-        existing.bind(1, configuration_id);
-        if (existing.next()) {
-            if (this->drop_on_add_error)
-                throw std::invalid_argument("This launch configuration already has a library card");
-            foradeck::sqlite_execute(connection, "RELEASE backend_application;");
-            return false;
-        }
-        foradeck::SqliteStatement insert(connection, "INSERT INTO applications(name,configuration_id) VALUES(?,?);");
-        insert.bind(1, file_title);
-        insert.bind(2, configuration_id);
-        insert.next();
-        foradeck::sqlite_execute(connection, "RELEASE backend_application;");
-        return true;
-    } catch (...) {
-        sqlite3_exec(connection, "ROLLBACK TO backend_application; RELEASE backend_application;", nullptr, nullptr,
-                     nullptr);
-        throw;
-    }
-}
-
-bool Database::already_exists(const std::string &file_title) const {
-    sqlite3_stmt *raw_statement = nullptr;
-    const int result = sqlite3_prepare_v2(this->connection.get(), "SELECT 1 FROM applications WHERE name = ? LIMIT 1;",
-                                          -1, &raw_statement, nullptr);
-    const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> statement(raw_statement, &sqlite3_finalize);
-    if (result != SQLITE_OK || sqlite3_bind_text64(statement.get(), 1, file_title.data(), file_title.size(),
-                                                   SQLITE_TRANSIENT, SQLITE_UTF8) != SQLITE_OK) {
-        throw std::runtime_error(std::string("Cannot check application: ") + sqlite3_errmsg(this->connection.get()));
-    }
-
-    const int step_result = sqlite3_step(statement.get());
-    if (step_result != SQLITE_ROW && step_result != SQLITE_DONE) {
-        throw std::runtime_error(std::string("Cannot check application: ") + sqlite3_errmsg(this->connection.get()));
-    }
-
-    return step_result == SQLITE_ROW;
-}
-
-bool Database::already_exists(const std::filesystem::path &file_path) const {
-    const auto identity = foradeck::path_identity(file_path);
-    foradeck::SqliteStatement statement(
-        this->connection.get(),
-        "SELECT t.identity_key FROM applications a JOIN launch_configuration c ON c.id=a.configuration_id "
-        "JOIN launch_target t ON t.id=c.target_id;");
-    while (statement.next()) {
-        if (statement.text(0) == identity)
-            return true;
-    }
-    return false;
-}
-
-std::vector<Application> Database::get_applications() const {
-    std::vector<Application> applications{};
-
-    sqlite3_stmt *raw_statement = nullptr;
-    int result = sqlite3_prepare_v2(
-        this->connection.get(),
-        "SELECT a.name,c.path FROM applications a JOIN launch_configuration c ON c.id=a.configuration_id "
-        "JOIN launch_target t ON t.id=c.target_id WHERE t.kind IN ('executable','desktop');",
-        -1, &raw_statement, nullptr);
-
-    const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> statement(raw_statement, &sqlite3_finalize);
-
-    if (result != SQLITE_OK) {
-        throw std::runtime_error(sqlite3_errmsg(this->connection.get()));
-    }
-
-    while ((result = sqlite3_step(statement.get())) == SQLITE_ROW) {
-        const bool path_is_null = sqlite3_column_type(statement.get(), 1) == SQLITE_NULL;
-        const auto *name = sqlite3_column_text(statement.get(), 0);
-        const auto *path = sqlite3_column_text(statement.get(), 1);
-
-        if (name == nullptr || (path == nullptr && !path_is_null)) {
-            throw std::runtime_error("Cannot read application data");
-        }
-
-        const std::string file_title(reinterpret_cast<const char *>(name), sqlite3_column_bytes(statement.get(), 0));
-        std::filesystem::path file_path;
-        if (!path_is_null) {
-            const std::u8string path_string(reinterpret_cast<const char8_t *>(path),
-                                            sqlite3_column_bytes(statement.get(), 1));
-            file_path = path_string;
-        }
-
-        auto app = Application(file_title, file_path);
-        applications.push_back(app);
-    }
-
-    if (result != SQLITE_DONE) {
-        throw std::runtime_error(sqlite3_errmsg(this->connection.get()));
-    }
-
-    return applications;
-}
-
-#include <algorithm>
-#include <QCoreApplication>
-#include <QDateTime>
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
-#include <QSet>
-#include <QTemporaryDir>
-#include <stdexcept>
-
-#include "Database.h"
-#include "LaunchIdentity.h"
-#include "PathHelpers.h"
-#include "ProfileSchema.h"
-#include "SearchQuery.h"
 
 void Database::validate_application(const app_record &record) {
     if (record.name.trimmed().isEmpty() || record.name.size() > 256 || record.name.contains(QChar::Null) ||
@@ -246,10 +130,6 @@ QSet<qint64> application_shortcut_ids(const catalog_snapshot &snapshot) {
             shortcuts.insert(shortcut.target_id);
     return shortcuts;
 }
-}
-
-Database::Database(const QString &database_path) : Database(filesystem_path(database_path), false) {
-    foradeck::validate_profile(get_connection());
 }
 
 int Database::schema_version() const {

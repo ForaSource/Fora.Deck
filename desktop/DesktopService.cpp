@@ -493,9 +493,6 @@ void DesktopService::publish_result(const operation_result &result) {
         result.operation != "workspace_launch" && !(startup_scan && result.id == discovery_request_id) &&
         !result.error.user_message.isEmpty())
         emit message(result.error.user_message);
-    if (result.state != operation_state::loading)
-        emit operation_finished(result.operation,
-                                result.state == operation_state::completed || result.state == operation_state::ready);
 }
 
 quint64 DesktopService::enqueue(const QString &operation, std::function<void(Manager &)> task,
@@ -1065,11 +1062,6 @@ void DesktopService::keep_missing_applications() {
         if (is_discovering() && !discovery_cancelled->requested.load())
             continue_inventory_review();
     });
-}
-
-QString DesktopService::preview_details() const {
-    return discovery_details(QCoreApplication::translate("Fora.Deck", "Preview issues: %1").arg(preview_issues.size()),
-                             preview_issues);
 }
 
 void DesktopService::clear_discovery_exclusions() {
