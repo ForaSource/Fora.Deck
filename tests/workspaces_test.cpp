@@ -297,11 +297,11 @@ private slots:
         auto backend = std::make_unique<FakeBackend>(workspace_desktop{});
         WorkspaceCoordinator runs(std::move(backend), {}, [&](const QUrl &url) {
             urls.append(url);
-            return true;
+            return url.isLocalFile();
         });
         workspace_item file;
         file.kind = workspace_item_kind::file;
-        file.target = temp.filePath("actual file.txt");
+        file.target = temp.filePath("actual file.pdf");
         QFile document(file.target);
         QVERIFY(document.open(QIODevice::WriteOnly));
         document.close();
@@ -320,7 +320,11 @@ private slots:
         QTRY_COMPARE(runs.outcome(), workspace_outcome::partial);
         QCOMPARE(urls,
                  QList<QUrl>({QUrl::fromLocalFile(file.target), QUrl::fromLocalFile(folder.target), QUrl(url.target)}));
+        QCOMPARE(runs.report()[0].state, workspace_step_state::opened);
+        QCOMPARE(runs.report()[0].detail, QString("The system accepted the request. Opening remains unconfirmed."));
         QCOMPARE(runs.report()[1].state, workspace_step_state::skipped);
+        QCOMPARE(runs.report()[2].state, workspace_step_state::opened);
+        QCOMPARE(runs.report()[3].state, workspace_step_state::failed);
     }
 };
 

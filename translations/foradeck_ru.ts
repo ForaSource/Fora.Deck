@@ -4175,8 +4175,8 @@ Qt: %4
         <translation>Браузерный набор</translation>
     </message>
     <message>
-        <source>Browser launch request accepted.</source>
-        <translation>Запрос на запуск браузера принят.</translation>
+        <source>Browser launch request accepted. Opening the links remains unconfirmed.</source>
+        <translation>Запрос на запуск браузера принят. Открытие ссылок не подтверждено.</translation>
     </message>
     <message>
         <source>Choose a supported browser from the library.</source>
@@ -4523,8 +4523,8 @@ Qt: %4
         <translation>Сохранённый монитор недоступен. При наличии будет выбран основной монитор.</translation>
     </message>
     <message>
-        <source>Open request accepted.</source>
-        <translation>Запрос на открытие принят.</translation>
+        <source>The system accepted the request. Opening remains unconfirmed.</source>
+        <translation>Система приняла запрос. Открытие не подтверждено.</translation>
     </message>
     <message>
         <source>The system did not accept the open request.</source>
@@ -4647,12 +4647,12 @@ Qt: %4
         <translation>Отменено</translation>
     </message>
     <message>
-        <source>Workspace completed</source>
+        <source>Workspace run finished</source>
         <translation>Запуск завершён</translation>
     </message>
     <message>
-        <source>Workspace partially completed</source>
-        <translation>Запуск завершён частично</translation>
+        <source>Workspace run finished with issues</source>
+        <translation>Запуск завершён с замечаниями</translation>
     </message>
     <message>
         <source>Workspace failed</source>
@@ -4911,8 +4911,12 @@ Qt: %4
         <translation>Последний запуск среди всех пространств</translation>
     </message>
     <message>
-        <source>Workspace run progress</source>
-        <translation>Ход запуска пространства</translation>
+        <source>Workspace steps processed</source>
+        <translation>Обработанные шаги запуска</translation>
+    </message>
+    <message>
+        <source>%v / %m steps processed</source>
+        <translation>Обработано шагов: %v из %m</translation>
     </message>
     <message>
         <source>Details</source>
