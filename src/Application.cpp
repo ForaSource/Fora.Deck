@@ -997,13 +997,16 @@ QVector<launch_profile> Application::launch_profiles(const app_record &record) {
         }
         if ((family == "opera" || family == "opera-gx") && profiles.size() == mode_count) {
             const QDir data(root);
-            if (QFileInfo(data.filePath("Default")).isDir())
+            const bool has_default_directory = QFileInfo(data.filePath("Default")).isDir();
+            if (has_default_directory)
                 profiles.append(
                     {"profile:Default", QCoreApplication::translate("Fora.Deck", "Default"), "user", record.icon_path});
             // Older Opera profiles store the session directly in the data root.
-            else if (QFileInfo(data.filePath("Sessions")).isDir())
-                profiles.append(
-                    {"profile:.", QCoreApplication::translate("Fora.Deck", "Default"), "user", record.icon_path});
+            if (QFileInfo(data.filePath("Sessions")).isDir()) {
+                const auto name = has_default_directory ? QCoreApplication::translate("Workspaces", "Browser default")
+                                                        : QCoreApplication::translate("Fora.Deck", "Default");
+                profiles.append({"profile:.", name, "user", record.icon_path});
+            }
         }
     }
     return profiles;
@@ -1018,6 +1021,9 @@ QVector<browser_capture_window> foradeck::saved_browser_windows(const app_record
     QVector<browser_capture_window> result;
     for (const auto &option : Application::launch_profiles(browser)) {
         if (!option.id.startsWith("profile:") || (!profile.isEmpty() && option.id != profile))
+            continue;
+        // The Opera root is an alternate default layout. Prefer a readable Default session for automatic import.
+        if (option.id == "profile:." && profile.isEmpty() && !result.isEmpty())
             continue;
         const auto name = option.id.mid(8);
         const auto directory = family == "firefox" ? name : QDir(root).filePath(name);

@@ -336,6 +336,28 @@ private slots:
         QCOMPARE(windows.front().profile_id, "profile:.");
         QCOMPARE(foradeck::browser_devtools_file(browser), gx_root + "/DevToolsActivePort");
         QCOMPARE(Application::with_launch_profile(browser, windows.front().profile_id).arguments, "--new-window");
+
+        QVERIFY(QDir().rename(opera_root + "/Default/Sessions", opera_root + "/Sessions"));
+        QVERIFY(QDir().mkpath(gx_root + "/Default"));
+        for (const auto &target : {opera_target, gx_target}) {
+            browser.path = target;
+            windows = foradeck::saved_browser_windows(browser, {});
+            QCOMPARE(windows.size(), 1);
+            QCOMPARE(windows.front().profile_id, "profile:.");
+            QCOMPARE(Application::with_launch_profile(browser, "profile:.").arguments, "--new-window");
+            QCOMPARE(Application::with_launch_profile(browser, "profile:Default").arguments,
+                     "--profile-directory=\"Default\"");
+        }
+
+        QVERIFY(QDir().mkpath(gx_root + "/Default/Sessions"));
+        QVERIFY(QFile::copy(gx_root + "/Sessions/Session_100", gx_root + "/Default/Sessions/Session_100"));
+        browser.path = gx_target;
+        windows = foradeck::saved_browser_windows(browser, {});
+        QCOMPARE(windows.size(), 1);
+        QCOMPARE(windows.front().profile_id, "profile:Default");
+        windows = foradeck::saved_browser_windows(browser, "profile:.");
+        QCOMPARE(windows.size(), 1);
+        QCOMPARE(windows.front().profile_id, "profile:.");
     }
 
     void reads_firefox_session_tabs() {
