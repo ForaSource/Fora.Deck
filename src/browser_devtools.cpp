@@ -25,6 +25,7 @@
 
 namespace {
 constexpr qsizetype message_limit = 1024 * 1024;
+constexpr int favicon_fallback_budget_ms = 750;
 
 struct devtools_connection {
     quint16 port;
@@ -125,6 +126,13 @@ public:
         }
         return false;
     }
+
+    void limit_remaining_time(const int budget_ms) {
+        if (deadline.remainingTime() > budget_ms)
+            deadline.setRemainingTime(budget_ms);
+    }
+
+    bool can_request() const { return !stop.stop_requested() && !deadline.hasExpired(); }
 
     QJsonObject request(const QString &method, const QJsonObject &params = {}, const QString &session = {}) {
         const auto id = ++last_id;
@@ -395,9 +403,11 @@ QVector<browser_capture_window> foradeck::read_browser_devtools(const QString &c
     const auto profile = chromium_profile_directory(connection_file);
     if (!profile.isEmpty())
         load_browser_favicons(profile, family, result);
-    for (qsizetype index = 0; index < result.size() && !stop.stop_requested(); ++index) {
+    // The preview already has its tabs. Bound optional DOM lookups even when the browser is busy.
+    connection.limit_remaining_time(favicon_fallback_budget_ms);
+    for (qsizetype index = 0; index < result.size() && connection.can_request(); ++index) {
         auto &group = result[index];
-        for (qsizetype tab = 0; tab < group.links.size() && !stop.stop_requested(); ++tab) {
+        for (qsizetype tab = 0; tab < group.links.size() && connection.can_request(); ++tab) {
             auto &link = group.links[tab];
             if (link.favicon.isEmpty() && link.favicon_data.isEmpty())
                 link.favicon = declared_favicon(connection, ids[index][tab], link.url);
