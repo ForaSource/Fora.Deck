@@ -1445,11 +1445,13 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     tabs->addTab(resources, QCoreApplication::translate("Workspaces", "Resources"));
     auto *last_run = new QWidget;
     auto *run_layout = new QVBoxLayout(last_run);
-    const auto run_tab = tabs->addTab(last_run, QCoreApplication::translate("Workspaces", "Last run"));
+    const auto run_tab =
+        tabs->addTab(last_run, QCoreApplication::translate("Workspaces", "Last run across workspaces"));
     auto *progress_title = label({}, "heading");
     run_layout->addWidget(progress_title);
     auto *progress = new QProgressBar;
-    progress->setAccessibleName(QCoreApplication::translate("Workspaces", "Workspace run progress"));
+    progress->setAccessibleName(QCoreApplication::translate("Workspaces", "Workspace steps processed"));
+    progress->setFormat(QCoreApplication::translate("Workspaces", "%v / %m steps processed"));
     run_layout->addWidget(progress);
     auto *report = table({QCoreApplication::translate("Workspaces", "Resource"),
                           QCoreApplication::translate("Workspaces", "Status"),
@@ -1564,7 +1566,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
                 for (qsizetype index = 0; index < steps.size(); ++index)
                     row(report, {});
             }
-            int finished = 0;
+            int processed = 0;
             for (int index = 0; index < steps.size(); ++index) {
                 const auto &step = steps[index];
                 auto *item = report->topLevelItem(index);
@@ -1576,11 +1578,12 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
                     item->setText(column, texts[column]);
                     item->setToolTip(column, texts[column].toHtmlEscaped());
                 }
-                if (step.state == workspace_step_state::disabled || step.state >= workspace_step_state::opened)
-                    ++finished;
+                if (step.state == workspace_step_state::disabled ||
+                    (step.state >= workspace_step_state::opened && step.state != workspace_step_state::cancelled))
+                    ++processed;
             }
             progress->setRange(0, static_cast<int>(steps.size()));
-            progress->setValue(finished);
+            progress->setValue(processed);
         }
         sync_controls();
     };

@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cerrno>
-#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <fstream>
@@ -283,53 +282,6 @@ std::optional<foradeck::process_identity> foradeck::read_process_identity(const 
 bool foradeck::is_process_alive(const process_identity &identity, std::error_code &error) {
     const auto current = read_process_identity(identity.pid, error);
     return current && current->start_time == identity.start_time;
-}
-
-bool foradeck::process_matches(const process_identity &identity, const std::filesystem::path &executable_path,
-                               std::error_code &error) {
-    if (!is_process_alive(identity, error)) {
-        return false;
-    }
-    auto process_path =
-        std::filesystem::read_symlink(std::filesystem::path("/proc") / std::to_string(identity.pid) / "exe", error);
-    if (process_disappeared(error)) {
-        error.clear();
-        return false;
-    }
-    if (error) {
-        return false;
-    }
-    if (process_path != executable_path && process_path.native().ends_with(" (deleted)")) {
-        auto path_string = process_path.native();
-        path_string.resize(path_string.size() - std::string_view(" (deleted)").size());
-        process_path = std::move(path_string);
-    }
-    bool matches = process_path == executable_path;
-    if (!matches) {
-        matches = script_process_matches(identity.pid, executable_path);
-    }
-    return matches && is_process_alive(identity, error);
-}
-
-std::optional<foradeck::process_identity> foradeck::find_process(const std::filesystem::path &executable_path,
-                                                                 std::error_code &error) {
-    error.clear();
-    std::filesystem::directory_iterator iterator("/proc", error), end;
-    while (!error && iterator != end) {
-        const auto name = iterator->path().filename().native();
-        std::uint32_t process_id = 0;
-        const auto conversion = std::from_chars(name.data(), name.data() + name.size(), process_id);
-        if (conversion.ec == std::errc{} && conversion.ptr == name.data() + name.size() && process_id != 0) {
-            std::error_code candidate_error;
-            const auto identity = read_process_identity(process_id, candidate_error);
-            if (identity && process_matches(*identity, executable_path, candidate_error)) {
-                return identity;
-            }
-            // Other processes may be inaccessible due to ptrace/hidepid; this is not an application error.
-        }
-        iterator.increment(error);
-    }
-    return std::nullopt;
 }
 
 foradeck::process_identity foradeck::launch_process(const std::filesystem::path &executable_path,

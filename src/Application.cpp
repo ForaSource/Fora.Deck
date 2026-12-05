@@ -189,7 +189,7 @@ bool Application::target_available(const app_record &record) {
 }
 
 namespace {
-QStorageInfo storage_for_path(const QString &path) {
+QString existing_ancestor(const QString &path) {
     // Windows Qt cannot look up a volume from a missing path. Resolve its nearest existing ancestor.
     QFileInfo entry(path);
     while (!entry.exists()) {
@@ -198,7 +198,7 @@ QStorageInfo storage_for_path(const QString &path) {
             break;
         entry.setFile(parent);
     }
-    return QStorageInfo(entry.absoluteFilePath());
+    return entry.absoluteFilePath();
 }
 
 bool matches_location(const QStorageInfo &volume, const QStringList &location) {
@@ -209,13 +209,24 @@ bool matches_location(const QStorageInfo &volume, const QStringList &location) {
 }
 
 bool Application::volume_unavailable(const app_record &record, const QStringList &known_volume_roots,
-                                     const QVariantMap &verified_locations) {
+                                     const QVariantMap &verified_locations,
+                                     QHash<QString, QStorageInfo> *const poll_volumes) {
+    const auto volume_at = [poll_volumes](const QString &path) {
+        if (!poll_volumes)
+            return QStorageInfo(path);
+        const auto cached = poll_volumes->constFind(path);
+        if (cached != poll_volumes->cend())
+            return *cached;
+        const QStorageInfo volume(path);
+        poll_volumes->insert(path, volume);
+        return volume;
+    };
     const auto path_volume_unavailable = [&](const QString &path) {
         if (!QFileInfo(path).isAbsolute())
             return false;
         const auto clean = normalized_path(path);
         const auto verified = verified_locations.value(clean).toStringList();
-        if (verified.size() == 2 && !matches_location(storage_for_path(path), verified))
+        if (verified.size() == 2 && !matches_location(volume_at(existing_ancestor(path)), verified))
             return true;
 
         auto roots = known_volume_roots;
@@ -232,7 +243,7 @@ bool Application::volume_unavailable(const app_record &record, const QStringList
             const auto prefix = normalized_root.endsWith('/') ? normalized_root : normalized_root + '/';
             if (clean != normalized_root && !clean.startsWith(prefix))
                 return false;
-            const QStorageInfo volume(root);
+            const auto volume = volume_at(root);
             return !volume.isValid() || !volume.isReady() || normalized_path(volume.rootPath()) != normalized_root;
         });
     };
@@ -261,7 +272,7 @@ QString Application::removal_reason(const app_record &record, const QStringList 
     const auto absent_on_local_volume = [&](const QString &text) {
         if (!QFileInfo(text).isAbsolute())
             return false;
-        const auto volume = storage_for_path(text);
+        const QStorageInfo volume(existing_ancestor(text));
         const auto verified = verified_locations.value(normalized_path(text)).toStringList();
         // The nearest surviving parent can belong to a different disk after an unmount.
         if (!matches_location(volume, verified))
@@ -873,9 +884,13 @@ QString Application::browser_family(const app_record &record) {
             return "opera";
     }
 #else
-    if (filename == "opera-gx" || (filename == "opera" && target.dir().dirName() == "opera-gx"))
+    if (filename == "opera-gx")
         return "opera-gx";
-    if (filename == "opera" || filename == "opera-stable")
+    if (filename == "opera") {
+        const auto directory = target.dir().dirName();
+        return directory == "opera-gx" || directory == "opera-gx-stable" ? "opera-gx" : "opera";
+    }
+    if (filename == "opera-stable")
         return "opera";
 #endif
     if (filename.startsWith("firefox") || filename == "org.mozilla.firefox")
@@ -997,13 +1012,16 @@ QVector<launch_profile> Application::launch_profiles(const app_record &record) {
         }
         if ((family == "opera" || family == "opera-gx") && profiles.size() == mode_count) {
             const QDir data(root);
-            if (QFileInfo(data.filePath("Default")).isDir())
+            const bool has_default_directory = QFileInfo(data.filePath("Default")).isDir();
+            if (has_default_directory)
                 profiles.append(
                     {"profile:Default", QCoreApplication::translate("Fora.Deck", "Default"), "user", record.icon_path});
             // Older Opera profiles store the session directly in the data root.
-            else if (QFileInfo(data.filePath("Sessions")).isDir())
-                profiles.append(
-                    {"profile:.", QCoreApplication::translate("Fora.Deck", "Default"), "user", record.icon_path});
+            if (QFileInfo(data.filePath("Sessions")).isDir()) {
+                const auto name = has_default_directory ? QCoreApplication::translate("Workspaces", "Browser default")
+                                                        : QCoreApplication::translate("Fora.Deck", "Default");
+                profiles.append({"profile:.", name, "user", record.icon_path});
+            }
         }
     }
     return profiles;
@@ -1018,6 +1036,9 @@ QVector<browser_capture_window> foradeck::saved_browser_windows(const app_record
     QVector<browser_capture_window> result;
     for (const auto &option : Application::launch_profiles(browser)) {
         if (!option.id.startsWith("profile:") || (!profile.isEmpty() && option.id != profile))
+            continue;
+        // The Opera root is an alternate default layout. Prefer a readable Default session for automatic import.
+        if (option.id == "profile:." && profile.isEmpty() && !result.isEmpty())
             continue;
         const auto name = option.id.mid(8);
         const auto directory = family == "firefox" ? name : QDir(root).filePath(name);

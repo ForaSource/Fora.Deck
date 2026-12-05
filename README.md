@@ -64,6 +64,9 @@ See [profiles](docs/profile.md#storage-modes).
 For a portable upgrade, keep the existing profile data. See [profiles and backups](docs/profile.md) and [updates](docs/updates.md).
 To build from source, start with [BUILDING.md](BUILDING.md).
 
+Standard packages can import saved browser sessions and connect to supported running browsers through DevTools.
+Live tab sharing through a browser extension requires a [development build with the optional native host](docs/workspaces.md#browser-set-import).
+
 ## Quick start
 
 1. Open Fora.Deck and choose discovery, manual entry, or profile restoration on the welcome screen.

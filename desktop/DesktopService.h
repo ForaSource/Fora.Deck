@@ -196,7 +196,6 @@ public:
     bool is_removal_preview() const { return reviewing_missing; }
     const QVector<app_record> &catalog_preview() const { return reviewing_missing ? missing_records : preview_records; }
     void keep_missing_applications();
-    QString preview_details() const;
     void apply_catalog_preview(const QVector<int> &rows, bool remember_exclusions,
                                import_conflict_policy policy = import_conflict_policy::skip);
     void preview_files(const QStringList &paths);
@@ -267,7 +266,6 @@ signals:
     void message(const QString &text);
     void saved_files_notice(const QString &text, bool show_collection_link);
     void operation_changed(const operation_result &result);
-    void operation_finished(const QString &operation, bool success);
     void application_saved(quint64 request_id, qint64 id);
     void application_resolved(quint64 request_id, const QString &requested_path, const app_record &record);
     void workspace_saved(quint64 request_id, qint64 id);

@@ -88,6 +88,93 @@ private slots:
         QCOMPARE(request.result(), startup_delivery::unconfirmed);
     }
 
+    void startup_channel_rejects_full_unterminated_acknowledgement() {
+        using namespace foradeck;
+        const auto name = "foradeck-test-" + QUuid::createUuid().toString(QUuid::Id128);
+        QLocalServer server;
+        QVERIFY(server.listen(name));
+        int connection_count = 0;
+        bool replied = false;
+        connect(&server, &QLocalServer::newConnection, &server, [&] {
+            ++connection_count;
+            auto *socket = server.nextPendingConnection();
+            const auto reply = [&replied, socket] {
+                if (!socket->canReadLine())
+                    return;
+                socket->readLine();
+                replied = socket->write(QByteArray(32, 'x')) == 32;
+            };
+            connect(socket, &QLocalSocket::readyRead, &server, reply);
+            reply();
+        });
+        auto request =
+            QtConcurrent::run([name] { return forward_startup_request(name, *startup_request({"--overlay"}), 5000); });
+        QTRY_VERIFY_WITH_TIMEOUT(replied, 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(request.isFinished(), 1000);
+        QCOMPARE(request.result(), startup_delivery::unconfirmed);
+        QCOMPARE(connection_count, 1);
+    }
+
+    void startup_channel_waits_for_complete_frame() {
+        using namespace foradeck;
+        const auto name = "foradeck-test-" + QUuid::createUuid().toString(QUuid::Id128);
+        QLocalServer server;
+        QList<QJsonObject> queued;
+        accept_startup_requests(server, server, [&](QJsonObject request) { queued.append(std::move(request)); });
+        QVERIFY(server.listen(name));
+
+        QLocalSocket client;
+        client.connectToServer(name);
+        QTRY_COMPARE(client.state(), QLocalSocket::ConnectedState);
+        const QByteArray first = R"({"command":"launch","id":)";
+        QCOMPARE(client.write(first), first.size());
+        QTRY_VERIFY(server.findChild<QLocalSocket *>());
+        auto *peer = server.findChild<QLocalSocket *>();
+        QTRY_COMPARE(peer->bytesAvailable(), first.size());
+        QVERIFY(queued.isEmpty());
+        QVERIFY(!client.canReadLine());
+
+        const QByteArray last = "\"42\"}\n";
+        QCOMPARE(client.write(last), last.size());
+        QTRY_VERIFY(client.canReadLine());
+        QCOMPARE(client.readLine(), QByteArray("queued\n"));
+        QTRY_COMPARE(client.state(), QLocalSocket::UnconnectedState);
+        QCOMPARE(queued.size(), 1);
+        QCOMPARE(queued.front().value("id").toString(), "42");
+    }
+
+    void startup_channel_validates_frames_data() {
+        QTest::addColumn<QByteArray>("frame");
+        QTest::addColumn<QByteArray>("reply");
+        QTest::addColumn<QString>("command");
+        QTest::newRow("malformed-json") << QByteArray("{not-json}\n") << QByteArray("rejected\n") << QString{};
+        QTest::newRow("oversized-request") << QByteArray(16385, ' ') << QByteArray("rejected\n") << QString{};
+        QTest::newRow("legacy-show") << QByteArray("show") << QByteArray("queued\n") << QString("show");
+        QTest::newRow("legacy-overlay") << QByteArray("overlay") << QByteArray("queued\n") << QString("overlay");
+    }
+
+    void startup_channel_validates_frames() {
+        using namespace foradeck;
+        QFETCH(QByteArray, frame);
+        QFETCH(QByteArray, reply);
+        QFETCH(QString, command);
+        const auto name = "foradeck-test-" + QUuid::createUuid().toString(QUuid::Id128);
+        QLocalServer server;
+        QList<QJsonObject> queued;
+        accept_startup_requests(server, server, [&](QJsonObject request) { queued.append(std::move(request)); });
+        QVERIFY(server.listen(name));
+
+        QLocalSocket client;
+        client.connectToServer(name);
+        QTRY_COMPARE(client.state(), QLocalSocket::ConnectedState);
+        QCOMPARE(client.write(frame), frame.size());
+        QTRY_VERIFY(client.canReadLine());
+        QCOMPARE(client.readLine(), reply);
+        QCOMPARE(queued.size(), command.isEmpty() ? 0 : 1);
+        if (!command.isEmpty())
+            QCOMPARE(queued.front().value("command").toString(), command);
+    }
+
     void split_arguments_data() {
         QTest::addColumn<QByteArray>("input");
         QTest::addColumn<QByteArrayList>("expected");
@@ -199,6 +286,8 @@ private slots:
 #else
         browser.path = "/usr/lib/opera-gx/opera";
         QCOMPARE(Application::browser_family(browser), "opera-gx");
+        browser.path = "/usr/lib/x86_64-linux-gnu/opera-gx-stable/opera";
+        QCOMPARE(Application::browser_family(browser), "opera-gx");
 #endif
     }
 
@@ -249,6 +338,28 @@ private slots:
         QCOMPARE(windows.front().profile_id, "profile:.");
         QCOMPARE(foradeck::browser_devtools_file(browser), gx_root + "/DevToolsActivePort");
         QCOMPARE(Application::with_launch_profile(browser, windows.front().profile_id).arguments, "--new-window");
+
+        QVERIFY(QDir().rename(opera_root + "/Default/Sessions", opera_root + "/Sessions"));
+        QVERIFY(QDir().mkpath(gx_root + "/Default"));
+        for (const auto &target : {opera_target, gx_target}) {
+            browser.path = target;
+            windows = foradeck::saved_browser_windows(browser, {});
+            QCOMPARE(windows.size(), 1);
+            QCOMPARE(windows.front().profile_id, "profile:.");
+            QCOMPARE(Application::with_launch_profile(browser, "profile:.").arguments, "--new-window");
+            QCOMPARE(Application::with_launch_profile(browser, "profile:Default").arguments,
+                     "--profile-directory=\"Default\"");
+        }
+
+        QVERIFY(QDir().mkpath(gx_root + "/Default/Sessions"));
+        QVERIFY(QFile::copy(gx_root + "/Sessions/Session_100", gx_root + "/Default/Sessions/Session_100"));
+        browser.path = gx_target;
+        windows = foradeck::saved_browser_windows(browser, {});
+        QCOMPARE(windows.size(), 1);
+        QCOMPARE(windows.front().profile_id, "profile:Default");
+        windows = foradeck::saved_browser_windows(browser, "profile:.");
+        QCOMPARE(windows.size(), 1);
+        QCOMPARE(windows.front().profile_id, "profile:.");
     }
 
     void reads_firefox_session_tabs() {

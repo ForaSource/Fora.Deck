@@ -37,6 +37,10 @@ may lack reliable active-tab titles, last-use times, and tab strip order. Fora.D
 DevTools windows when activity times are unavailable. Both import dialogs use locally available favicon data.
 Tabs with missing, invalid or oversized favicon data show the standard icon. The preview loads no remote icons.
 
+The Linux test profiles in Opera 141.0.6089.55 and Opera GX 141.0.6089.56 wrote encrypted sessions alongside
+cleartext logs that omitted the test web tabs. **Read saved tabs** can use only the cleartext logs. If links are missing,
+try **Read live tabs** for tabs exposed by the browser's default debugging context, or paste the links into a browser set.
+
 Development builds configured with `FORADECK_ENABLE_BROWSER_EXTENSION=ON` can also bundle the browser
 extension and native host. The extension sends a snapshot of regular HTTP(S) tabs or bookmarks through the native host.
 Fora.Deck opens a current-user local endpoint for one import dialog. The import code ties the request to

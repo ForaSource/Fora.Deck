@@ -289,24 +289,26 @@ void WorkspaceCoordinator::next() {
     const auto id = generation;
     const auto step = index;
     if (!entry.app) {
-        background([item = entry.item] { return resource_issue(item); },
-                   [this, id, step](const QString &issue) {
-                       if (!current(id, step))
-                           return;
-                       if (!issue.isEmpty()) {
-                           complete_step(workspace_step_state::skipped, issue);
-                           return;
-                       }
-                       const auto &item = entries[index].item;
-                       const auto url = item.kind == workspace_item_kind::url ? QUrl(item.target, QUrl::StrictMode)
-                                                                              : QUrl::fromLocalFile(item.target);
-                       const auto opened = open_resource(url);
-                       steps[index].opened = opened;
-                       complete_step(opened ? workspace_step_state::opened : workspace_step_state::failed,
-                                     opened ? QCoreApplication::translate("Workspaces", "Open request accepted.")
-                                            : QCoreApplication::translate(
-                                                  "Workspaces", "The system did not accept the open request."));
-                   });
+        background(
+            [item = entry.item] { return resource_issue(item); },
+            [this, id, step](const QString &issue) {
+                if (!current(id, step))
+                    return;
+                if (!issue.isEmpty()) {
+                    complete_step(workspace_step_state::skipped, issue);
+                    return;
+                }
+                const auto &item = entries[index].item;
+                const auto url = item.kind == workspace_item_kind::url ? QUrl(item.target, QUrl::StrictMode)
+                                                                       : QUrl::fromLocalFile(item.target);
+                const auto opened = open_resource(url);
+                steps[index].opened = opened;
+                complete_step(
+                    opened ? workspace_step_state::opened : workspace_step_state::failed,
+                    opened ? QCoreApplication::translate(
+                                 "Workspaces", "The system accepted the request. Opening remains unconfirmed.")
+                           : QCoreApplication::translate("Workspaces", "The system did not accept the open request."));
+            });
         return;
     }
     background([backend = backend] { return backend->snapshot(); },
@@ -374,7 +376,8 @@ void WorkspaceCoordinator::launch_finished(const operation_result &result, const
     steps[index].opened = true;
     if (entry.item.browser_set && !entry.item.placement) {
         complete_step(workspace_step_state::opened,
-                      QCoreApplication::translate("Workspaces", "Browser launch request accepted."));
+                      QCoreApplication::translate(
+                          "Workspaces", "Browser launch request accepted. Opening the links remains unconfirmed."));
     } else if (!capabilities.can_capture) {
         complete_step(
             workspace_step_state::opened,
@@ -611,9 +614,9 @@ QString workspace_outcome_text(const workspace_outcome outcome) {
     case workspace_outcome::none:
         return {};
     case workspace_outcome::completed:
-        return QCoreApplication::translate("Workspaces", "Workspace completed");
+        return QCoreApplication::translate("Workspaces", "Workspace run finished");
     case workspace_outcome::partial:
-        return QCoreApplication::translate("Workspaces", "Workspace partially completed");
+        return QCoreApplication::translate("Workspaces", "Workspace run finished with issues");
     case workspace_outcome::failed:
         return QCoreApplication::translate("Workspaces", "Workspace failed");
     case workspace_outcome::cancelled:

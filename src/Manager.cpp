@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <cctype>
 #include <limits>
 #include <QElapsedTimer>
 #include <QImage>
@@ -16,89 +15,6 @@
 #include "Manager.h"
 
 Q_LOGGING_CATEGORY(poll_log, "foradeck.poll", QtWarningMsg)
-
-std::string Manager::to_lower(std::string data) {
-    std::ranges::transform(data, data.begin(), [](const unsigned char c) { return std::tolower(c); });
-    return data;
-}
-
-bool Manager::app_exists(const Application &application) const {
-    for (auto &app : this->get_apps()) {
-        if (app == application) {
-            return true;
-        }
-    }
-    return false;
-}
-
-void Manager::add_application(const Application &application) {
-    if (!this->app_exists(application)) {
-        app_record record;
-        record.name = QString::fromStdString(application.get_file_title());
-        record.path = path_text(application.get_file_path());
-        catalog.applications.append(std::move(record));
-        applications.push_back(application);
-    }
-}
-
-void Manager::add_applications(const std::vector<Application> &applications) {
-    for (auto &app : applications) {
-        this->add_application(app);
-    }
-}
-
-std::uint32_t Manager::launch(const std::string &title) const {
-    for (auto &app : applications) {
-        if (this->to_lower(app.get_file_title()) == this->to_lower(title)) {
-            return app.launch();
-        }
-    }
-    throw std::invalid_argument(title + " is not in this manager");
-}
-
-Heartbeat Manager::heartbeat(const std::string &title, const std::uint32_t process_id) const {
-    for (const auto &app : this->get_apps()) {
-        if (this->to_lower(app.get_file_title()) == this->to_lower(title)) {
-            return Heartbeat(process_id, app.get_file_path());
-        }
-    }
-    throw std::invalid_argument(title + " is not in this manager");
-}
-
-std::vector<Application> Manager::get_apps() const {
-    std::vector<Application> result;
-    result.reserve(catalog.applications.size());
-    for (const auto &record : catalog.applications) {
-        if (!Application::file_target(record))
-            continue;
-        const auto found = std::ranges::find_if(std::as_const(applications), [&](const auto &app) {
-            return app.get_file_title() == record.name.toStdString() &&
-                   app.get_file_path() == filesystem_path(record.path);
-        });
-        if (found != applications.cend())
-            result.push_back(*found);
-        else
-            result.emplace_back(record.name.toStdString(), filesystem_path(record.path));
-    }
-    applications = std::move(result);
-    return applications;
-}
-
-std::vector<std::string> Manager::get_names() const {
-    std::vector<std::string> result{};
-    for (auto &app : this->get_apps()) {
-        result.push_back(app.get_file_title());
-    }
-    return result;
-}
-
-std::vector<std::filesystem::path> Manager::get_paths() const {
-    std::vector<std::filesystem::path> result{};
-    for (auto &app : this->get_apps()) {
-        result.push_back(app.get_file_path());
-    }
-    return result;
-}
 
 void Manager::initialize(const quint64 id) {
     try {
@@ -220,6 +136,8 @@ void Manager::poll(const bool force) {
     Heartbeat::process_snapshot processes;
     try {
         if (check_availability) {
+            // Share volume probes within this pass; removal checks read the current volume independently.
+            QHash<QString, QStorageInfo> poll_volumes;
             for (auto &record : catalog.applications) {
                 if (const auto error = Application::new_instance_error(record); error != record.new_instance_error) {
                     record.new_instance_error = error;
@@ -243,8 +161,9 @@ void Manager::poll(const bool force) {
                         volume.isValid() && !root.isEmpty() && root != "/" && !known_volume_roots.contains(root))
                         known_volume_roots.append(root);
                 }
-                record.volume_unavailable = !record.available && Application::volume_unavailable(
-                                                                     record, known_volume_roots, verified_locations);
+                record.volume_unavailable =
+                    !record.available &&
+                    Application::volume_unavailable(record, known_volume_roots, verified_locations, &poll_volumes);
                 if (!record.available) {
                     const auto key = file_target ? normalized_path(record.path) : Application::launch_key(record);
                     unavailable.insert(key);

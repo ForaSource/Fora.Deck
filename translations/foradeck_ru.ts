@@ -2392,8 +2392,8 @@ Technical reason: %3</source>
         <translation>Импорт завершён, но не удалось сохранить исключения обнаружения.</translation>
     </message>
     <message>
-        <source>Do not offer unchecked applications in future scans</source>
-        <translation>Не предлагать неотмеченные приложения при следующих сканированиях</translation>
+        <source>Hide unchecked applications from future scans after confirming</source>
+        <translation>После подтверждения не предлагать неотмеченные приложения в следующих сканированиях</translation>
     </message>
     <message>
         <source>Drive disconnected or unavailable</source>
@@ -2454,10 +2454,6 @@ Technical reason: %3</source>
     <message>
         <source>Preparing import preview…</source>
         <translation>Подготовка предпросмотра импорта…</translation>
-    </message>
-    <message>
-        <source>Preview issues: %1</source>
-        <translation>Замечаний при подготовке: %1</translation>
     </message>
     <message>
         <source>Remove %1 applications from the library? Application files will be kept. Linked scenario steps will be removed; Undo can restore them.</source>
@@ -4175,8 +4171,8 @@ Qt: %4
         <translation>Браузерный набор</translation>
     </message>
     <message>
-        <source>Browser launch request accepted.</source>
-        <translation>Запрос на запуск браузера принят.</translation>
+        <source>Browser launch request accepted. Opening the links remains unconfirmed.</source>
+        <translation>Запрос на запуск браузера принят. Открытие ссылок не подтверждено.</translation>
     </message>
     <message>
         <source>Choose a supported browser from the library.</source>
@@ -4523,8 +4519,8 @@ Qt: %4
         <translation>Сохранённый монитор недоступен. При наличии будет выбран основной монитор.</translation>
     </message>
     <message>
-        <source>Open request accepted.</source>
-        <translation>Запрос на открытие принят.</translation>
+        <source>The system accepted the request. Opening remains unconfirmed.</source>
+        <translation>Система приняла запрос. Открытие не подтверждено.</translation>
     </message>
     <message>
         <source>The system did not accept the open request.</source>
@@ -4647,12 +4643,12 @@ Qt: %4
         <translation>Отменено</translation>
     </message>
     <message>
-        <source>Workspace completed</source>
+        <source>Workspace run finished</source>
         <translation>Запуск завершён</translation>
     </message>
     <message>
-        <source>Workspace partially completed</source>
-        <translation>Запуск завершён частично</translation>
+        <source>Workspace run finished with issues</source>
+        <translation>Запуск завершён с замечаниями</translation>
     </message>
     <message>
         <source>Workspace failed</source>
@@ -4907,12 +4903,16 @@ Qt: %4
         <translation>Ресурсы выбранного пространства</translation>
     </message>
     <message>
-        <source>Last run</source>
-        <translation>Последний запуск</translation>
+        <source>Last run across workspaces</source>
+        <translation>Последний запуск среди всех пространств</translation>
     </message>
     <message>
-        <source>Workspace run progress</source>
-        <translation>Ход запуска пространства</translation>
+        <source>Workspace steps processed</source>
+        <translation>Обработанные шаги запуска</translation>
+    </message>
+    <message>
+        <source>%v / %m steps processed</source>
+        <translation>Обработано шагов: %v из %m</translation>
     </message>
     <message>
         <source>Details</source>

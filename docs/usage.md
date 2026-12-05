@@ -248,8 +248,12 @@ Tabs with only a web address for the favicon, or with an unusable image, show th
 Check the window and the tabs you want to reopen. Clearing a window keeps its tab choices available if you check it again.
 The workspace saves selected HTTP(S) links in the preview order, along with any captured window placement.
 
-Select a saved workspace and choose **Run workspace**. Review any preflight warnings and confirm. **Last run** shows each
-resource's outcome, including a missing target, an accepted open request, a reused window or verified positioning.
+Select a saved workspace and choose **Run workspace**. Review any preflight warnings and confirm.
+**Last run across workspaces** shows the name of the workspace that ran and each resource's outcome, including a missing
+target, an accepted open request, a reused window or verified positioning. The report stays visible when you select a
+different workspace. Progress counts the steps that Fora.Deck has processed. When the system accepts an open request
+for a file, folder or link, the actual opening remains unconfirmed. Check the per-resource status for failures and
+for any windows that Fora.Deck could verify.
 When multiple windows match the same launch configuration, Fora.Deck skips the item while reuse is enabled.
 Clear the reuse option to request a fresh launch. Browsers and some application launchers can still forward the
 request to a running process. **Cancel run** stops pending work and leaves opened applications running.

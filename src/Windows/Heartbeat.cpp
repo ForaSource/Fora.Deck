@@ -2,7 +2,11 @@
 #include <tlhelp32.h>
 
 #include <iterator>
+#include <memory>
 #include <psapi.h>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -47,89 +51,6 @@ std::pair<bool, DWORD> check_process_handle(const HANDLE process_handle, const s
 }
 }
 
-std::move_only_function<std::pair<bool, std::uint32_t>()>
-Heartbeat::make_process_checker(const std::uint32_t process_id, const std::filesystem::path &executable_path) {
-    const auto expected_name = executable_path.filename().wstring();
-    if (process_id == 0 || expected_name.empty()) {
-        throw std::invalid_argument("Heartbeat requires a nonzero PID and an executable name");
-    }
-    const auto expected_path = std::filesystem::absolute(executable_path).lexically_normal().wstring();
-
-    unique_handle process_handle(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id),
-                                 &CloseHandle);
-    if (!process_handle) {
-        const auto error_code = GetLastError();
-        if (error_code != ERROR_INVALID_PARAMETER) {
-            throw std::system_error(error_code, std::system_category(), "Cannot open heartbeat process");
-        }
-    }
-
-    auto check_process = [process_handle = std::move(process_handle), expected_name, expected_path]() mutable {
-        if (process_handle) {
-            const auto result = check_process_handle(process_handle.get(), expected_path);
-            if (result.first || result.second != 0) {
-                return result;
-            }
-            process_handle.reset();
-        }
-
-        // Firefox and other applications may hand off the launch to an existing instance.
-        const auto snapshot_handle = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if (snapshot_handle == INVALID_HANDLE_VALUE) {
-            return std::pair<bool, DWORD>{false, GetLastError()};
-        }
-        const unique_handle snapshot(snapshot_handle, &CloseHandle);
-        PROCESSENTRY32W entry{};
-        entry.dwSize = sizeof(entry);
-        if (!Process32FirstW(snapshot.get(), &entry)) {
-            const auto error_code = GetLastError();
-            return std::pair<bool, DWORD>{false, error_code == ERROR_NO_MORE_FILES ? 0 : error_code};
-        }
-
-        DWORD check_error = 0;
-        do {
-            const int comparison = CompareStringOrdinal(entry.szExeFile, -1, expected_name.c_str(), -1, TRUE);
-            if (comparison == 0) {
-                return std::pair<bool, DWORD>{false, GetLastError()};
-            }
-            if (comparison != CSTR_EQUAL) {
-                continue;
-            }
-
-            unique_handle candidate(
-                OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID), &CloseHandle);
-            if (!candidate) {
-                const auto error_code = GetLastError();
-                if (error_code != ERROR_INVALID_PARAMETER) {
-                    check_error = error_code;
-                }
-                continue;
-            }
-
-            const auto [alive, error_code] = check_process_handle(candidate.get(), expected_path);
-            if (alive) {
-                // Keep the verified handle so PID reuse cannot substitute a different process.
-                process_handle = std::move(candidate);
-                return std::pair<bool, DWORD>{true, 0};
-            }
-            if (error_code != 0) {
-                check_error = error_code;
-            }
-        } while (Process32NextW(snapshot.get(), &entry));
-
-        const auto enumeration_error = GetLastError();
-        if (enumeration_error != ERROR_NO_MORE_FILES) {
-            return std::pair<bool, DWORD>{false, enumeration_error};
-        }
-        return std::pair<bool, DWORD>{false, check_error};
-    };
-
-    return check_process;
-}
-
-#include <QCoreApplication>
-#include <QDir>
-#include <QFileInfo>
 QString foradeck::windows_process_path(const quint32 process_id) {
     const unique_handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id), &CloseHandle);
     if (!process) {

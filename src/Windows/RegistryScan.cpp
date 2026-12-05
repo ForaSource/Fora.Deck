@@ -20,13 +20,12 @@ struct discovered_application {
     std::filesystem::path executable;
 };
 
-template <class T> struct scan_result {
-    std::vector<T> entries;
+struct scan_result {
+    std::vector<discovered_application> entries;
     std::vector<scan_issue> issues;
 };
 
 constexpr wchar_t app_paths_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths";
-constexpr wchar_t uninstall_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
 
 struct RegistryKey {
     HKEY handle = nullptr;
@@ -155,7 +154,7 @@ void append_unique(std::vector<discovered_application> &target, discovered_appli
         target.push_back(std::move(entry));
 }
 
-void scan_app_paths(const registry_scope scope, scan_result<discovered_application> &result) {
+void scan_app_paths(const registry_scope scope, scan_result &result) {
     visit_subkeys(scope, app_paths_key, result.issues,
                   [&](const HKEY key, const std::wstring &, const registry_source &source) {
                       auto value = trim_path(read_string(key, nullptr, source, result.issues));
@@ -182,49 +181,12 @@ void scan_app_paths(const registry_scope scope, scan_result<discovered_applicati
                   });
 }
 
-scan_result<uninstall_entry> scan_uninstall(const registry_scope scope) {
-    scan_result<uninstall_entry> result;
-    visit_subkeys(
-        scope, uninstall_key, result.issues, [&](const HKEY key, const std::wstring &, const registry_source &source) {
-            const auto read = [&](const wchar_t *const field) {
-                return read_string(key, field, source, result.issues);
-            };
-            uninstall_entry entry{read(L"DisplayName"),
-                                  read(L"DisplayVersion"),
-                                  read(L"Publisher"),
-                                  read(L"InstallLocation"),
-                                  read(L"DisplayIcon"),
-                                  read(L"UninstallString"),
-                                  read(L"QuietUninstallString"),
-                                  source};
-            // Keep unnamed entries too; the UI filters them separately.
-            // The shared subkey may appear in both registry views.
-            // Merge only identical data from the same subkey.
-            const auto duplicate =
-                std::find_if(result.entries.begin(), result.entries.end(), [&](const uninstall_entry &old) {
-                    return old.source.key == source.key && old.display_name == entry.display_name &&
-                           old.display_version == entry.display_version && old.publisher == entry.publisher &&
-                           old.install_location == entry.install_location && old.display_icon == entry.display_icon &&
-                           old.uninstall_command == entry.uninstall_command &&
-                           old.quiet_uninstall_command == entry.quiet_uninstall_command;
-                });
-            if (duplicate == result.entries.end())
-                result.entries.push_back(std::move(entry));
-        });
-    return result;
-}
-
-template <class T> void append_issues(scan_result<T> &scan, std::vector<scan_issue> *const issues) {
+std::vector<::Application> make_applications(scan_result scan, std::vector<scan_issue> *const issues,
+                                             const registry_progress &progress) {
     if (issues) {
         issues->insert(issues->end(), std::make_move_iterator(scan.issues.begin()),
                        std::make_move_iterator(scan.issues.end()));
     }
-}
-
-std::vector<::Application> make_applications(scan_result<discovered_application> scan,
-                                             std::vector<scan_issue> *const issues,
-                                             const registry_progress &progress = {}) {
-    append_issues(scan, issues);
     std::vector<::Application> applications;
     applications.reserve(scan.entries.size());
     if (progress && !progress(0, scan.entries.size()))
@@ -240,33 +202,9 @@ std::vector<::Application> make_applications(scan_result<discovered_application>
 
 } // namespace detail
 
-std::vector<::Application> scan_app_paths_current_user(std::vector<scan_issue> *const issues) {
-    detail::scan_result<detail::discovered_application> scan;
-    detail::scan_app_paths(registry_scope::current_user, scan);
-    return detail::make_applications(std::move(scan), issues);
-}
-
-std::vector<::Application> scan_app_paths_local_machine(std::vector<scan_issue> *const issues) {
-    detail::scan_result<detail::discovered_application> scan;
-    detail::scan_app_paths(registry_scope::local_machine, scan);
-    return detail::make_applications(std::move(scan), issues);
-}
-
-std::vector<uninstall_entry> scan_uninstall_current_user(std::vector<scan_issue> *const issues) {
-    auto scan = detail::scan_uninstall(registry_scope::current_user);
-    detail::append_issues(scan, issues);
-    return std::move(scan.entries);
-}
-
-std::vector<uninstall_entry> scan_uninstall_local_machine(std::vector<scan_issue> *const issues) {
-    auto scan = detail::scan_uninstall(registry_scope::local_machine);
-    detail::append_issues(scan, issues);
-    return std::move(scan.entries);
-}
-
 std::vector<::Application> scan_registry_applications(std::vector<scan_issue> *const issues,
                                                       const registry_progress &progress) {
-    detail::scan_result<detail::discovered_application> scan;
+    detail::scan_result scan;
     detail::scan_app_paths(registry_scope::current_user, scan);
     detail::scan_app_paths(registry_scope::local_machine, scan);
     // Deduplicate paths before creating Application objects.

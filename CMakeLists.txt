@@ -131,7 +131,6 @@ add_library(foradeck_core STATIC
         src/Manager.cpp
         src/Manager.h
 
-        src/Heartbeat.cpp
         src/Heartbeat.h
 
         src/Database.cpp
@@ -149,7 +148,6 @@ if(WIN32)
             src/Windows/Application.cpp
             src/Windows/Database.cpp
             src/Windows/Heartbeat.cpp
-            src/Windows/WindowManager.cpp
             src/Windows/RegistryScan.cpp src/Windows/RegistryScan.h
     )
     # Expose the Windows 10 APIs required by the application, including AUMID activation.
@@ -157,13 +155,11 @@ if(WIN32)
             NOMINMAX WIN32_LEAN_AND_MEAN
             WINVER=0x0A00 _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000000
     )
-    target_link_libraries(foradeck_core PUBLIC version shell32 gdi32 advapi32 ole32 uuid)
+    target_link_libraries(foradeck_core PUBLIC version shell32 advapi32 ole32 uuid)
 else()
     target_sources(foradeck_core PRIVATE
             src/Linux/Application.cpp
             src/Linux/Database.cpp
-            src/Linux/Heartbeat.cpp
-            src/Linux/WindowManager.cpp
             src/Linux/LinuxProcessor.cpp src/Linux/LinuxProcessor.h
     )
 endif()

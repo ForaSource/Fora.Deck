@@ -8,7 +8,6 @@
 #include <QObject>
 #include <QStorageInfo>
 #include <QTimer>
-#include <vector>
 
 #include "Application.h"
 #include "Database.h"
@@ -87,9 +86,6 @@ signals:
     void discovery_dismissed(const QStringList &targets);
 
 private:
-    // Keep Application's shared process handles when the value-based API is used.
-    mutable std::vector<Application> applications;
-    static std::string to_lower(std::string data);
     bool cleanup_candidate(const app_record &record) const;
     discovery_changes prepare_discovery_changes(const inventory_choices &inventory, const discovery_control &control);
 
@@ -133,22 +129,7 @@ public:
     void restore_profile(const QString &path, const QString &database_path, const QString &settings_path,
                          const QByteArray &fingerprint, bool settings_ok, quint64 library_id, bool old_autostart);
     void export_diagnostics(const QString &path, const QByteArray &report);
-    Manager() {};
-
-    explicit Manager(const std::vector<Application> &applications) { add_applications(applications); }
-    explicit Manager(const Application &application) { add_application(application); }
-
-    bool app_exists(const Application &application) const;
-
-    void add_application(const Application &application);
-    void add_applications(const std::vector<Application> &applications);
-
-    std::uint32_t launch(const std::string &title) const;
-    Heartbeat heartbeat(const std::string &title, std::uint32_t process_id) const;
-
-    std::vector<Application> get_apps() const;
-    std::vector<std::string> get_names() const;
-    std::vector<std::filesystem::path> get_paths() const;
+    Manager() = default;
 };
 
 #endif //FORADECK_MANAGER_H
