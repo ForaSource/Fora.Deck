@@ -87,15 +87,16 @@ limits live in [`CatalogTypes.h`](../src/CatalogTypes.h) and
 
 ## UI extension boundary
 
-[`UiRegistry.h`](../desktop/UiRegistry.h) defines named widget factories, default
-regions, replacements, styles and the `UiPlugin` interface. Plugins are native
-code loaded into the application process. IID and Qt metadata checks reject some
-incompatible modules; they do not provide isolation or a stable compiler/runtime
-ABI. Only trusted modules built for a compatible environment should be enabled.
+The [plugin SDK](../sdk/foradeck/plugin_v1.h) exposes catalog collections and a
+declarative UI. JavaScript runs in a separate platform sandbox. Fora.Deck owns
+catalog validation, permissions, confirmation dialogs, persistence and widget creation.
+Plugin permissions and approved package digests belong to the local profile.
 
-The registry remains at a stable address during plugin configuration. Failed
-configuration restores its previous contents. Optional plugin name, version and
-author metadata can be inspected without loading a disabled module.
+[`UiRegistry.h`](../desktop/UiRegistry.h) still owns built-in widget factories and
+the original `UiPlugin` interface. Native plugins run in the application process
+and require a matching compiler, runtime and ABI. Configuration of an original
+module retains the registry address and rolls back factory and style changes on
+exception. See [Plugins](plugins.md) for authoring and trust requirements.
 
 ## Build and delivery boundaries
 

@@ -60,4 +60,5 @@ but includes local profile paths. Inspect the file before sharing it if those pa
 The confirmed preference reset in settings retains the catalog, saved file paths and file favorites/tags. Restart afterwards.
 **Settings → Library → Clear usage history** separately clears application/file usage counts and recent launch history.
 
-If a native interface module prevents normal startup, use [safe mode](plugins.md#safe-mode) to disable it.
+If a plugin prevents normal startup, use [safe mode](plugins.md#safe-mode) to disable it.
+Plugin packages and the local approvals for API v1 are outside complete profile backups.

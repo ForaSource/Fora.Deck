@@ -1,10 +1,52 @@
-# Native UI plugins
+# Plugins
 
 [Documentation index](README.md) · [Architecture](architecture.md) · [Profile backups](profile.md)
 
-## Enabling modules
+## Installing and enabling packages
 
-Place a compatible native module in `plugins/` beside the executable, then explicitly enable it in **Settings → Plugins**.
+Put each API v1 package in its own directory under `addons/` in the active profile. A package consists of a
+`manifest.json` and one entry file: `main.js` for JavaScript, `plugin.dll` on Windows or `plugin.so` on Linux for C++.
+Open **Plugins** in the sidebar and enable the package. JavaScript starts or stops immediately. Native modules load
+after restarting Fora.Deck. A changed package requires approval again.
+
+A JavaScript plugin can change presentation without reading personal data. The user can grant basic or sensitive
+read access, additions and edits, changes to launch targets, and removal separately. Fora.Deck previews and
+confirms each proposed edit. A JavaScript plugin starts only with OS isolation available. Linux requires
+bubblewrap and permitted user namespaces. Windows uses a Less Privileged AppContainer with the system registry
+read capability required to initialize Qt. This capability is in the worker's OS token and is unavailable to scripts.
+
+Native code runs inside Fora.Deck with access to the profile, files and system. Enable a native plugin only if
+you trust its author. Its compiler, architecture, Qt and runtime ABI must be compatible with Fora.Deck.
+
+## Authoring API v1 packages
+
+Start from the [JavaScript example](../examples/plugins/javascript) or the
+[C++ example](../examples/plugins/native). The manifest contains `id`, `name`, `version`, `api_version: 1`
+and `kind: "js"` or `kind: "cpp"`. Identifiers use lowercase ASCII letters, digits, dots and hyphens.
+A package should contain its own entry file. Build the C++ example using CMake and the same Qt/toolchain as Fora.Deck.
+Copy the resulting module and manifest together. Its public interface is in the [SDK header](../sdk/foradeck/plugin_v1.h).
+
+JavaScript receives `foradeck`. Collections are `catalog.applications`, `catalog.tags`, `catalog.savedFilters`,
+`workspaces` and `scenarios`. Use `list({limit, cursor})` for pages with `items` and `nextCursor`
+and `get(id)` for one record. Numeric IDs are decimal strings, and tag IDs are names.
+`onChanged(handler)` signals that the collection should be reread and returns a function to unsubscribe.
+
+`proposeCreate(draft)`, `proposeUpdate(target, patch)` and `proposeRemove(target)` submit proposals.
+From JavaScript, submit a proposal after an interaction with one of your panel's buttons.
+Updating or removing an existing record also requires the collection's basic read permission.
+Each proposal resolves once, with `status: "applied"` after persistence or `status: "cancelled"` on cancellation.
+Errors carry a machine-readable `code`. The C++ SDK returns a `QFuture<QJsonObject>` containing either
+`result` or `error`. C++ uses the corresponding snake_case method names.
+
+`ui.panels.publish({title, elements})` publishes text labels and buttons. Buttons have an `id`, and
+`ui.panels.onInteraction(handler)` receives that ID on a click. `ui.themes.publish(theme)` provides bounded
+palette and font roles. `ui.regions.publishLayout(region, layout)` provides margins, spacing and the order
+of supported built-in slots. Select the theme and region providers on the Plugins page.
+Fora.Deck renders the built-in widgets, supplies their data and owns all confirmations and plugin controls.
+
+## Original native UI modules
+
+Place a compatible native module in `plugins/` beside the executable, then explicitly enable it from the sidebar's **Plugins** page.
 Enable/disable changes take effect after restarting Fora.Deck. Settings shows available modules, metadata, and compatibility or load errors.
 Reading embedded metadata does not execute disabled modules.
 
@@ -32,5 +74,5 @@ Loaded libraries remain mapped while their callbacks may exist.
 ## Safe mode
 
 Start `foradeck --safe-mode` to use the built-in interface without loading user modules.
-Open **Settings → Plugins**, disable the faulty module, save, and restart normally.
+Open **Plugins**, disable the faulty module, and restart normally.
 Safe mode lists saved enabled modules so they can be disabled without loading them.
