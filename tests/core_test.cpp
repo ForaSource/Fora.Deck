@@ -672,6 +672,57 @@ private slots:
         ProfileBackup::migrate_storage(database_path, portable);
         QVERIFY(Database(database_path).read().applications.isEmpty());
     }
+#ifdef Q_OS_LINUX
+    void retries_portable_migration_after_database_publication_fails() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto previous_database = temporary.filePath("xlibrary.db");
+        const auto database_path = temporary.filePath("foradeck.db");
+        const auto settings_path = temporary.filePath("settings.ini");
+        seed_recovery_profile(previous_database, settings_path, "Portable application");
+        QVERIFY(!QTest::currentTestFailed());
+        {
+            QSettings settings(settings_path, QSettings::IniFormat);
+            settings.setValue("behavior/autostart", true);
+            settings.setValue(profile_settings::token_marker, true);
+            settings.sync();
+            QCOMPARE(settings.status(), QSettings::NoError);
+        }
+
+        // A dangling link passes the existence check but blocks both rename and the copy fallback.
+        QVERIFY(QFile::link(temporary.filePath("missing/foradeck.db"), database_path));
+        QVERIFY(!QFileInfo::exists(database_path));
+        QString error;
+        try {
+            ProfileBackup::migrate_storage(database_path, true);
+        } catch (const std::runtime_error &failure) {
+            error = QString::fromUtf8(failure.what());
+        }
+        QCOMPARE(error, QString("Cannot publish the migrated profile database"));
+        QVERIFY(QFileInfo(database_path).isSymLink());
+        QVERIFY(!QFileInfo::exists(database_path));
+        check_recovery_profile(previous_database, "Portable application");
+        QVERIFY(!QTest::currentTestFailed());
+
+        const auto check_settings = [&] {
+            const QSettings settings(settings_path, QSettings::IniFormat);
+            QCOMPARE(settings.value("fixture").toString(), QString("Portable application"));
+            QVERIFY(settings.value("behavior/autostart").toBool());
+            QVERIFY(settings.value("profile/autostart_pending").toBool());
+            QVERIFY(settings.value(profile_settings::token_marker).toBool());
+            QCOMPARE(settings.value(profile_settings::previous_token_profile).toString(), settings_path);
+        };
+        check_settings();
+        QVERIFY(!QTest::currentTestFailed());
+
+        QVERIFY(QFile::remove(database_path));
+        ProfileBackup::migrate_storage(database_path, true);
+        QVERIFY(QFileInfo(database_path).isFile());
+        check_recovery_profile(database_path, "Portable application");
+        QVERIFY(!QTest::currentTestFailed());
+        check_settings();
+    }
+#endif
     void backup_roundtrip_data() {
         QTest::addColumn<bool>("previous");
         QTest::newRow("current format") << false;
