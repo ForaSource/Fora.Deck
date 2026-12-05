@@ -1,0 +1,7 @@
+{
+  "id": "example.red-theme-js",
+  "name": "Red background and black text (JavaScript)",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "js"
+}

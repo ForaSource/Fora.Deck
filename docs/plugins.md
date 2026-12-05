@@ -50,6 +50,8 @@ Errors carry a machine-readable `code`. The C++ SDK returns a `QFuture<QJsonObje
 `ui.panels.onInteraction(handler)` receives that ID on a click. `ui.themes.publish(theme)` provides bounded
 palette and font roles. `ui.regions.publishLayout(region, layout)` provides margins, spacing and the order
 of supported built-in slots. Select the theme and region providers on the Plugins page.
+The [JavaScript theme example](../examples/plugins/javascript-red-theme) applies a red window background and
+black text across the built-in color schemes. Enable the example and select it as the theme provider.
 Fora.Deck renders the built-in widgets, supplies their data and owns all confirmations and plugin controls.
 
 ## Original native UI modules
