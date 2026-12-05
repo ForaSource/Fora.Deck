@@ -1,6 +1,8 @@
 #include <memory>
+#include <QTemporaryDir>
 #include <QtTest>
 
+#include "MainWindow.h"
 #include "UiRegistry.h"
 
 class UiRegistryTest : public QObject {
@@ -121,6 +123,34 @@ private slots:
         QFETCH(QJsonObject, metadata);
         QFETCH(bool, compatible);
         QCOMPARE(UiRegistry::plugin_compatibility_error(metadata).isEmpty(), compatible);
+    }
+
+    void loads_enabled_ui_plugin_data() {
+        QTest::addColumn<QString>("plugin_file");
+        QTest::addColumn<bool>("compatible");
+        QTest::newRow("XLibrary IID 1.0") << QString(XLIBRARY_UI_PLUGIN_FILE) << true;
+        QTest::newRow("unsupported IID 2.0") << QString(INCOMPATIBLE_UI_PLUGIN_FILE) << false;
+    }
+
+    void loads_enabled_ui_plugin() {
+        QFETCH(QString, plugin_file);
+        QFETCH(bool, compatible);
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        DesktopService service(nullptr, temporary.path(), temporary.filePath("foradeck.db"));
+        service.settings.setValue("plugins/enabled", QStringList{plugin_file});
+        const QSignalSpy messages(&service, &DesktopService::message);
+        MainWindow window(service);
+        QVERIFY(window.centralWidget());
+        QCOMPARE(window.centralWidget()->objectName(), QString("shell"));
+        if (compatible) {
+            QCOMPARE(window.centralWidget()->property("source").toString(), QString("XLibrary UI plugin"));
+        } else {
+            QVERIFY(!window.centralWidget()->property("source").isValid());
+            const auto rejection =
+                QString("Could not load %1: Unsupported UI plugin interface (requires IID 1.0).").arg(plugin_file);
+            QTRY_VERIFY(messages.contains({rejection}));
+        }
     }
 };
 
