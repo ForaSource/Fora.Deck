@@ -136,6 +136,8 @@ void Manager::poll(const bool force) {
     Heartbeat::process_snapshot processes;
     try {
         if (check_availability) {
+            // Share volume probes within this pass; removal checks read the current volume independently.
+            QHash<QString, QStorageInfo> poll_volumes;
             for (auto &record : catalog.applications) {
                 if (const auto error = Application::new_instance_error(record); error != record.new_instance_error) {
                     record.new_instance_error = error;
@@ -159,8 +161,9 @@ void Manager::poll(const bool force) {
                         volume.isValid() && !root.isEmpty() && root != "/" && !known_volume_roots.contains(root))
                         known_volume_roots.append(root);
                 }
-                record.volume_unavailable = !record.available && Application::volume_unavailable(
-                                                                     record, known_volume_roots, verified_locations);
+                record.volume_unavailable =
+                    !record.available &&
+                    Application::volume_unavailable(record, known_volume_roots, verified_locations, &poll_volumes);
                 if (!record.available) {
                     const auto key = file_target ? normalized_path(record.path) : Application::launch_key(record);
                     unavailable.insert(key);

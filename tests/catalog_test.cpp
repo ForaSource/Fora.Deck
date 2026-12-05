@@ -28,6 +28,31 @@ bool write_file(const QString &path, const QByteArray &contents) {
 class CatalogTest : public QObject {
     Q_OBJECT
 private slots:
+    void missing_steam_games_sharing_a_parent_use_their_own_volume_identity() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const QStorageInfo volume(temporary.path());
+        QVERIFY(volume.isValid() && volume.isReady() && !volume.device().isEmpty());
+        const auto root = normalized_path(volume.rootPath());
+        const auto device = QString::fromLatin1(volume.device().toHex());
+        auto removed = steam_card("Removed", "42");
+        removed.installation_directory = temporary.filePath("removed");
+        auto disconnected = steam_card("Disconnected", "43");
+        disconnected.installation_directory = temporary.filePath("disconnected");
+        Manager manager;
+        manager.catalog.applications = {removed, disconnected};
+        manager.verified_locations.insert(normalized_path(removed.installation_directory), QStringList{root, device});
+        manager.verified_locations.insert(normalized_path(disconnected.installation_directory),
+                                          QStringList{root, device + "00"});
+
+        manager.poll(true);
+
+        QCOMPARE(manager.monitor_state, operation_state::ready);
+        QCOMPARE(manager.last_unavailable.size(), 2);
+        QVERIFY(!manager.catalog.applications[0].volume_unavailable);
+        QVERIFY(manager.catalog.applications[1].volume_unavailable);
+    }
+
     void steam_cleanup_rechecks_observed_volume() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());

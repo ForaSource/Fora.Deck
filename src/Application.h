@@ -7,8 +7,10 @@
 #include <functional>
 #include <iosfwd>
 #include <memory>
+#include <QHash>
 #include <QProcessEnvironment>
 #include <QSet>
+#include <QStorageInfo>
 #include <QVariantMap>
 #include <string>
 
@@ -42,7 +44,8 @@ public:
     static QString target_key(const app_record &record);
     static bool target_available(const app_record &record);
     static bool volume_unavailable(const app_record &record, const QStringList &known_volume_roots,
-                                   const QVariantMap &verified_locations);
+                                   const QVariantMap &verified_locations,
+                                   QHash<QString, QStorageInfo> *poll_volumes = nullptr);
     static bool definitely_removed(const app_record &record, const QStringList &known_volume_roots,
                                    const QVariantMap &verified_locations);
     static QString removal_reason(const app_record &record, const QStringList &known_volume_roots,
