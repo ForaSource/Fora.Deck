@@ -164,6 +164,7 @@ PluginManager::PluginManager(DesktopService &service, QWidget &window)
     : QObject(&window), service(service), window(window), approvals(approval_path(service), QSettings::IniFormat),
       profile_directory(QFileInfo(service.settings.fileName()).absolutePath()), presentation(&service),
       catalog(service, &window, this) {
+    presentation.set_main_window(&window);
     approvals.setFallbacksEnabled(false);
     connect(&service, &DesktopService::catalog_changed, this, &PluginManager::synchronize, Qt::QueuedConnection);
     connect(&service, &DesktopService::profile_state_changed, this, &PluginManager::synchronize, Qt::QueuedConnection);
@@ -571,7 +572,6 @@ void PluginManager::update_presentation() {
 QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *parent) {
     auto *page = new QWidget(parent);
     page->setObjectName("plugins_page");
-    page->setProperty("foradeckPluginProtected", true);
     auto *layout = new QVBoxLayout(page);
     auto *heading = plain_label(message("Plugins"), page);
     heading->setProperty("heading", true);
@@ -595,10 +595,13 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
         layout->addWidget(plain_label(message("Safe mode skips all plugins. You can disable modules here."), page));
     auto *list = new QListWidget(page);
     list->setObjectName("plugin_list");
+    list->setProperty("rounded_surface", true);
     list->setMaximumHeight(180);
     list->setAccessibleName(message("Installed plugins"));
     layout->addWidget(list);
     auto *details_area = new QScrollArea(page);
+    details_area->setObjectName("plugin_details");
+    details_area->setProperty("rounded_surface", true);
     details_area->setWidgetResizable(true);
     layout->addWidget(details_area, 1);
     auto legacy_files = legacy_context.value("available_plugins").toStringList();
@@ -796,5 +799,6 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
             [this, add] { add->setEnabled(!profile_invalidated && !profile_suspended && !service.profile_busy()); });
     connect(&presentation, &PluginPresentation::changed, page, [this] { update_presentation(); }, Qt::QueuedConnection);
     update_list();
+    presentation.apply_palette(page);
     return page;
 }

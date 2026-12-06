@@ -192,7 +192,7 @@ protected:
             painter.drawPixmap(rect().translated(qRound(-distance * opacity), 0), previous_snapshot);
             return;
         }
-        painter.fillRect(rect(), palette().base());
+        painter.fillRect(rect(), parentWidget()->palette().brush(parentWidget()->backgroundRole()));
         if (!previous_snapshot.isNull()) {
             painter.setOpacity(1.0);
             painter.drawPixmap(rect().translated(qRound(-distance * opacity), 0), previous_snapshot);
@@ -220,6 +220,7 @@ protected:
 public:
     explicit PageTransition(QWidget *const contents)
         : contents(contents), overlay(new TransitionOverlay(this)), animation(new QVariantAnimation(this)) {
+        setObjectName("page_transition");
         setAutoFillBackground(true);
         setBackgroundRole(QPalette::Base);
         auto *layout = new QVBoxLayout(this);

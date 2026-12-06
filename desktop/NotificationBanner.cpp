@@ -48,7 +48,7 @@ NotificationBanner::NotificationBanner(QSettings &settings, const int spacing, c
 
 void NotificationBanner::refresh_appearance() {
     const bool dark = appearance::is_dark(settings);
-    const QColor color(dark ? "#AEB7C4" : "#566170");
+    const QColor color = theme_text.isValid() ? theme_text : QColor(dark ? "#AEB7C4" : "#566170");
     const auto icon_size = appearance::scaled(settings, 20);
     message_icon->setPixmap(appearance::icon("info", color).pixmap(icon_size, icon_size));
     message_icon->setFixedSize(icon_size, icon_size);
@@ -70,12 +70,21 @@ void NotificationBanner::refresh_appearance() {
                     .arg(color.name())
                     .arg(appearance::scaled(settings, 12))
                     .arg(description.toHtmlEscaped().replace('\n', "<br>"));
-    if (!link_text.isEmpty())
+    if (!link_text.isEmpty()) {
+        const auto link_color = theme_text.isValid() ? theme_text.name() : QString(dark ? "#F16647" : "#B63F2B");
         text += QString("<p style=\"margin-top: 6px; margin-bottom: 0;\"><a href=\"report\" "
                         "style=\"color: %1;\">%2</a></p>")
-                    .arg(dark ? "#F16647" : "#B63F2B", link_text.toHtmlEscaped());
+                    .arg(link_color, link_text.toHtmlEscaped());
+    }
     message_label->setTextFormat(Qt::RichText);
     message_label->setText(text);
+}
+
+void NotificationBanner::set_theme_text(const QColor &color) {
+    if (theme_text == color)
+        return;
+    theme_text = color;
+    refresh_appearance();
 }
 
 void NotificationBanner::show_message(const QString &text, const QString &description, const QString &link_text,

@@ -28,6 +28,54 @@ bool write_file(const QString &path, const QByteArray &contents) {
 class CatalogTest : public QObject {
     Q_OBJECT
 private slots:
+    void discovery_offers_one_launch_configuration_per_target() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        app_record application;
+        application.name = "Example";
+        application.path = temporary.filePath("example.exe");
+        QVERIFY(write_file(application.path, {}));
+        auto variant = application;
+        variant.arguments = "--alternate";
+        auto another = application;
+        another.path = temporary.filePath("another.exe");
+        QVERIFY(write_file(another.path, {}));
+
+        Manager manager;
+        manager.store = std::make_unique<Database>(temporary.filePath("library.db"));
+        QSignalSpy previews(&manager, &Manager::inventory_ready);
+        const auto control = std::make_shared<discovery_control>();
+        const discovery_inventory inventory{{application, variant, another}, {}, {}};
+        manager.review_inventory(inventory, control, false);
+        QCOMPARE(previews.size(), 1);
+        const auto offered = previews.takeFirst().at(1).value<QVector<app_record>>();
+        QCOMPARE(offered.size(), 2);
+        QCOMPARE(offered.front().path, application.path);
+        QVERIFY(offered.front().arguments.isEmpty());
+        QCOMPARE(offered.back().path, another.path);
+
+        const auto manual_id = manager.store->save_application(variant);
+        manager.refresh();
+        manager.review_inventory(inventory, control, false);
+        QCOMPARE(previews.size(), 1);
+        const auto rescanned = previews.takeFirst().at(1).value<QVector<app_record>>();
+        QCOMPARE(rescanned.size(), 2);
+        QCOMPARE(rescanned.front().path, variant.path);
+        QCOMPARE(rescanned.front().arguments, variant.arguments);
+        QCOMPARE(rescanned.back().path, another.path);
+
+        const auto plain_id = manager.store->save_application(application);
+        manager.refresh();
+        manager.review_inventory(inventory, control, false);
+        QCOMPARE(previews.size(), 1);
+        const auto saved = manager.store->read().applications;
+        QCOMPARE(saved.size(), 2);
+        QCOMPARE(saved.front().id, manual_id);
+        QCOMPARE(saved.front().arguments, variant.arguments);
+        QCOMPARE(saved.back().id, plain_id);
+        QVERIFY(saved.back().arguments.isEmpty());
+    }
+
     void missing_steam_games_sharing_a_parent_use_their_own_volume_identity() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());

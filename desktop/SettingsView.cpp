@@ -1031,6 +1031,7 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         {QCoreApplication::translate("Fora.Deck", "Update"), "settings_update"},
         {QCoreApplication::translate("Fora.Deck", "Quick help"), "settings_help"},
         {QCoreApplication::translate("Fora.Deck", "About"), "settings_about"}};
+    QList<QWidget *> palette_pages;
     for (const auto &section : sections) {
         const auto index = pages->count();
         auto *item = new SelectionButton(section.first);
@@ -1054,9 +1055,10 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         page_layout->addWidget(contents, 1);
         page_layout->addStretch();
         auto *page = scroll(holder);
+        page->setProperty("rounded_surface", true);
         if (section.second == "settings_update" || section.second == "settings_profile" ||
             section.second == "settings_storage")
-            page->setProperty("foradeckPluginProtected", true);
+            palette_pages.append(page);
         pages->addWidget(page);
     }
     navigation_layout->addStretch();
@@ -1074,11 +1076,14 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
     surface_layout->addWidget(transition);
     body->addWidget(surface, 1);
     root->addWidget(body_widget, 1);
-    if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
+    if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly)) {
         presentation->apply_region("settings", body_widget,
                                    {{"categories", body->itemAt(body->indexOf(navigation_scroll))},
                                     {"pages", body->itemAt(body->indexOf(surface))}},
                                    body);
+        for (auto *page : palette_pages)
+            presentation->apply_palette(page);
+    }
     QObject::connect(categories, &QButtonGroup::idClicked, pages, [=](const int index) {
         if (pages->currentIndex() == index)
             return;

@@ -257,15 +257,17 @@ void SearchOverlay::paintEvent(QPaintEvent *) {
     }
     // The transparent widget stylesheet also clears its Base palette role.
     // Paint from the application palette so only the rounded margins stay transparent.
-    auto surface_color = QApplication::palette().color(QPalette::Base);
+    auto colors = QApplication::palette();
     if (const auto *presentation = service.findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
-        surface_color = presentation->theme_background(surface_color);
+        colors = presentation->popup_palette(colors);
+    auto surface_color = colors.color(QPalette::Base);
     surface_color.setAlpha(255);
     painter.setBrush(surface_color);
-    painter.setPen(QPen(palette().color(QPalette::Mid), 1));
+    const auto border_color = colors.color(QPalette::Mid);
+    painter.setPen(QPen(border_color, 1));
     painter.drawRoundedRect(surface, radius, radius);
     if (results->isVisible() && progress == 1) {
-        painter.setPen(palette().color(QPalette::Mid));
+        painter.setPen(border_color);
         const auto separator_y = input->mapTo(this, QPoint(0, header_height + 2)).y();
         painter.drawLine(QPointF(inset, separator_y), QPointF(width() - inset, separator_y));
     }

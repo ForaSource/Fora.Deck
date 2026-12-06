@@ -91,6 +91,10 @@ The [plugin SDK](../sdk/foradeck/plugin_v1.h) exposes catalog collections and a
 declarative UI. JavaScript runs in a separate platform sandbox. Fora.Deck owns
 catalog validation, permissions, confirmation dialogs, persistence and widget creation.
 Plugin permissions and approved package digests belong to the local profile.
+[PluginPresentation](../desktop/PluginPresentation.cpp) validates theme descriptors and applies them to hosted Qt
+widget scopes. It resolves the style for the main window, popups, menus, and tooltips at the surface that owns
+the widgets. Separate Qt windows are tracked as they appear so changing or disabling a theme also updates
+surfaces that are already open. Protected controls and trusted confirmations stay outside this path.
 
 [`UiRegistry.h`](../desktop/UiRegistry.h) still owns built-in widget factories and
 the original `UiPlugin` interface. Native plugins run in the application process

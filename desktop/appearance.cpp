@@ -484,6 +484,10 @@ void appearance::apply(const QSettings &settings, const QString &additional_styl
         QAbstractItemView::item:hover { background: %17; }
         QAbstractItemView::item:selected { background: %7; color: %1; }
         QAbstractItemView::item:focus { border-color: %16; }
+        QTreeWidget[workspace_table="true"]::item { border-width: 0; padding: 8px; }
+        QTreeWidget[workspace_table="true"]::item:first { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+        QTreeWidget[workspace_table="true"]::item:middle { border-radius: 0; }
+        QTreeWidget[workspace_table="true"]::item:last { border-top-left-radius: 0; border-bottom-left-radius: 0; }
         QListWidget#tag_list { background: transparent; }
         QListWidget[tag_selector="true"] { background: transparent; }
         QListWidget[tag_selector="true"]::item { padding: 3px 4px; }
@@ -499,6 +503,8 @@ void appearance::apply(const QSettings &settings, const QString &additional_styl
         QHeaderView::section { background: %2; color: %4; border: none; border-bottom: 1px solid %6; padding: 8px 12px; text-align: left; }
         QHeaderView::section:hover { color: %1; background: %3; }
         QScrollArea { border: none; background: transparent; }
+        QAbstractScrollArea[rounded_surface="true"], QDialog#application_tags_dialog QScrollArea { border-radius: 12px; }
+        QPlainTextEdit[rounded_surface="true"] { padding: 6px; }
         QScrollBar:vertical { background: transparent; border: none; width: 12px; margin: 6px 3px; }
         QScrollBar::handle:vertical { background: %18; border: none; min-height: 32px; border-radius: 3px; }
         QScrollBar::handle:vertical:hover { background: %19; }

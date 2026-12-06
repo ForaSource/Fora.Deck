@@ -422,11 +422,20 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         painter->setFont(option.font);
-        const bool plugin_themed = option.widget && option.widget->property("foradeckPluginThemeScope").isValid();
+        const bool plugin_themed = option.widget && option.widget->property("foradeckPluginPalette").toBool();
         const bool selected = option.state & QStyle::State_Selected;
         const auto text_color =
             option.palette.color(plugin_themed && selected ? QPalette::HighlightedText : QPalette::Text);
         const auto secondary_color = plugin_themed ? text_color : option.palette.color(QPalette::PlaceholderText);
+        const auto focus_color = option.palette.color(plugin_themed ? QPalette::Highlight : QPalette::Link);
+        auto selection_palette = option.palette;
+        if (plugin_themed && selected)
+            selection_palette.setColor(QPalette::Link, text_color);
+        const auto star_icon = [&] {
+            const bool favorite = index.data(LibraryModel::favorite_role).toBool();
+            const auto color = favorite && !(plugin_themed && selected) ? focus_color : secondary_color;
+            return appearance::icon(favorite ? "favorite_filled" : "favorite", color);
+        };
         if (!(index.flags() & Qt::ItemIsEnabled)) {
             painter->setPen(option.palette.color(QPalette::Disabled, QPalette::Text));
             painter->drawText(
@@ -444,11 +453,11 @@ public:
                                                                                           : QPalette::Button));
             painter->drawRoundedRect(rect, 10, 10);
             if (option.state & QStyle::State_Selected)
-                appearance::paint_selection(*painter, QRectF(rect).adjusted(.5, .5, -.5, -.5), option.palette, 10,
+                appearance::paint_selection(*painter, QRectF(rect).adjusted(.5, .5, -.5, -.5), selection_palette, 10,
                                             option.state & QStyle::State_HasFocus);
             else if (option.state & QStyle::State_HasFocus) {
                 painter->setBrush(Qt::NoBrush);
-                painter->setPen(QPen(option.palette.color(QPalette::Link), 2));
+                painter->setPen(QPen(focus_color, 2));
                 painter->drawRoundedRect(QRectF(rect).adjusted(1, 1, -1, -1), 10, 10);
             }
             const int icon_size = scaled_size(option, 42);
@@ -456,13 +465,10 @@ public:
             if (icon.isNull())
                 icon = appearance::icon("app");
             icon.paint(painter, QRect(body.topLeft(), QSize(icon_size, icon_size)));
-            const bool favorite = index.data(LibraryModel::favorite_role).toBool();
             const int slot = scaled_size(option, 24);
-            appearance::icon(favorite ? "favorite_filled" : "favorite",
-                             option.palette.color(favorite ? QPalette::Link : QPalette::PlaceholderText))
-                .paint(painter, QRect(body.right() - slot * 2, body.top(), slot, slot));
+            star_icon().paint(painter, QRect(body.right() - slot * 2, body.top(), slot, slot));
             painter->setPen(text_color);
-            appearance::icon("more", option.palette.color(QPalette::Text)).paint(painter, card_menu_rect(option));
+            appearance::icon("more", text_color).paint(painter, card_menu_rect(option));
             auto name_font = option.font;
             name_font.setWeight(QFont::Medium);
             painter->setFont(name_font);
@@ -534,11 +540,11 @@ public:
         if (selected || hover || focused) {
             const auto radius = scaled_size(option, 8);
             if (selected)
-                appearance::paint_selection(*painter, QRectF(row_rect).adjusted(0.5, 0.5, -0.5, -0.5), option.palette,
-                                            radius, focused);
+                appearance::paint_selection(*painter, QRectF(row_rect).adjusted(0.5, 0.5, -0.5, -0.5),
+                                            selection_palette, radius, focused);
             else {
                 painter->setBrush(hover ? option.palette.alternateBase() : QBrush(Qt::NoBrush));
-                painter->setPen(focused ? QPen(option.palette.color(QPalette::Link), 2) : QPen(Qt::NoPen));
+                painter->setPen(focused ? QPen(focus_color, 2) : QPen(Qt::NoPen));
                 painter->drawRoundedRect(row_rect, radius, radius);
             }
         }
@@ -546,13 +552,9 @@ public:
         auto text_rect = rect.adjusted(padding, 0, -padding, 0);
         if (index.column() == 0) {
             {
-                const auto favorite = index.data(LibraryModel::favorite_role).toBool();
-                const auto favorite_icon =
-                    appearance::icon(favorite ? "favorite_filled" : "favorite",
-                                     option.palette.color(favorite ? QPalette::Link : QPalette::PlaceholderText));
                 const auto star_size = scaled_size(option, 16);
-                favorite_icon.paint(painter,
-                                    QRect(text_rect.left(), rect.center().y() - star_size / 2, star_size, star_size));
+                star_icon().paint(painter,
+                                  QRect(text_rect.left(), rect.center().y() - star_size / 2, star_size, star_size));
                 text_rect.adjust(scaled_size(option, 32), 0, 0, 0);
             }
             const int size = qMin(scaled_size(option, 32), rect.height() - padding);
@@ -678,8 +680,6 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         item->setIcon(appearance::icon(link[2]));
         item->setProperty("appearance_icon", link[2]);
         item->setProperty("navigation_section", link[0]);
-        if (link[0] == "plugins")
-            item->setProperty("foradeckPluginProtected", true);
         item->setChecked(link[0] == "library");
         if (link[0] == "library") {
             const auto update_mode = [=] {
@@ -695,6 +695,9 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         item->setMinimumHeight(appearance::scaled(service->settings, 40));
         group->addButton(item);
         layout->addWidget(item);
+        if (link[0] == "plugins")
+            if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
+                presentation->apply_palette(item);
         if (link[0] != "plugins")
             region_items.append({link[0], layout->itemAt(layout->count() - 1)});
         QObject::connect(item, &QPushButton::clicked, widget, [=] { service->navigate(link[0]); });
@@ -791,7 +794,7 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         if (!item)
             return;
         const auto tag = item->data(Qt::UserRole).toString();
-        QMenu menu;
+        QMenu menu(tags);
         auto *edit = menu.addAction(QCoreApplication::translate("Fora.Deck", "Rename"));
         auto *remove = menu.addAction(QCoreApplication::translate("Fora.Deck", "Remove tag"));
         const auto *chosen = menu.exec(tags->viewport()->mapToGlobal(position));
@@ -2127,6 +2130,7 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
     result->setObjectName("details");
     result->setParent(parent);
     result->setProperty("panel", true);
+    apply_plugin_region(service, "details", result);
     apply_plugin_region(service, "details", contents,
                         {{"identity", identity},
                          {"actions", identity_tools},

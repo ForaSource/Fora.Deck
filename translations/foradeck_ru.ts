@@ -1990,6 +1990,10 @@ Automatic installation is unavailable for this copy or release. Follow the relea
         <translation>Такая конфигурация запуска уже есть в библиотеке.</translation>
     </message>
     <message>
+        <source>Another launch configuration for this target is already listed.</source>
+        <translation>Для этой цели уже есть другая конфигурация запуска.</translation>
+    </message>
+    <message>
         <source>Choose an absolute old folder and an existing new folder.</source>
         <translation>Укажите абсолютный путь к прежней папке и выберите существующую новую папку.</translation>
     </message>

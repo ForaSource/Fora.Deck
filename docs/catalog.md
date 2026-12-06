@@ -13,7 +13,8 @@ Select several application files to review a batch import.
 If your selection also contains documents, review the **My files** draft first. Adding or skipping the files continues
 to the application review. Cancelling the file draft stops the entire selection.
 
-Discovery and imports open a review window before changes. For discovery, review names and paths, then choose **Add selected**.
+Discovery and imports open a review window before changes. For discovery, review the application icons, names, and full
+paths, then choose **Add selected**. Long paths wrap within the target column.
 JSON/file previews also show sources, arguments, and working directories; choose **Import selected** to save those entries.
 Cancelling before commit leaves the catalog unchanged. Search and select/clear controls affect visible results,
 retaining hidden selections.
@@ -78,8 +79,10 @@ are consolidated. The oldest compatible card keeps its ID. Alternate names, alia
 discovery sources are retained, and workspace and scenario references follow the remaining card. A shortcut is transferred
 when only one of the cards has one. Two separate shortcuts or metadata that exceeds catalog limits keep the cards separate.
 
-Discovery prefers a matching Start menu shortcut over an App Paths record, preserving shortcut arguments. It can also
-consolidate equivalent same-name cards. Discovery preserves user metadata and never launches imported apps.
+Discovery prefers a matching Start menu shortcut over an App Paths record, preserving shortcut arguments. It offers at
+most one launch configuration per new target. If the target is already in the library, additional configurations can
+be added manually. Discovery can also consolidate equivalent same-name cards, preserves user metadata, and never
+launches imported apps.
 Cancellation before transaction commit rolls back additions; cancellation is unavailable once commit starts.
 
 ## Steam games

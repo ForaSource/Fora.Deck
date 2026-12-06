@@ -1,18 +1,26 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QBoxLayout>
+#include <QDialog>
 #include <QEvent>
+#include <QFileDialog>
 #include <QHash>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScopedValueRollback>
 #include <QSet>
+#include <QTimer>
 
+#include "NotificationBanner.h"
 #include "PluginPresentation.h"
 
 namespace {
@@ -82,7 +90,7 @@ double contrast(const QColor &first, const QColor &second) {
     return (high + 0.05) / (low + 0.05);
 }
 
-bool valid_theme(const QJsonObject &theme) {
+bool valid_theme_style(const QJsonObject &theme) {
     static const QRegularExpression hex_color(QStringLiteral("\\A#[0-9A-Fa-f]{6}\\z"));
     if (theme.isEmpty() || !only_keys(theme, {"palette", "font"}))
         return false;
@@ -114,6 +122,32 @@ bool valid_theme(const QJsonObject &theme) {
             return false;
     }
     return true;
+}
+
+bool valid_theme(const QJsonObject &theme) {
+    if (theme.isEmpty() || !only_keys(theme, {"palette", "font", "surfaces"}))
+        return false;
+    auto defaults = theme;
+    const auto surfaces = defaults.take("surfaces");
+    if (!defaults.isEmpty() && !valid_theme_style(defaults))
+        return false;
+    if (surfaces.isUndefined())
+        return !defaults.isEmpty();
+    const auto overrides = surfaces.toObject();
+    if (overrides.isEmpty() || !only_keys(overrides, {"main", "popups", "menus", "tooltips"}))
+        return false;
+    for (const auto &style : overrides)
+        if (!style.isObject() || (!style.toObject().isEmpty() && !valid_theme_style(style.toObject())))
+            return false;
+    return true;
+}
+
+QJsonObject surface_style(const QJsonObject &theme, const QString &surface) {
+    auto style = theme;
+    const auto overrides = style.take("surfaces").toObject().value(surface).toObject();
+    for (auto iter = overrides.constBegin(); iter != overrides.constEnd(); ++iter)
+        style.insert(iter.key(), iter.value());
+    return style;
 }
 
 bool valid_layout(const QString &region, const QJsonObject &layout) {
@@ -165,7 +199,8 @@ bool valid_panel(const QJsonObject &panel) {
 }
 
 bool protected_widget(const QWidget &widget) {
-    if (widget.property(protected_property).toBool())
+    if (widget.property(protected_property).toBool() || qobject_cast<const QMessageBox *>(&widget) ||
+        qobject_cast<const QFileDialog *>(&widget))
         return true;
     const auto *input = qobject_cast<const QLineEdit *>(&widget);
     return input && input->echoMode() != QLineEdit::Normal;
@@ -175,11 +210,19 @@ bool protected_subtree(const QWidget *widget) {
     while (widget) {
         if (protected_widget(*widget))
             return true;
-        if (widget->isWindow())
-            break;
         widget = widget->parentWidget();
     }
     return false;
+}
+
+QString popup_surface(const QWidget &window) {
+    if (window.windowType() == Qt::ToolTip)
+        return QStringLiteral("tooltips");
+    if (window.windowType() == Qt::Popup || qobject_cast<const QMenu *>(&window))
+        return QStringLiteral("menus");
+    if (qobject_cast<const QDialog *>(&window))
+        return QStringLiteral("popups");
+    return {};
 }
 
 QString theme_style(const QJsonObject &theme, const QString &id, const QString &region) {
@@ -194,27 +237,96 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
         const auto foreground = QColor(palette.value("text").toString()).name();
         const auto accent = QColor(palette.value("accent").toString()).name();
         const auto accent_text = QColor(palette.value("accentText").toString()).name();
+        // The bundled checkbox glyph is dark. Use the lighter color from the validated accent pair.
+        const auto check_fill = luminance(QColor(accent)) >= luminance(QColor(accent_text)) ? accent : accent_text;
         style +=
             QStringLiteral(
                 "QWidget%1, QLabel%1[muted=\"true\"] { color: %2; }\n"
                 "QHeaderView%1::section, QHeaderView%1::section:hover "
                 "{ background: %3; color: %2; border: none; border-bottom: 1px solid %2; }\n"
-                "QAbstractItemView%1, QLineEdit%1 { placeholder-text-color: %2; }\n"
+                "QAbstractItemView%1, QLineEdit%1, QKeySequenceEdit%1 { placeholder-text-color: %2; }\n"
+                "QAbstractItemView%1 { alternate-background-color: %6; }\n"
                 "QWidget%1[card=\"true\"], QWidget%1[panel=\"true\"], QAbstractItemView%1, QLineEdit%1, QComboBox%1, "
-                "QSpinBox%1, QTextEdit%1, QPlainTextEdit%1 { background-color: %3; }\n"
-                "QLineEdit%1:focus, QComboBox%1:focus, QSpinBox%1:focus, QPushButton%1[keyboard_focus=\"true\"]:focus, "
+                "QSpinBox%1, QKeySequenceEdit%1, QTextEdit%1, QPlainTextEdit%1, QWidget%1#page_transition, "
+                "QScrollArea%1, QWidget%1#settings_categories { background-color: %3; }\n"
+                "QScrollArea%1 > QWidget%1, QScrollArea%1 > QWidget%1 > QWidget%1, QScrollArea%1#settings_navigation "
+                "{ background-color: transparent; }\n"
+                "QPlainTextEdit%1[rounded_surface=\"true\"] { background-color: %6; border: 1px solid %2; }\n"
+                "QListWidget%1#plugin_list, QScrollArea%1#plugin_details { background-color: %6; }\n"
+                "QListWidget%1#plugin_list::item:hover { background-color: %3; color: %2; }\n"
+                "QTreeWidget%1[workspace_table=\"true\"]::item:hover, QListWidget%1[tag_selector=\"true\"]::item:hover "
+                "{ background-color: %6; color: %2; }\n"
+                "QListWidget%1#plugin_list::item:selected, QTreeWidget%1[workspace_table=\"true\"]::item:selected, "
+                "QListWidget%1[tag_selector=\"true\"]::item:selected "
+                "{ background-color: %4; color: %5; }\n"
+                "QListWidget%1#plugin_list::item:focus, QTreeWidget%1[workspace_table=\"true\"]::item:focus, "
+                "QListWidget%1[tag_selector=\"true\"]::item:focus { border-color: %4; }\n"
+                "QListWidget%1#plugin_list::item:selected:focus, "
+                "QTreeWidget%1[workspace_table=\"true\"]::item:selected:focus, "
+                "QListWidget%1[tag_selector=\"true\"]::item:selected:focus { border-color: %5; }\n"
+                "QLineEdit%1, QComboBox%1, QSpinBox%1, QKeySequenceEdit%1, QLabel%1#application_icon_preview "
+                "{ border-color: %2; }\n"
+                "QLabel%1#application_icon_preview { background-color: %3; }\n"
+                "QLineEdit%1:focus, QComboBox%1:focus, QSpinBox%1:focus, QKeySequenceEdit%1:focus, "
+                "QPushButton%1[keyboard_focus=\"true\"]:focus, "
                 "QToolButton%1[keyboard_focus=\"true\"]:focus { border-color: %4; }\n"
+                "QTabBar%1::tab { background-color: %3; color: %2; }\n"
+                "QTabBar%1::tab:hover { background-color: %6; color: %2; }\n"
+                "QTabBar%1::tab:selected { background-color: %4; color: %5; }\n"
+                "QCheckBox%1::indicator:unchecked:enabled, QListWidget%1[tag_selector=\"true\"]::indicator:unchecked "
+                "{ background-color: %3; border-color: %2; }\n"
+                "QCheckBox%1::indicator:checked:enabled, QListWidget%1[tag_selector=\"true\"]::indicator:checked, "
+                "QCheckBox%1::indicator:indeterminate:enabled, "
+                "QListWidget%1[tag_selector=\"true\"]::indicator:indeterminate "
+                "{ background-color: %7; border-color: %4; }\n"
+                "QCheckBox%1::indicator:focus { border-color: %4; }\n"
                 "QLineEdit%1, QComboBox%1, QAbstractItemView%1, QTextEdit%1, QPlainTextEdit%1 "
                 "{ selection-background-color: %4; selection-color: %5; }\n"
                 "QPushButton%1, QToolButton%1 { background-color: %3; }\n"
+                "QPushButton%1:hover, QToolButton%1:hover, QPushButton%1:pressed, QToolButton%1:pressed "
+                "{ background-color: %6; }\n"
                 "QPushButton%1[primary=\"true\"], QPushButton%1:checked, QToolButton%1:checked "
-                "{ background-color: %4; color: %5; }\n")
-                .arg(scope, foreground, surface, accent, accent_text);
+                "{ background-color: %4; color: %5; }\n"
+                "QPushButton%1[navigation=\"true\"], QPushButton%1[quiet=\"true\"], QPushButton%1[segment=\"true\"], "
+                "QLineEdit%1 QToolButton%1, QToolButton%1#notification_dismiss "
+                "{ background-color: transparent; }\n"
+                "QPushButton%1[navigation=\"true\"]:hover, QPushButton%1[quiet=\"true\"]:hover, "
+                "QPushButton%1[segment=\"true\"]:hover, QToolButton%1#notification_dismiss:hover "
+                "{ background-color: %3; }\n"
+                "QPushButton%1[navigation=\"true\"]:checked, QPushButton%1[quiet=\"true\"]:checked "
+                "{ background-color: %4; color: %5; }\n"
+                "QPushButton%1[segment=\"true\"]:checked { background-color: transparent; color: %5; }\n"
+                "QFrame%1[segmented=\"true\"] "
+                "{ background-color: %6; selection-background-color: %4; selection-color: %5; }\n"
+                "QLabel%1[key_hint=\"true\"] { background-color: %6; color: %2; border-color: %2; }\n"
+                "QListWidget%1#tag_list, QTextEdit%1#inspector_application_path "
+                "{ background-color: transparent; }\n"
+                "QScrollBar%1::handle:vertical, QScrollBar%1::handle:horizontal { background-color: %2; }\n"
+                "QScrollBar%1::handle:vertical:hover, QScrollBar%1::handle:horizontal:hover, "
+                "QScrollBar%1::handle:vertical:pressed, QScrollBar%1::handle:horizontal:pressed "
+                "{ background-color: %4; }\n"
+                "QFrame%1#notification { background-color: %6; border-color: %2; }\n"
+                "QProgressBar%1#notification_progress { background-color: %3; }\n"
+                "QProgressBar%1#notification_progress::chunk { background-color: %4; }\n")
+                .arg(scope, foreground, surface, accent, accent_text, background, check_fill);
         if (region == "shell")
-            style +=
-                QStringLiteral("QWidget%1 QFrame#library_workspace { background-color: %2; }\n").arg(root, surface);
-        if (region != "quick_search")
+            style += QStringLiteral("QFrame%1#library_workspace { background-color: %2; }\n"
+                                    "QSplitter%1#library_splitter { background-color: %3; }\n")
+                         .arg(scope, surface, background);
+        if (region == "shell" || region == "navigation" || region == "settings" || region == "editors" ||
+            region == "main_window" || region == "popups")
             style += QStringLiteral("QWidget%1 { background-color: %2; }\n").arg(root, background);
+        if (region == "menus")
+            style += QStringLiteral("QWidget%1 { background-color: %2; }\n"
+                                    "QMenu%3::item:selected:enabled, QAbstractItemView%3::item:selected, "
+                                    "QAbstractItemView%3::item:hover { background-color: %4; color: %5; }\n"
+                                    "QMenu%3::separator { background-color: %6; }\n")
+                         .arg(root, surface, scope, accent, accent_text, foreground);
+        if (region == "tooltips")
+            style += QStringLiteral("QToolTip%1 { background-color: %2; color: %3; border-color: %3; }\n")
+                         .arg(scope, surface, foreground);
+        if (region == "details")
+            style += QStringLiteral("QScrollArea%1#details { background-color: %2; }\n").arg(root, surface);
     }
     if (font.contains("family")) {
         const auto family = font.value("family").toString();
@@ -245,6 +357,8 @@ struct RegionScope {
     std::optional<BoxDefaults> defaults;
     QJsonObject active_theme;
     QString original_style;
+    QString applied_style;
+    bool automatic = false;
 };
 
 QStringList current_order(const RegionScope &scope) {
@@ -333,25 +447,54 @@ struct PluginPresentation::State {
     QHash<QString, QString> chosen_regions;
     QString chosen_theme;
     QHash<QWidget *, RegionScope> scopes;
+    QPointer<QWidget> tooltip_owner;
     quint64 next_id = 0;
     bool filtering = false;
+    bool refreshing = false;
 
-    QString theme_scope(QWidget *widget) const {
-        const auto *requested = widget;
+    bool owns(QWidget *widget) const {
+        if (protected_subtree(widget))
+            return false;
+        for (; widget; widget = widget->parentWidget()) {
+            const auto scope = scopes.constFind(widget);
+            if (scope != scopes.constEnd() && !scope->automatic)
+                return true;
+        }
+        return false;
+    }
+
+    QWidget *popup_owner(QWidget *widget) const {
+        return widget->windowType() == Qt::ToolTip && tooltip_owner ? tooltip_owner.data() : widget->parentWidget();
+    }
+
+    const RegionScope *theme_scope(QWidget *widget) const {
         while (widget) {
             if (protected_widget(*widget))
                 break;
             const auto scope = scopes.constFind(widget);
-            if (scope != scopes.constEnd()) {
-                if (!scope->active_theme.isEmpty() && (scope->region != "shell" || widget == requested))
-                    return scope->id;
-                break;
-            }
+            if (scope != scopes.constEnd())
+                return scope->active_theme.isEmpty() ? nullptr : &scope.value();
             if (widget->isWindow())
                 break;
             widget = widget->parentWidget();
         }
-        return {};
+        return nullptr;
+    }
+
+    void update_widget_theme(QWidget *widget) const {
+        const auto *scope = theme_scope(widget);
+        const auto id = scope ? scope->id : QString{};
+        if (widget->property(scope_property).toString() != id)
+            widget->setProperty(scope_property, id.isEmpty() ? QVariant{} : QVariant{id});
+        if (qobject_cast<QAbstractItemView *>(widget)) {
+            const bool themed = scope && scope->active_theme.contains("palette");
+            if (widget->property("foradeckPluginPalette").toBool() != themed)
+                widget->setProperty("foradeckPluginPalette", themed ? QVariant{true} : QVariant{});
+        }
+        if (auto *notice = qobject_cast<NotificationBanner *>(widget)) {
+            const auto palette = scope ? scope->active_theme.value("palette").toObject() : QJsonObject{};
+            notice->set_theme_text(QColor(palette.value("text").toString()));
+        }
     }
 };
 
@@ -463,10 +606,28 @@ void PluginPresentation::choose_region(const QString &region, const QString &plu
     emit changed();
 }
 
-QColor PluginPresentation::theme_background(const QColor &fallback) const {
+void PluginPresentation::set_main_window(QWidget *window) {
+    register_root(window, "main_window");
+    refresh_theme(window);
+}
+
+void PluginPresentation::apply_palette(QWidget *widget) {
+    if (!widget || protected_subtree(widget) || state->scopes.contains(widget))
+        return;
+    register_root(widget, "host_palette");
+    refresh_theme(widget);
+}
+
+QPalette PluginPresentation::popup_palette(const QPalette &fallback) const {
     const auto theme = state->themes.value(state->chosen_theme);
-    const QColor background(theme.value("palette").toObject().value("background").toString());
-    return background.isValid() ? background : fallback;
+    const auto colors = surface_style(theme, "popups").value("palette").toObject();
+    if (colors.isEmpty())
+        return fallback;
+    auto palette = fallback;
+    palette.setColor(QPalette::Base, QColor(colors.value("background").toString()));
+    if (theme.value("surfaces").toObject().contains("popups"))
+        palette.setColor(QPalette::Mid, QColor(colors.value("text").toString()));
+    return palette;
 }
 
 QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent) const {
@@ -519,9 +680,8 @@ void PluginPresentation::apply_region(const QString &region, QWidget *widget, co
         return;
     if (!box)
         box = qobject_cast<QBoxLayout *>(widget->layout());
-    RegionScope scope;
-    scope.region = region;
-    scope.id = QString::number(++state->next_id);
+    register_root(widget, region);
+    auto &scope = state->scopes[widget];
     const auto *owner = box ? box->parentWidget() : nullptr;
     if (owner == widget || (owner && region == "shell" && widget->isAncestorOf(owner))) {
         scope.box = box;
@@ -536,56 +696,135 @@ void PluginPresentation::apply_region(const QString &region, QWidget *widget, co
         if (scope.items.size() != allowed.size())
             scope.items.clear();
     }
-    state->scopes.insert(widget, std::move(scope));
-    connect(widget, &QObject::destroyed, this, [this, widget] { state->scopes.remove(widget); });
     refresh();
 }
 
-bool PluginPresentation::eventFilter(QObject *watched, QEvent *event) {
-    if (event->type() == QEvent::Polish || event->type() == QEvent::ParentChange) {
-        if (auto *widget = qobject_cast<QWidget *>(watched)) {
-            const auto id = state->theme_scope(widget);
-            if (widget->property(scope_property).toString() != id)
-                widget->setProperty(scope_property, id.isEmpty() ? QVariant{} : QVariant{id});
-        }
+void PluginPresentation::register_root(QWidget *widget, const QString &region, const bool automatic) {
+    RegionScope scope;
+    scope.region = region;
+    scope.id = QString::number(++state->next_id);
+    scope.automatic = automatic;
+    state->scopes.insert(widget, std::move(scope));
+    connect(widget, &QObject::destroyed, this, [this, widget] { state->scopes.remove(widget); });
+}
+
+void PluginPresentation::watch_popup(QWidget *widget) {
+    if (!widget->isWindow())
+        return;
+    const auto surface = popup_surface(*widget);
+    if (surface.isEmpty())
+        return;
+    if (!state->scopes.contains(widget)) {
+        const auto theme = state->themes.value(state->chosen_theme);
+        if (!theme.value("surfaces").toObject().contains(surface) || protected_widget(*widget) ||
+            !state->owns(state->popup_owner(widget)))
+            return;
+        register_root(widget, surface, true);
     }
+    refresh_theme(widget);
+}
+
+bool PluginPresentation::eventFilter(QObject *watched, QEvent *event) {
+    auto *widget = qobject_cast<QWidget *>(watched);
+    if (!widget)
+        return false;
+    if (event->type() == QEvent::ToolTip) {
+        // Qt can reuse its tooltip window, and on Windows it has no widget parent.
+        state->tooltip_owner = widget;
+        for (auto *window : QApplication::topLevelWidgets())
+            if (window->windowType() == Qt::ToolTip && window->isVisible())
+                watch_popup(window);
+        // Qt can reset a reused tooltip's stylesheet while delivering the help event.
+        if (state->themes.value(state->chosen_theme).value("surfaces").toObject().contains("tooltips"))
+            QTimer::singleShot(0, this, [this] {
+                for (auto *window : QApplication::topLevelWidgets())
+                    if (window->windowType() == Qt::ToolTip && window->isVisible())
+                        watch_popup(window);
+            });
+    }
+    if (!state->refreshing && (event->type() == QEvent::Show || event->type() == QEvent::ParentChange))
+        watch_popup(widget);
+    if (event->type() == QEvent::Polish || event->type() == QEvent::ParentChange)
+        state->update_widget_theme(widget);
     return false;
 }
 
+void PluginPresentation::refresh_theme(QWidget *widget) {
+    const auto entry = state->scopes.find(widget);
+    if (entry == state->scopes.end())
+        return;
+    auto &scope = entry.value();
+    const auto selected = state->themes.value(state->chosen_theme);
+    auto surface = popup_surface(*widget->window());
+    if (scope.region == "quick_search" || widget->window()->objectName() == "search_overlay")
+        surface = "popups";
+    if (surface.isEmpty())
+        surface = "main";
+
+    const bool opted_in = selected.value("surfaces").toObject().contains(surface);
+    const bool allowed = !protected_subtree(widget) && (!scope.automatic || state->owns(state->popup_owner(widget)));
+    auto theme = allowed && (opted_in || (!scope.automatic && scope.region != "main_window"))
+                     ? surface_style(selected, surface)
+                     : QJsonObject{};
+    if (scope.region == "host_palette")
+        theme.remove("font");
+    if (scope.region == "main_window" || qobject_cast<QDialog *>(widget)) {
+        const auto colors = opted_in ? theme.value("palette").toObject() : QJsonObject{};
+        const QColor caption(colors.value("background").toString());
+        const auto value = caption.isValid() ? QVariant{caption} : QVariant{};
+        if (widget->property("foradeckPluginCaptionColor") != value)
+            widget->setProperty("foradeckPluginCaptionColor", value);
+    }
+    if (scope.active_theme == theme) {
+        if (scope.region == "tooltips" && !theme.isEmpty() && widget->styleSheet() != scope.applied_style) {
+            widget->setStyleSheet(scope.applied_style);
+            widget->adjustSize();
+        }
+        return;
+    }
+
+    if (scope.active_theme.isEmpty())
+        scope.original_style = widget->styleSheet();
+    scope.active_theme = theme;
+    widget->setProperty(root_property, theme.isEmpty() ? QVariant{} : QVariant{true});
+    QList<QWidget *> pending{widget};
+    while (!pending.isEmpty()) {
+        auto *child = pending.takeLast();
+        if (child != widget && (child->isWindow() || state->scopes.contains(child) || protected_widget(*child)))
+            continue;
+        state->update_widget_theme(child);
+        pending.append(child->findChildren<QWidget *>(QString{}, Qt::FindDirectChildrenOnly));
+    }
+    if (theme.isEmpty()) {
+        widget->setStyleSheet(scope.original_style);
+        scope.original_style.clear();
+        scope.applied_style.clear();
+    } else {
+        scope.applied_style = scope.original_style + '\n' + theme_style(theme, scope.id, scope.region);
+        widget->setStyleSheet(scope.applied_style);
+    }
+    if (scope.region == "tooltips")
+        widget->adjustSize();
+}
+
 void PluginPresentation::refresh() {
+    const QScopedValueRollback refreshing(state->refreshing, true);
     const auto theme = state->themes.value(state->chosen_theme);
     if (!theme.isEmpty() && !state->filtering && qApp) {
         qApp->installEventFilter(this);
         state->filtering = true;
     }
-    for (auto iter = state->scopes.begin(); iter != state->scopes.end(); ++iter) {
-        auto &scope = iter.value();
-        const auto owner = state->chosen_regions.value(scope.region);
-        refresh_layout(scope, state->layouts.value(scope.region).value(owner));
-        if (scope.active_theme == theme)
+    if (theme.contains("surfaces"))
+        for (auto *window : QApplication::topLevelWidgets())
+            if (window->isVisible())
+                watch_popup(window);
+    for (auto *widget : state->scopes.keys()) {
+        const auto scope = state->scopes.find(widget);
+        if (scope == state->scopes.end())
             continue;
-
-        auto *widget = iter.key();
-        if (scope.active_theme.isEmpty())
-            scope.original_style = widget->styleSheet();
-        scope.active_theme = theme;
-        widget->setProperty(root_property, theme.isEmpty() ? QVariant{} : QVariant{true});
-        QList<QWidget *> pending{widget};
-        while (!pending.isEmpty()) {
-            auto *child = pending.takeLast();
-            if (child != widget && (child->isWindow() || state->scopes.contains(child) || protected_widget(*child)))
-                continue;
-            const auto id = state->theme_scope(child);
-            child->setProperty(scope_property, id.isEmpty() ? QVariant{} : QVariant{id});
-            if (scope.region != "shell")
-                pending.append(child->findChildren<QWidget *>(QString{}, Qt::FindDirectChildrenOnly));
-        }
-        if (theme.isEmpty()) {
-            widget->setStyleSheet(scope.original_style);
-            scope.original_style.clear();
-        } else {
-            widget->setStyleSheet(scope.original_style + '\n' + theme_style(theme, scope.id, scope.region));
-        }
+        const auto owner = state->chosen_regions.value(scope->region);
+        refresh_layout(scope.value(), state->layouts.value(scope->region).value(owner));
+        refresh_theme(widget);
     }
     if (theme.isEmpty() && state->filtering && qApp) {
         qApp->removeEventFilter(this);

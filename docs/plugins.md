@@ -87,8 +87,28 @@ If a request reports `resource_limit`, reduce concurrency and avoid an immediate
 `ui.panels.onInteraction(handler)` receives that ID on a click. `ui.themes.publish(theme)` provides bounded
 palette and font roles. `ui.regions.publishLayout(region, layout)` provides margins, spacing and the order
 of supported built-in slots. Select the theme and region providers on the Plugins page.
-The [JavaScript theme example](../examples/plugins/javascript-red-theme) applies a red window background and
-black text across the built-in color schemes. Enable the example and select it as the theme provider in a disposable test profile.
+The host uses `background` around the rounded panes, `surface` for the library pane, and both roles for controls
+and notification banners. The accent colors identify selections and the notification countdown.
+
+A theme can also provide `surfaces`. Each entry accepts its own `palette` and `font`. A supplied palette must
+include all five color roles (`background`, `surface`, `text`, `accent`, `accentText`) and pass the same contrast
+checks as the default palette. A missing `palette` or `font` inherits the corresponding top-level setting.
+An empty entry, such as `menus: {}`, opts into styling that surface with the top-level defaults.
+
+| Entry | Applies to |
+| --- | --- |
+| `main` | The main window and its regions. |
+| `popups` | Ordinary Fora.Deck dialogs and the Quick Search window. |
+| `menus` | Context menus, submenus, and Qt dropdown lists. |
+| `tooltips` | Qt tooltips shown from Fora.Deck controls. |
+
+Themes without `surfaces` use the shared palette and font on registered areas. System dialogs, plugin trust and catalog proposal
+confirmations, and protected controls retain their built-in or system appearance.
+The Plugins page and the Profile, Local Data, and Update pages use the theme colors with host-controlled
+typography and layout. Secret inputs and profile-restore confirmations retain their built-in appearance.
+The [JavaScript theme example](../examples/plugins/javascript-red-theme) uses two reds in the library and
+distinct red shades for dialogs, menus, and tooltips. Enable the example and select it as the theme provider
+in a disposable test profile.
 This is a source-tree test fixture; it is not shipped with release packages.
 Fora.Deck renders the built-in widgets, supplies their data and owns all confirmations and plugin controls.
 

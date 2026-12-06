@@ -958,6 +958,7 @@ void PluginCatalog::call(const QString &method, const QJsonObject &params, const
             preview.insert("newTags", new_tags);
 
         auto *dialog = new QDialog(confirmation_parent);
+        dialog->setProperty("foradeckPluginProtected", true);
         confirmation = dialog;
         confirmation_session = active;
         confirmation_profile = profile;

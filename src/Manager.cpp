@@ -781,8 +781,30 @@ void Manager::review_inventory(const discovery_inventory &inventory,
     check_cancel();
     poll(true);
     QSet<QString> found;
-    for (const auto &record : inventory.records)
-        found.insert(Application::launch_key(record));
+    QSet<QString> saved_configurations;
+    QSet<QString> offered_targets;
+    for (const auto &record : std::as_const(catalog.applications)) {
+        saved_configurations.insert(Application::launch_key(record));
+        offered_targets.insert(Application::target_key(record));
+    }
+    QVector<app_record> records;
+    auto issues = inventory.issues;
+    for (const auto &record : inventory.records) {
+        check_cancel();
+        const auto configuration = Application::launch_key(record);
+        const auto target = Application::target_key(record);
+        found.insert(configuration);
+        // Keep exact matches for discovery metadata updates, even when the user has several variants.
+        if (saved_configurations.contains(configuration) || !offered_targets.contains(target)) {
+            records.append(record);
+            offered_targets.insert(target);
+        } else {
+            issues.append({record.discovery_source.isEmpty() ? record.path : record.discovery_source,
+                           QCoreApplication::translate(
+                               "Fora.Deck", "Another launch configuration for this target is already listed."),
+                           discovery_issue_kind::duplicate});
+        }
+    }
     QVector<app_record> removed;
     QVector<app_record> cleanup;
     for (const auto &record : std::as_const(catalog.applications)) {
@@ -802,7 +824,7 @@ void Manager::review_inventory(const discovery_inventory &inventory,
     }
     check_cancel();
     defer_result = true;
-    emit inventory_ready(request_id, inventory.records, removed, cleanup, inventory.issues);
+    emit inventory_ready(request_id, records, removed, cleanup, issues);
 }
 
 discovery_changes Manager::prepare_discovery_changes(const inventory_choices &inventory,

@@ -65,7 +65,9 @@ void apply_native_frame(QWidget *const window, const bool dark, const bool glass
     const auto palette = window->palette();
     const auto native_color = [](const QColor &color) { return RGB(color.red(), color.green(), color.blue()); };
     const auto surface_role = qobject_cast<QDialog *>(window) ? QPalette::Base : QPalette::Window;
-    const COLORREF caption_color = native_color(palette.color(surface_role));
+    const auto plugin_caption = window->property("foradeckPluginCaptionColor").value<QColor>();
+    const COLORREF caption_color =
+        native_color(plugin_caption.isValid() ? plugin_caption : palette.color(surface_role));
     const COLORREF text_color = native_color(palette.color(QPalette::WindowText));
     // Older Windows versions retain their native frame when an attribute is unsupported.
     DwmSetWindowAttribute(handle, caption_color_attribute, &caption_color, sizeof(caption_color));
@@ -96,8 +98,11 @@ public:
 
 protected:
     bool eventFilter(QObject *const object, QEvent *const event) override {
+        const bool plugin_caption_changed =
+            event->type() == QEvent::DynamicPropertyChange &&
+            static_cast<const QDynamicPropertyChangeEvent *>(event)->propertyName() == "foradeckPluginCaptionColor";
         if (event->type() == QEvent::Show || event->type() == QEvent::WinIdChange ||
-            event->type() == QEvent::PaletteChange) {
+            event->type() == QEvent::PaletteChange || plugin_caption_changed) {
             if (auto *window = qobject_cast<QWidget *>(object); window && window->isWindow())
                 apply(window);
         }

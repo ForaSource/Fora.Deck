@@ -96,9 +96,11 @@ QString resource_kind_name(const workspace_item &item) {
 }
 
 void setup_table(QTreeWidget *list, const QStringList &headers, const QString &name) {
+    list->setProperty("workspace_table", true);
     list->setHeaderLabels(headers);
     list->setAccessibleName(name);
     list->setRootIsDecorated(false);
+    list->setSelectionBehavior(QAbstractItemView::SelectRows);
     list->setUniformRowHeights(true);
     list->setAlternatingRowColors(true);
     list->setIconSize({22, 22});

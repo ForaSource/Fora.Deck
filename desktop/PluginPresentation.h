@@ -9,6 +9,7 @@
 
 class QBoxLayout;
 class QLayoutItem;
+class QPalette;
 class QWidget;
 
 class PluginPresentation final : public QObject {
@@ -17,6 +18,9 @@ class PluginPresentation final : public QObject {
     struct State;
     std::unique_ptr<State> state;
 
+    void register_root(QWidget *widget, const QString &region, bool automatic = false);
+    void watch_popup(QWidget *widget);
+    void refresh_theme(QWidget *widget);
     void refresh();
     bool eventFilter(QObject *watched, QEvent *event) override;
 
@@ -36,7 +40,9 @@ public:
     QStringList providers(const QString &region) const;
     void choose_theme(const QString &plugin);
     void choose_region(const QString &region, const QString &plugin);
-    QColor theme_background(const QColor &fallback) const;
+    void set_main_window(QWidget *window);
+    void apply_palette(QWidget *widget);
+    QPalette popup_palette(const QPalette &fallback) const;
     QWidget *create_panel(const QString &plugin, QWidget *parent) const;
 
     // The host chooses each root, box layout and movable item. A null box uses the root layout.
