@@ -42,6 +42,10 @@ QString message(const char *text) {
     return QCoreApplication::translate("Fora.Deck", text);
 }
 
+QString trust_label(const plugin_kind kind) {
+    return kind == plugin_kind::native ? message("C++: no isolation") : message("JavaScript: isolated");
+}
+
 QJsonObject error_reply(const QString &code) {
     return {{"error", QJsonObject{{"code", code}}}};
 }
@@ -619,6 +623,7 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
                 auto *enabled = new QCheckBox(message("Enable after restart"), details);
                 enabled->setChecked(service.settings.value("plugins/enabled").toStringList().contains(id));
                 content->addWidget(enabled);
+                content->addWidget(plain_label(message("Original C++ UI module: no isolation")));
                 content->addWidget(
                     plain_label(message("Trusted native interface module. It runs with Fora.Deck's permissions.")));
                 if (const auto error = legacy_errors.value(id).toString(); !error.isEmpty())
@@ -656,6 +661,8 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
                     const bool enabled = approved(package) && approvals.value(setting_key(package, "enabled")).toBool();
                     const bool running = sessions.contains(id);
                     const auto current_error = package.error.isEmpty() ? errors.value(id) : package.error;
+                    if (package.error.isEmpty() || native)
+                        content->addWidget(plain_label(trust_label(package.kind)));
                     if (!package.version.isEmpty())
                         content->addWidget(plain_label(message("Version %1").arg(package.version)));
                     const auto path = package.manifest_path;
@@ -756,7 +763,11 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
             const QFileInfo manifest(entry.manifest_path);
             const auto fallback =
                 manifest.fileName() == "manifest.json" ? manifest.dir().dirName() : manifest.fileName();
-            auto *item = new QListWidgetItem(entry.name.isEmpty() ? fallback : entry.name, list);
+            const auto title = entry.name.isEmpty() ? fallback : entry.name;
+            const auto kind_label = entry.error.isEmpty() || entry.kind == plugin_kind::native
+                                        ? trust_label(entry.kind)
+                                        : message("Invalid or unavailable package");
+            auto *item = new QListWidgetItem(title + QStringLiteral("  ·  ") + kind_label, list);
             item->setData(Qt::UserRole, entry.id);
             item->setData(Qt::UserRole + 1, false);
             item->setData(Qt::UserRole + 2, row);
@@ -767,7 +778,9 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
         for (const auto &id : legacy_files) {
             const auto metadata = legacy_metadata.value(id).toMap();
             const auto title = metadata.value("name", metadata.value("Name")).toString().left(120);
-            auto *item = new QListWidgetItem(title.isEmpty() ? id : title, list);
+            auto *item = new QListWidgetItem((title.isEmpty() ? id : title) + QStringLiteral("  ·  ") +
+                                                 message("Original C++ UI module: no isolation"),
+                                             list);
             item->setData(Qt::UserRole, id);
             item->setData(Qt::UserRole + 1, true);
             item->setData(Qt::UserRole + 3, id);

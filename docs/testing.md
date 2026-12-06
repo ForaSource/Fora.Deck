@@ -167,3 +167,20 @@ QT_LOGGING_RULES=foradeck.poll.debug=true ./cmake-build-linux-debug/foradeck
 ```
 
 Multi-config Windows builds place the executable under `tests/<configuration>/`. Do not run profiling when the task excludes benchmarks.
+
+## Plugin release checks
+
+- On baseline Linux CI, `FORADECK_REQUIRE_PLUGIN_SANDBOX=1` makes missing Bubblewrap namespaces a failing
+  check for the runner suite. Normal local runs retain an explicit skip for the positive runner cases when
+  namespaces are unavailable. The test for a missing launcher and the direct unsandboxed worker rejection do
+  not require namespaces.
+- On native Debian 13 with Bubblewrap and user namespaces enabled, run
+  `QT_QPA_PLATFORM=offscreen /usr/bin/foradeck --check-plugin-sandbox` for the installed DEB. Run the same
+  argument on the AppImage (set `APPIMAGE_EXTRACT_AND_RUN=1` if FUSE is unavailable). This is separate from
+  `--check-startup` and must succeed on both package types before the release is marked verified.
+- For Windows x64, run `foradeck.exe --check-plugin-sandbox` from both the portable package and a clean
+  installation. The check starts the packaged JavaScript worker, waits for readiness after an isolated theme
+  request, and returns a nonzero exit code on failure. It does not read or write a user profile.
+- In a disposable GUI profile, load the source-tree red-theme sample and select it without granting catalog
+  access. In dark and light modes inspect the library frame, column headers, rows, and selection. Disable the
+  plugin and confirm the built-in appearance returns. Check that the fixture is absent from all release archives.

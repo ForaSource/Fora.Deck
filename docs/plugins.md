@@ -14,13 +14,19 @@ Windows or `plugin.so` on Linux for C++.
 - For automatic discovery, place each package in its own directory under `addons/` in the active profile and
   name the manifest `manifest.json`.
 
-Enable the package from **Plugins**. JavaScript starts or stops immediately. Native module changes take effect
+The **Plugins** list labels isolated JavaScript packages, unisolated C++ API v1 packages, and original
+unisolated C++ UI modules separately. The label comes from the declared package kind as interpreted by Fora.Deck,
+not from the display name or a claim in the package. Enable the package from **Plugins**. JavaScript starts or stops immediately. Native module changes take effect
 after restarting Fora.Deck. A changed package requires approval again.
 
 A JavaScript plugin can change presentation without reading personal data. The user can grant basic or sensitive
 read access, additions and edits, changes to launch targets, and removal separately. Fora.Deck previews and
 confirms each proposed edit. A JavaScript plugin starts only with OS isolation available. Linux requires
-bubblewrap and permitted user namespaces. Windows uses a Less Privileged AppContainer with the system registry
+bubblewrap and permitted user namespaces. The default build looks for a system launcher under
+`/usr/bin` or `/bin`, not the user's `PATH`. Custom builds can specify a trusted absolute launcher path with
+`-DFORADECK_BWRAP_EXECUTABLE=/absolute/path/to/bwrap`; this does not override the isolation requirement or add
+support for a different runtime layout. Linux worker isolation is implemented on x86-64 and AArch64; the published
+Linux packages are x86-64 on the Debian 13 baseline. NixOS and Flatpak are not verified plugin environments. Windows uses a Less Privileged AppContainer with the system registry
 read capability required to initialize Qt. This capability is in the worker's OS token and is unavailable to scripts.
 
 Native code runs inside Fora.Deck with access to the profile, files and system. Enable a native plugin only if
@@ -32,7 +38,20 @@ Start from the [JavaScript example](../examples/plugins/javascript) or the
 [C++ example](../examples/plugins/native). The manifest contains `id`, `name`, `version`, `api_version: 1`
 and `kind: "js"` or `kind: "cpp"`. Identifiers use lowercase ASCII letters, digits, dots and hyphens.
 A package should contain its own entry file. Build the C++ example using CMake and the same Qt/toolchain as Fora.Deck.
-Copy the resulting module and manifest together. Its public interface is in the [SDK header](../sdk/foradeck/plugin_v1.h).
+Copy the resulting module and its **generated** manifest together. The [manifest schema](../examples/plugins/manifest.schema.json)
+documents the trust distinction and requires `abi` for `kind: "cpp"`. API v1 native packages are rejected before
+loading if the label does not match the host build (OS, architecture, pointer size, compiler family/version,
+Qt Core version, and debug/release). This is a compatibility check, not a proof of ABI or safety. Use the same
+toolchain, C++ runtime, build mode and Qt build as the application:
+
+| Application build | Native SDK build |
+| --- | --- |
+| Published Windows x64 packages | Matching MinGW x64 toolchain and Qt used by the release; Release configuration. |
+| Published Debian 13 x86-64 packages | Matching Debian 13 GCC, Qt 6.8.2 and Release configuration. |
+| Locally built Fora.Deck (e.g. MSVC or Clang) | Same compiler, Qt build, architecture and configuration as that local build. |
+
+Find the exact release build details in the metadata shipped with the release; do not interchange MinGW and
+MSVC binaries or assume identical `api_version` implies binary compatibility. Its public interface is in the [SDK header](../sdk/foradeck/plugin_v1.h).
 
 JavaScript receives `foradeck`. Collections are `catalog.applications`, `catalog.tags`, `catalog.savedFilters`,
 `workspaces` and `scenarios`. Use `list({limit, cursor})` for pages with `items` and `nextCursor`
@@ -43,7 +62,25 @@ and `get(id)` for one record. Numeric IDs are decimal strings, and tag IDs are n
 From JavaScript, submit a proposal after an interaction with one of your panel's buttons.
 Updating or removing an existing record also requires the collection's basic read permission.
 Each proposal resolves once, with `status: "applied"` after persistence or `status: "cancelled"` on cancellation.
-Errors carry a machine-readable `code`. The C++ SDK returns a `QFuture<QJsonObject>` containing either
+Errors carry a machine-readable `code`. JavaScript permits up to 32 outstanding requests and the worker channel
+allows up to 64 messages per second in each direction (requests, replies, and events also share byte budgets within
+their direction). Submitting too many concurrent requests can return `resource_limit`; sustained excess traffic can
+stop the session. Read large collections one page at a time, processing each response before requesting the next:
+
+```js
+async function listWorkspaceNames() {
+    const names = [];
+    let cursor;
+    do {
+        const page = await foradeck.workspaces.list({limit: 20, ...(cursor ? {cursor} : {})});
+        for (const item of page.items) names.push(item.name);
+        cursor = page.nextCursor;
+    } while (cursor);
+    return names;
+}
+```
+
+If a request reports `resource_limit`, reduce concurrency and avoid an immediate retry loop. The C++ SDK returns a `QFuture<QJsonObject>` containing either
 `result` or `error`. C++ uses the corresponding snake_case method names.
 
 `ui.panels.publish({title, elements})` publishes text labels and buttons. Buttons have an `id`, and
@@ -51,10 +88,16 @@ Errors carry a machine-readable `code`. The C++ SDK returns a `QFuture<QJsonObje
 palette and font roles. `ui.regions.publishLayout(region, layout)` provides margins, spacing and the order
 of supported built-in slots. Select the theme and region providers on the Plugins page.
 The [JavaScript theme example](../examples/plugins/javascript-red-theme) applies a red window background and
-black text across the built-in color schemes. Enable the example and select it as the theme provider.
+black text across the built-in color schemes. Enable the example and select it as the theme provider in a disposable test profile.
+This is a source-tree test fixture; it is not shipped with release packages.
 Fora.Deck renders the built-in widgets, supplies their data and owns all confirmations and plugin controls.
 
 ## Original native UI modules
+
+The original `UiPlugin` interface remains supported alongside `PluginV1`. For a new theme, panel or arrangement of
+built-in controls, use the equivalent API v1 theme, panel or region API; start with JavaScript unless native code is
+necessary. A custom Qt widget factory has no equivalent in API v1, so keep such modules on `UiPlugin`. Do not
+rename the binary or add a manifest and expect the interfaces to be interchangeable.
 
 Place a compatible native module in `plugins/` beside the executable, then explicitly enable it from the sidebar's **Plugins** page.
 Enable/disable changes take effect after restarting Fora.Deck. Settings shows available modules, metadata, and compatibility or load errors.

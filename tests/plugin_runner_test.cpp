@@ -2,6 +2,7 @@
 #include <QDir>
 #include <QProcess>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QtTest>
 
 #include "plugin_protocol.h"
@@ -37,6 +38,9 @@ class PluginRunnerTest final : public QObject {
 
 private slots:
     void worker_rejects_an_unsandboxed_launch();
+#ifdef Q_OS_LINUX
+    void missing_bubblewrap_prevents_script_start();
+#endif
     void request_response_and_events();
     void interrupts_a_hung_event_handler();
 };
@@ -50,9 +54,26 @@ void PluginRunnerTest::worker_rejects_an_unsandboxed_launch() {
     QVERIFY(worker.readAllStandardOutput().isEmpty());
 }
 
+#ifdef Q_OS_LINUX
+void PluginRunnerTest::missing_bubblewrap_prevents_script_start() {
+    const QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    PluginRunner runner({QDir(directory.path()).filePath("missing-bwrap")}, nullptr);
+    QSignalSpy failed(&runner, &PluginRunner::failed);
+    QSignalSpy ready(&runner, &PluginRunner::ready);
+    QVERIFY(!runner.start("foradeck.ui.themes.publish({});"));
+    QCOMPARE(failed.size(), 1);
+    QVERIFY(failed.front().front().toString().contains("Bubblewrap"));
+    QVERIFY(ready.isEmpty());
+}
+#endif
+
 void PluginRunnerTest::request_response_and_events() {
-    if (!namespace_available())
+    if (!namespace_available()) {
+        if (qEnvironmentVariableIsSet("FORADECK_REQUIRE_PLUGIN_SANDBOX"))
+            QFAIL("Required Bubblewrap namespaces are unavailable.");
         QSKIP("This environment cannot create the required bubblewrap namespaces");
+    }
 
     PluginRunner runner;
     QSignalSpy failure(&runner, &PluginRunner::failed);
@@ -104,8 +125,11 @@ void PluginRunnerTest::request_response_and_events() {
 }
 
 void PluginRunnerTest::interrupts_a_hung_event_handler() {
-    if (!namespace_available())
+    if (!namespace_available()) {
+        if (qEnvironmentVariableIsSet("FORADECK_REQUIRE_PLUGIN_SANDBOX"))
+            QFAIL("Required Bubblewrap namespaces are unavailable.");
         QSKIP("This environment cannot create the required bubblewrap namespaces");
+    }
 
     PluginRunner runner;
     QSignalSpy failure(&runner, &PluginRunner::failed);

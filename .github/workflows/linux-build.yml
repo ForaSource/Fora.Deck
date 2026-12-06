@@ -42,7 +42,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build clang clang-tidy ccache pkg-config libx11-dev libxcb-randr0-dev libxcb-res0-dev libsecret-1-dev libgl1-mesa-dev libegl1 \
-            libxkbcommon-x11-0 libxcb-cursor0 xvfb xauth dbus-x11 desktop-file-utils
+            libxkbcommon-x11-0 libxcb-cursor0 xvfb xauth dbus-x11 desktop-file-utils bubblewrap
 
       - name: Install Qt
         uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
@@ -80,6 +80,15 @@ jobs:
           BUILD_PRESET: ${{ matrix.preset }}
           QT_QPA_PLATFORM: offscreen
         run: ctest --test-dir "cmake-build-$BUILD_PRESET" --output-on-failure
+
+      - name: Require plugin isolation on the baseline build
+        if: matrix.preset == 'linux-debug' && matrix.browser_extension == 'OFF'
+        env:
+          FORADECK_REQUIRE_PLUGIN_SANDBOX: '1'
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          ctest --test-dir cmake-build-linux-debug -R '^plugin_runner_test$' --output-on-failure
+          timeout 30s ./cmake-build-linux-debug/foradeck --check-plugin-sandbox
 
       - name: Check startup on X11
         env:

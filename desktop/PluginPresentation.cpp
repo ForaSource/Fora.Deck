@@ -196,7 +196,10 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
         const auto accent_text = QColor(palette.value("accentText").toString()).name();
         style +=
             QStringLiteral(
-                "QWidget%1 { color: %2; }\n"
+                "QWidget%1, QLabel%1[muted=\"true\"] { color: %2; }\n"
+                "QHeaderView%1::section, QHeaderView%1::section:hover "
+                "{ background: %3; color: %2; border: none; border-bottom: 1px solid %2; }\n"
+                "QAbstractItemView%1, QLineEdit%1 { placeholder-text-color: %2; }\n"
                 "QWidget%1[card=\"true\"], QWidget%1[panel=\"true\"], QAbstractItemView%1, QLineEdit%1, QComboBox%1, "
                 "QSpinBox%1, QTextEdit%1, QPlainTextEdit%1 { background-color: %3; }\n"
                 "QLineEdit%1:focus, QComboBox%1:focus, QSpinBox%1:focus, QPushButton%1[keyboard_focus=\"true\"]:focus, "
@@ -207,6 +210,9 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "QPushButton%1[primary=\"true\"], QPushButton%1:checked, QToolButton%1:checked "
                 "{ background-color: %4; color: %5; }\n")
                 .arg(scope, foreground, surface, accent, accent_text);
+        if (region == "shell")
+            style +=
+                QStringLiteral("QWidget%1 QFrame#library_workspace { background-color: %2; }\n").arg(root, surface);
         if (region != "quick_search")
             style += QStringLiteral("QWidget%1 { background-color: %2; }\n").arg(root, background);
     }

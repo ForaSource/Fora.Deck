@@ -16,6 +16,7 @@
 #include "desktop/localization.h"
 #include "desktop/MainWindow.h"
 #include "desktop/PlatformIntegration.h"
+#include "desktop/PluginRunner.h"
 #include "src/ApplicationPaths.h"
 #include "src/LaunchArguments.h"
 #include "src/PathHelpers.h"
@@ -30,6 +31,38 @@ int main(int argc, char *argv[]) {
     const QByteArray activation_token;
 #endif
     QApplication application(argc, argv);
+    if (application.arguments().mid(1) == QStringList{"--check-plugin-sandbox"}) {
+        PluginRunner runner;
+        int result = 1;
+        bool published = false;
+        QObject::connect(&runner, &PluginRunner::message, &application, [&](const QJsonObject &message) {
+            if (message.value("method") == "ui.themes.publish") {
+                published = true;
+                runner.send({{"id", message.value("id")}, {"result", QJsonObject{}}});
+            }
+        });
+        QObject::connect(&runner, &PluginRunner::ready, &application, [&] {
+            result = published ? 0 : 1;
+            if (!published)
+                qCritical("The plugin did not publish its theme.");
+            application.quit();
+        });
+        QObject::connect(&runner, &PluginRunner::failed, &application, [&](const QString &reason) {
+            result = 1;
+            qCritical().noquote() << reason;
+            application.quit();
+        });
+        QTimer::singleShot(12000, &application, [&] {
+            qCritical("The plugin sandbox check timed out.");
+            application.quit();
+        });
+        if (runner.start(R"(foradeck.ui.themes.publish({palette: {
+                background: "#ffffff", surface: "#eeeeee", text: "#111111",
+                accent: "#303070", accentText: "#ffffff"
+            }});)"))
+            application.exec();
+        return result;
+    }
     Localization localization;
     localization.apply();
     application.setOrganizationName("Fora.Deck");

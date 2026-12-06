@@ -33,6 +33,17 @@ private slots:
         QVERIFY(foradeck::verified_plugin_entry(packages.front()).isNull());
     }
 
+    void rejects_incompatible_native_abi_before_reading_entry() {
+        QTemporaryDir profile;
+        const auto path = QDir(profile.path()).filePath("manifest.json");
+        QVERIFY(write_file(
+            path, R"({"id":"example","name":"Example","version":"1.0","api_version":1,"kind":"cpp","abi":"wrong"})"));
+        const auto package = foradeck::read_plugin_package(path);
+        QCOMPARE(package.kind, foradeck::plugin_kind::native);
+        QVERIFY(package.error.contains("ABI"));
+        QVERIFY(package.digest.isEmpty());
+    }
+
     void duplicate_package_ids_are_rejected() {
         QTemporaryDir profile;
         const QDir root(profile.path());

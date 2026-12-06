@@ -68,6 +68,10 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent Network)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Qml)
 find_package(Qt6 6.5 REQUIRED COMPONENTS LinguistTools)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(FORADECK_BWRAP_EXECUTABLE "" CACHE FILEPATH "Trusted absolute bubblewrap path for custom Linux builds")
+    if(FORADECK_BWRAP_EXECUTABLE AND NOT IS_ABSOLUTE "${FORADECK_BWRAP_EXECUTABLE}")
+        message(FATAL_ERROR "FORADECK_BWRAP_EXECUTABLE must be an absolute path.")
+    endif()
     find_package(Qt6 6.5 REQUIRED COMPONENTS DBus)
     find_package(X11)
     find_package(PkgConfig QUIET)
@@ -76,6 +80,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endif()
 endif()
 
+include(cmake/plugin_abi.cmake)
 include(cmake/qtkeychain.cmake)
 
 FetchContent_Declare(sqlite3
@@ -173,6 +178,8 @@ target_link_libraries(foradeck_core PUBLIC
         Threads::Threads
     PRIVATE Qt6::Network
 )
+
+target_compile_definitions(foradeck_core PRIVATE FORADECK_PLUGIN_ABI="${foradeck_plugin_abi}")
 
 add_library(foradeck_desktop STATIC
         desktop/PluginCatalog.h desktop/PluginCatalog.cpp
@@ -304,6 +311,9 @@ qt_add_resources(foradeck_desktop application_images
         assets/fonts/inter-semibold.ttf
         assets/fonts/OFL.txt
 )
+if(FORADECK_BWRAP_EXECUTABLE)
+    target_compile_definitions(foradeck_desktop PRIVATE FORADECK_BWRAP_EXECUTABLE="${FORADECK_BWRAP_EXECUTABLE}")
+endif()
 target_compile_definitions(foradeck PRIVATE FORADECK_VERSION="${FORADECK_RELEASE_VERSION}")
 
 target_link_libraries(foradeck_desktop PUBLIC foradeck_core Qt6::Widgets Qt6::Network PRIVATE qt6keychain)

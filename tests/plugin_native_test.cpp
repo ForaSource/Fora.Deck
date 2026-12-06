@@ -47,6 +47,10 @@ private slots:
         auto *page = window.findChild<QWidget *>("plugins_page");
         QVERIFY(page);
         QVERIFY(page->property("foradeckPluginProtected").toBool());
+        const auto *list = page->findChild<QListWidget *>("plugin_list");
+        QVERIFY(list);
+        QCOMPARE(list->count(), 1);
+        QVERIFY(list->item(0)->text().contains("C++: no isolation"));
         service.settings.setValue("onboarding/completed", true);
         window.start();
         service.navigate("plugins");
