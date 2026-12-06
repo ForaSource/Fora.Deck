@@ -133,8 +133,9 @@ The [Midnight Tide JavaScript example](../examples/plugins/javascript-red-theme)
 surfaces, pale text, mint accents, a dark green selection stripe, and amber favorite stars. It uses lighter
 shades for dialogs, menus, and tooltips. Enable the example and select it as the theme provider in a
 disposable test profile. The [Violet Mark JavaScript example](../examples/plugins/javascript-violet-theme)
-tints the Fora.Deck mark and wordmark dot violet and uses the built-in palette. Both examples are source-tree
-fixtures available through their manifests.
+pairs a violet Fora.Deck mark with dark plum surfaces, lavender selections, and warm gold favorite stars.
+Its dialogs, menus, and tooltips use lighter plum shades. Both examples are source-tree fixtures available
+through their manifests.
 Fora.Deck renders the built-in widgets, supplies their data and owns all confirmations and plugin controls.
 
 ## Original native UI modules
