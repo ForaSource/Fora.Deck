@@ -3918,8 +3918,52 @@ Qt: %4
         <translation>Встроенная</translation>
     </message>
     <message>
-        <source>Plugin theme</source>
-        <translation>Тема плагина</translation>
+        <source>Unavailable theme (%1)</source>
+        <translation>Тема недоступна (%1)</translation>
+    </message>
+    <message>
+        <source>Permissions…</source>
+        <translation>Разрешения…</translation>
+    </message>
+    <message>
+        <source>Plugin permissions</source>
+        <translation>Разрешения плагина</translation>
+    </message>
+    <message>
+        <source>Presets</source>
+        <translation>Пресеты</translation>
+    </message>
+    <message>
+        <source>Manual</source>
+        <translation>Вручную</translation>
+    </message>
+    <message>
+        <source>Custom permissions</source>
+        <translation>Разрешения настроены вручную</translation>
+    </message>
+    <message>
+        <source>No catalog access</source>
+        <translation>Без доступа к каталогу</translation>
+    </message>
+    <message>
+        <source>Read basic data and propose edits</source>
+        <translation>Читать основные данные и предлагать правки</translation>
+    </message>
+    <message>
+        <source>Permission preset</source>
+        <translation>Пресет разрешений</translation>
+    </message>
+    <message>
+        <source>Presets cover all collections. Sensitive details, changes to launch targets and removals are available in Manual. Fora.Deck asks for confirmation before applying each proposed change.</source>
+        <translation>Пресеты действуют на все коллекции. Доступ к чувствительным сведениям, изменение целей запуска и удаление настраиваются на вкладке «Вручную». Fora.Deck запрашивает подтверждение перед применением каждой предложенной правки.</translation>
+    </message>
+    <message>
+        <source>Collection</source>
+        <translation>Коллекция</translation>
+    </message>
+    <message>
+        <source>Workspaces</source>
+        <translation>Рабочие пространства</translation>
     </message>
     <message>
         <source>Could not save plugin settings. Check the settings again after restarting.</source>

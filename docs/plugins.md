@@ -14,14 +14,16 @@ Windows or `plugin.so` on Linux for C++.
 - For automatic discovery, place each package in its own directory under `addons/` in the active profile and
   name the manifest `manifest.json`.
 
-The **Plugins** list labels isolated JavaScript packages, unisolated C++ API v1 packages, and original
+The details pane identifies isolated JavaScript packages, unisolated C++ API v1 packages, and original
 unisolated C++ UI modules separately. The label comes from the declared package kind as interpreted by Fora.Deck,
 not from the display name or a claim in the package. Enable the package from **Plugins**. JavaScript starts or stops immediately. Native module changes take effect
 after restarting Fora.Deck. A changed package requires approval again.
 
-A JavaScript plugin can change presentation without reading personal data. The user can grant basic or sensitive
-read access, additions and edits, changes to launch targets, and removal separately. Fora.Deck previews and
-confirms each proposed edit. A JavaScript plugin starts only with OS isolation available. Linux requires
+A JavaScript plugin can change presentation without reading personal data. Open **Permissions…** for an approved
+plugin. **Presets** offers no catalog access, basic read access, and basic read access with permission to propose
+additions and edits. **Manual** lets you select a collection and adjust its permissions individually, including
+sensitive data, launch targets and removal where available. Changes take effect when you choose **Save**.
+Fora.Deck previews and confirms each proposed edit. A JavaScript plugin starts only with OS isolation available. Linux requires
 bubblewrap and permitted user namespaces. The default build looks for a system launcher under
 `/usr/bin` or `/bin`, not the user's `PATH`. Custom builds can specify a trusted absolute launcher path with
 `-DFORADECK_BWRAP_EXECUTABLE=/absolute/path/to/bwrap`; this does not override the isolation requirement or add
@@ -37,6 +39,10 @@ you trust its author. Its compiler, architecture, Qt and runtime ABI must be com
 Start from the [JavaScript example](../examples/plugins/javascript) or the
 [C++ example](../examples/plugins/native). The manifest contains `id`, `name`, `version`, `api_version: 1`
 and `kind: "js"` or `kind: "cpp"`. Identifiers use lowercase ASCII letters, digits, dots and hyphens.
+Use `name` for the default plugin name and optionally add `name_ru` for Russian. For a package that publishes a
+theme, `theme_name` and `theme_name_ru` supply labels for the theme selector. Russian uses `theme_name_ru` if
+present. Either language falls back to `theme_name` and then to the plugin's display name in the current
+interface language.
 A package should contain its own entry file. Build the C++ example using CMake and the same Qt/toolchain as Fora.Deck.
 Copy the resulting module and its **generated** manifest together. The [manifest schema](../examples/plugins/manifest.schema.json)
 documents the trust distinction and requires `abi` for `kind: "cpp"`. API v1 native packages are rejected before
@@ -86,7 +92,8 @@ If a request reports `resource_limit`, reduce concurrency and avoid an immediate
 `ui.panels.publish({title, elements})` publishes text labels and buttons. Buttons have an `id`, and
 `ui.panels.onInteraction(handler)` receives that ID on a click. `ui.themes.publish(theme)` provides bounded
 palette and font roles. `ui.regions.publishLayout(region, layout)` provides margins, spacing and the order
-of supported built-in slots. Select the theme and region providers on the Plugins page.
+of supported built-in slots. Select a published theme in **Settings → Appearance → Theme**. Select region
+providers on the Plugins page.
 The host uses `background` around the rounded panes, `surface` for the library pane, and both roles for controls
 and notification banners. The accent colors identify selections and the notification countdown.
 
@@ -131,8 +138,8 @@ The Plugins page and the Profile, Local Data, and Update pages use the theme col
 typography and layout. Secret inputs and profile-restore confirmations retain their built-in appearance.
 The [Midnight Tide JavaScript example](../examples/plugins/javascript-red-theme) uses deep blue-green
 surfaces, pale text, mint accents, a dark green selection stripe, and amber favorite stars. It uses lighter
-shades for dialogs, menus, and tooltips. Enable the example and select it as the theme provider in a
-disposable test profile. The [Violet Mark JavaScript example](../examples/plugins/javascript-violet-theme)
+shades for dialogs, menus, and tooltips. Enable the example and select its theme under **Settings → Appearance → Theme**
+in a disposable test profile. The [Violet Mark JavaScript example](../examples/plugins/javascript-violet-theme)
 pairs a violet Fora.Deck mark with dark plum surfaces, lavender selections, and warm gold favorite stars.
 Its dialogs, menus, and tooltips use lighter plum shades. Both examples are source-tree fixtures available
 through their manifests.

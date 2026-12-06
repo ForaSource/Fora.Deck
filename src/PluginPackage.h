@@ -17,6 +17,12 @@ struct plugin_package {
     plugin_kind kind = plugin_kind::javascript;
     QByteArray digest;
     QString error;
+    QString name_ru;
+    QString theme_name;
+    QString theme_name_ru;
+
+    QString display_name(const QString &language) const;
+    QString theme_display_name(const QString &language) const;
 };
 
 inline constexpr int plugin_api_version = 1;

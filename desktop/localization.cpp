@@ -10,24 +10,25 @@ QString Localization::ShortcutTranslator::translate(const char *const context, c
     return {};
 }
 
+QString Localization::language(const QString &preference) {
+    if (preference == "system") {
+        for (const auto &name : QLocale::system().uiLanguages()) {
+            const auto candidate = QLocale(name).language();
+            if (candidate == QLocale::Russian || candidate == QLocale::English)
+                return candidate == QLocale::Russian ? "ru" : "en";
+        }
+    }
+    return preference == "ru" ? "ru" : "en";
+}
+
 void Localization::apply(const QString &preference) {
     QCoreApplication::removeTranslator(&shortcut_names);
     QCoreApplication::removeTranslator(&russian);
     QCoreApplication::removeTranslator(&qt_russian);
     QCoreApplication::installTranslator(&shortcut_names);
-    QString language = preference;
-    if (language == "system") {
-        language = "en";
-        for (const auto &name : QLocale::system().uiLanguages()) {
-            const auto candidate = QLocale(name).language();
-            if (candidate == QLocale::Russian || candidate == QLocale::English) {
-                language = candidate == QLocale::Russian ? "ru" : "en";
-                break;
-            }
-        }
-    }
     // English source text remains available for unknown locales or translation loading failures.
-    if (language != "ru" || !russian.load(":/i18n/foradeck_ru.qm") || !qt_russian.load(":/i18n/qt_widgets_ru.qm"))
+    if (language(preference) != "ru" || !russian.load(":/i18n/foradeck_ru.qm") ||
+        !qt_russian.load(":/i18n/qt_widgets_ru.qm"))
         return;
     QCoreApplication::installTranslator(&qt_russian);
     QCoreApplication::installTranslator(&russian);

@@ -3,6 +3,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDeadlineTimer>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -20,6 +21,8 @@
 #include <QScopeGuard>
 #include <QScrollArea>
 #include <QSignalBlocker>
+#include <QStackedWidget>
+#include <QTabBar>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -27,9 +30,12 @@
 #include "DesktopService.h"
 #include "PluginManager.h"
 #include "PluginRunner.h"
+#include "UiHelpers.h"
 
 namespace {
 const QString external_manifests_key = QStringLiteral("sources/external_manifests");
+const QString plugin_theme_key = QStringLiteral("appearance/plugin_theme");
+const QString legacy_theme_key = QStringLiteral("appearance/theme");
 using foradeck::plugin_kind;
 using foradeck::plugin_package;
 using foradeck::plugin::PluginHost;
@@ -101,6 +107,12 @@ const QList<QPair<QString, const char *>> capabilities{
     {"changeTargets", QT_TRANSLATE_NOOP("Fora.Deck", "Propose changing launch targets")},
     {"remove", QT_TRANSLATE_NOOP("Fora.Deck", "Propose removals")}};
 
+bool supports_capability(const QString &collection, const QString &capability) {
+    if (collection == "catalog.tags" && capability == "readSensitive")
+        return false;
+    return capability != "changeTargets" || (collection != "catalog.tags" && collection != "catalog.savedFilters");
+}
+
 class NativeHost final : public PluginHost {
 public:
     using Dispatch =
@@ -162,8 +174,9 @@ struct PluginManager::Session {
 
 PluginManager::PluginManager(DesktopService &service, QWidget &window)
     : QObject(&window), service(service), window(window), approvals(approval_path(service), QSettings::IniFormat),
-      profile_directory(QFileInfo(service.settings.fileName()).absolutePath()), presentation(&service),
-      catalog(service, &window, this) {
+      profile_directory(QFileInfo(service.settings.fileName()).absolutePath()),
+      interface_language(Localization::language(service.settings.value("interface/language", "system").toString())),
+      presentation(&service), catalog(service, &window, this) {
     presentation.set_main_window(&window);
     approvals.setFallbacksEnabled(false);
     connect(&service, &DesktopService::catalog_changed, this, &PluginManager::synchronize, Qt::QueuedConnection);
@@ -209,6 +222,15 @@ PluginManager::PluginManager(DesktopService &service, QWidget &window)
                 }
             });
     connect(&presentation, &PluginPresentation::changed, this, &PluginManager::status_changed);
+    connect(&presentation, &PluginPresentation::changed, this, &PluginManager::update_presentation,
+            Qt::QueuedConnection);
+    connect(&service, &DesktopService::appearance_changed, this, [this] {
+        if (this->service.settings.contains(plugin_theme_key) && approvals.contains(legacy_theme_key)) {
+            approvals.remove(legacy_theme_key);
+            approvals.sync();
+        }
+        update_presentation();
+    });
     connect(&presentation, &PluginPresentation::interaction, this, [this](const QString &id, const QJsonObject &data) {
         if (const auto session = sessions.find(id); session != sessions.end()) {
             session->second->interaction = QDeadlineTimer(5000);
@@ -234,12 +256,26 @@ bool PluginManager::approved(const plugin_package &package) const {
 }
 
 bool PluginManager::has_selected_theme() const {
-    const auto id = approvals.value("appearance/theme").toString();
+    const auto id = selected_theme();
     if (id.isEmpty() || service.safe_mode())
         return false;
     const auto package = std::ranges::find(packages, id, &plugin_package::id);
     return package != packages.end() && approved(*package) && !errors.contains(id) &&
            approvals.value(setting_key(*package, "enabled")).toBool();
+}
+
+QString PluginManager::selected_theme() const {
+    return service.settings.value(plugin_theme_key, approvals.value(legacy_theme_key)).toString();
+}
+
+QList<QPair<QString, QString>> PluginManager::available_themes() const {
+    QList<QPair<QString, QString>> themes;
+    for (const auto &id : presentation.themes()) {
+        const auto session = sessions.find(id);
+        if (session != sessions.end())
+            themes.append({id, session->second->package.theme_display_name(interface_language)});
+    }
+    return themes;
 }
 
 QSet<QString> PluginManager::grants(const plugin_package &package) const {
@@ -508,7 +544,7 @@ void PluginManager::request(const QString &id, const QString &method, const QJso
         session.interaction = QDeadlineTimer();
     }
     catalog.call(method, params, session.grants, session.active, std::move(complete),
-                 session.package.name + " (" + session.package.id + ")");
+                 session.package.display_name(interface_language) + " (" + session.package.id + ")");
 }
 
 void PluginManager::set_enabled(const QString &id, const bool enabled) {
@@ -521,7 +557,7 @@ void PluginManager::set_enabled(const QString &id, const bool enabled) {
             QMessageBox consent(QMessageBox::Warning, message("Trust native plugin"),
                                 message("Enable %1 only if you trust its author. Its code runs with access to your "
                                         "profile, files and system, using Fora.Deck's permissions.")
-                                    .arg(package.name),
+                                    .arg(package.display_name(interface_language)),
                                 QMessageBox::Yes | QMessageBox::Cancel, &window);
             consent.setTextFormat(Qt::PlainText);
             consent.setDefaultButton(QMessageBox::Cancel);
@@ -553,28 +589,143 @@ void PluginManager::set_enabled(const QString &id, const bool enabled) {
     emit status_changed();
 }
 
-void PluginManager::set_grant(const QString &id, const QString &capability, const bool granted) {
-    const auto entry = std::ranges::find(packages, id, &plugin_package::id);
-    if (entry == packages.end() || !approved(*entry) || entry->kind != plugin_kind::javascript || profile_invalidated ||
-        profile_suspended)
+void PluginManager::edit_permissions(const plugin_package &package, QWidget *parent) {
+    QDialog dialog(parent);
+    dialog.setObjectName("plugin_permissions");
+    dialog.setWindowTitle(message("Plugin permissions"));
+    dialog.setProperty("foradeckPluginProtected", true);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *title = plain_label(package.display_name(interface_language));
+    title->setProperty("subheading", true);
+    layout->addWidget(title);
+
+    auto *tabs = new QTabBar;
+    tabs->setObjectName("application_options_tabs");
+    tabs->setDrawBase(false);
+    tabs->setExpanding(false);
+    tabs->addTab(message("Presets"));
+    tabs->addTab(message("Manual"));
+    layout->addWidget(tabs);
+    auto *pages = new QStackedWidget;
+    auto *pages_scroll = ui_helpers::scroll(pages);
+    pages_scroll->setFrameShape(QFrame::NoFrame);
+    layout->addWidget(pages_scroll, 1);
+    connect(tabs, &QTabBar::currentChanged, pages, &QStackedWidget::setCurrentIndex);
+
+    auto *presets = new QWidget;
+    auto *preset_layout = new QVBoxLayout(presets);
+    preset_layout->setContentsMargins(0, 0, 0, 0);
+    auto *preset = new QComboBox;
+    preset->setObjectName("permission_preset");
+    preset->setPlaceholderText(message("Custom permissions"));
+    preset->addItem(message("No catalog access"));
+    preset->addItem(message("Read basic data"));
+    preset->addItem(message("Read basic data and propose edits"));
+    ui_helpers::field(preset_layout, message("Permission preset"), preset);
+    preset_layout->addWidget(plain_label(message(
+        "Presets cover all collections. Sensitive details, changes to launch targets and removals are available "
+        "in Manual. Fora.Deck asks for confirmation before applying each proposed change.")));
+    preset_layout->addStretch();
+    pages->addWidget(presets);
+
+    auto *manual = new QWidget;
+    auto *manual_layout = new QVBoxLayout(manual);
+    manual_layout->setContentsMargins(0, 0, 0, 0);
+    auto *collection_choice = new QComboBox;
+    collection_choice->setObjectName("permission_collection");
+    ui_helpers::field(manual_layout, message("Collection"), collection_choice);
+    auto *collection_pages = new QStackedWidget;
+    manual_layout->addWidget(collection_pages, 1);
+    connect(collection_choice, &QComboBox::currentIndexChanged, collection_pages, &QStackedWidget::setCurrentIndex);
+    pages->addWidget(manual);
+
+    auto draft = grants(package);
+    QList<QSet<QString>> preset_grants(3);
+    QHash<QString, QCheckBox *> controls;
+    for (const auto &collection : collections) {
+        collection_choice->addItem(collection_name(collection), collection);
+        auto *collection_page = new QWidget;
+        auto *collection_layout = new QVBoxLayout(collection_page);
+        collection_layout->setContentsMargins(0, 0, 0, 0);
+        for (const auto &[capability, label] : capabilities) {
+            if (!supports_capability(collection, capability))
+                continue;
+            const auto key = collection + "." + capability;
+            auto *control = new QCheckBox(message(label));
+            control->setObjectName(key);
+            controls.insert(key, control);
+            collection_layout->addWidget(control);
+            if (capability == "read")
+                preset_grants[1].insert(key);
+            if (capability == "read" || capability == "edit")
+                preset_grants[2].insert(key);
+        }
+        collection_layout->addStretch();
+        collection_pages->addWidget(collection_page);
+    }
+
+    const auto update_preset = [&] { preset->setCurrentIndex(static_cast<int>(preset_grants.indexOf(draft))); };
+    for (auto it = controls.cbegin(); it != controls.cend(); ++it) {
+        const auto key = it.key();
+        it.value()->setChecked(draft.contains(key));
+        connect(it.value(), &QCheckBox::toggled, &dialog, [&, key](const bool checked) {
+            if (checked)
+                draft.insert(key);
+            else
+                draft.remove(key);
+            update_preset();
+        });
+    }
+    update_preset();
+    connect(preset, &QComboBox::activated, &dialog, [&](const int index) {
+        draft = preset_grants.at(index);
+        for (auto it = controls.cbegin(); it != controls.cend(); ++it) {
+            const QSignalBlocker blocker(it.value());
+            it.value()->setChecked(draft.contains(it.key()));
+        }
+    });
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Save)->setText(message("Save"));
+    buttons->button(QDialogButtonBox::Save)->setProperty("primary", true);
+    buttons->button(QDialogButtonBox::Cancel)->setText(message("Cancel"));
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    const auto available = dialog.screen()->availableGeometry().size() - QSize(32, 64);
+    dialog.resize(QSize(appearance::scaled(service.settings, 540), appearance::scaled(service.settings, 300))
+                      .boundedTo(available));
+    if (dialog.exec() == QDialog::Accepted)
+        set_grants(package, draft);
+}
+
+void PluginManager::set_grants(const plugin_package &package, const QSet<QString> &values) {
+    const auto entry = std::ranges::find(packages, package.id, &plugin_package::id);
+    if (entry == packages.end() || entry->digest != package.digest || !approved(*entry) ||
+        entry->kind != plugin_kind::javascript || profile_invalidated || profile_suspended || service.profile_busy() ||
+        values == grants(*entry))
         return;
-    const auto package = *entry;
-    auto values = grants(package);
-    if (granted)
-        values.insert(capability);
-    else
-        values.remove(capability);
-    stop(id);
-    approvals.setValue(setting_key(package, "grants"), QStringList(values.cbegin(), values.cend()));
+    const auto key = setting_key(package, "grants");
+    const auto previous = approvals.value(key);
+    approvals.setValue(key, QStringList(values.cbegin(), values.cend()));
     approvals.sync();
-    if (approvals.status() != QSettings::NoError)
-        errors.insert(id, message("Could not save plugin permissions. Check the settings again after restarting."));
+    if (approvals.status() != QSettings::NoError) {
+        if (previous.isValid())
+            approvals.setValue(key, previous);
+        else
+            approvals.remove(key);
+        errors.insert(package.id,
+                      message("Could not save plugin permissions. Check the settings again after restarting."));
+        emit status_changed();
+        return;
+    }
+    stop(package.id);
     synchronize();
     emit status_changed();
 }
 
 void PluginManager::update_presentation() {
-    presentation.choose_theme(approvals.value("appearance/theme").toString());
+    presentation.choose_theme(selected_theme());
     for (const auto &region : presentation.regions())
         presentation.choose_region(region, approvals.value("appearance/regions/" + region).toString());
 }
@@ -583,6 +734,7 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
     auto *page = new QWidget(parent);
     page->setObjectName("plugins_page");
     auto *layout = new QVBoxLayout(page);
+    layout->setSpacing(12);
     auto *heading = plain_label(message("Plugins"), page);
     heading->setProperty("heading", true);
     layout->addWidget(heading);
@@ -606,14 +758,18 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
     auto *list = new QListWidget(page);
     list->setObjectName("plugin_list");
     list->setProperty("rounded_surface", true);
-    list->setMaximumHeight(180);
+    list->setTextElideMode(Qt::ElideRight);
+    list->setMinimumWidth(appearance::scaled(service.settings, 160));
     list->setAccessibleName(message("Installed plugins"));
-    layout->addWidget(list);
+    auto *body = new QHBoxLayout;
+    body->setSpacing(12);
+    body->addWidget(list, 1);
     auto *details_area = new QScrollArea(page);
     details_area->setObjectName("plugin_details");
     details_area->setProperty("rounded_surface", true);
     details_area->setWidgetResizable(true);
-    layout->addWidget(details_area, 1);
+    body->addWidget(details_area, 2);
+    layout->addLayout(body, 1);
     auto legacy_files = legacy_context.value("available_plugins").toStringList();
     const auto enabled_legacy = service.settings.value("plugins/enabled").toStringList();
     for (const auto &id : enabled_legacy)
@@ -629,8 +785,13 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
         auto *details = new QWidget;
         details_area->setWidget(details);
         auto *content = new QVBoxLayout(details);
+        content->setContentsMargins(16, 16, 16, 16);
+        content->setSpacing(10);
         const auto *selected = list->currentItem();
         if (selected) {
+            auto *title = plain_label(selected->text());
+            title->setProperty("subheading", true);
+            content->addWidget(title);
             const auto id = selected->data(Qt::UserRole).toString();
             if (selected->data(Qt::UserRole + 1).toBool()) {
                 auto *enabled = new QCheckBox(message("Enable after restart"), details);
@@ -674,29 +835,17 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
                     const bool enabled = approved(package) && approvals.value(setting_key(package, "enabled")).toBool();
                     const bool running = sessions.contains(id);
                     const auto current_error = package.error.isEmpty() ? errors.value(id) : package.error;
+                    QStringList metadata;
                     if (package.error.isEmpty() || native)
-                        content->addWidget(plain_label(trust_label(package.kind)));
+                        metadata.append(trust_label(package.kind));
                     if (!package.version.isEmpty())
-                        content->addWidget(plain_label(message("Version %1").arg(package.version)));
-                    const auto path = package.manifest_path;
-                    if (approvals.value(external_manifests_key).toStringList().contains(path)) {
-                        auto *location = plain_label(QDir::toNativeSeparators(path));
-                        location->setTextInteractionFlags(Qt::TextSelectableByMouse);
-                        content->addWidget(location);
-                        auto *remove = new QPushButton(message("Remove manifest from list"), details);
-                        remove->setObjectName("remove_plugin_manifest");
-                        remove->setEnabled(!profile_invalidated);
-                        connect(remove, &QPushButton::clicked, this, [this, path] {
-                            const bool running_native = std::ranges::any_of(sessions, [&](const auto &entry) {
-                                const auto &active = entry.second->package;
-                                return active.kind == plugin_kind::native && active.manifest_path == path;
-                            });
-                            auto paths = approvals.value(external_manifests_key).toStringList();
-                            if (paths.removeAll(path) && save_external_manifests(paths) && running_native)
-                                service.notify(message("Restart to apply the change."));
-                        });
-                        content->addWidget(remove, 0, Qt::AlignLeft);
+                        metadata.append(message("Version %1").arg(package.version));
+                    if (!metadata.isEmpty()) {
+                        auto *summary = plain_label(metadata.join(QStringLiteral("  ·  ")));
+                        summary->setProperty("muted", true);
+                        content->addWidget(summary);
                     }
+                    const auto path = package.manifest_path;
                     auto *toggle =
                         new QCheckBox(native ? message("Enable after restart") : message("Enabled"), details);
                     toggle->setChecked(enabled);
@@ -711,28 +860,34 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
                     if (!current_error.isEmpty())
                         content->addWidget(plain_label(current_error));
                     if (!native && approved(package)) {
-                        const auto permissions = grants(package);
-                        for (const auto &collection : collections) {
-                            auto *category = plain_label(collection_name(collection));
-                            category->setProperty("subheading", true);
-                            content->addWidget(category);
-                            for (const auto &capability : capabilities) {
-                                if ((collection == "catalog.tags" &&
-                                     (capability.first == "readSensitive" || capability.first == "changeTargets")) ||
-                                    (collection == "catalog.savedFilters" && capability.first == "changeTargets"))
-                                    continue;
-                                const auto key = collection + "." + capability.first;
-                                auto *control = new QCheckBox(message(capability.second), details);
-                                control->setChecked(permissions.contains(key));
-                                control->setEnabled(!profile_invalidated);
-                                connect(control, &QCheckBox::toggled, this,
-                                        [this, id, key](bool value) { set_grant(id, key, value); });
-                                content->addWidget(control);
-                            }
-                        }
+                        auto *permissions = new QPushButton(message("Permissions…"), details);
+                        permissions->setObjectName("edit_plugin_permissions");
+                        permissions->setEnabled(!profile_invalidated && !profile_suspended);
+                        connect(permissions, &QPushButton::clicked, this,
+                                [this, package, page] { edit_permissions(package, page); });
+                        content->addWidget(permissions, 0, Qt::AlignLeft);
                     }
                     if (auto *panel = presentation.create_panel(id, details))
                         content->addWidget(panel);
+                    if (approvals.value(external_manifests_key).toStringList().contains(path)) {
+                        auto *location = plain_label(QDir::toNativeSeparators(path));
+                        location->setProperty("muted", true);
+                        location->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+                        content->addWidget(location);
+                        auto *remove = new QPushButton(message("Remove manifest from list"), details);
+                        remove->setObjectName("remove_plugin_manifest");
+                        remove->setEnabled(!profile_invalidated && !profile_suspended);
+                        connect(remove, &QPushButton::clicked, this, [this, path] {
+                            const bool running_native = std::ranges::any_of(sessions, [&](const auto &entry) {
+                                const auto &active = entry.second->package;
+                                return active.kind == plugin_kind::native && active.manifest_path == path;
+                            });
+                            auto paths = approvals.value(external_manifests_key).toStringList();
+                            if (paths.removeAll(path) && save_external_manifests(paths) && running_native)
+                                service.notify(message("Restart to apply the change."));
+                        });
+                        content->addWidget(remove, 0, Qt::AlignLeft);
+                    }
                 }
             }
         } else {
@@ -757,7 +912,6 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
             });
             appearance->addRow(label, selector);
         };
-        choice(message("Plugin theme"), "appearance/theme", presentation.themes());
         for (const auto &region : presentation.regions())
             choice(region, "appearance/regions/" + region, presentation.providers(region));
         content->addLayout(appearance);
@@ -776,11 +930,9 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
             const QFileInfo manifest(entry.manifest_path);
             const auto fallback =
                 manifest.fileName() == "manifest.json" ? manifest.dir().dirName() : manifest.fileName();
-            const auto title = entry.name.isEmpty() ? fallback : entry.name;
-            const auto kind_label = entry.error.isEmpty() || entry.kind == plugin_kind::native
-                                        ? trust_label(entry.kind)
-                                        : message("Invalid or unavailable package");
-            auto *item = new QListWidgetItem(title + QStringLiteral("  ·  ") + kind_label, list);
+            const auto name = entry.display_name(interface_language);
+            auto *item = new QListWidgetItem(name.isEmpty() ? fallback : name, list);
+            item->setToolTip(item->text().toHtmlEscaped());
             item->setData(Qt::UserRole, entry.id);
             item->setData(Qt::UserRole + 1, false);
             item->setData(Qt::UserRole + 2, row);
@@ -791,9 +943,8 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
         for (const auto &id : legacy_files) {
             const auto metadata = legacy_metadata.value(id).toMap();
             const auto title = metadata.value("name", metadata.value("Name")).toString().left(120);
-            auto *item = new QListWidgetItem((title.isEmpty() ? id : title) + QStringLiteral("  ·  ") +
-                                                 message("Original C++ UI module: no isolation"),
-                                             list);
+            auto *item = new QListWidgetItem(title.isEmpty() ? id : title, list);
+            item->setToolTip(item->text().toHtmlEscaped());
             item->setData(Qt::UserRole, id);
             item->setData(Qt::UserRole + 1, true);
             item->setData(Qt::UserRole + 3, id);
@@ -807,7 +958,6 @@ QWidget *PluginManager::create_page(const QVariantMap &legacy_context, QWidget *
     connect(this, &PluginManager::status_changed, page, update_list, Qt::QueuedConnection);
     connect(&service, &DesktopService::profile_state_changed, add,
             [this, add] { add->setEnabled(!profile_invalidated && !profile_suspended && !service.profile_busy()); });
-    connect(&presentation, &PluginPresentation::changed, page, [this] { update_presentation(); }, Qt::QueuedConnection);
     update_list();
     presentation.apply_palette(page);
     return page;

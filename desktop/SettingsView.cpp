@@ -15,6 +15,7 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QRegularExpressionValidator>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -57,8 +58,8 @@ void checkbox(QWidget *const page, QSettings &settings, const QString &key, cons
     page->layout()->addWidget(control);
 }
 
-void choices(QWidget *const page, QSettings &settings, const QString &key, const QString &text,
-             const QList<QPair<QString, QVariant>> &values, const QVariant &default_value) {
+QComboBox *choices(QWidget *const page, QSettings &settings, const QString &key, const QString &text,
+                   const QList<QPair<QString, QVariant>> &values, const QVariant &default_value) {
     auto *control = new QComboBox;
     control->setProperty("setting_key", key);
     for (const auto &value : values)
@@ -66,6 +67,7 @@ void choices(QWidget *const page, QSettings &settings, const QString &key, const
     const auto index = control->findData(settings.value(key, default_value));
     control->setCurrentIndex(qMax(0, index));
     field(static_cast<QVBoxLayout *>(page->layout()), text, control);
+    return control;
 }
 
 class OverlayRowsSlider final : public QSlider {
@@ -165,11 +167,33 @@ QWidget *general(const ui_context &context, QWidget *) {
 QWidget *appearance_page(const ui_context &context, QWidget *) {
     auto *widget = page(QCoreApplication::translate("Fora.Deck", "Appearance"));
     auto &settings = *context.settings;
-    choices(widget, settings, "appearance/theme", QCoreApplication::translate("Fora.Deck", "Theme"),
-            {{QCoreApplication::translate("Fora.Deck", "Dark"), "dark"},
-             {QCoreApplication::translate("Fora.Deck", "Light"), "light"},
-             {QCoreApplication::translate("Fora.Deck", "System"), "system"}},
-            "dark");
+    auto *theme = choices(widget, settings, "appearance/theme", QCoreApplication::translate("Fora.Deck", "Theme"),
+                          {{QCoreApplication::translate("Fora.Deck", "Dark"), "dark"},
+                           {QCoreApplication::translate("Fora.Deck", "Light"), "light"},
+                           {QCoreApplication::translate("Fora.Deck", "System"), "system"}},
+                          "dark");
+    theme->setObjectName("appearance_theme");
+    theme->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    theme->setMinimumContentsLength(12);
+    if (auto *manager = context.window->findChild<PluginManager *>(QString{}, Qt::FindDirectChildrenOnly)) {
+        const int built_in_count = theme->count();
+        const auto refresh_themes = [=](const QString &selected) {
+            const QSignalBlocker blocker(theme);
+            while (theme->count() > built_in_count)
+                theme->removeItem(built_in_count);
+            for (const auto &[id, name] : manager->available_themes())
+                theme->addItem(name, "plugin:" + id);
+            if (selected.startsWith("plugin:") && theme->findData(selected) < 0)
+                theme->addItem(QCoreApplication::translate("Fora.Deck", "Unavailable theme (%1)").arg(selected.mid(7)),
+                               selected);
+            theme->setCurrentIndex(qMax(0, theme->findData(selected)));
+        };
+        const auto selected = manager->selected_theme();
+        refresh_themes(selected.isEmpty() ? theme->currentData().toString() : "plugin:" + selected);
+        QObject::connect(
+            manager, &PluginManager::status_changed, theme, [=] { refresh_themes(theme->currentData().toString()); },
+            Qt::QueuedConnection);
+    }
 #ifdef Q_OS_WIN
     checkbox(widget, settings, "appearance/glass",
              QCoreApplication::translate("Fora.Deck", "Windows 11 system window material"), false);
@@ -1132,8 +1156,17 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                 continue;
             if (auto *box = qobject_cast<QCheckBox *>(control))
                 values.insert(key, box->isChecked());
-            if (auto *combo = qobject_cast<QComboBox *>(control))
-                values.insert(key, combo->currentData());
+            if (auto *combo = qobject_cast<QComboBox *>(control)) {
+                const auto value = combo->currentData();
+                if (key == "appearance/theme") {
+                    const auto selection = value.toString();
+                    const bool plugin = selection.startsWith("plugin:");
+                    values.insert("appearance/plugin_theme", plugin ? selection.mid(7) : QStringLiteral(""));
+                    if (plugin)
+                        continue;
+                }
+                values.insert(key, value);
+            }
             if (auto *slider = qobject_cast<QSlider *>(control))
                 values.insert(key, slider->value());
             if (auto *spin = qobject_cast<QSpinBox *>(control)) {

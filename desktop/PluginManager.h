@@ -18,6 +18,8 @@ public:
     PluginManager(DesktopService &service, QWidget &window);
     ~PluginManager() override;
     bool has_selected_theme() const;
+    QString selected_theme() const;
+    QList<QPair<QString, QString>> available_themes() const;
     QWidget *create_page(const QVariantMap &legacy_context, QWidget *parent);
 
 private:
@@ -37,12 +39,14 @@ private:
     QString setting_key(const foradeck::plugin_package &package, const QString &key) const;
     QSet<QString> grants(const foradeck::plugin_package &package) const;
     void set_enabled(const QString &id, bool enabled);
-    void set_grant(const QString &id, const QString &capability, bool granted);
+    void edit_permissions(const foradeck::plugin_package &package, QWidget *parent);
+    void set_grants(const foradeck::plugin_package &package, const QSet<QString> &values);
 
     DesktopService &service;
     QWidget &window;
     QSettings approvals;
     QString profile_directory;
+    const QString interface_language;
     QVector<foradeck::plugin_package> packages;
     PluginPresentation presentation;
     PluginCatalog catalog;

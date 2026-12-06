@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <QFile>
 #include <QLabel>
 #include <QListWidget>
@@ -46,11 +47,15 @@ private slots:
         MainWindow window(service);
         auto *page = window.findChild<QWidget *>("plugins_page");
         QVERIFY(page);
-        QVERIFY(page->property("foradeckPluginProtected").toBool());
         const auto *list = page->findChild<QListWidget *>("plugin_list");
         QVERIFY(list);
         QCOMPARE(list->count(), 1);
-        QVERIFY(list->item(0)->text().contains("C++: no isolation"));
+        QCOMPARE(list->item(0)->text(), package.name);
+        const auto details = page->findChild<QWidget *>("plugin_details");
+        QVERIFY(details);
+        const auto labels = details->findChildren<QLabel *>();
+        QVERIFY(std::ranges::any_of(labels,
+                                    [](const QLabel *label) { return label->text().contains("C++: no isolation"); }));
         service.settings.setValue("onboarding/completed", true);
         window.start();
         service.navigate("plugins");

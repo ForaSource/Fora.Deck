@@ -67,6 +67,19 @@ plugin_package inspect_package(const QString &manifest_path, QByteArray *entry_b
         result.error = message("Invalid plugin manifest.");
         return result;
     }
+    for (const auto &[key, target] :
+         {std::pair{"name_ru", &result.name_ru}, std::pair{"theme_name", &result.theme_name},
+          std::pair{"theme_name_ru", &result.theme_name_ru}}) {
+        const auto value = manifest.value(QLatin1String(key));
+        if (value.isUndefined())
+            continue;
+        const auto name = value.toString().trimmed();
+        if (!valid_display_text(name, 120)) {
+            result.error = message("Invalid plugin manifest.");
+            return result;
+        }
+        *target = name;
+    }
     if (manifest.value("api_version").toInt(-1) != plugin_api_version) {
         result.error = message("This plugin requires a different API version.");
         return result;
@@ -100,6 +113,16 @@ plugin_package inspect_package(const QString &manifest_path, QByteArray *entry_b
         *entry_bytes = bytes;
     return result;
 }
+}
+
+QString foradeck::plugin_package::display_name(const QString &language) const {
+    return language == "ru" && !name_ru.isEmpty() ? name_ru : name;
+}
+
+QString foradeck::plugin_package::theme_display_name(const QString &language) const {
+    if (language == "ru" && !theme_name_ru.isEmpty())
+        return theme_name_ru;
+    return theme_name.isEmpty() ? display_name(language) : theme_name;
 }
 
 QString foradeck::plugin_entry_name(const plugin_kind kind) {

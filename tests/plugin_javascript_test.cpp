@@ -1,4 +1,7 @@
+#include <QAction>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -7,6 +10,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QTabBar>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest>
@@ -15,10 +19,76 @@
 #include "DesktopService.h"
 #include "MainWindow.h"
 #include "PluginPackage.h"
+#include "PluginPresentation.h"
 
 class PluginJavaScriptTest : public QObject {
     Q_OBJECT
 private slots:
+    void permission_presets_and_manual_changes_are_staged_until_saved() {
+        QTemporaryDir profile;
+        const QDir root(profile.path());
+        QVERIFY(root.mkpath("addons/sample"));
+        const QDir target(root.filePath("addons/sample"));
+        const QDir source(QString::fromUtf8(SAMPLE_JS_DIR));
+        for (const auto *name : {"manifest.json", "main.js"})
+            QVERIFY(QFile::copy(source.filePath(name), target.filePath(name)));
+        const auto package = foradeck::read_plugin_package(target.filePath("manifest.json"));
+        QVERIFY2(package.error.isEmpty(), qPrintable(package.error));
+
+        QSettings approvals(profile.filePath("plugin-authorizations.ini"), QSettings::IniFormat);
+        const auto prefix = "packages/" + package.id + "/";
+        approvals.setValue(prefix + "digest", package.digest.toHex());
+        approvals.sync();
+
+        DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+        MainWindow window(service);
+        auto *page = window.findChild<QWidget *>("plugins_page");
+        QVERIFY(page);
+        QVERIFY(!page->findChild<QCheckBox *>("catalog.applications.remove"));
+        for (const bool save : {false, true}) {
+            auto *edit = page->findChild<QPushButton *>("edit_plugin_permissions");
+            QVERIFY(edit);
+            QTimer::singleShot(0, page, [&] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!dialog)
+                    return;
+                auto reject = qScopeGuard([dialog] { dialog->reject(); });
+                QCOMPARE(dialog->objectName(), QStringLiteral("plugin_permissions"));
+                QVERIFY(dialog->property("foradeckPluginProtected").toBool());
+                auto *preset = dialog->findChild<QComboBox *>("permission_preset");
+                auto *tabs = dialog->findChild<QTabBar *>();
+                auto *remove = dialog->findChild<QCheckBox *>("catalog.applications.remove");
+                auto *read = dialog->findChild<QCheckBox *>("catalog.applications.read");
+                QVERIFY(preset && tabs && remove && read);
+                QCOMPARE(preset->currentIndex(), 0);
+                preset->setCurrentIndex(1);
+                emit preset->activated(1);
+                tabs->setCurrentIndex(1);
+                QVERIFY(read->isChecked());
+                QVERIFY(!remove->isChecked());
+                remove->setChecked(true);
+                QCOMPARE(preset->currentIndex(), -1);
+                approvals.sync();
+                QVERIFY(approvals.value(prefix + "grants").toStringList().isEmpty());
+                if (save)
+                    dialog->accept();
+                else
+                    dialog->reject();
+                reject.dismiss();
+            });
+            edit->click();
+            approvals.sync();
+            const auto grants = approvals.value(prefix + "grants").toStringList();
+            if (save) {
+                QCOMPARE(grants.size(), 6);
+                QVERIFY(grants.contains("catalog.applications.remove"));
+                QVERIFY(grants.contains("catalog.tags.read"));
+            } else {
+                QVERIFY(grants.isEmpty());
+            }
+        }
+    }
+
     void remembers_external_manifest_when_reopening_profile() {
         QTemporaryDir profile;
         QTemporaryDir external;
@@ -111,6 +181,15 @@ private slots:
         const QDir source(QString::fromUtf8(SAMPLE_JS_DIR));
         for (const auto *name : {"manifest.json", "main.js"})
             QVERIFY(QFile::copy(source.filePath(name), target.filePath(name)));
+        QFile script(target.filePath("main.js"));
+        QVERIFY(script.open(QIODevice::Append));
+        const QByteArray theme_script = R"(
+foradeck.ui.themes.publish({icons: {color: "#303070"}, palette: {
+    background: "#ffffff", surface: "#eeeeee", text: "#111111", accent: "#303070", accentText: "#ffffff"
+}});
+)";
+        QCOMPARE(script.write(theme_script), theme_script.size());
+        script.close();
         const auto packages = foradeck::scan_plugin_packages(profile.path());
         QCOMPARE(packages.size(), 1);
         const auto &package = packages.front();
@@ -120,6 +199,7 @@ private slots:
         const auto prefix = "packages/" + package.id + "/";
         approvals.setValue(prefix + "digest", package.digest.toHex());
         approvals.setValue(prefix + "grants", QStringList{"workspaces.read"});
+        approvals.setValue("appearance/theme", "unavailable");
         approvals.sync();
         QCOMPARE(approvals.status(), QSettings::NoError);
         {
@@ -158,6 +238,31 @@ private slots:
         QVERIFY(!shows_workspace());
         enable_control()->setChecked(true);
         QTRY_VERIFY(shows_workspace());
+        auto *settings_action = window.findChild<QAction *>("settings");
+        auto *presentation = service.findChild<PluginPresentation *>();
+        QVERIFY(settings_action && presentation);
+        const auto theme_id = "plugin:" + package.id;
+        for (const auto &id : {theme_id, QStringLiteral("light")}) {
+            settings_action->trigger();
+            auto *settings = window.findChild<QDialog *>("settings");
+            QVERIFY(settings);
+            auto *theme = settings->findChild<QComboBox *>("appearance_theme");
+            auto *buttons = settings->findChild<QDialogButtonBox *>(QString{}, Qt::FindDirectChildrenOnly);
+            QVERIFY(theme && buttons);
+            QTRY_VERIFY(theme->findData(theme_id) >= 0);
+            QCOMPARE(theme->itemText(theme->findData(theme_id)), package.name);
+            QCOMPARE(theme->currentData().toString(), id == "light" ? theme_id : QStringLiteral("plugin:unavailable"));
+            theme->setCurrentIndex(theme->findData(id));
+            buttons->button(QDialogButtonBox::Save)->click();
+            QTRY_VERIFY(!window.findChild<QDialog *>("settings"));
+            QCOMPARE(service.settings.value("appearance/plugin_theme").toString(),
+                     id == theme_id ? package.id : QString{});
+            QCOMPARE(presentation->image_theme().value("icons").toObject().isEmpty(), id != theme_id);
+            approvals.sync();
+            QVERIFY(!approvals.contains("appearance/theme"));
+        }
+        QCOMPARE(service.settings.value("appearance/theme").toString(), QStringLiteral("light"));
+
         QVERIFY(enable_control());
         enable_control()->setChecked(false);
         QTRY_VERIFY(!shows_workspace());
