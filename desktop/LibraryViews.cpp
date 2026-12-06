@@ -422,6 +422,11 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         painter->setFont(option.font);
+        const bool plugin_themed = option.widget && option.widget->property("foradeckPluginThemeScope").isValid();
+        const bool selected = option.state & QStyle::State_Selected;
+        const auto text_color =
+            option.palette.color(plugin_themed && selected ? QPalette::HighlightedText : QPalette::Text);
+        const auto secondary_color = plugin_themed ? text_color : option.palette.color(QPalette::PlaceholderText);
         if (!(index.flags() & Qt::ItemIsEnabled)) {
             painter->setPen(option.palette.color(QPalette::Disabled, QPalette::Text));
             painter->drawText(
@@ -456,7 +461,7 @@ public:
             appearance::icon(favorite ? "favorite_filled" : "favorite",
                              option.palette.color(favorite ? QPalette::Link : QPalette::PlaceholderText))
                 .paint(painter, QRect(body.right() - slot * 2, body.top(), slot, slot));
-            painter->setPen(option.palette.color(QPalette::Text));
+            painter->setPen(text_color);
             appearance::icon("more", option.palette.color(QPalette::Text)).paint(painter, card_menu_rect(option));
             auto name_font = option.font;
             name_font.setWeight(QFont::Medium);
@@ -482,7 +487,7 @@ public:
             painter->drawText(QRect(body.left(), name_top + metrics.height(), body.width(), metrics.height()),
                               Qt::AlignVCenter, metrics.elidedText(second_line, Qt::ElideRight, body.width()));
             painter->setFont(option.font);
-            painter->setPen(option.palette.color(QPalette::PlaceholderText));
+            painter->setPen(secondary_color);
             const int badge_height = scaled_size(option, 24);
             const QRect tags_rect(body.left(),
                                   body.bottom() - option.fontMetrics.height() - scaled_size(option, 8) - badge_height,
@@ -503,7 +508,7 @@ public:
                     painter, QRect(status_rect.left(), status_rect.center().y() - size / 2, size, size));
                 status_rect.adjust(scaled_size(option, 20), 0, 0, 0);
             }
-            painter->setPen(option.palette.color(QPalette::PlaceholderText));
+            painter->setPen(secondary_color);
             const auto usage = index.data(LibraryModel::process_usage_role).toString();
             painter->drawText(
                 status_rect, Qt::AlignVCenter,
@@ -518,7 +523,6 @@ public:
         const auto inset = scaled_size(option, 2);
         const auto padding = scaled_size(option, 12);
         const auto rect = option.rect.adjusted(0, inset, 0, -inset);
-        const bool selected = option.state & QStyle::State_Selected;
         const bool hover = option.state & QStyle::State_MouseOver;
         const bool focused = option.state & QStyle::State_HasFocus;
         auto row_rect = rect;
@@ -538,7 +542,6 @@ public:
                 painter->drawRoundedRect(row_rect, radius, radius);
             }
         }
-        const auto text_color = option.palette.color(QPalette::Text);
         painter->setPen(text_color);
         auto text_rect = rect.adjusted(padding, 0, -padding, 0);
         if (index.column() == 0) {
@@ -592,7 +595,7 @@ public:
             auto small = option.font;
             small.setPixelSize(scaled_size(option, 12));
             painter->setFont(small);
-            painter->setPen(option.palette.color(QPalette::PlaceholderText));
+            painter->setPen(secondary_color);
             painter->drawText(
                 text_rect, Qt::AlignVCenter,
                 QFontMetrics(small).elidedText(index.data().toString(), Qt::ElideRight, text_rect.width()));

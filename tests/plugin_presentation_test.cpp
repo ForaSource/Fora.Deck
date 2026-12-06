@@ -1,10 +1,12 @@
 #include <QDialog>
+#include <QHeaderView>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTest>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 
 #include "PluginPresentation.h"
@@ -15,6 +17,7 @@ class PluginPresentationTest final : public QObject {
 private slots:
     void layout_preserves_host_items_and_restores_defaults();
     void theme_excludes_protected_controls_and_child_windows();
+    void red_palette_themes_header_and_secondary_text_then_restores();
     void rejected_panel_keeps_working_description();
 };
 
@@ -100,6 +103,51 @@ void PluginPresentationTest::theme_excludes_protected_controls_and_child_windows
     QCOMPARE(dynamic_label->palette().color(QPalette::WindowText), QColor("#202020"));
     presentation.remove("example");
     QCOMPARE(normal->palette().color(QPalette::WindowText), normal_color);
+}
+
+void PluginPresentationTest::red_palette_themes_header_and_secondary_text_then_restores() {
+    PluginPresentation presentation;
+    QFrame shell;
+    QVBoxLayout shell_layout(&shell);
+    auto *center = new QFrame;
+    center->setObjectName("library_workspace");
+    shell_layout.addWidget(center);
+    QVBoxLayout content(center);
+    auto *view = new QWidget;
+    content.addWidget(view);
+    QVBoxLayout layout(view);
+    auto *table = new QTreeWidget;
+    table->setHeaderLabels({"Name"});
+    layout.addWidget(table);
+    auto *secondary = new QLabel("Not running");
+    secondary->setProperty("muted", true);
+    layout.addWidget(secondary);
+    shell.setStyleSheet("QFrame#library_workspace { background-color: #22252b; }"
+                        "QHeaderView::section { background-color: #22252b; }"
+                        "QLabel[muted=\"true\"] { color: #888888; }");
+    presentation.apply_region("shell", &shell);
+    presentation.apply_region("library", view);
+    shell.resize(380, 200);
+    shell.show();
+    const auto header_color = [table] { return table->header()->viewport()->grab().toImage().pixelColor(2, 3); };
+    const auto base_header = header_color();
+    const auto base_center = center->palette().color(QPalette::Window);
+    const auto base_text = secondary->palette().color(QPalette::WindowText);
+    const QJsonObject palette{{"background", "#ff0000"},
+                              {"surface", "#ff0000"},
+                              {"text", "#000000"},
+                              {"accent", "#ffffff"},
+                              {"accentText", "#000000"}};
+    QVERIFY(presentation.publish("red", "ui.themes.publish", {{"theme", QJsonObject{{"palette", palette}}}})
+                .contains("result"));
+    presentation.choose_theme("red");
+    QTRY_COMPARE(header_color(), QColor("#ff0000"));
+    QCOMPARE(center->palette().color(QPalette::Window), QColor("#ff0000"));
+    QCOMPARE(secondary->palette().color(QPalette::WindowText), QColor("#000000"));
+    presentation.remove("red");
+    QTRY_COMPARE(header_color(), base_header);
+    QCOMPARE(center->palette().color(QPalette::Window), base_center);
+    QCOMPARE(secondary->palette().color(QPalette::WindowText), base_text);
 }
 
 void PluginPresentationTest::rejected_panel_keeps_working_description() {

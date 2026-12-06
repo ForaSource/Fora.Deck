@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include <QLibraryInfo>
 #include <QPointer>
+#include <utility>
 
 #include "plugin_protocol.h"
 #include "PluginRunner.h"
@@ -196,7 +197,19 @@ struct PluginRunner::platform_state {
 #endif
 };
 
+#ifdef Q_OS_LINUX
+PluginRunner::PluginRunner(QObject *parent)
+#ifdef FORADECK_BWRAP_EXECUTABLE
+    : PluginRunner({QStringLiteral(FORADECK_BWRAP_EXECUTABLE)}, parent){}
+#else
+    : PluginRunner({QStringLiteral("/usr/bin/bwrap"), QStringLiteral("/bin/bwrap")}, parent) {
+}
+#endif
+      PluginRunner::PluginRunner(QStringList sandbox_launchers, QObject * parent)
+    : QObject(parent), sandbox_launchers(std::move(sandbox_launchers)) {
+#else
 PluginRunner::PluginRunner(QObject *parent) : QObject(parent) {
+#endif
     watchdog.setInterval(125);
     connect(&watchdog, &QTimer::timeout, this, &PluginRunner::check_worker);
     connect(&process, &QProcess::readyReadStandardOutput, this, &PluginRunner::receive);
@@ -210,7 +223,11 @@ PluginRunner::PluginRunner(QObject *parent) : QObject(parent) {
         if (state == runner_state::stopped)
             return;
         if (state == runner_state::enclosing || code == sandbox_exit_code) {
+#ifdef Q_OS_LINUX
+            fail(tr("JavaScript plugin isolation failed. Check that Bubblewrap can create user namespaces."));
+#else
             fail(tr("The plugin sandbox is unavailable or could not establish isolation."));
+#endif
         } else if (exit_status == QProcess::NormalExit && code == script_exit_code) {
             fail(tr("The plugin script raised an exception."));
         } else {
@@ -236,7 +253,7 @@ bool PluginRunner::rate_limit::accept(qsizetype size) {
     return true;
 }
 
-bool PluginRunner::configure_process() {
+QString PluginRunner::configure_process() {
     const QDir application_dir(QCoreApplication::applicationDirPath());
     process.setStandardErrorFile(QProcess::nullDevice());
     QProcessEnvironment environment;
@@ -244,11 +261,11 @@ bool PluginRunner::configure_process() {
 #ifdef Q_OS_WIN
     platform = std::make_unique<platform_state>();
     if (!platform->initialize(application_dir))
-        return false;
+        return tr("The Windows plugin sandbox could not be initialized.");
     std::array<wchar_t, MAX_PATH> system_directory{};
     const auto count = GetSystemDirectoryW(system_directory.data(), static_cast<UINT>(system_directory.size()));
     if (count == 0 || count >= system_directory.size())
-        return false;
+        return tr("The Windows plugin sandbox could not be initialized.");
     environment.insert("PATH", QString::fromWCharArray(system_directory.data(), count));
     environment.insert("SystemRoot", QFileInfo(environment.value("PATH")).path());
     // CreateProcess requires this entry when building the LPAC environment.
@@ -257,10 +274,24 @@ bool PluginRunner::configure_process() {
     process.setProgram(QDir(platform->runtime.path()).filePath("foradeck-plugin-host.exe"));
     process.setCreateProcessArgumentsModifier([this](auto *args) { platform->set_startup(args); });
 #elif defined(Q_OS_LINUX)
-    const QString bwrap = "/usr/bin/bwrap";
     const auto worker = QFileInfo(application_dir.filePath("foradeck-plugin-host")).canonicalFilePath();
-    if (!QFileInfo(bwrap).isExecutable() || !QFileInfo(worker).isExecutable())
-        return false;
+    if (!QFileInfo(worker).isExecutable())
+        return tr("The plugin worker is missing or not executable. Reinstall Fora.Deck.");
+#if !((defined(__x86_64__) && !defined(__ILP32__)) || defined(__aarch64__))
+    return tr("JavaScript plugin isolation is not supported on this Linux architecture.");
+#endif
+    // A sandbox launcher runs before isolation. Do not accept it from the user's PATH.
+    QString bwrap;
+    for (const auto &candidate : sandbox_launchers) {
+        const QFileInfo file(candidate);
+        if (file.isFile() && file.isExecutable()) {
+            bwrap = file.canonicalFilePath();
+            if (!bwrap.isEmpty())
+                break;
+        }
+    }
+    if (bwrap.isEmpty())
+        return tr("Bubblewrap is missing or not executable. Install bubblewrap to run JavaScript plugins.");
     QStringList arguments = {"--unshare-all",
                              "--unshare-user",
                              "--disable-userns",
@@ -302,10 +333,10 @@ bool PluginRunner::configure_process() {
             _exit(sandbox_exit_code);
     });
 #else
-    return false;
+    return tr("JavaScript plugin isolation is not supported on this platform.");
 #endif
     process.setProcessEnvironment(environment);
-    return true;
+    return {};
 }
 
 bool PluginRunner::start(const QByteArray &script) {
@@ -315,9 +346,9 @@ bool PluginRunner::start(const QByteArray &script) {
         emit failed(tr("The plugin script is empty or exceeds the size limit."));
         return false;
     }
-    if (!configure_process()) {
+    if (const auto error = configure_process(); !error.isEmpty()) {
         platform.reset();
-        emit failed(tr("The plugin worker or the required platform sandbox is unavailable."));
+        emit failed(error);
         return false;
     }
     script_bytes = script;

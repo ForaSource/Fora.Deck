@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QProcess>
+#include <QStringList>
 #include <QTimer>
 
 class PluginRunner final : public QObject {
@@ -26,6 +27,11 @@ signals:
     void ready();
 
 private:
+#ifdef Q_OS_LINUX
+    friend class PluginRunnerTest;
+    PluginRunner(QStringList sandbox_launchers, QObject *parent);
+    QStringList sandbox_launchers;
+#endif
     struct platform_state;
     struct rate_limit {
         QElapsedTimer window;
@@ -48,7 +54,7 @@ private:
     rate_limit requests;
     rate_limit replies;
 
-    bool configure_process();
+    QString configure_process();
     bool write_frame(const QByteArray &frame);
     void receive();
     void handle_frame(const QJsonObject &message, qsizetype size);

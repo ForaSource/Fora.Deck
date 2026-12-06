@@ -4,6 +4,26 @@
 <context>
     <name>Fora.Deck</name>
     <message>
+        <source>JavaScript: isolated</source>
+        <translation>JavaScript: с изоляцией</translation>
+    </message>
+    <message>
+        <source>C++: no isolation</source>
+        <translation>C++: без изоляции</translation>
+    </message>
+    <message>
+        <source>Original C++ UI module: no isolation</source>
+        <translation>Исходный модуль интерфейса C++: без изоляции</translation>
+    </message>
+    <message>
+        <source>Invalid or unavailable package</source>
+        <translation>Некорректный или недоступный пакет</translation>
+    </message>
+    <message>
+        <source>This C++ plugin was not built for this Fora.Deck ABI.</source>
+        <translation>Этот плагин C++ собран для несовместимого ABI Fora.Deck.</translation>
+    </message>
+    <message>
         <source>Drop files or applications here</source>
         <translation>Перетащите сюда файлы или приложения</translation>
     </message>
@@ -5127,4 +5147,31 @@ Qt: %4
         <translation>Сохранённые положения окон (%1)</translation>
     </message>
 </context>
+  <context>
+    <name>PluginRunner</name>
+    <message>
+        <source>The Windows plugin sandbox could not be initialized.</source>
+        <translation>Не удалось подготовить песочницу плагинов Windows.</translation>
+    </message>
+    <message>
+        <source>The plugin worker is missing or not executable. Reinstall Fora.Deck.</source>
+        <translation>Исполняемый файл плагинов отсутствует или не запускается. Переустановите Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>JavaScript plugin isolation is not supported on this Linux architecture.</source>
+        <translation>Изоляция JavaScript-плагинов не поддерживается на этой архитектуре Linux.</translation>
+    </message>
+    <message>
+        <source>JavaScript plugin isolation is not supported on this platform.</source>
+        <translation>Изоляция JavaScript-плагинов не поддерживается на этой платформе.</translation>
+    </message>
+    <message>
+        <source>Bubblewrap is missing or not executable. Install bubblewrap to run JavaScript plugins.</source>
+        <translation>Bubblewrap не найден или не запускается. Установите bubblewrap для запуска JavaScript-плагинов.</translation>
+    </message>
+    <message>
+        <source>JavaScript plugin isolation failed. Check that Bubblewrap can create user namespaces.</source>
+        <translation>Не удалось изолировать JavaScript-плагин. Проверьте, может ли Bubblewrap создавать пространства имён пользователей.</translation>
+    </message>
+  </context>
 </TS>

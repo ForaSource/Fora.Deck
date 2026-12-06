@@ -72,6 +72,10 @@ plugin_package inspect_package(const QString &manifest_path, QByteArray *entry_b
         return result;
     }
     result.kind = kind == "js" ? plugin_kind::javascript : plugin_kind::native;
+    if (result.kind == plugin_kind::native && manifest.value("abi").toString() != FORADECK_PLUGIN_ABI) {
+        result.error = message("This C++ plugin was not built for this Fora.Deck ABI.");
+        return result;
+    }
     const auto bytes = package_file(directory, plugin_entry_name(result.kind),
                                     result.kind == plugin_kind::javascript ? script_limit : library_limit);
     QStringDecoder utf8(QStringDecoder::Utf8);

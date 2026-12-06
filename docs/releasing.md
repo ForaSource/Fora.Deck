@@ -27,6 +27,10 @@ To bundle a one-click Firefox install in that build, place the Mozilla-signed XP
 steps place it alongside the development extension as `foradeck.xpi`. Verify installation from
 **Connect to browser** in a clean Firefox profile.
 
+Before shipping a build with plugins, complete the [plugin release checks](testing.md#plugin-release-checks)
+on the actual binaries. A skipped namespace-dependent test or the regular startup check is not a substitute
+for this verification.
+
 ## Combined packaging from Windows
 
 Use PowerShell 7, a configured Windows Release build, Inno Setup 6.3+, and Docker Desktop running Linux x86_64 containers:

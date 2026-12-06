@@ -54,11 +54,11 @@ $sentinel = [Text.Encoding]::UTF8.GetBytes('startup must not touch this database
 $settings = "[behavior]`nstartup=tray"
 Set-Content -LiteralPath "$test_package/data/settings.ini" -Value $settings -NoNewline
 try {
-    foreach ($mode in @('portable', 'installed')) {
+    foreach ($mode in @('portable', 'sandbox', 'installed')) {
         if ($mode -eq 'installed') { Remove-Item -LiteralPath "$test_package/portable.flag" }
         $start_info = [System.Diagnostics.ProcessStartInfo]::new()
         $start_info.FileName = Join-Path $test_package 'foradeck.exe'
-        $start_info.Arguments = '--check-startup'
+        $start_info.Arguments = if ($mode -eq 'sandbox') { '--check-plugin-sandbox' } else { '--check-startup' }
         $start_info.WorkingDirectory = $scratch
         $start_info.UseShellExecute = $false
         $start_info.RedirectStandardOutput = $true
@@ -71,7 +71,7 @@ try {
         $start_info.Environment['QT_DEBUG_PLUGINS'] = '1'
         $start_info.Environment['QT_FORCE_STDERR_LOGGING'] = '1'
         # An invalid installed profile verifies that the temporary startup-check profile takes precedence.
-        $start_info.Environment['LOCALAPPDATA'] = 'invalid-relative-profile'
+        if ($mode -ne 'sandbox') { $start_info.Environment['LOCALAPPDATA'] = 'invalid-relative-profile' }
         $process = [System.Diagnostics.Process]::new()
         $process.StartInfo = $start_info
         $started = $false
@@ -86,7 +86,7 @@ try {
                 throw 'Packaged application did not finish its startup check within 45 seconds.'
             }
             if ($process.ExitCode -ne 0) {
-                throw "Packaged application $mode startup check failed with exit code $($process.ExitCode)."
+                throw "Packaged application $mode check failed with exit code $($process.ExitCode)."
             }
         } finally {
             if ($started) {
