@@ -6,10 +6,14 @@
 #include <QSettings>
 
 class QPainter;
+class QJsonObject;
 
 namespace appearance {
-QIcon icon(const QString &name, const QColor &color = {});
+enum class icon_state { normal, navigation, navigation_selected };
+QIcon icon(const QString &name, const QColor &color = {}, icon_state state = icon_state::normal);
+bool set_icon_theme(const QJsonObject &icons);
 QIcon logo();
+QIcon themed_logo(const QJsonObject &branding);
 void apply(const QSettings &settings, const QString &additional_style = {});
 bool is_dark(const QSettings &settings);
 int scaled(const QSettings &settings, int size);

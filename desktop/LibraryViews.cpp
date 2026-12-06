@@ -88,7 +88,9 @@ protected:
         const int size = qMin(limit, qRound(iconSize().width() * (1.0 + 0.12 * (1.0 - qAbs(2.0 * progress - 1.0)))));
         const QPointF center = QRectF(area).center();
         icon().paint(&painter, QRect(qRound(center.x() - size / 2.0), qRound(center.y() - size / 2.0), size, size));
-        auto color = palette().color(QPalette::Link);
+        QColor color(PluginPresentation::widget_palette(*this).value("favorite").toString());
+        if (!color.isValid())
+            color = palette().color(QPalette::Link);
         color.setAlphaF(static_cast<float>(1.0 - progress));
         painter.setPen(QPen(color, 1.5, Qt::SolidLine, Qt::RoundCap));
         const qreal inner = limit * (0.26 + 0.10 * progress);
@@ -422,7 +424,8 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         painter->setFont(option.font);
-        const bool plugin_themed = option.widget && option.widget->property("foradeckPluginPalette").toBool();
+        const auto colors = option.widget ? PluginPresentation::widget_palette(*option.widget) : QJsonObject{};
+        const bool plugin_themed = !colors.isEmpty();
         const bool selected = option.state & QStyle::State_Selected;
         const auto text_color =
             option.palette.color(plugin_themed && selected ? QPalette::HighlightedText : QPalette::Text);
@@ -431,9 +434,11 @@ public:
         auto selection_palette = option.palette;
         if (plugin_themed && selected)
             selection_palette.setColor(QPalette::Link, text_color);
+        const QColor favorite_color(colors.value("favorite").toString());
         const auto star_icon = [&] {
             const bool favorite = index.data(LibraryModel::favorite_role).toBool();
-            const auto color = favorite && !(plugin_themed && selected) ? focus_color : secondary_color;
+            const auto filled_color = favorite_color.isValid() ? favorite_color : focus_color;
+            const auto color = favorite && !(plugin_themed && selected) ? filled_color : secondary_color;
             return appearance::icon(favorite ? "favorite_filled" : "favorite", color);
         };
         if (!(index.flags() & Qt::ItemIsEnabled)) {
@@ -647,19 +652,29 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
     auto *brand = new QHBoxLayout;
     brand->setSpacing(10);
     auto *logo = new QLabel;
+    logo->setObjectName("brand_mark");
+    auto *wordmark = label({}, "brand");
+    wordmark->setObjectName("brand_wordmark");
     const auto update_logo = [=] {
         const auto size = appearance::scaled(service->settings, 32);
-        logo->setPixmap(appearance::logo().pixmap(size, size));
+        logo->setPixmap(qApp->windowIcon().pixmap(size, size));
         logo->setFixedSize(size, size);
+        const auto *presentation = service->findChild<PluginPresentation *>();
+        const auto branding = presentation ? presentation->image_theme().value("branding").toObject() : QJsonObject{};
+        const auto dot = branding.value("wordmarkDotColor").toString("#F16647");
+        auto text = QStringLiteral("Fora<span style=\"color:%1\">.</span>Deck").arg(dot);
+        if (const auto color = branding.value("wordmarkTextColor").toString(); !color.isEmpty())
+            text = QStringLiteral("<span style=\"color:%1\">%2</span>").arg(color, text);
+        wordmark->setText(text);
     };
     QObject::connect(service, &DesktopService::appearance_changed, logo, update_logo);
-    update_logo();
+    QObject::connect(service, &DesktopService::theme_images_changed, logo, update_logo);
     brand->addWidget(logo);
-    auto *wordmark = label("Fora<span style=\"color:#F16647\">.</span>Deck", "brand");
     wordmark->setTextFormat(Qt::RichText);
     wordmark->setWordWrap(false);
     wordmark->setAccessibleName("Fora.Deck");
     brand->addWidget(wordmark, 1);
+    update_logo();
     layout->addLayout(brand);
     layout->addSpacing(16);
     auto *group = new QButtonGroup(widget);
@@ -1154,15 +1169,14 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
          QCoreApplication::translate("Fora.Deck", "By date added")});
     sort->setAccessibleName(QCoreApplication::translate("Fora.Deck", "File sort order"));
     sort->setCurrentIndex(qBound(0, service->settings.value("files/sort", 0).toInt(), 6));
-    for (int index = 0; index < sort->count(); ++index)
-        sort->setItemIcon(index, appearance::icon("sort"));
-    QObject::connect(
-        service, &DesktopService::appearance_changed, sort,
-        [=] {
-            for (int index = 0; index < sort->count(); ++index)
-                sort->setItemIcon(index, appearance::icon("sort"));
-        },
-        Qt::QueuedConnection);
+    const auto refresh_sort_icons = [sort] {
+        const auto icon = appearance::icon("sort");
+        for (int index = 0; index < sort->count(); ++index)
+            sort->setItemIcon(index, icon);
+    };
+    QObject::connect(service, &DesktopService::appearance_changed, sort, refresh_sort_icons, Qt::QueuedConnection);
+    QObject::connect(service, &DesktopService::theme_images_changed, sort, refresh_sort_icons);
+    refresh_sort_icons();
     header->addWidget(sort);
     auto *presentation = new QComboBox;
     presentation->addItems(
@@ -1290,15 +1304,14 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
                     QCoreApplication::translate("Fora.Deck", "By status")});
     sort->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Application sort order"));
     sort->setCurrentIndex(qBound(0, service->settings.value("library/sort", 0).toInt(), 4));
-    for (int index = 0; index < sort->count(); ++index)
-        sort->setItemIcon(index, appearance::icon("sort"));
-    QObject::connect(
-        service, &DesktopService::appearance_changed, sort,
-        [=] {
-            for (int index = 0; index < sort->count(); ++index)
-                sort->setItemIcon(index, appearance::icon("sort"));
-        },
-        Qt::QueuedConnection);
+    const auto refresh_sort_icons = [sort] {
+        const auto icon = appearance::icon("sort");
+        for (int index = 0; index < sort->count(); ++index)
+            sort->setItemIcon(index, icon);
+    };
+    QObject::connect(service, &DesktopService::appearance_changed, sort, refresh_sort_icons, Qt::QueuedConnection);
+    QObject::connect(service, &DesktopService::theme_images_changed, sort, refresh_sort_icons);
+    refresh_sort_icons();
     const auto order =
         service->settings.value("library/sort_order", 0).toInt() == 1 ? Qt::DescendingOrder : Qt::AscendingOrder;
     service->filter.set_sort_mode(sort->currentIndex(), order);

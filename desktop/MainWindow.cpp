@@ -143,6 +143,7 @@ MainWindow::MainWindow(DesktopService &service)
         update_layout();
     });
     setWindowTitle(QGuiApplication::applicationDisplayName());
+    qApp->setWindowIcon(appearance::logo());
     setWindowIcon(appearance::logo());
     const auto available = screen()->availableGeometry().size() - QSize(32, 64);
     setMinimumSize(QSize(960, 640).boundedTo(available));
@@ -164,6 +165,10 @@ MainWindow::MainWindow(DesktopService &service)
     create_actions();
     load_plugins();
     plugin_manager = std::make_unique<PluginManager>(service, *this);
+    connect(service.findChild<PluginPresentation *>(), &PluginPresentation::changed, this, [this] {
+        apply_theme_images();
+        refresh_actions();
+    });
     overlay = std::make_unique<SearchOverlay>(service);
     appearance::apply(service.settings, registry.style_sheet());
     setCentralWidget(registry.create("shell", context, this));
@@ -222,16 +227,20 @@ MainWindow::MainWindow(DesktopService &service)
     if (!restoreGeometry(service.settings.value("window/geometry").toByteArray()))
         resize(QSize(1280, 800).boundedTo(available));
     apply_settings();
+    apply_theme_images();
     refresh_actions();
     update_layout();
 }
 
 MainWindow::~MainWindow() {
     // Destroy plugin factories and widgets before unloading their code.
+    disconnect(service.findChild<PluginPresentation *>(), nullptr, this, nullptr);
     delete takeCentralWidget();
     for (auto *dialog : findChildren<QDialog *>(QString{}, Qt::FindDirectChildrenOnly))
         delete dialog;
     registry = UiRegistry{};
+    appearance::set_icon_theme({});
+    qApp->setWindowIcon(appearance::logo());
 }
 
 void MainWindow::create_actions() {
@@ -431,15 +440,20 @@ void MainWindow::refresh_actions() {
     context.actions.value("favorite")
         ->setText(record && record->favorite ? QCoreApplication::translate("Fora.Deck", "Remove from favorites")
                                              : QCoreApplication::translate("Fora.Deck", "Add to favorites"));
-    context.actions.value("favorite")
-        ->setIcon(
-            appearance::icon(record && record->favorite ? "favorite_filled" : "favorite",
-                             palette().color(record && record->favorite ? QPalette::Link : QPalette::PlaceholderText)));
+    const bool favorite = record && record->favorite;
+    auto color = palette().color(favorite ? QPalette::Link : QPalette::PlaceholderText);
+    if (favorite) {
+        if (const auto *presentation = service.findChild<PluginPresentation *>()) {
+            const auto custom_color = presentation->favorite_color();
+            if (custom_color.isValid())
+                color = custom_color;
+        }
+    }
+    context.actions.value("favorite")->setIcon(appearance::icon(favorite ? "favorite_filled" : "favorite", color));
 }
 
-void MainWindow::apply_settings() {
-    appearance::apply(service.settings, registry.style_sheet());
-    for (auto *action : context.actions)
+void MainWindow::refresh_icons() {
+    for (auto *action : findChildren<QAction *>())
         if (const auto icon_name = action->property("appearance_icon").toString(); !icon_name.isEmpty())
             action->setIcon(appearance::icon(icon_name));
     for (auto *control : findChildren<QAbstractButton *>()) {
@@ -448,6 +462,43 @@ void MainWindow::apply_settings() {
             control->setIcon(appearance::icon(icon_name, control->property("primary").toBool()
                                                              ? QColor("#181A1D")
                                                              : control->palette().color(QPalette::PlaceholderText)));
+    }
+}
+
+void MainWindow::apply_theme_images() {
+    const auto theme = service.findChild<PluginPresentation *>()->image_theme();
+    const auto new_branding = theme.value("branding").toObject();
+    const bool icons_changed = appearance::set_icon_theme(theme.value("icons").toObject());
+    if (!icons_changed && branding == new_branding)
+        return;
+    if (icons_changed) {
+        refresh_icons();
+        service.model.refresh_fallback_icons();
+    }
+    if (branding != new_branding) {
+        const bool mark_changed = branding.value("mark") != new_branding.value("mark") ||
+                                  branding.value("color") != new_branding.value("color");
+        branding = new_branding;
+        if (mark_changed) {
+            const auto icon = appearance::themed_logo(branding);
+            qApp->setWindowIcon(icon);
+            setWindowIcon(icon);
+            tray.setIcon(icon);
+#ifdef Q_OS_WIN
+            if (!application_paths::startup_check()) {
+                const bool custom_mark = branding.contains("mark") || branding.contains("color");
+                desktop_platform::update_shortcut_icon(custom_mark ? icon : QIcon{});
+            }
+#endif
+        }
+    }
+    emit service.theme_images_changed();
+}
+
+void MainWindow::apply_settings() {
+    appearance::apply(service.settings, registry.style_sheet());
+    refresh_icons();
+    for (auto *control : findChildren<QAbstractButton *>()) {
         control->setIconSize(QSize(appearance::scaled(service.settings, 20), appearance::scaled(service.settings, 20)));
         if (control->property("icon_only").toBool())
             control->setFixedWidth(appearance::scaled(service.settings, 44));
@@ -568,6 +619,10 @@ void MainWindow::show_overlay() {
 
 void MainWindow::start() {
     const bool startup_check = application_paths::startup_check();
+#ifdef Q_OS_WIN
+    if (!startup_check && !plugin_manager->has_selected_theme())
+        desktop_platform::update_shortcut_icon({});
+#endif
     const auto offer_welcome = [this, startup_check] {
         if (startup_check || welcome_offered || !service.is_ready() || service.profile_busy() ||
             service.restart_required())
@@ -622,7 +677,9 @@ void MainWindow::show_welcome() {
     root->setSpacing(16);
     auto *logo = new QLabel;
     const auto logo_size = appearance::scaled(service.settings, 64);
-    logo->setPixmap(appearance::logo().pixmap(logo_size, logo_size));
+    const auto update_logo = [logo, logo_size] { logo->setPixmap(qApp->windowIcon().pixmap(logo_size, logo_size)); };
+    connect(&service, &DesktopService::theme_images_changed, logo, update_logo);
+    update_logo();
     root->addWidget(logo, 0, Qt::AlignHCenter);
     root->addWidget(label(QGuiApplication::applicationDisplayName(), "heading"), 0, Qt::AlignHCenter);
     root->addWidget(label(QCoreApplication::translate("Fora.Deck", "Your applications. One home."), "heading"));
@@ -660,6 +717,7 @@ void MainWindow::show_welcome() {
     auto *later = button(QCoreApplication::translate("Fora.Deck", "Start with an empty library"), "quiet");
     auto *tour = button(QCoreApplication::translate("Fora.Deck", "Take a quick tour"));
     tour->setIcon(appearance::icon("help"));
+    tour->setProperty("appearance_icon", "help");
     root->addWidget(tour);
     connect(tour, &QPushButton::clicked, dialog, [this, dialog] {
         dialog->accept();
@@ -730,6 +788,7 @@ void MainWindow::show_tutorial() {
             icon->setPixmap(appearance::icon(icon_name, palette().color(QPalette::WindowText)).pixmap(size, size));
         };
         connect(&service, &DesktopService::appearance_changed, icon, refresh_icon);
+        connect(&service, &DesktopService::theme_images_changed, icon, refresh_icon);
         refresh_icon();
         layout->addWidget(icon);
         layout->addWidget(label(topic[1], "heading"));

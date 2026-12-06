@@ -15,6 +15,7 @@
 
 class QWidget;
 class QUrl;
+class QIcon;
 #ifdef Q_OS_LINUX
 class LinuxHotkeyState;
 #endif
@@ -31,6 +32,9 @@ bool open_url(const QUrl &url);
 bool installed_for_updates();
 bool start_update_installer(const QString &path, QString &error);
 QImage application_icon(const QString &path);
+#ifdef Q_OS_WIN
+void update_shortcut_icon(const QIcon &icon);
+#endif
 struct file_association {
     QString name;
     QImage icon;

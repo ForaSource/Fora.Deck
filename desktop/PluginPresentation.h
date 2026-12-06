@@ -43,6 +43,9 @@ public:
     void set_main_window(QWidget *window);
     void apply_palette(QWidget *widget);
     QPalette popup_palette(const QPalette &fallback) const;
+    QColor favorite_color() const;
+    QJsonObject image_theme() const;
+    static QJsonObject widget_palette(const QWidget &widget);
     QWidget *create_panel(const QString &plugin, QWidget *parent) const;
 
     // The host chooses each root, box layout and movable item. A null box uses the root layout.

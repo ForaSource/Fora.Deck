@@ -40,7 +40,6 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
       activation_check(new QTimer(this)) {
     setObjectName("search_overlay");
     setWindowTitle(QCoreApplication::translate("Fora.Deck", "Quick search"));
-    setWindowIcon(appearance::logo());
     setAttribute(Qt::WA_TranslucentBackground);
     auto *dismiss = new QAction(this);
     dismiss->setShortcut(QKeySequence(Qt::Key_Escape));
@@ -97,6 +96,7 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
         emit open_workspaces();
     });
     connect(&service, &DesktopService::appearance_changed, this, &SearchOverlay::refresh_appearance);
+    connect(&service, &DesktopService::theme_images_changed, this, &SearchOverlay::refresh_appearance);
     reveal->setDuration(200);
     reveal->setStartValue(0.0);
     reveal->setEndValue(1.0);
@@ -142,6 +142,7 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
 }
 
 void SearchOverlay::refresh_appearance() {
+    setWindowIcon(QGuiApplication::windowIcon());
     notice->refresh_appearance();
     const auto shortcut =
         QKeySequence::fromString(

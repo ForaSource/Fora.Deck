@@ -88,6 +88,12 @@ QIcon LibraryModel::application_icon(const app_record &record) const {
     return application_icon(record, icon_cache_key(record), Application::target_kind(record));
 }
 
+void LibraryModel::refresh_fallback_icons() {
+    fallback_icons.clear();
+    if (rowCount() > 0)
+        emit dataChanged(index(0, 0), index(rowCount() - 1, 0), {Qt::DecorationRole});
+}
+
 QIcon LibraryModel::application_icon(const app_record &record, const QString &key, const QString &kind) const {
     if (const auto *icon = icons.object(key))
         return icon->isNull() ? fallback_icon(kind) : *icon;

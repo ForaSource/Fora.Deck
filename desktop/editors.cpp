@@ -59,6 +59,15 @@ class FileDropZone final : public QWidget {
         return isEnabled() && available() && !paths.isEmpty() && (limit == 0 || paths.size() <= limit);
     }
 
+    void update_caption_color() {
+        const auto colors = PluginPresentation::widget_palette(*this);
+        const auto style = accepting && !colors.isEmpty()
+                               ? QStringLiteral("color: %1;").arg(colors.value("accentText").toString())
+                               : QString{};
+        if (caption->styleSheet() != style)
+            caption->setStyleSheet(style);
+    }
+
     void highlight(bool active) {
         if (accepting == active)
             return;
@@ -67,6 +76,7 @@ class FileDropZone final : public QWidget {
         caption->setText(active                ? QCoreApplication::translate("Fora.Deck", "Drop to check files")
                          : selection.isEmpty() ? prompt
                                                : selection);
+        update_caption_color();
         update();
     }
 
@@ -80,6 +90,8 @@ protected:
         }
         if (event->type() == QEvent::EnabledChange && !isEnabled())
             highlight(false);
+        if (event->type() == QEvent::StyleChange)
+            update_caption_color();
         return QWidget::event(event);
     }
 
@@ -92,11 +104,22 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setBrush(palette().color(accepting ? QPalette::Highlight : QPalette::Base));
-        painter.setPen(palette().color(accepting ? QPalette::Link : QPalette::Mid));
+        const auto colors = PluginPresentation::widget_palette(*this);
+        auto fill = palette().color(accepting ? QPalette::Highlight : QPalette::Base);
+        auto border = palette().color(accepting ? QPalette::Link : QPalette::Mid);
+        auto icon = palette().color(accepting ? QPalette::Link : QPalette::PlaceholderText);
+        if (!colors.isEmpty()) {
+            fill = QColor(colors.value(accepting ? "accent" : "surface").toString());
+            icon = QColor(colors.value(accepting ? "accentText" : "text").toString());
+            border = accepting ? fill : icon;
+            if (!accepting)
+                border.setAlphaF(0.35f);
+        }
+        painter.setBrush(fill);
+        painter.setPen(border);
         painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
         const int size = qMax(fontMetrics().height(), 18);
-        appearance::icon("download", palette().color(accepting ? QPalette::Link : QPalette::PlaceholderText))
+        appearance::icon("download", icon)
             .paint(&painter, QRect((width() - size) / 2, 9 - qRound(lift.currentValue().toReal()), size, size));
     }
 

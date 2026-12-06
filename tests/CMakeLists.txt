@@ -59,7 +59,7 @@ target_link_libraries(path_search_test PRIVATE Qt6::Widgets)
 
 foradeck_add_test(library_model_test library_model_test.cpp
     ../desktop/LibraryModel.cpp ../desktop/LibraryModel.h ../desktop/appearance.cpp)
-target_link_libraries(library_model_test PRIVATE Qt6::Widgets Qt6::Concurrent)
+target_link_libraries(library_model_test PRIVATE Qt6::Widgets Qt6::Concurrent Qt6::Svg)
 
 foradeck_add_test(ui_registry_test ui_registry_test.cpp)
 target_link_libraries(ui_registry_test PRIVATE foradeck_desktop)
@@ -92,7 +92,7 @@ endif()
 
 foradeck_add_test(notification_banner_test notification_banner_test.cpp
     ../desktop/NotificationBanner.cpp ../desktop/appearance.cpp)
-target_link_libraries(notification_banner_test PRIVATE Qt6::Widgets)
+target_link_libraries(notification_banner_test PRIVATE Qt6::Widgets Qt6::Svg)
 
 option(FORADECK_BUILD_BENCHMARKS "Build optional local poll timing tool (not installed)" OFF)
 if(FORADECK_BUILD_BENCHMARKS)

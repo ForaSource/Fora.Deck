@@ -64,7 +64,7 @@ if(WIN32)
     set(CMAKE_INSTALL_BINDIR ".")
 endif()
 include(GNUInstallDirs)
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent Network)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent Network Svg)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Qml)
 find_package(Qt6 6.5 REQUIRED COMPONENTS LinguistTools)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -303,6 +303,8 @@ endif()
 qt_add_resources(foradeck_desktop application_images
         PREFIX "/"
         FILES assets/foradeck.ico
+        assets/fora_deck_mark.svg
+        assets/forasource_mark.svg
         assets/checkbox-check.png
         assets/checkbox-mixed.png
         assets/combobox-chevron.png
@@ -316,7 +318,7 @@ if(FORADECK_BWRAP_EXECUTABLE)
 endif()
 target_compile_definitions(foradeck PRIVATE FORADECK_VERSION="${FORADECK_RELEASE_VERSION}")
 
-target_link_libraries(foradeck_desktop PUBLIC foradeck_core Qt6::Widgets Qt6::Network PRIVATE qt6keychain)
+target_link_libraries(foradeck_desktop PUBLIC foradeck_core Qt6::Widgets Qt6::Network PRIVATE Qt6::Svg qt6keychain)
 target_link_libraries(foradeck PRIVATE foradeck_desktop)
 
 if(WIN32)

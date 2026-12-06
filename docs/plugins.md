@@ -90,9 +90,32 @@ of supported built-in slots. Select the theme and region providers on the Plugin
 The host uses `background` around the rounded panes, `surface` for the library pane, and both roles for controls
 and notification banners. The accent colors identify selections and the notification countdown.
 
+Two optional palette colors use the same `#RRGGBB` format as the required colors:
+
+- `selectionMarker` colors the stripe on the selected navigation button. It must contrast with `accent`
+  by at least 3:1.
+- `favorite` colors filled stars in the library and inspector. It must contrast with both `background`
+  and `surface` by at least 3:1. Selected library rows and cards use `accentText` for their stars.
+
+Omitting either color preserves its previous appearance. File drop zones use `surface` and `text` at rest
+and `accent` and `accentText` while a valid drag is over the zone.
+
+A theme can set `icons.color` for built-in glyphs that use the default icon color and for inactive
+navigation icons. `icons.selectedColor` colors the active navigation icon. `icons.colors` can override
+individual built-in glyphs by name, such as `library`, `favorite`, `running`, `scenarios`, `workspaces`,
+`saved_file` and `plugin`. The selected navigation color takes precedence when present. Catalog icons
+from applications, files and websites keep their original artwork.
+
+`branding.mark` selects the bundled `fora-deck` or `forasource` SVG. `branding.color` tints the mark,
+including the title bar, Quick Search, and system tray. `branding.wordmarkDotColor` and
+`branding.wordmarkTextColor` separately color the dot and text in the sidebar wordmark.
+All color fields accept `#RRGGBB`. Each field is optional. On Windows, shortcuts created by the current
+installer use a multi-resolution ICO regenerated when the app identity changes. The executable's embedded
+icon and the installed Linux launcher icon are supplied by the package.
+
 A theme can also provide `surfaces`. Each entry accepts its own `palette` and `font`. A supplied palette must
-include all five color roles (`background`, `surface`, `text`, `accent`, `accentText`) and pass the same contrast
-checks as the default palette. A missing `palette` or `font` inherits the corresponding top-level setting.
+include the five required color roles (`background`, `surface`, `text`, `accent`, `accentText`) and pass the same
+contrast checks as the default palette. A missing `palette` or `font` inherits the corresponding top-level setting.
 An empty entry, such as `menus: {}`, opts into styling that surface with the top-level defaults.
 
 | Entry | Applies to |
@@ -106,10 +129,12 @@ Themes without `surfaces` use the shared palette and font on registered areas. S
 confirmations, and protected controls retain their built-in or system appearance.
 The Plugins page and the Profile, Local Data, and Update pages use the theme colors with host-controlled
 typography and layout. Secret inputs and profile-restore confirmations retain their built-in appearance.
-The [JavaScript theme example](../examples/plugins/javascript-red-theme) uses two reds in the library and
-distinct red shades for dialogs, menus, and tooltips. Enable the example and select it as the theme provider
-in a disposable test profile.
-This is a source-tree test fixture; it is not shipped with release packages.
+The [Midnight Tide JavaScript example](../examples/plugins/javascript-red-theme) uses deep blue-green
+surfaces, pale text, mint accents, a dark green selection stripe, and amber favorite stars. It uses lighter
+shades for dialogs, menus, and tooltips. Enable the example and select it as the theme provider in a
+disposable test profile. The [Violet Mark JavaScript example](../examples/plugins/javascript-violet-theme)
+tints the Fora.Deck mark and wordmark dot violet and uses the built-in palette. Both examples are source-tree
+fixtures available through their manifests.
 Fora.Deck renders the built-in widgets, supplies their data and owns all confirmations and plugin controls.
 
 ## Original native UI modules

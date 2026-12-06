@@ -1,5 +1,6 @@
 #include <QComboBox>
 #include <QDialog>
+#include <QDragEnterEvent>
 #include <QHeaderView>
 #include <QHelpEvent>
 #include <QJsonArray>
@@ -8,6 +9,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QProgressBar>
@@ -16,6 +18,7 @@
 #include <QSignalSpy>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QSystemTrayIcon>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
@@ -39,6 +42,9 @@ private slots:
     void red_palette_themes_library_chrome_data();
     void red_palette_themes_library_chrome();
     void red_palette_themes_hover_and_dialog_contents();
+    void theme_colors_navigation_marker_and_favorite_stars();
+    void theme_colors_icons_and_replaces_branding();
+    void theme_colors_drop_zone_and_prompt_in_both_add_dialogs();
     void theme_separates_windows_menus_and_tooltips();
     void rejected_panel_keeps_working_description();
 };
@@ -457,6 +463,204 @@ void PluginPresentationTest::red_palette_themes_hover_and_dialog_contents() {
     const QPoint tag_center(tag_rect.right() - 12, tag_rect.center().y());
     QCOMPARE(sample(*tags->viewport(), *tags->viewport(), tag_center), QColor("#ffffff"));
     QVERIFY(sample(*tags->viewport(), *tags->viewport(), tag_rect.topLeft()) != QColor("#ffffff"));
+}
+
+void PluginPresentationTest::theme_colors_navigation_marker_and_favorite_stars() {
+    QTemporaryDir profile;
+    QVERIFY(profile.isValid());
+    const auto database_path = profile.filePath("foradeck.db");
+    {
+        Database database(database_path);
+        app_record record;
+        record.name = "Favorite entry";
+        record.path = QCoreApplication::applicationFilePath();
+        record.favorite = true;
+        database.save_application(record);
+    }
+    DesktopService service(nullptr, profile.path(), database_path);
+    service.settings.setValue("appearance/theme", "dark");
+    service.settings.setValue("appearance/animations", false);
+    MainWindow window(service);
+    window.show();
+    auto *presentation = service.findChild<PluginPresentation *>();
+    auto *list = window.findChild<QTreeView *>("application_list");
+    auto *cards = window.findChild<QListView *>("application_cards");
+    auto *favorite = window.findChild<QPushButton *>("inspector_favorite");
+    QPushButton *navigation = nullptr;
+    for (auto *button : window.findChildren<QPushButton *>())
+        if (button->property("navigation_section").toString() == "library")
+            navigation = button;
+    QVERIFY(presentation && list && cards && favorite && navigation && navigation->isChecked());
+    QTRY_COMPARE(list->model()->rowCount(), 1);
+    QTRY_VERIFY(favorite->isEnabled());
+    const auto marker_color = [navigation] {
+        const auto image = navigation->grab().toImage();
+        return image.pixelColor(qRound(3 * image.devicePixelRatio()), image.height() / 2);
+    };
+    const auto icon_color = [favorite] {
+        const auto image = favorite->icon().pixmap(QSize(24, 24)).toImage();
+        return image.pixelColor(image.width() / 2, image.height() / 2);
+    };
+    const auto delegate_star = [](QAbstractItemView *view, const QSize &size, const QPoint &point) {
+        QStyleOptionViewItem option;
+        option.initFrom(view);
+        option.rect = QRect(QPoint(), size);
+        option.font.setPixelSize(14);
+        option.widget = view;
+        option.state = QStyle::State_Enabled;
+        QImage image(size, QImage::Format_RGB32);
+        image.fill(Qt::black);
+        QPainter painter(&image);
+        view->itemDelegate()->paint(&painter, option, view->model()->index(0, 0));
+        return image.pixelColor(point);
+    };
+    const auto original_marker = marker_color();
+    const auto original_star = icon_color();
+    const QColor marker("#15483f");
+    const QColor star("#f3cb86");
+    QJsonObject palette{{"background", "#101b22"}, {"surface", "#182b32"},    {"text", "#dbe9e8"},
+                        {"accent", "#73dfc6"},     {"accentText", "#10302a"}, {"selectionMarker", marker.name()},
+                        {"favorite", star.name()}};
+    const auto publish = [&](const QJsonObject &colors) {
+        return presentation->publish("custom", "ui.themes.publish", {{"theme", QJsonObject{{"palette", colors}}}});
+    };
+    QVERIFY(publish(palette).contains("result"));
+    presentation->choose_theme("custom");
+    QCOMPARE(marker_color(), marker);
+    QCOMPARE(icon_color(), star);
+    QCOMPARE(delegate_star(list, {250, 48}, {20, 24}), star);
+    QCOMPARE(delegate_star(cards, {240, 184}, {187, 28}), star);
+
+    palette.insert("selectionMarker", "#73dfc6");
+    QVERIFY(publish(palette).contains("error"));
+    QCOMPARE(marker_color(), marker);
+    palette.insert("selectionMarker", marker.name());
+    palette.insert("favorite", "#182b32");
+    QVERIFY(publish(palette).contains("error"));
+    QCOMPARE(icon_color(), star);
+
+    presentation->remove("custom");
+    QCOMPARE(marker_color(), original_marker);
+    QCOMPARE(icon_color(), original_star);
+}
+
+void PluginPresentationTest::theme_colors_icons_and_replaces_branding() {
+    QTemporaryDir profile;
+    QVERIFY(profile.isValid());
+    DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+    service.settings.setValue("appearance/animations", false);
+    QSettings approvals(profile.filePath("plugin-authorizations.ini"), QSettings::IniFormat);
+    approvals.setValue("appearance/theme", "custom");
+    approvals.sync();
+    MainWindow window(service);
+    window.show();
+    auto *presentation = service.findChild<PluginPresentation *>();
+    QPushButton *navigation = nullptr;
+    QPushButton *favorites = nullptr;
+    for (auto *button : window.findChildren<QPushButton *>()) {
+        if (button->property("navigation_section").toString() == "library")
+            navigation = button;
+        if (button->property("navigation_section").toString() == "favorites")
+            favorites = button;
+    }
+    auto *tray = window.findChild<QSystemTrayIcon *>();
+    auto *wordmark = window.findChild<QLabel *>("brand_wordmark");
+    auto *mark = window.findChild<QLabel *>("brand_mark");
+    auto *settings_action = window.findChild<QAction *>("settings");
+    const auto publish = [&](const QJsonObject &theme) {
+        return presentation->publish("custom", "ui.themes.publish", {{"theme", theme}});
+    };
+    const QJsonObject icons{
+        {"color", "#e0a020"}, {"selectedColor", "#ab127d"}, {"colors", QJsonObject{{"settings", "#3276de"}}}};
+    const QJsonObject branding{{"mark", "forasource"}, {"color", "#209040"}, {"wordmarkDotColor", "#caf012"}};
+    QVERIFY(navigation && favorites && tray && wordmark && mark && settings_action);
+    const auto original_icon = window.windowIcon().pixmap(32, 32).toImage();
+    const auto original_button = navigation->grab().toImage();
+    const auto contains_color = [](const QImage &image, const QColor &color) {
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                if (image.pixelColor(x, y) == color)
+                    return true;
+        return false;
+    };
+    QVERIFY(publish({{"icons", icons}, {"branding", branding}}).contains("result"));
+    const auto themed_icon = window.windowIcon().pixmap(32, 32).toImage();
+    QVERIFY(contains_color(themed_icon, QColor("#209040")));
+    QCOMPARE(tray->icon().pixmap(32, 32).toImage(), themed_icon);
+    QCOMPARE(mark->pixmap().toImage(), window.windowIcon().pixmap(mark->size()).toImage());
+    QVERIFY(wordmark->text().contains("#caf012"));
+    QVERIFY(contains_color(navigation->grab().toImage(), QColor("#ab127d")));
+    QVERIFY(contains_color(favorites->grab().toImage(), QColor("#e0a020")));
+    QVERIFY(contains_color(settings_action->icon().pixmap(32, 32).toImage(), QColor("#3276de")));
+    const QJsonObject invalid_branding{{"mark", "../mark.svg"}};
+    QVERIFY(publish({{"branding", invalid_branding}}).contains("error"));
+    QCOMPARE(window.windowIcon().pixmap(32, 32).toImage(), themed_icon);
+    auto other_mark = branding;
+    other_mark.insert("mark", "fora-deck");
+    QVERIFY(publish({{"icons", icons}, {"branding", other_mark}}).contains("result"));
+    const auto other_icon = window.windowIcon().pixmap(32, 32).toImage();
+    QVERIFY(contains_color(other_icon, QColor("#209040")));
+    QVERIFY(other_icon != themed_icon);
+    presentation->remove("custom");
+    QCOMPARE(window.windowIcon().pixmap(32, 32).toImage(), original_icon);
+    QCOMPARE(navigation->grab().toImage(), original_button);
+}
+
+void PluginPresentationTest::theme_colors_drop_zone_and_prompt_in_both_add_dialogs() {
+    QTemporaryDir profile;
+    QVERIFY(profile.isValid());
+    DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+    service.settings.setValue("appearance/theme", "dark");
+    service.settings.setValue("appearance/animations", false);
+    MainWindow window(service);
+    window.show();
+    auto *presentation = service.findChild<PluginPresentation *>();
+    auto *add = window.findChild<QAction *>("add_items");
+    QVERIFY(presentation && add);
+    QTRY_VERIFY(add->isEnabled());
+    const QJsonObject palette{{"background", "#ff3434"},
+                              {"surface", "#ff5050"},
+                              {"text", "#000000"},
+                              {"accent", "#ffffff"},
+                              {"accentText", "#10302a"}};
+    const QJsonObject surfaces{{"popups", QJsonObject{{"palette", palette}}}};
+    QVERIFY(presentation->publish("custom", "ui.themes.publish", {{"theme", QJsonObject{{"surfaces", surfaces}}}})
+                .contains("result"));
+    presentation->choose_theme("custom");
+    add->trigger();
+    auto *dialog = window.findChild<QDialog *>("add_items_dialog");
+    QVERIFY(dialog);
+    const auto verify_drop_zone = [](QDialog &dialog) {
+        auto *zone = dialog.findChild<QWidget *>("file_drop_zone");
+        QVERIFY(zone && zone->isVisible());
+        auto *caption = zone->findChild<QLabel *>();
+        QVERIFY(caption);
+        const auto fill = [zone] {
+            const auto image = zone->grab().toImage();
+            return image.pixelColor((QPointF(15, 15) * image.devicePixelRatio()).toPoint());
+        };
+        QCOMPARE(fill(), QColor("#ff5050"));
+        QCOMPARE(caption->palette().color(caption->foregroundRole()), QColor("#000000"));
+
+        QMimeData mime;
+        mime.setUrls({QUrl::fromLocalFile(QCoreApplication::applicationFilePath())});
+        QDragEnterEvent enter({15, 15}, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(zone, &enter);
+        QVERIFY(enter.isAccepted());
+        QCOMPARE(fill(), QColor("#ffffff"));
+        QCOMPARE(caption->palette().color(caption->foregroundRole()), QColor("#10302a"));
+        QDragLeaveEvent leave;
+        QApplication::sendEvent(zone, &leave);
+        QCOMPARE(fill(), QColor("#ff5050"));
+        QCOMPARE(caption->palette().color(caption->foregroundRole()), QColor("#000000"));
+    };
+    verify_drop_zone(*dialog);
+    auto *manual = dialog->findChild<QPushButton *>("add_application_manually");
+    QVERIFY(manual);
+    manual->click();
+    auto *editor = window.findChild<QDialog *>("application_editor");
+    QVERIFY(editor);
+    verify_drop_zone(*editor);
 }
 
 void PluginPresentationTest::theme_separates_windows_menus_and_tooltips() {

@@ -27,6 +27,8 @@ namespace {
 constexpr auto scope_property = "foradeckPluginThemeScope";
 constexpr auto root_property = "foradeckPluginThemeRoot";
 constexpr auto protected_property = "foradeckPluginProtected";
+constexpr auto palette_property = "foradeckPluginPalette";
+const QRegularExpression hex_color(QStringLiteral("\\A#[0-9A-Fa-f]{6}\\z"));
 
 const QHash<QString, QStringList> &region_items() {
     static const QHash<QString, QStringList> items{
@@ -91,13 +93,13 @@ double contrast(const QColor &first, const QColor &second) {
 }
 
 bool valid_theme_style(const QJsonObject &theme) {
-    static const QRegularExpression hex_color(QStringLiteral("\\A#[0-9A-Fa-f]{6}\\z"));
     if (theme.isEmpty() || !only_keys(theme, {"palette", "font"}))
         return false;
     if (theme.contains("palette")) {
         const auto palette = theme.value("palette").toObject();
         const QStringList roles{"background", "surface", "text", "accent", "accentText"};
-        if (palette.size() != roles.size())
+        if (!only_keys(palette,
+                       {"background", "surface", "text", "accent", "accentText", "selectionMarker", "favorite"}))
             return false;
         for (const auto &role : roles)
             if (!hex_color.match(palette.value(role).toString()).hasMatch())
@@ -110,6 +112,18 @@ bool valid_theme_style(const QJsonObject &theme) {
         if (contrast(text, background) < 4.5 || contrast(text, surface) < 4.5 || contrast(accent, accent_text) < 4.5 ||
             contrast(accent, background) < 3 || contrast(accent, surface) < 3)
             return false;
+        if (palette.contains("selectionMarker")) {
+            const auto marker = palette.value("selectionMarker").toString();
+            if (!hex_color.match(marker).hasMatch() || contrast(QColor(marker), accent) < 3)
+                return false;
+        }
+        if (palette.contains("favorite")) {
+            const auto value = palette.value("favorite").toString();
+            const QColor favorite(value);
+            if (!hex_color.match(value).hasMatch() || contrast(favorite, background) < 3 ||
+                contrast(favorite, surface) < 3)
+                return false;
+        }
     }
     if (theme.contains("font")) {
         const auto font = theme.value("font").toObject();
@@ -124,15 +138,50 @@ bool valid_theme_style(const QJsonObject &theme) {
     return true;
 }
 
+bool valid_icon_colors(const QJsonObject &colors) {
+    static const QRegularExpression icon_name(QStringLiteral("\\A[a-z][a-z0-9_]{0,31}\\z"));
+    if (colors.isEmpty() || colors.size() > 96)
+        return false;
+    for (auto iter = colors.constBegin(); iter != colors.constEnd(); ++iter)
+        if (!icon_name.match(iter.key()).hasMatch() || !hex_color.match(iter.value().toString()).hasMatch())
+            return false;
+    return true;
+}
+
+bool valid_image_style(const QJsonValue &value, const bool branding) {
+    const auto style = value.toObject();
+    if (style.isEmpty() || (branding ? !only_keys(style, {"mark", "color", "wordmarkTextColor", "wordmarkDotColor"})
+                                     : !only_keys(style, {"color", "selectedColor", "colors"})))
+        return false;
+    for (auto iter = style.constBegin(); iter != style.constEnd(); ++iter) {
+        if (iter.key() == "mark") {
+            const auto mark = iter.value().toString();
+            if (mark != "fora-deck" && mark != "forasource")
+                return false;
+        } else if (iter.key() == "colors") {
+            if (!valid_icon_colors(iter.value().toObject()))
+                return false;
+        } else if (!hex_color.match(iter.value().toString()).hasMatch()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool valid_theme(const QJsonObject &theme) {
-    if (theme.isEmpty() || !only_keys(theme, {"palette", "font", "surfaces"}))
+    if (theme.isEmpty() || !only_keys(theme, {"palette", "font", "surfaces", "icons", "branding"}))
         return false;
     auto defaults = theme;
     const auto surfaces = defaults.take("surfaces");
+    const auto icons = defaults.take("icons");
+    const auto branding = defaults.take("branding");
+    if ((!icons.isUndefined() && !valid_image_style(icons, false)) ||
+        (!branding.isUndefined() && !valid_image_style(branding, true)))
+        return false;
     if (!defaults.isEmpty() && !valid_theme_style(defaults))
         return false;
     if (surfaces.isUndefined())
-        return !defaults.isEmpty();
+        return true;
     const auto overrides = surfaces.toObject();
     if (overrides.isEmpty() || !only_keys(overrides, {"main", "popups", "menus", "tooltips"}))
         return false;
@@ -144,6 +193,8 @@ bool valid_theme(const QJsonObject &theme) {
 
 QJsonObject surface_style(const QJsonObject &theme, const QString &surface) {
     auto style = theme;
+    style.remove("icons");
+    style.remove("branding");
     const auto overrides = style.take("surfaces").toObject().value(surface).toObject();
     for (auto iter = overrides.constBegin(); iter != overrides.constEnd(); ++iter)
         style.insert(iter.key(), iter.value());
@@ -486,15 +537,18 @@ struct PluginPresentation::State {
         const auto id = scope ? scope->id : QString{};
         if (widget->property(scope_property).toString() != id)
             widget->setProperty(scope_property, id.isEmpty() ? QVariant{} : QVariant{id});
-        if (qobject_cast<QAbstractItemView *>(widget)) {
-            const bool themed = scope && scope->active_theme.contains("palette");
-            if (widget->property("foradeckPluginPalette").toBool() != themed)
-                widget->setProperty("foradeckPluginPalette", themed ? QVariant{true} : QVariant{});
+        const auto palette = scope ? scope->active_theme.value("palette").toObject() : QJsonObject{};
+        auto *view = qobject_cast<QAbstractItemView *>(widget);
+        if (view || widget->property("navigation").toBool() || widget->objectName() == "file_drop_zone" ||
+            widget->objectName() == "inspector_favorite") {
+            const auto value = palette.isEmpty() ? QVariant{} : QVariant::fromValue(palette);
+            if (widget->property(palette_property) != value) {
+                widget->setProperty(palette_property, value);
+                (view ? view->viewport() : widget)->update();
+            }
         }
-        if (auto *notice = qobject_cast<NotificationBanner *>(widget)) {
-            const auto palette = scope ? scope->active_theme.value("palette").toObject() : QJsonObject{};
+        if (auto *notice = qobject_cast<NotificationBanner *>(widget))
             notice->set_theme_text(QColor(palette.value("text").toString()));
-        }
     }
 };
 
@@ -628,6 +682,20 @@ QPalette PluginPresentation::popup_palette(const QPalette &fallback) const {
     if (theme.value("surfaces").toObject().contains("popups"))
         palette.setColor(QPalette::Mid, QColor(colors.value("text").toString()));
     return palette;
+}
+
+QColor PluginPresentation::favorite_color() const {
+    const auto style = surface_style(state->themes.value(state->chosen_theme), "main");
+    return QColor(style.value("palette").toObject().value("favorite").toString());
+}
+
+QJsonObject PluginPresentation::image_theme() const {
+    const auto theme = state->themes.value(state->chosen_theme);
+    return {{"icons", theme.value("icons").toObject()}, {"branding", theme.value("branding").toObject()}};
+}
+
+QJsonObject PluginPresentation::widget_palette(const QWidget &widget) {
+    return widget.property(palette_property).toJsonObject();
 }
 
 QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent) const {

@@ -215,6 +215,7 @@ PluginManager::PluginManager(DesktopService &service, QWidget &window)
             send_event(session->second, "ui.panels.interaction", data);
         }
     });
+    update_presentation();
     refresh();
 }
 
@@ -230,6 +231,15 @@ QString PluginManager::setting_key(const plugin_package &package, const QString 
 bool PluginManager::approved(const plugin_package &package) const {
     return !package.digest.isEmpty() && package.error.isEmpty() &&
            approvals.value(setting_key(package, "digest")).toByteArray() == package.digest.toHex();
+}
+
+bool PluginManager::has_selected_theme() const {
+    const auto id = approvals.value("appearance/theme").toString();
+    if (id.isEmpty() || service.safe_mode())
+        return false;
+    const auto package = std::ranges::find(packages, id, &plugin_package::id);
+    return package != packages.end() && approved(*package) && !errors.contains(id) &&
+           approvals.value(setting_key(*package, "enabled")).toBool();
 }
 
 QSet<QString> PluginManager::grants(const plugin_package &package) const {

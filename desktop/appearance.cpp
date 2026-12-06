@@ -3,16 +3,20 @@
 #include <QApplication>
 #include <QFocusEvent>
 #include <QFontDatabase>
+#include <QJsonObject>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
 #include <QStyle>
 #include <QStyleHints>
+#include <QSvgRenderer>
 
 #include "appearance.h"
 #include "WindowManager.h"
 
 namespace {
+QJsonObject icon_theme;
+
 class ButtonFocusFilter final : public QObject {
 public:
     using QObject::QObject;
@@ -51,8 +55,23 @@ protected:
 };
 }
 
-QIcon appearance::icon(const QString &name, const QColor &requested_color) {
-    const auto color = requested_color.isValid() ? requested_color : qApp->palette().color(QPalette::PlaceholderText);
+bool appearance::set_icon_theme(const QJsonObject &icons) {
+    if (icon_theme == icons)
+        return false;
+    icon_theme = icons;
+    return true;
+}
+
+QIcon appearance::icon(const QString &name, const QColor &requested_color, const icon_state state) {
+    QColor color;
+    if (state == icon_state::navigation_selected)
+        color = QColor(icon_theme.value("selectedColor").toString());
+    if (!color.isValid())
+        color = QColor(icon_theme.value("colors").toObject().value(name).toString());
+    if (!color.isValid() && (!requested_color.isValid() || state == icon_state::navigation))
+        color = QColor(icon_theme.value("color").toString());
+    if (!color.isValid())
+        color = requested_color.isValid() ? requested_color : qApp->palette().color(QPalette::PlaceholderText);
     QPixmap pixmap(64, 64);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
@@ -326,6 +345,33 @@ QIcon appearance::icon(const QString &name, const QColor &requested_color) {
 
 QIcon appearance::logo() {
     static const QIcon result(":/assets/foradeck.ico");
+    return result;
+}
+
+QIcon appearance::themed_logo(const QJsonObject &branding) {
+    if (!branding.contains("mark") && !branding.contains("color"))
+        return logo();
+    const auto resource = branding.value("mark").toString() == "forasource" ? ":/assets/forasource_mark.svg"
+                                                                            : ":/assets/fora_deck_mark.svg";
+    QSvgRenderer renderer(QString::fromLatin1(resource));
+    if (!renderer.isValid())
+        return logo();
+    const QColor color(branding.value("color").toString());
+    QIcon result;
+    for (const int size : {16, 20, 24, 32, 48, 64, 128, 256}) {
+        QPixmap frame(size, size);
+        frame.fill(Qt::transparent);
+        QPainter painter(&frame);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QRect rect(0, 0, size, size);
+        renderer.render(&painter, rect);
+        if (color.isValid()) {
+            painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            painter.fillRect(rect, color);
+        }
+        painter.end();
+        result.addPixmap(frame);
+    }
     return result;
 }
 

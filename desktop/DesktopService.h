@@ -283,6 +283,7 @@ signals:
     void scenario_steps_changed();
     void scenario_check_changed(qint64 id);
     void appearance_changed();
+    void theme_images_changed();
     void profile_state_changed();
     void profile_preview_ready(quint64 request_id, const QString &path, const profile_manifest &manifest);
     void paths_preview_ready(quint64 request_id, const QVector<path_relocation> &changes);

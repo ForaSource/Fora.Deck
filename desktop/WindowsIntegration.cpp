@@ -5,15 +5,20 @@
 #include <dwmapi.h>
 #include <memory>
 #include <QApplication>
+#include <QBuffer>
+#include <QDataStream>
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDirIterator>
 #include <QEvent>
 #include <QFileInfo>
+#include <QIcon>
 #include <QMimeDatabase>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QScopeGuard>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QUrl>
 #include <QWidget>
 #include <shlobj.h>
@@ -155,6 +160,65 @@ void desktop_platform::open_folder(const QString &path) {
 
 bool desktop_platform::open_url(const QUrl &url) {
     return QDesktopServices::openUrl(url);
+}
+
+namespace {
+QByteArray shortcut_icon_data(const QIcon &icon) {
+    if (icon.isNull()) {
+        QFile original(":/assets/foradeck.ico");
+        return original.open(QIODevice::ReadOnly) ? original.readAll() : QByteArray{};
+    }
+
+    constexpr quint8 sizes[]{16, 20, 24, 32, 48, 64, 128, 0}; // An ICO dimension of zero encodes 256 pixels.
+    QByteArray contents;
+    QByteArray frames;
+    QDataStream header(&contents, QIODevice::WriteOnly);
+    header.setByteOrder(QDataStream::LittleEndian);
+    header << quint16{0} << quint16{1} << quint16{std::size(sizes)};
+    quint32 offset = 6 + 16 * std::size(sizes);
+    for (const auto dimension : sizes) {
+        const int size = dimension == 0 ? 256 : dimension;
+        QByteArray png;
+        QBuffer buffer(&png);
+        buffer.open(QIODevice::WriteOnly);
+        if (!icon.pixmap(QSize(size, size), 1.0).save(&buffer, "PNG"))
+            return {};
+        const auto length = static_cast<quint32>(png.size());
+        header << dimension << dimension << quint8{0} << quint8{0} << quint16{1} << quint16{32} << length << offset;
+        frames.append(png);
+        offset += length;
+    }
+    contents.append(frames);
+    return contents;
+}
+}
+
+void desktop_platform::update_shortcut_icon(const QIcon &icon) {
+    const auto path = QDir(QCoreApplication::applicationDirPath()).filePath("foradeck-shortcut.ico");
+    const QFileInfo target(path);
+    if (QGuiApplication::platformName() != "windows" || target.isSymLink() ||
+        (!target.isFile() && !installed_for_updates()))
+        return;
+    const auto contents = shortcut_icon_data(icon);
+    if (contents.isEmpty())
+        return;
+    QFile current(path);
+    if (current.open(QIODevice::ReadOnly) && current.size() == contents.size() && current.readAll() == contents)
+        return;
+    current.close();
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(contents) != contents.size() || !file.commit()) {
+        qWarning() << "Could not refresh the Fora.Deck shortcut icon:" << file.errorString();
+        return;
+    }
+    const auto desktop = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+    const auto programs = QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation);
+    for (const auto &shortcut : {desktop + "/Fora.Deck.lnk", programs + "/Fora.Deck/Fora.Deck.lnk"}) {
+        if (QFileInfo::exists(shortcut)) {
+            const auto native_path = QDir::toNativeSeparators(shortcut).toStdWString();
+            SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, native_path.c_str(), nullptr);
+        }
+    }
 }
 
 bool desktop_platform::installed_for_updates() {

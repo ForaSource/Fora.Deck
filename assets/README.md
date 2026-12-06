@@ -10,6 +10,7 @@ name **Fora.Deck**; in the graphical wordmark only the dot is coral `#F16647`.
 | Asset | Purpose |
 | --- | --- |
 | [fora_deck_mark.svg](fora_deck_mark.svg) | Canonical color vector, with a transparent background. |
+| [forasource_mark.svg](forasource_mark.svg) | Alternate mark available to plugin themes. |
 | [Dark ink](fora_deck_mark_mono_dark.svg), [white ink](fora_deck_mark_mono_light.svg) | Monochrome variants of the product mark. |
 | [Dark-background wordmark](fora_deck_wordmark_dark.svg), [light-background wordmark](fora_deck_wordmark_light.svg) | Transparent logo compositions. |
 | [Dark header](github_header_dark.svg), [light header](github_header_light.svg) | Vector originals of the two README banners. |
@@ -21,8 +22,9 @@ name **Fora.Deck**; in the graphical wordmark only the dot is coral `#F16647`.
 
 Existing PNG/ICO filenames are retained for their consumers. CMake installs
 `github_avatar_256.png` under the existing Linux desktop icon identifier and embeds
-`foradeck.ico` for the application; Windows also uses it as the executable/installer icon.
-The SVGs are design sources, not a new Qt SVG dependency.
+`foradeck.ico` as the default application icon. Windows also uses it for the executable and installer. Qt SVG
+renders the two bundled marks for plugin themes. Windows installer-created shortcuts use a separate ICO that
+the app updates when the active theme changes the mark.
 
 The wordmarks and banner text use outlines from the bundled [Inter fonts](fonts/README.md).
 They render without an installed font, external stylesheet or network request. Keep the

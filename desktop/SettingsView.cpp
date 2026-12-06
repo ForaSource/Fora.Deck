@@ -686,7 +686,12 @@ QWidget *about(const ui_context &context, QWidget *) {
     identity->setSpacing(16);
     auto *logo = new QLabel;
     const auto logo_size = appearance::scaled(*context.settings, 64);
-    logo->setPixmap(appearance::logo().pixmap(logo_size, logo_size));
+    const auto update_logo = [logo, logo_size] {
+        logo->setPixmap(QGuiApplication::windowIcon().pixmap(logo_size, logo_size));
+    };
+    QObject::connect(static_cast<DesktopService *>(context.service), &DesktopService::theme_images_changed, logo,
+                     update_logo);
+    update_logo();
     identity->addWidget(logo, 0, Qt::AlignTop);
     auto *title = new QVBoxLayout;
     title->addWidget(label(QGuiApplication::applicationDisplayName(), "heading"));

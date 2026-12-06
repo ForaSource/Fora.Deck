@@ -17,6 +17,7 @@ class PluginManager final : public QObject {
 public:
     PluginManager(DesktopService &service, QWidget &window);
     ~PluginManager() override;
+    bool has_selected_theme() const;
     QWidget *create_page(const QVariantMap &legacy_context, QWidget *parent);
 
 private:

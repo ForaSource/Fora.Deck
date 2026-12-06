@@ -181,6 +181,13 @@ Multi-config Windows builds place the executable under `tests/<configuration>/`.
 - For Windows x64, run `foradeck.exe --check-plugin-sandbox` from both the portable package and a clean
   installation. The check starts the packaged JavaScript worker, waits for readiness after an isolated theme
   request, and returns a nonzero exit code on failure. It does not read or write a user profile.
-- In a disposable GUI profile, load the source-tree red-theme sample and select it without granting catalog
-  access. In dark and light modes inspect the library frame, column headers, rows, and selection. Disable the
-  plugin and confirm the built-in appearance returns. Check that the fixture is absent from all release archives.
+- In a disposable GUI profile, load the source-tree Midnight Tide theme and select it without granting catalog
+  access. In dark and light modes inspect the blue-green library frame and rows, the mint selection with a
+  dark green navigation stripe, the active and inactive glyph colors, and the amber filled stars. Check the
+  tinted mark in the sidebar, title bar and tray. Check the colors of the Quick Search window,
+  menus, and tooltips. In **Add** and **Add application**, check that the drop prompt remains readable before,
+  during, and after a valid drag. Disable the plugin and confirm the built-in appearance returns.
+  Check that the fixture is absent from all release archives.
+- On an installation created by the current Windows installer, check that the Start menu and optional desktop
+  shortcuts display the themed mark in both small and large views. Disable the theme and check that both shortcuts
+  show the default mark again.
