@@ -12,10 +12,6 @@
         <translation>C++: без изоляции</translation>
     </message>
     <message>
-        <source>Original C++ UI module: no isolation</source>
-        <translation>Исходный модуль интерфейса C++: без изоляции</translation>
-    </message>
-    <message>
         <source>Invalid or unavailable package</source>
         <translation>Некорректный или недоступный пакет</translation>
     </message>
@@ -1348,10 +1344,6 @@ Applications: %1</source>
     <message>
         <source>Remove from favorites</source>
         <translation>Убрать из избранного</translation>
-    </message>
-    <message>
-        <source>Could not load </source>
-        <translation>Не удалось загрузить </translation>
     </message>
     <message>
         <source>Application behavior</source>
@@ -3156,10 +3148,6 @@ Technical reason: %3</source>
         <translation>Используйте Ctrl, Alt или Super с буквой, цифрой, F1–F24 или пробелом.</translation>
     </message>
     <message>
-        <source>Unknown C++ exception while loading plugin.</source>
-        <translation>Неизвестное исключение C++ при загрузке плагина.</translation>
-    </message>
-    <message>
         <source>Could not open the folder.</source>
         <translation>Не удалось открыть папку.</translation>
     </message>
@@ -3170,30 +3158,6 @@ Technical reason: %3</source>
     <message>
         <source>Wayland shortcuts request permission through the GlobalShortcuts portal when supported. If refused or unavailable, bind foradeck --overlay in system keyboard settings: KDE: Keyboard → Shortcuts; GNOME: Keyboard → Custom Shortcuts; Xfce: Keyboard → Application Shortcuts. Use foradeck for the library.</source>
         <translation>При поддержке Wayland горячие клавиши запрашивают разрешение через портал GlobalShortcuts. При отказе или недоступности задайте foradeck --overlay в системных настройках: KDE: Клавиатура → Комбинации клавиш; GNOME: Клавиатура → Пользовательские комбинации; Xfce: Клавиатура → Комбинации клавиш приложений. Для библиотеки используйте foradeck.</translation>
-    </message>
-    <message>
-        <source>Unsupported UI plugin interface (requires IID 1.0).</source>
-        <translation>Неподдерживаемый интерфейс UI-плагина (требуется IID 1.0).</translation>
-    </message>
-    <message>
-        <source>Missing or invalid Qt version metadata.</source>
-        <translation>Метаданные версии Qt отсутствуют или некорректны.</translation>
-    </message>
-    <message>
-        <source>Incompatible Qt major version.</source>
-        <translation>Несовместимая основная версия Qt.</translation>
-    </message>
-    <message>
-        <source>Plugin requires a newer Qt minor version.</source>
-        <translation>Плагину требуется более новая дополнительная версия Qt.</translation>
-    </message>
-    <message>
-        <source>Plugin configuration failed: %1</source>
-        <translation>Ошибка настройки плагина: %1</translation>
-    </message>
-    <message>
-        <source>Plugin configuration failed with an unknown C++ exception.</source>
-        <translation>При настройке плагина возникло неизвестное исключение C++.</translation>
     </message>
     <message>
         <source>Refresh availability</source>
@@ -3838,6 +3802,10 @@ Qt: %4
         <translation>Не удалось подготовить проверенный нативный плагин.</translation>
     </message>
     <message>
+        <source>Could not load the verified native plugin (Windows error %1).</source>
+        <translation>Не удалось загрузить проверенный нативный плагин (ошибка Windows %1).</translation>
+    </message>
+    <message>
         <source>This native plugin has an incompatible interface.</source>
         <translation>Интерфейс нативного плагина несовместим с этой версией.</translation>
     </message>
@@ -3860,10 +3828,6 @@ Qt: %4
     <message>
         <source>Enable %1 only if you trust its author. Its code runs with access to your profile, files and system, using Fora.Deck's permissions.</source>
         <translation>Включайте %1, только если доверяете его автору. Код плагина получает доступ к профилю, файлам и системе с правами Fora.Deck.</translation>
-    </message>
-    <message>
-        <source>Enable %1 only if you trust its author. It can access your profile, files and system.</source>
-        <translation>Включайте %1, только если доверяете его автору. Плагин получит доступ к профилю, файлам и системе.</translation>
     </message>
     <message>
         <source>Could not save plugin settings.</source>
@@ -3900,10 +3864,6 @@ Qt: %4
     <message>
         <source>Enable after restart</source>
         <translation>Включить после перезапуска</translation>
-    </message>
-    <message>
-        <source>Trusted native interface module. It runs with Fora.Deck's permissions.</source>
-        <translation>Доверенный нативный модуль интерфейса работает с правами Fora.Deck.</translation>
     </message>
     <message>
         <source>Restart to apply the change.</source>

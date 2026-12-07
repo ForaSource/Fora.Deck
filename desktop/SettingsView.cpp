@@ -657,7 +657,7 @@ QWidget *plugins(const ui_context &context, QWidget *parent) {
     dialog->setProperty("foradeckPluginProtected", true);
     auto *layout = new QVBoxLayout(dialog);
     if (auto *manager = context.window->findChild<PluginManager *>(QString{}, Qt::FindDirectChildrenOnly))
-        layout->addWidget(manager->create_page(context.parameters, dialog));
+        layout->addWidget(manager->create_page(dialog));
     return dialog;
 }
 

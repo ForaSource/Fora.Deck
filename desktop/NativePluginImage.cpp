@@ -1,0 +1,246 @@
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonObject>
+#include <QLibraryInfo>
+#include <QPluginLoader>
+#include <QScopeGuard>
+
+#include "../sdk/foradeck/plugin_v1.h"
+#include "NativePluginImage.h"
+#include "PluginPackage.h"
+
+#ifdef Q_OS_WIN
+#include <aclapi.h>
+#include <array>
+#include <qt_windows.h>
+#include <QUuid>
+#include <sddl.h>
+#include <vector>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <QTemporaryDir>
+#endif
+
+namespace {
+QString message(const char *text) {
+    return QCoreApplication::translate("Fora.Deck", text);
+}
+
+#ifdef Q_OS_WIN
+struct CloseHandleDeleter {
+    void operator()(HANDLE handle) const { CloseHandle(handle); }
+};
+
+using FileHandle = std::unique_ptr<void, CloseHandleDeleter>;
+
+const wchar_t *wide(const QString &value) {
+    return reinterpret_cast<const wchar_t *>(value.utf16());
+}
+
+FileHandle open_path(const QString &path, DWORD access, DWORD sharing, bool directory) {
+    const auto handle =
+        CreateFileW(wide(path), access, sharing, nullptr, OPEN_EXISTING,
+                    FILE_FLAG_OPEN_REPARSE_POINT | (directory ? FILE_FLAG_BACKUP_SEMANTICS : 0), nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return {};
+    FileHandle result(handle);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(handle, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        bool(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != directory)
+        return {};
+    return result;
+}
+
+bool private_acl(HANDLE handle, PSID user) {
+    PSID owner = nullptr;
+    PACL acl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (GetSecurityInfo(handle, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr,
+                        &acl, nullptr, &descriptor) != ERROR_SUCCESS)
+        return false;
+    const auto free_descriptor = qScopeGuard([&] { LocalFree(descriptor); });
+    SECURITY_DESCRIPTOR_CONTROL control{};
+    DWORD revision = 0;
+    void *first_ace = nullptr;
+    if (!owner || !EqualSid(owner, user) || !acl || acl->AceCount != 1 ||
+        !GetSecurityDescriptorControl(descriptor, &control, &revision) || !(control & SE_DACL_PROTECTED) ||
+        !GetAce(acl, 0, &first_ace))
+        return false;
+    auto *ace = static_cast<ACCESS_ALLOWED_ACE *>(first_ace);
+    return ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE && ace->Header.AceFlags == 0 &&
+           ace->Mask == FILE_ALL_ACCESS && EqualSid(&ace->SidStart, user);
+}
+#else
+bool trusted_temp_path(const QString &path) {
+    const auto user = geteuid();
+    const auto trusted_directory = [user](const QString &directory) {
+        struct stat info {};
+        const auto name = QFile::encodeName(directory);
+        // A sticky directory owned by root or this user protects its trusted entries from other users.
+        return lstat(name.constData(), &info) == 0 && S_ISDIR(info.st_mode) &&
+               (info.st_uid == 0 || info.st_uid == user) &&
+               (!(info.st_mode & (S_IWGRP | S_IWOTH)) || (info.st_mode & S_ISVTX));
+    };
+    QString current = "/";
+    if (!trusted_directory(current))
+        return false;
+    for (const auto &part : path.split(u'/', Qt::SkipEmptyParts)) {
+        if (!current.endsWith(u'/'))
+            current += u'/';
+        current += part;
+        if (!trusted_directory(current))
+            return false;
+    }
+    return true;
+}
+#endif
+}
+
+std::unique_ptr<QPluginLoader> load_native_plugin(const QByteArray &entry, QString &error) {
+    error = message("Could not prepare the verified native plugin.");
+#ifdef Q_OS_WIN
+    const auto temp_path = QDir::cleanPath(QDir::tempPath());
+    if (temp_path.size() < 3 || temp_path.mid(1, 2) != ":/")
+        return {};
+    const auto root = QDir::toNativeSeparators(temp_path.first(3));
+    DWORD volume_flags = 0;
+    if (GetDriveTypeW(wide(root)) != DRIVE_FIXED ||
+        !GetVolumeInformationW(wide(root), nullptr, 0, nullptr, nullptr, &volume_flags, nullptr, 0) ||
+        !(volume_flags & FILE_PERSISTENT_ACLS))
+        return {};
+
+    // Pin each directory against writes and renames. Reject junctions and mount points.
+    auto parent_path = root;
+    std::vector<FileHandle> parents;
+    const auto pin_parent = [&] {
+        auto handle = open_path(parent_path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, true);
+        if (!handle)
+            return false;
+        parents.push_back(std::move(handle));
+        return true;
+    };
+    if (!pin_parent())
+        return {};
+    for (const auto &part : temp_path.sliced(3).split(u'/', Qt::SkipEmptyParts)) {
+        if (!parent_path.endsWith(u'\\'))
+            parent_path += u'\\';
+        parent_path += part;
+        if (!pin_parent())
+            return {};
+    }
+
+    HANDLE token_handle = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token_handle))
+        return {};
+    const FileHandle token(token_handle);
+    alignas(TOKEN_USER) std::array<BYTE, sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE> token_data{};
+    DWORD token_size = 0;
+    if (!GetTokenInformation(token.get(), TokenUser, token_data.data(), token_data.size(), &token_size))
+        return {};
+    const auto user = reinterpret_cast<const TOKEN_USER *>(token_data.data())->User.Sid;
+    wchar_t *sid = nullptr;
+    if (!ConvertSidToStringSidW(user, &sid))
+        return {};
+    const auto free_sid = qScopeGuard([&] { LocalFree(sid); });
+    const auto sid_text = QString::fromWCharArray(sid);
+    const auto sddl = "O:" + sid_text + "D:P(A;;FA;;;" + sid_text + ')';
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(wide(sddl), SDDL_REVISION_1, &descriptor, nullptr))
+        return {};
+    const auto free_descriptor = qScopeGuard([&] { LocalFree(descriptor); });
+    SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
+
+    const auto staging_name = "foradeck-native-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const auto directory_path = QDir::toNativeSeparators(QDir(temp_path).filePath(staging_name));
+    if (!CreateDirectoryW(wide(directory_path), &security))
+        return {};
+    const auto remove_directory = qScopeGuard([&] { RemoveDirectoryW(wide(directory_path)); });
+    const auto directory = open_path(directory_path, READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ, true);
+    if (!directory || !private_acl(directory.get(), user))
+        return {};
+
+    // A unique DLL name also keeps the Win32 loader from mistaking it for another module.
+    const auto filename = QDir(QDir::fromNativeSeparators(directory_path)).filePath(staging_name + ".dll");
+    const auto native_filename = QDir::toNativeSeparators(filename);
+    const auto writer =
+        CreateFileW(wide(native_filename), GENERIC_WRITE, 0, &security, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (writer == INVALID_HANDLE_VALUE)
+        return {};
+    const auto remove_image = qScopeGuard([&] { DeleteFileW(wide(native_filename)); });
+    const auto size = static_cast<DWORD>(entry.size());
+    DWORD written = 0;
+    const auto stored = WriteFile(writer, entry.constData(), size, &written, nullptr);
+    CloseHandle(writer);
+    if (!stored || written != size)
+        return {};
+    // Hold this handle while Qt reads metadata and the OS maps the image.
+    const auto image = open_path(native_filename, GENERIC_READ, FILE_SHARE_READ, false);
+    if (!image || !private_acl(image.get(), user))
+        return {};
+#else
+    const auto temp_path = QFileInfo(QDir::tempPath()).canonicalFilePath();
+    if (temp_path.isEmpty() || !trusted_temp_path(temp_path))
+        return {};
+
+    const QTemporaryDir directory(QDir(temp_path).filePath("foradeck-native-XXXXXX"));
+    if (!directory.isValid())
+        return {};
+    const auto directory_name = QFile::encodeName(directory.path());
+    struct stat dir_info {};
+    if (lstat(directory_name.constData(), &dir_info) != 0 || !S_ISDIR(dir_info.st_mode) ||
+        dir_info.st_uid != geteuid() || (dir_info.st_mode & 0777) != 0700)
+        return {};
+
+    const auto filename = directory.filePath(foradeck::plugin_entry_name(foradeck::plugin_kind::native));
+    QFile image(filename);
+    if (!image.open(QIODevice::WriteOnly | QIODevice::NewOnly) || image.write(entry) != entry.size() ||
+        !image.flush() || fchmod(image.handle(), 0400) != 0)
+        return {};
+    struct stat file_info {};
+    if (fstat(image.handle(), &file_info) != 0 || !S_ISREG(file_info.st_mode) || file_info.st_uid != geteuid() ||
+        (file_info.st_mode & 0777) != 0400 || file_info.st_nlink != 1 || file_info.st_size != entry.size())
+        return {};
+    image.close();
+#endif
+
+    auto loader = std::make_unique<QPluginLoader>(filename);
+    loader->setLoadHints(QLibrary::PreventUnloadHint);
+    const auto metadata = loader->metaData();
+    if (metadata.value("IID").toString() != QLatin1String(FORADECK_PLUGIN_V1_IID)) {
+        error = message("This native plugin has an incompatible interface.");
+        return {};
+    }
+#ifdef Q_OS_WIN
+    // Check Qt's version and build mode before mapping the image ourselves.
+    const auto qt_version = metadata.value("version").toInt();
+#ifdef Q_CC_MINGW
+    constexpr bool qt_debug_must_match = QT_CONFIG(debug_and_release);
+#else
+    constexpr bool qt_debug_must_match = true;
+#endif
+    if ((qt_version >> 16) != QT_VERSION_MAJOR || ((qt_version >> 8) & 0xff) > QT_VERSION_MINOR ||
+        (qt_debug_must_match && metadata.value("debug").toBool() != QLibraryInfo::isDebugBuild())) {
+        error = message("This native plugin has an incompatible interface.");
+        return {};
+    }
+    // Qt uses LoadLibrary; resolve imports under the restricted search policy first.
+    const auto module = LoadLibraryExW(wide(native_filename), nullptr,
+                                       LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!module) {
+        const auto code = GetLastError();
+        error = message("Could not load the verified native plugin (Windows error %1).").arg(code);
+        return {};
+    }
+    const auto release_module = qScopeGuard([&] { FreeLibrary(module); });
+#endif
+    if (!loader->load()) {
+        error = loader->errorString();
+        return {};
+    }
+    error.clear();
+    return loader;
+}

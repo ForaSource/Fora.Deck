@@ -14,7 +14,7 @@ QIcon icon(const QString &name, const QColor &color = {}, icon_state state = ico
 bool set_icon_theme(const QJsonObject &icons);
 QIcon logo();
 QIcon themed_logo(const QJsonObject &branding);
-void apply(const QSettings &settings, const QString &additional_style = {});
+void apply(const QSettings &settings);
 bool is_dark(const QSettings &settings);
 int scaled(const QSettings &settings, int size);
 void paint_selection(QPainter &painter, const QRectF &rect, const QPalette &palette, qreal radius = 8,

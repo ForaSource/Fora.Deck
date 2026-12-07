@@ -184,6 +184,7 @@ target_compile_definitions(foradeck_core PRIVATE FORADECK_PLUGIN_ABI="${foradeck
 add_library(foradeck_desktop STATIC
         desktop/PluginCatalog.h desktop/PluginCatalog.cpp
         desktop/PluginManager.h desktop/PluginManager.cpp
+        desktop/NativePluginImage.h desktop/NativePluginImage.cpp
         desktop/PluginPresentation.h desktop/PluginPresentation.cpp
         desktop/PluginRunner.h desktop/PluginRunner.cpp
         sdk/foradeck/plugin_v1.h

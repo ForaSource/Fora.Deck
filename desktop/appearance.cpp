@@ -403,7 +403,7 @@ void appearance::paint_selection(QPainter &painter, const QRectF &rect, const QP
     }
 }
 
-void appearance::apply(const QSettings &settings, const QString &additional_style) {
+void appearance::apply(const QSettings &settings) {
     [[maybe_unused]] static auto *const focus_filter = [] {
         auto *result = new ButtonFocusFilter(qApp);
         qApp->installEventFilter(result);
@@ -616,5 +616,5 @@ void appearance::apply(const QSettings &settings, const QString &additional_styl
     style.replace("@launch_height@", QString::number(scaled(settings, 44) - 16));
     style.replace("@navigation_height@", QString::number(scaled(settings, 40) - 20));
     style.replace("@indicator_size@", QString::number(scaled(settings, 18) - 4));
-    qApp->setStyleSheet(style + additional_style);
+    qApp->setStyleSheet(style);
 }

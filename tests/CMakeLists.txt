@@ -32,6 +32,15 @@ foradeck_add_test(plugin_native_test plugin_native_test.cpp)
 target_link_libraries(plugin_native_test PRIVATE foradeck_desktop)
 target_compile_definitions(plugin_native_test PRIVATE SAMPLE_PLUGIN="$<TARGET_FILE:foradeck_workspace_plugin>")
 add_dependencies(plugin_native_test foradeck_workspace_plugin)
+set(plugin_native_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/plugin_native_fixture/$<CONFIG>")
+set_target_properties(plugin_native_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${plugin_native_fixture_dir}")
+add_library(removed_ui_plugin_fixture MODULE removed_ui_plugin_fixture.cpp)
+set_target_properties(removed_ui_plugin_fixture PROPERTIES AUTOMOC ON
+    LIBRARY_OUTPUT_DIRECTORY "${plugin_native_fixture_dir}/plugins"
+    RUNTIME_OUTPUT_DIRECTORY "${plugin_native_fixture_dir}/plugins")
+target_link_libraries(removed_ui_plugin_fixture PRIVATE Qt6::Core)
+target_compile_definitions(plugin_native_test PRIVATE REMOVED_UI_PLUGIN="$<TARGET_FILE_NAME:removed_ui_plugin_fixture>")
+add_dependencies(plugin_native_test removed_ui_plugin_fixture)
 foradeck_add_test(plugin_javascript_test plugin_javascript_test.cpp)
 target_link_libraries(plugin_javascript_test PRIVATE foradeck_desktop)
 set_target_properties(plugin_javascript_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
@@ -60,22 +69,6 @@ target_link_libraries(path_search_test PRIVATE Qt6::Widgets)
 foradeck_add_test(library_model_test library_model_test.cpp
     ../desktop/LibraryModel.cpp ../desktop/LibraryModel.h ../desktop/appearance.cpp)
 target_link_libraries(library_model_test PRIVATE Qt6::Widgets Qt6::Concurrent Qt6::Svg)
-
-foradeck_add_test(ui_registry_test ui_registry_test.cpp)
-target_link_libraries(ui_registry_test PRIVATE foradeck_desktop)
-set(ui_registry_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/ui_registry_fixture/$<CONFIG>")
-set_target_properties(ui_registry_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${ui_registry_fixture_dir}")
-foreach(plugin_fixture IN ITEMS xlibrary_ui_plugin incompatible_ui_plugin)
-    add_library(${plugin_fixture} MODULE xlibrary_ui_plugin.cpp xlibrary_ui_registry.h)
-    set_target_properties(${plugin_fixture} PROPERTIES AUTOMOC ON
-        LIBRARY_OUTPUT_DIRECTORY "${ui_registry_fixture_dir}/plugins")
-    target_link_libraries(${plugin_fixture} PRIVATE Qt6::Widgets)
-    add_dependencies(ui_registry_test ${plugin_fixture})
-endforeach()
-target_compile_definitions(incompatible_ui_plugin PRIVATE FORADECK_INCOMPATIBLE_PLUGIN_FIXTURE)
-target_compile_definitions(ui_registry_test PRIVATE
-    XLIBRARY_UI_PLUGIN_FILE="$<TARGET_FILE_NAME:xlibrary_ui_plugin>"
-    INCOMPATIBLE_UI_PLUGIN_FILE="$<TARGET_FILE_NAME:incompatible_ui_plugin>")
 
 foradeck_add_test(desktop_motion_test desktop_motion_test.cpp)
 target_link_libraries(desktop_motion_test PRIVATE foradeck_desktop)

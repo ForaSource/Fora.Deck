@@ -14,9 +14,8 @@ Windows or `plugin.so` on Linux for C++.
 - For automatic discovery, place each package in its own directory under `addons/` in the active profile and
   name the manifest `manifest.json`.
 
-The details pane identifies isolated JavaScript packages, unisolated C++ API v1 packages, and original
-unisolated C++ UI modules separately. The label comes from the declared package kind as interpreted by Fora.Deck,
-not from the display name or a claim in the package. Enable the package from **Plugins**. JavaScript starts or stops immediately. Native module changes take effect
+The details pane labels JavaScript packages as isolated and C++ API v1 packages as unisolated.
+Enable the package from **Plugins**. JavaScript starts or stops immediately. C++ changes take effect
 after restarting Fora.Deck. A changed package requires approval again.
 
 A JavaScript plugin can change presentation without reading personal data. Open **Permissions…** for an approved
@@ -145,40 +144,26 @@ Its dialogs, menus, and tooltips use lighter plum shades. Both examples are sour
 through their manifests.
 Fora.Deck renders the built-in widgets, supplies their data and owns all confirmations and plugin controls.
 
-## Original native UI modules
+## Native binaries and dependencies
 
-The original `UiPlugin` interface remains supported alongside `PluginV1`. For a new theme, panel or arrangement of
-built-in controls, use the equivalent API v1 theme, panel or region API; start with JavaScript unless native code is
-necessary. A custom Qt widget factory has no equivalent in API v1, so keep such modules on `UiPlugin`. Do not
-rename the binary or add a manifest and expect the interfaces to be interchangeable.
+Fora.Deck loads the approved C++ entry bytes from a new private directory in the operating system's
+temporary location. Linux checks directory ownership and permissions along the path. Windows requires
+a local fixed volume with ACL support and checks that the staging directory and file grant access only
+to the current user. Fora.Deck skips the plugin and reports an error if it cannot prepare the directory
+and file safely. Staging protects against other accounts that can write to the profile. Fora.Deck
+trusts its own account and runtime environment.
 
-Place a compatible native module in `plugins/` beside the executable, then explicitly enable it from the sidebar's **Plugins** page.
-Enable/disable changes take effect after restarting Fora.Deck. Settings shows available modules, metadata, and compatibility or load errors.
-Reading embedded metadata does not execute disabled modules.
-
-Plugins run native code inside Fora.Deck with the application's access to the profile and system. There is no sandbox.
-Enable modules from trusted sources and keep profile backups. A native crash, invalid callback, or undefined behavior can still terminate or corrupt the process.
-Plugin binaries are not included in profile backups.
-
-## Compatibility and interface contract
-
-The contract is defined by [UiRegistry.h](../desktop/UiRegistry.h). Modules implement `UiPlugin::configure(UiRegistry &)`
-to replace registered widget factories or append styles. Build against matching Fora.Deck headers, architecture, compiler, and runtime ABI.
-Qt also applies its own platform/build checks.
-
-Before instantiation, Fora.Deck accepts Qt's embedded IID `io.github.ForaSource.ForaDeck.UiPlugin/1.0` or the XLibrary IID
-`org.xlibrary.desktop.UiPlugin/1.0`. The Qt major version must match and the required Qt minor version must be no newer
-than the running application's. These checks cannot prove binary compatibility.
-Existing IID 1.0 modules do not need custom metadata. Optional custom `MetaData` strings `name`, `version`, and `author`
-(also accepted as `Name`, `Version`, and `Author`) appear in settings; absent names fall back to filenames.
-
-`configure()` receives the live registry at a stable address so callbacks can retain its reference.
-A C++ exception during configuration restores the registry's prior factories and styles and allows startup to continue.
-This rollback cannot undo a module's other side effects or recover from a native crash.
-Loaded libraries remain mapped while their callbacks may exist.
+The package contains one native binary. Bundle private dependencies into that binary at build time,
+or use trusted dependencies supplied by the operating system or the Fora.Deck installation.
+On Windows, initial imports use the application and System32 directories and the Windows loader's
+built-in resolution rules, including already-loaded modules. On Linux, imports use the process's normal
+dynamic linker configuration. Keep its environment and library search paths trusted. In particular,
+avoid plugin runpaths or explicit dependency paths that point into a profile, package directory, or
+other writable location. Fora.Deck approves the manifest and entry binary. Approval of native code
+assumes trust in the author's dependency choices and in the runtime dependencies available to the process.
 
 ## Safe mode
 
 Start `foradeck --safe-mode` to use the built-in interface without loading user modules.
 Open **Plugins**, disable the faulty module, and restart normally.
-Safe mode lists saved enabled modules so they can be disabled without loading them.
+Safe mode lists enabled packages so they can be disabled without loading them.

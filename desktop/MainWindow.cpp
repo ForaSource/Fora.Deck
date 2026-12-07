@@ -52,7 +52,7 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
     pages->addWidget(context.registry->create("workspaces", context, pages));
     auto *plugin_manager = context.window->findChild<PluginManager *>(QString{}, Qt::FindDirectChildrenOnly);
     if (plugin_manager)
-        pages->addWidget(plugin_manager->create_page(context.parameters, pages));
+        pages->addWidget(plugin_manager->create_page(pages));
     auto *transition = new PageTransition(pages);
     body->addWidget(transition, 1);
     auto *notice = new NotificationBanner(*context.settings, 20);
@@ -163,14 +163,13 @@ MainWindow::MainWindow(DesktopService &service)
     register_settings_views(registry);
     registry.add_default("shell", shell);
     create_actions();
-    load_plugins();
     plugin_manager = std::make_unique<PluginManager>(service, *this);
     connect(service.findChild<PluginPresentation *>(), &PluginPresentation::changed, this, [this] {
         apply_theme_images();
         refresh_actions();
     });
     overlay = std::make_unique<SearchOverlay>(service);
-    appearance::apply(service.settings, registry.style_sheet());
+    appearance::apply(service.settings);
     setCentralWidget(registry.create("shell", context, this));
     auto *tray_menu = new QMenu(this);
     auto *show_action = tray_menu->addAction(QCoreApplication::translate("Fora.Deck", "Open Fora.Deck"));
@@ -233,12 +232,11 @@ MainWindow::MainWindow(DesktopService &service)
 }
 
 MainWindow::~MainWindow() {
-    // Destroy plugin factories and widgets before unloading their code.
+    // Stop theme updates before destroying the widgets.
     disconnect(service.findChild<PluginPresentation *>(), nullptr, this, nullptr);
     delete takeCentralWidget();
     for (auto *dialog : findChildren<QDialog *>(QString{}, Qt::FindDirectChildrenOnly))
         delete dialog;
-    registry = UiRegistry{};
     appearance::set_icon_theme({});
     qApp->setWindowIcon(appearance::logo());
 }
@@ -275,7 +273,7 @@ void MainWindow::create_actions() {
             service.navigate("plugins");
             return;
         }
-        auto *dialog = registry.create_default("settings_plugins", context, this);
+        auto *dialog = registry.create("settings_plugins", context, this);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->show();
     });
@@ -496,7 +494,7 @@ void MainWindow::apply_theme_images() {
 }
 
 void MainWindow::apply_settings() {
-    appearance::apply(service.settings, registry.style_sheet());
+    appearance::apply(service.settings);
     refresh_icons();
     for (auto *control : findChildren<QAbstractButton *>()) {
         control->setIconSize(QSize(appearance::scaled(service.settings, 20), appearance::scaled(service.settings, 20)));
@@ -533,68 +531,7 @@ void MainWindow::apply_settings() {
     update_layout();
 }
 
-void MainWindow::load_plugins() {
-    if (service.safe_mode()) {
-        context.parameters.insert("available_plugins", QStringList{});
-        return;
-    }
-    const QDir directory(QApplication::applicationDirPath() + "/plugins");
-    QStringList available;
-    QVariantMap metadata;
-    QVariantMap errors;
-    const auto enabled = service.settings.value("plugins/enabled").toStringList();
-    const auto report_error = [this, &errors](const QString &id, const QString &error) {
-        errors.insert(id, error);
-        if (service.settings.value("plugins/enabled").toStringList().contains(id))
-            QTimer::singleShot(0, &service, [this, id, error] {
-                service.notify(QCoreApplication::translate("Fora.Deck", "Could not load ") + id + ": " + error);
-            });
-    };
-    for (const auto &file : directory.entryInfoList(QDir::Files | QDir::NoSymLinks, QDir::Name)) {
-        if (!QLibrary::isLibrary(file.fileName()))
-            continue;
-        const auto id = file.fileName();
-        available.append(id);
-        try {
-            auto loader = std::make_unique<QPluginLoader>(file.absoluteFilePath());
-            const auto embedded = loader->metaData();
-            metadata.insert(id, embedded.value("MetaData").toObject().toVariantMap());
-            const auto compatibility_error = UiRegistry::plugin_compatibility_error(embedded);
-            if (!compatibility_error.isEmpty()) {
-                report_error(id, compatibility_error);
-                continue;
-            }
-            if (!enabled.contains(id))
-                continue;
-            // Registry callbacks may outlive a failed transaction or the loader itself.
-            loader->setLoadHints(QLibrary::PreventUnloadHint);
-            auto *instance = loader->instance();
-            auto *plugin = qobject_cast<UiPlugin *>(instance);
-            if (!plugin && instance && embedded.value("IID").toString() == UiRegistry::previous_plugin_iid)
-                plugin = static_cast<UiPlugin *>(instance->qt_metacast(UiRegistry::previous_plugin_iid));
-            if (!plugin) {
-                report_error(id, loader->errorString());
-                continue;
-            }
-            // Allocate loader ownership before publishing registry callbacks.
-            plugins.push_back(std::move(loader));
-            const auto error =
-                registry.configure_transaction([plugin](UiRegistry &candidate) { plugin->configure(candidate); });
-            if (!error.isEmpty())
-                report_error(id, error);
-        } catch (const std::exception &error) {
-            report_error(id, QString::fromUtf8(error.what()));
-        } catch (...) {
-            report_error(id, QCoreApplication::translate("Fora.Deck", "Unknown C++ exception while loading plugin."));
-        }
-    }
-    context.parameters.insert("available_plugins", available);
-    context.parameters.insert("plugin_metadata", metadata);
-    context.parameters.insert("plugin_errors", errors);
-}
-
 void MainWindow::update_layout() {
-    // A custom plugin shell manages its own layout.
     if (centralWidget())
         for (auto *splitter : centralWidget()->findChildren<QSplitter *>("library_splitter"))
             if (auto *library = dynamic_cast<LibrarySplitter *>(splitter))

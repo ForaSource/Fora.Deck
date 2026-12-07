@@ -30,8 +30,9 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 | `profile_settings_test` | Typed settings in backups, malformed values, retention of the destination's credential marker, and preservation of previous settings during restore. |
 | `library_model_test` and `path_search_test` | Application filters, ranking and sorting, CPU/RAM display, directory browsing with file metadata, bounded results, cancellation, and calculator queries. |
 | `notification_banner_test` | Action activation, replacement and dismissal, and the countdown when the parent window is hidden. |
-| `update_checker_test` and `ui_registry_test` | Offline release selection, update error and cancellation paths, and plugin compatibility and configuration rollback. |
-| `plugin_package_test`, `plugin_catalog_test`, `plugin_presentation_test`, `plugin_native_test`, `plugin_javascript_test`, and `plugin_runner_test` | Verified package bytes, catalog permissions and confirmations, scoped presentation, both SDK examples, and JavaScript isolation and protocol behavior. |
+| `update_checker_test` | Offline release selection, update errors and cancellation. |
+| `plugin_package_test`, `plugin_catalog_test`, `plugin_presentation_test`, `plugin_javascript_test`, and `plugin_runner_test` | Verified package bytes, catalog permissions and confirmations, scoped presentation, the JavaScript example, isolation and protocol behavior. |
+| `plugin_native_test` | C++ approval and loading with a shared profile staging fixture, ignoring original UI modules, and rejecting an unsafe temporary directory on Linux. |
 
 The interactive checks below cover OS integrations such as installers, mounted drives and desktop sessions.
 

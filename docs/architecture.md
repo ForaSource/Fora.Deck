@@ -96,11 +96,9 @@ widget scopes. It resolves the style for the main window, popups, menus, and too
 the widgets. Separate Qt windows are tracked as they appear so changing or disabling a theme also updates
 surfaces that are already open. Protected controls and trusted confirmations stay outside this path.
 
-[`UiRegistry.h`](../desktop/UiRegistry.h) still owns built-in widget factories and
-the original `UiPlugin` interface. Native plugins run in the application process
-and require a matching compiler, runtime and ABI. Configuration of an original
-module retains the registry address and rolls back factory and style changes on
-exception. See [Plugins](plugins.md) for authoring and trust requirements.
+[`UiRegistry.h`](../desktop/UiRegistry.h) owns built-in widget factories. C++ plugins use `PluginV1`,
+run in the application process, and require a matching compiler, runtime and ABI.
+See [Plugins](plugins.md#native-binaries-and-dependencies) for native loading and dependency trust.
 
 ## Build and delivery boundaries
 

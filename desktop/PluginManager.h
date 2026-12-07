@@ -20,7 +20,7 @@ public:
     bool has_selected_theme() const;
     QString selected_theme() const;
     QList<QPair<QString, QString>> available_themes() const;
-    QWidget *create_page(const QVariantMap &legacy_context, QWidget *parent);
+    QWidget *create_page(QWidget *parent);
 
 private:
     struct Session;
