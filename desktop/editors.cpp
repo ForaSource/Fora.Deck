@@ -482,7 +482,9 @@ protected:
         icon_painter.translate(size.width() / 2.0, size.height() / 2.0);
         const double angle = turn.currentValue().isValid() ? turn.currentValue().toDouble() : isChecked() ? 90.0 : 0.0;
         icon_painter.rotate(angle);
-        appearance::icon("chevron_right", palette().color(QPalette::PlaceholderText))
+        const auto colors = PluginPresentation::widget_palette(*this);
+        const QColor themed(colors.value(isChecked() || isDown() ? "accentText" : "text").toString());
+        appearance::icon("chevron_right", themed.isValid() ? themed : palette().color(QPalette::PlaceholderText))
             .paint(&icon_painter, QRect(-size.width() / 2, -size.height() / 2, size.width(), size.height()));
         icon_painter.end();
         option.icon = QIcon(icon_image);
@@ -496,6 +498,7 @@ public:
         setIcon(appearance::icon("chevron_right"));
         setProperty("quiet", true);
         setProperty("disclosure", true);
+        setProperty("plugin_painted_control", true);
         setCheckable(true);
         setAutoDefault(false);
         connect(&turn, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
@@ -527,6 +530,7 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
     heading->setSpacing(form_spacing);
     auto *heading_icon = new QLabel;
     const auto heading_size = appearance::scaled(*settings, 24);
+    heading_icon->setProperty("accent_icon", editing ? "edit" : "add_app");
     heading_icon->setPixmap(appearance::icon(editing ? "edit" : "add_app", dialog->palette().color(QPalette::Link))
                                 .pixmap(heading_size, heading_size));
     heading->addWidget(heading_icon);

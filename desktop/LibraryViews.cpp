@@ -618,12 +618,21 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         const auto rect = option.rect.adjusted(2, 2, -2, -2);
-        if (option.state & QStyle::State_Selected)
-            appearance::paint_selection(*painter, QRectF(rect).adjusted(.5, .5, -.5, -.5), option.palette, 6,
+        const auto colors = option.widget ? PluginPresentation::widget_palette(*option.widget) : QJsonObject{};
+        const bool selected = option.state & QStyle::State_Selected;
+        const QColor themed_text(colors.value(selected ? "accentText" : "text").toString());
+        if (selected) {
+            auto selection_palette = option.palette;
+            if (themed_text.isValid()) {
+                const QColor marker(colors.value("selectionMarker").toString());
+                selection_palette.setColor(QPalette::Link, marker.isValid() ? marker : themed_text);
+            }
+            appearance::paint_selection(*painter, QRectF(rect).adjusted(.5, .5, -.5, -.5), selection_palette, 6,
                                         option.state & QStyle::State_HasFocus);
-        else if (option.state & (QStyle::State_MouseOver | QStyle::State_HasFocus)) {
-            painter->setPen(option.state & QStyle::State_HasFocus ? QPen(option.palette.color(QPalette::Link), 2)
-                                                                  : QPen(Qt::NoPen));
+        } else if (option.state & (QStyle::State_MouseOver | QStyle::State_HasFocus)) {
+            const QColor accent(colors.value("accent").toString());
+            const auto focus_color = accent.isValid() ? accent : option.palette.color(QPalette::Link);
+            painter->setPen(option.state & QStyle::State_HasFocus ? QPen(focus_color, 2) : QPen(Qt::NoPen));
             painter->setBrush(option.state & QStyle::State_MouseOver ? option.palette.alternateBase()
                                                                      : QBrush(Qt::NoBrush));
             painter->drawRoundedRect(rect, 6, 6);
@@ -632,9 +641,9 @@ public:
         const auto count = index.data(Qt::UserRole + 1).toString();
         const int count_width = option.fontMetrics.horizontalAdvance(count) + 20;
         const auto body = rect.adjusted(12, 0, -12, 0);
-        painter->setPen(option.palette.color(QPalette::PlaceholderText));
+        painter->setPen(themed_text.isValid() ? themed_text : option.palette.color(QPalette::PlaceholderText));
         painter->drawText(body, Qt::AlignRight | Qt::AlignVCenter, count);
-        painter->setPen(option.palette.color(QPalette::Text));
+        painter->setPen(themed_text.isValid() ? themed_text : option.palette.color(QPalette::Text));
         painter->drawText(body.adjusted(0, 0, -count_width, 0), Qt::AlignLeft | Qt::AlignVCenter,
                           option.fontMetrics.elidedText('#' + index.data(Qt::UserRole).toString(), Qt::ElideRight,
                                                         qMax(0, body.width() - count_width)));

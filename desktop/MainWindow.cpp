@@ -451,15 +451,23 @@ void MainWindow::refresh_actions() {
 }
 
 void MainWindow::refresh_icons() {
+    const auto icons = service.findChild<PluginPresentation *>()->image_theme().value("icons").toObject();
+    const QColor icon_color(icons.value("color").toString());
     for (auto *action : findChildren<QAction *>())
         if (const auto icon_name = action->property("appearance_icon").toString(); !icon_name.isEmpty())
             action->setIcon(appearance::icon(icon_name));
     for (auto *control : findChildren<QAbstractButton *>()) {
         const auto icon_name = control->property("appearance_icon").toString();
-        if (!icon_name.isEmpty())
-            control->setIcon(appearance::icon(icon_name, control->property("primary").toBool()
-                                                             ? QColor("#181A1D")
-                                                             : control->palette().color(QPalette::PlaceholderText)));
+        if (!icon_name.isEmpty()) {
+            const auto primary = control->property("primary").toBool();
+            const auto palette = PluginPresentation::widget_palette(*control);
+            const QColor themed(palette.value(primary ? "accentText" : "text").toString());
+            const auto color = themed.isValid() && (!primary && icon_color.isValid()) ? icon_color
+                               : themed.isValid()                                     ? themed
+                               : primary                                              ? QColor("#181A1D")
+                                         : control->palette().color(QPalette::PlaceholderText);
+            control->setIcon(appearance::icon(icon_name, color));
+        }
     }
 }
 

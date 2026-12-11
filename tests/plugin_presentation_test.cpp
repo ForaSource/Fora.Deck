@@ -14,8 +14,10 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QScrollArea>
 #include <QSignalSpy>
+#include <QSlider>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QSystemTrayIcon>
@@ -27,6 +29,7 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include "appearance.h"
 #include "Database.h"
 #include "DesktopService.h"
 #include "MainWindow.h"
@@ -46,6 +49,7 @@ private slots:
     void theme_colors_icons_and_replaces_branding();
     void theme_colors_drop_zone_and_prompt_in_both_add_dialogs();
     void theme_separates_windows_menus_and_tooltips();
+    void palette_themes_native_control_states();
     void rejected_panel_keeps_working_description();
 };
 
@@ -776,6 +780,79 @@ void PluginPresentationTest::theme_separates_windows_menus_and_tooltips() {
     QCOMPARE(dialog.styleSheet(), original_dialog);
     QVERIFY(menu.styleSheet().isEmpty());
     QToolTip::hideText();
+}
+
+void PluginPresentationTest::palette_themes_native_control_states() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
+    settings.setValue("appearance/theme", "dark");
+    const auto old_palette = qApp->palette();
+    const auto old_style = qApp->styleSheet();
+    const auto old_font = qApp->font();
+    const auto restore_appearance = qScopeGuard([&] {
+        qApp->setStyleSheet(old_style);
+        qApp->setPalette(old_palette);
+        qApp->setFont(old_font);
+    });
+    appearance::apply(settings);
+
+    QWidget root;
+    QVBoxLayout layout(&root);
+    QPushButton primary("Save workspace");
+    primary.setProperty("primary", true);
+    QProgressBar progress;
+    progress.setRange(0, 100);
+    progress.setValue(50);
+    QListWidget list;
+    list.addItem("Example");
+    list.setCurrentRow(0);
+    QSlider slider(Qt::Horizontal);
+    slider.setRange(0, 10);
+    slider.setValue(5);
+    for (auto *widget : {static_cast<QWidget *>(&primary), static_cast<QWidget *>(&progress),
+                         static_cast<QWidget *>(&list), static_cast<QWidget *>(&slider)})
+        layout.addWidget(widget);
+    root.resize(360, 260);
+    root.show();
+
+    const auto pixel = [](QWidget &widget, const QPoint &point) {
+        const auto image = widget.grab().toImage();
+        return image.pixelColor((QPointF(point) * image.devicePixelRatio()).toPoint());
+    };
+    const auto button_fill = [&] { return pixel(primary, {14, primary.height() / 2}); };
+    const auto row = list.visualItemRect(list.item(0));
+    const auto row_fill = [&] { return pixel(*list.viewport(), {row.right() - 15, row.center().y()}); };
+    const auto original = button_fill();
+
+    PluginPresentation presentation;
+    presentation.apply_region("library", &root);
+    const QJsonObject palette{{"background", "#15111d"},
+                              {"surface", "#231a2e"},
+                              {"text", "#f3ecfa"},
+                              {"accent", "#bc94eb"},
+                              {"accentText", "#251535"}};
+    QVERIFY(presentation.publish("violet", "ui.themes.publish", {{"theme", QJsonObject{{"palette", palette}}}})
+                .contains("result"));
+    presentation.choose_theme("violet");
+    primary.setDown(true);
+    const auto pressed = button_fill();
+    primary.setDown(false);
+    const auto active = button_fill();
+    primary.setEnabled(false);
+    const auto disabled = button_fill();
+    const QList<QColor> actual{active,
+                               pressed,
+                               disabled,
+                               row_fill(),
+                               pixel(progress, {progress.width() * 3 / 4, progress.height() / 2}),
+                               pixel(slider, {slider.width() / 4, slider.height() / 2})};
+    const QList<QColor> expected{QColor("#bc94eb"), QColor("#a984d4"), QColor("#231a2e"),
+                                 QColor("#bc94eb"), QColor("#231a2e"), QColor("#231a2e")};
+    QCOMPARE(actual, expected);
+    primary.setEnabled(true);
+    presentation.choose_theme({});
+    QCOMPARE(button_fill(), original);
 }
 
 void PluginPresentationTest::rejected_panel_keeps_working_description() {
