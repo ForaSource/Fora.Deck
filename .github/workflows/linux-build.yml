@@ -41,8 +41,25 @@ jobs:
       - name: Install build and desktop dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build clang clang-tidy ccache pkg-config libx11-dev libxcb-randr0-dev libxcb-res0-dev libsecret-1-dev libgl1-mesa-dev libegl1 \
+          sudo apt-get install -y --no-install-recommends ninja-build clang ccache pkg-config libx11-dev libxcb-randr0-dev libxcb-res0-dev libsecret-1-dev libgl1-mesa-dev libegl1 \
             libxkbcommon-x11-0 libxcb-cursor0 xvfb xauth dbus-x11 desktop-file-utils bubblewrap
+
+      - name: Install Clang-Tidy
+        if: matrix.preset == 'linux-clang-debug'
+        run: sudo apt-get install -y --no-install-recommends clang-tidy-20
+
+      - name: Prepare Bubblewrap on the baseline runner
+        if: matrix.preset == 'linux-debug' && matrix.browser_extension == 'OFF'
+        run: |
+          probe_bwrap() {
+            /usr/bin/bwrap --unshare-all --unshare-user --disable-userns --as-pid-1 --die-with-parent \
+              --new-session --uid 65534 --gid 65534 --ro-bind / / -- /usr/bin/true
+          }
+          if ! probe_bwrap; then
+            sudo apt-get install -y --no-install-recommends apparmor-profiles
+            sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+            probe_bwrap
+          fi
 
       - name: Install Qt
         uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
@@ -65,10 +82,14 @@ jobs:
           BROWSER_EXTENSION: ${{ matrix.browser_extension }}
         run: |
           ccache --max-size=200M
-          tidy_enabled=OFF
-          if [ "$BUILD_PRESET" = linux-clang-debug ]; then tidy_enabled=ON; fi
+          tidy_args=(-DFORADECK_ENABLE_CLANG_TIDY=OFF)
+          if [ "$BUILD_PRESET" = linux-clang-debug ]; then
+            # LLVM 20 fixes a false use-after-free in Qt's QPointer (llvm/llvm-project#85224).
+            tidy_args=(-DFORADECK_ENABLE_CLANG_TIDY=ON -DFORADECK_CLANG_TIDY=/usr/bin/clang-tidy-20)
+            clang-tidy-20 --version
+          fi
           cmake --preset "$BUILD_PRESET" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DFORADECK_ENABLE_CLANG_TIDY="$tidy_enabled" -DFORADECK_ENABLE_BROWSER_EXTENSION="$BROWSER_EXTENSION"
+            "${tidy_args[@]}" -DFORADECK_ENABLE_BROWSER_EXTENSION="$BROWSER_EXTENSION"
 
       - name: Build
         env:
@@ -146,7 +167,7 @@ jobs:
           sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates git build-essential cmake ninja-build python3 curl file dpkg-dev pkg-config \
-            qt6-base-dev qt6-svg-dev qt6-declarative-dev qt6-wayland qt6-tools-dev qt6-l10n-tools libx11-dev libxcb-randr0-dev libxcb-res0-dev libsecret-1-dev desktop-file-utils xvfb xauth dbus-x11 bubblewrap
+            qt6-base-dev qt6-svg-dev qt6-svg-plugins qt6-declarative-dev qt6-wayland qt6-tools-dev qt6-l10n-tools libx11-dev libxcb-randr0-dev libxcb-res0-dev libsecret-1-dev desktop-file-utils xvfb xauth dbus-x11 bubblewrap
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
