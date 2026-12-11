@@ -4,6 +4,78 @@
 <context>
     <name>Fora.Deck</name>
     <message>
+        <source>Quick actions</source>
+        <translation>Быстрые действия</translation>
+    </message>
+    <message>
+        <source>Tag</source>
+        <translation>Тег</translation>
+    </message>
+    <message>
+        <source>Star</source>
+        <translation>Звезда</translation>
+    </message>
+    <message>
+        <source>Play</source>
+        <translation>Воспроизведение</translation>
+    </message>
+    <message>
+        <source>Web</source>
+        <translation>Интернет</translation>
+    </message>
+    <message>
+        <source>Keyboard</source>
+        <translation>Клавиатура</translation>
+    </message>
+    <message>
+        <source>Palette</source>
+        <translation>Палитра</translation>
+    </message>
+    <message>
+        <source>Lock</source>
+        <translation>Замок</translation>
+    </message>
+    <message>
+        <source>Coral</source>
+        <translation>Коралловый</translation>
+    </message>
+    <message>
+        <source>Amber</source>
+        <translation>Янтарный</translation>
+    </message>
+    <message>
+        <source>Mint</source>
+        <translation>Мятный</translation>
+    </message>
+    <message>
+        <source>Blue</source>
+        <translation>Голубой</translation>
+    </message>
+    <message>
+        <source>Violet</source>
+        <translation>Фиолетовый</translation>
+    </message>
+    <message>
+        <source>Pink</source>
+        <translation>Розовый</translation>
+    </message>
+    <message>
+        <source>Icon</source>
+        <translation>Значок</translation>
+    </message>
+    <message>
+        <source>Color</source>
+        <translation>Цвет</translation>
+    </message>
+    <message>
+        <source>Launches</source>
+        <translation>Запусков</translation>
+    </message>
+    <message>
+        <source>Last launch</source>
+        <translation>Последний запуск</translation>
+    </message>
+    <message>
         <source>JavaScript: isolated</source>
         <translation>JavaScript: с изоляцией</translation>
     </message>

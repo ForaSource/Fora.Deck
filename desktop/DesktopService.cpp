@@ -241,6 +241,13 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
     connect(worker, &Manager::tag_renamed, this, [this](const QString &old_name, const QString &new_name) {
         if (old_name.isEmpty())
             return;
+        auto styles = settings.value("appearance/tags").toMap();
+        const auto style = styles.take(tag_name_key(old_name));
+        if (style.isValid()) {
+            if (!new_name.isEmpty())
+                styles.insert(tag_name_key(new_name), style);
+            settings.setValue("appearance/tags", styles);
+        }
         files->rename_tag(old_name, new_name);
         filter.set_query(search_query::rewrite_tag(filter.text(), old_name, new_name));
         auto renamed_tags = current_tags;

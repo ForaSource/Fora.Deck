@@ -507,6 +507,12 @@ void appearance::apply(const QSettings &settings) {
         QComboBox { padding-right: 1.75em; }
         QComboBox::drop-down { border: none; width: 1.65em; }
         QComboBox::down-arrow { image: url(:/assets/combobox-chevron.png); width: 0.8em; height: 0.55em; }
+        QPushButton[icon_only="true"][quiet="true"] { padding: 6px 2px; text-align: center; }
+        QPushButton#library_actions::menu-indicator { image: none; width: 0px; }
+        QComboBox#library_sort { background: transparent; border-color: transparent; }
+        QComboBox#library_sort:hover { background: %17; }
+        QComboBox#library_sort:focus { border-color: %16; }
+        QFrame#inspector_location { background: %5; border: none; border-radius: 10px; }
         QFrame#inspector_separator { background: %6; border: none; }
         QTextEdit#inspector_application_path { background: transparent; color: %4; border: 1px solid transparent; }
         QTextEdit#inspector_application_path:focus { border-color: %16; border-radius: 5px; }

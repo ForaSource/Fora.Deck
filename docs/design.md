@@ -13,9 +13,10 @@ model, filtering, sorting and selection. Related rows share
 a surface; spacing and thin dividers separate groups. Primary launch actions use
 coral and placement for emphasis. In the inspector, launch precedes tags and technical details;
 browser launch-profile controls stay next to it. Removal is separated from the other actions.
-The toolbar keeps the add command and its adjacent menu grouped, with a neutral surface.
+The search toolbar keeps the add command next to search. Discovery is in the library actions menu.
 The current workspace determines whether the command opens the application editor or the My files form.
-The inspector gives the full launch target its own width, with path actions below.
+Launch count and last launch time share one row in the inspector. The full selectable launch target
+sits above quick actions with their configured shortcuts. Local paths emphasize the final component.
 Status color belongs to a small indicator or
 message, with text describing the state.
 
@@ -38,7 +39,8 @@ the displayed frame; resizing cancels the transition. Disabled interface or syst
 
 Navigation groups library, favorites and running applications above scenarios and saved files;
 tags have their own searchable group. Settings and help sit at the bottom.
-The library header contains sorting, the list/cards choice and a menu for library operations.
+Sidebar tag icons use a per-tag color and the selected text color on highlighted rows.
+The library header has a favorites-first shortcut, the sort menu and a library actions menu containing the view choices.
 Removal appears in the inspector, application menu and bulk footer instead of the permanent header.
 The ordinary footer shows keyboard hints and details; selecting several applications replaces it with bulk actions.
 Toolbars wrap controls when the available width or text scale no longer permits one row.
