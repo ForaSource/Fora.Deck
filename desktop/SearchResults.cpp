@@ -203,7 +203,8 @@ public:
                                       height);
             const auto badge_palette = QApplication::palette();
             painter->setPen(Qt::NoPen);
-            const QColor badge_surface(theme.value("surface").toString());
+            // Use the surrounding popup color so the shortcut still has a visible chip on an unselected row.
+            const QColor badge_surface(theme.value(selected ? "surface" : "background").toString());
             const QColor badge_text(theme.value("text").toString());
             painter->setBrush(badge_surface.isValid() ? QBrush(badge_surface) : badge_palette.button());
             painter->drawRoundedRect(shortcut_rect, 5, 5);
