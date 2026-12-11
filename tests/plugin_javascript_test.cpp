@@ -1,5 +1,6 @@
 #include <QAction>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -7,12 +8,15 @@
 #include <QFileDialog>
 #include <QLabel>
 #include <QListWidget>
+#include <QMenu>
 #include <QProcess>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QTabBar>
 #include <QTemporaryDir>
+#include <QTextEdit>
 #include <QTimer>
+#include <QTreeView>
 #include <QtTest>
 
 #include "Database.h"
@@ -23,6 +27,17 @@
 
 class PluginJavaScriptTest : public QObject {
     Q_OBJECT
+    static bool can_run_javascript() {
+#ifdef Q_OS_LINUX
+        QProcess probe;
+        probe.start("/usr/bin/bwrap", {"--unshare-all", "--unshare-user", "--disable-userns", "--as-pid-1", "--uid",
+                                       "65534", "--gid", "65534", "--ro-bind", "/", "/", "--", "/usr/bin/true"});
+        return probe.waitForFinished(3000) && probe.exitStatus() == QProcess::NormalExit && probe.exitCode() == 0;
+#else
+        return true;
+#endif
+    }
+
 private slots:
     void permission_presets_and_manual_changes_are_staged_until_saved() {
         QTemporaryDir profile;
@@ -175,14 +190,127 @@ private slots:
         }
     }
 
-    void enables_and_disables_the_sample_from_the_sidebar() {
-#ifdef Q_OS_LINUX
-        QProcess probe;
-        probe.start("/usr/bin/bwrap", {"--unshare-all", "--unshare-user", "--disable-userns", "--as-pid-1", "--uid",
-                                       "65534", "--gid", "65534", "--ro-bind", "/", "/", "--", "/usr/bin/true"});
-        if (!probe.waitForFinished(3000) || probe.exitStatus() != QProcess::NormalExit || probe.exitCode() != 0)
+    void library_with_violet_theme() {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        const auto database_path = profile.filePath("foradeck.db");
+        {
+            Database database(database_path);
+            app_record record;
+            record.name = "Studio";
+            record.path = QCoreApplication::applicationFilePath();
+            record.tags = {"design", "work"};
+            record.favorite = true;
+            const auto id = database.save_application(record);
+            database.record_launch(id);
+            database.record_launch(id);
+            record.name = "Archive";
+            record.path = profile.filePath("Archive.exe");
+            record.favorite = false;
+            record.tags.clear();
+            database.save_application(record);
+        }
+        const QDir root(profile.path());
+        QVERIFY(root.mkpath("addons/violet"));
+        const QDir target(root.filePath("addons/violet"));
+        const QDir source(QString::fromUtf8(SAMPLE_JS_DIR) + "/../javascript-violet-theme");
+        for (const auto *name : {"manifest.json", "main.js"})
+            QVERIFY(QFile::copy(source.filePath(name), target.filePath(name)));
+        const auto package = foradeck::read_plugin_package(target.filePath("manifest.json"));
+        QVERIFY2(package.error.isEmpty(), qPrintable(package.error));
+        QSettings approvals(profile.filePath("plugin-authorizations.ini"), QSettings::IniFormat);
+        const auto prefix = "packages/" + package.id + "/";
+        approvals.setValue(prefix + "digest", package.digest.toHex());
+        approvals.setValue(prefix + "enabled", true);
+        approvals.sync();
+        QSettings settings(profile.filePath("settings.ini"), QSettings::IniFormat);
+        settings.setValue("onboarding/completed", false);
+        settings.sync();
+
+        DesktopService service(nullptr, profile.path(), database_path);
+        service.settings.setValue("appearance/animations", false);
+        service.settings.setValue("appearance/theme", qEnvironmentVariable("FORADECK_TEST_THEME", "dark"));
+        service.settings.setValue("appearance/text_scale", qEnvironmentVariable("FORADECK_TEST_SCALE", "100").toInt());
+        service.settings.setValue("shortcuts/global", "");
+        service.settings.setValue("shortcuts/overlay", "");
+        MainWindow window(service);
+        window.resize(1520, 850);
+        window.show();
+        auto *presentation = service.findChild<PluginPresentation *>();
+        auto *view = window.findChild<QTreeView *>("application_list");
+        auto *cards = window.findChild<QListView *>("application_cards");
+        auto *sort = window.findChild<QComboBox *>("library_sort");
+        auto *star = window.findChild<QPushButton *>("favorites_first");
+        auto *actions = window.findChild<QPushButton *>("library_actions");
+        auto *path = window.findChild<QTextEdit *>("inspector_application_path");
+        auto *count = window.findChild<QLabel *>("inspector_launch_count");
+        auto *last = window.findChild<QLabel *>("inspector_last_launch");
+        QVERIFY(presentation && view && cards && sort && star && actions && actions->menu() && path && count && last);
+        QTRY_COMPARE(view->model()->rowCount(), 2);
+        const auto first = [&] { return view->model()->index(0, 0); };
+        QCOMPARE(first().data().toString(), QStringLiteral("Archive"));
+        view->setCurrentIndex(first());
+        QTRY_COMPARE(count->text(), QStringLiteral("0"));
+        QCOMPARE(last->text(), QStringLiteral("Never"));
+        star->click();
+        QCOMPARE(sort->currentIndex(), 2);
+        QCOMPARE(service.settings.value("library/sort").toInt(), 2);
+        QCOMPARE(first().data().toString(), QStringLiteral("Studio"));
+        view->setCurrentIndex(first());
+        QTRY_COMPARE(count->text(), QStringLiteral("2"));
+        QVERIFY(last->text() != "Never");
+        const auto native_path = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+        QCOMPARE(path->toolTip(), native_path);
+        if (QGuiApplication::platformName() == "offscreen") {
+            path->selectAll();
+            path->copy();
+            QCOMPARE(QApplication::clipboard()->text(), native_path);
+            path->moveCursor(QTextCursor::Start);
+        }
+        const auto capture = [&](const QString &file) {
+            const auto directory = qEnvironmentVariable("FORADECK_TEST_CAPTURES");
+            if (!directory.isEmpty())
+                QVERIFY(window.grab().save(QDir(directory).filePath(file)));
+        };
+        QCoreApplication::processEvents();
+        capture("library.png");
+        if (!can_run_javascript())
             QSKIP("This environment cannot create the required bubblewrap namespaces");
-#endif
+        QTRY_VERIFY(presentation->themes().contains(package.id));
+        service.settings.setValue("appearance/plugin_theme", package.id);
+        emit service.appearance_changed();
+        QTRY_COMPARE(presentation->favorite_color(), QColor("#f0c48b"));
+        QTRY_VERIFY(path->isVisible());
+        QCoreApplication::processEvents();
+        capture("library-violet.png");
+        auto *copy = window.findChild<QPushButton *>("inspector_copy_path");
+        auto *hint = window.findChild<QLabel *>("inspector_copy_path_hint");
+        auto *action = window.findChild<QAction *>("copy_path");
+        QVERIFY(copy && copy->isEnabled() && hint && action);
+        action->setShortcut(QKeySequence("Ctrl+Shift+P"));
+        QCOMPARE(hint->text(), action->shortcut().toString(QKeySequence::NativeText));
+        action->setShortcut({});
+        QVERIFY(hint->isHidden());
+        auto *location = window.findChild<QFrame *>("inspector_location");
+        QVERIFY(location);
+        QCOMPARE(location->grab().toImage().pixelColor(12, 3), QColor("#15111d"));
+        auto *cards_action = actions->menu()->findChild<QAction *>("library_cards");
+        QVERIFY(cards_action);
+        cards_action->trigger();
+        QTRY_VERIFY(cards->isVisible());
+        QCOMPARE(cards->currentIndex().data().toString(), QStringLiteral("Studio"));
+        star->click();
+        QCOMPARE(sort->currentIndex(), 0);
+        QCOMPARE(first().data().toString(), QStringLiteral("Archive"));
+        QCOMPARE(cards->currentIndex().data().toString(), QStringLiteral("Studio"));
+        service.clear_history();
+        QTRY_COMPARE(count->text(), QStringLiteral("0"));
+        QCOMPARE(last->text(), QStringLiteral("Never"));
+    }
+
+    void enables_and_disables_the_sample_from_the_sidebar() {
+        if (!can_run_javascript())
+            QSKIP("This environment cannot create the required bubblewrap namespaces");
         QTemporaryDir profile;
         QVERIFY(profile.isValid());
         const QDir root(profile.path());
