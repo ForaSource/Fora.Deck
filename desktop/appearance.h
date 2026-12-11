@@ -6,11 +6,15 @@
 #include <QSettings>
 
 class QPainter;
+class QJsonObject;
 
 namespace appearance {
-QIcon icon(const QString &name, const QColor &color = {});
+enum class icon_state { normal, navigation, navigation_selected };
+QIcon icon(const QString &name, const QColor &color = {}, icon_state state = icon_state::normal);
+bool set_icon_theme(const QJsonObject &icons);
 QIcon logo();
-void apply(const QSettings &settings, const QString &additional_style = {});
+QIcon themed_logo(const QJsonObject &branding);
+void apply(const QSettings &settings);
 bool is_dark(const QSettings &settings);
 int scaled(const QSettings &settings, int size);
 void paint_selection(QPainter &painter, const QRectF &rect, const QPalette &palette, qreal radius = 8,

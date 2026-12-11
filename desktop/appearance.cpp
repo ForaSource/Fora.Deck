@@ -3,16 +3,20 @@
 #include <QApplication>
 #include <QFocusEvent>
 #include <QFontDatabase>
+#include <QJsonObject>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
 #include <QStyle>
 #include <QStyleHints>
+#include <QSvgRenderer>
 
 #include "appearance.h"
 #include "WindowManager.h"
 
 namespace {
+QJsonObject icon_theme;
+
 class ButtonFocusFilter final : public QObject {
 public:
     using QObject::QObject;
@@ -51,8 +55,23 @@ protected:
 };
 }
 
-QIcon appearance::icon(const QString &name, const QColor &requested_color) {
-    const auto color = requested_color.isValid() ? requested_color : qApp->palette().color(QPalette::PlaceholderText);
+bool appearance::set_icon_theme(const QJsonObject &icons) {
+    if (icon_theme == icons)
+        return false;
+    icon_theme = icons;
+    return true;
+}
+
+QIcon appearance::icon(const QString &name, const QColor &requested_color, const icon_state state) {
+    QColor color;
+    if (state == icon_state::navigation_selected)
+        color = QColor(icon_theme.value("selectedColor").toString());
+    if (!color.isValid())
+        color = QColor(icon_theme.value("colors").toObject().value(name).toString());
+    if (!color.isValid() && (!requested_color.isValid() || state == icon_state::navigation))
+        color = QColor(icon_theme.value("color").toString());
+    if (!color.isValid())
+        color = requested_color.isValid() ? requested_color : qApp->palette().color(QPalette::PlaceholderText);
     QPixmap pixmap(64, 64);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
@@ -329,6 +348,33 @@ QIcon appearance::logo() {
     return result;
 }
 
+QIcon appearance::themed_logo(const QJsonObject &branding) {
+    if (!branding.contains("mark") && !branding.contains("color"))
+        return logo();
+    const auto resource = branding.value("mark").toString() == "forasource" ? ":/assets/forasource_mark.svg"
+                                                                            : ":/assets/fora_deck_mark.svg";
+    QSvgRenderer renderer(QString::fromLatin1(resource));
+    if (!renderer.isValid())
+        return logo();
+    const QColor color(branding.value("color").toString());
+    QIcon result;
+    for (const int size : {16, 20, 24, 32, 48, 64, 128, 256}) {
+        QPixmap frame(size, size);
+        frame.fill(Qt::transparent);
+        QPainter painter(&frame);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QRect rect(0, 0, size, size);
+        renderer.render(&painter, rect);
+        if (color.isValid()) {
+            painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            painter.fillRect(rect, color);
+        }
+        painter.end();
+        result.addPixmap(frame);
+    }
+    return result;
+}
+
 bool appearance::is_dark(const QSettings &settings) {
     WindowManager manager;
     manager.update_theme(settings.value("appearance/theme", "dark").toString(),
@@ -357,7 +403,7 @@ void appearance::paint_selection(QPainter &painter, const QRectF &rect, const QP
     }
 }
 
-void appearance::apply(const QSettings &settings, const QString &additional_style) {
+void appearance::apply(const QSettings &settings) {
     [[maybe_unused]] static auto *const focus_filter = [] {
         auto *result = new ButtonFocusFilter(qApp);
         qApp->installEventFilter(result);
@@ -484,6 +530,10 @@ void appearance::apply(const QSettings &settings, const QString &additional_styl
         QAbstractItemView::item:hover { background: %17; }
         QAbstractItemView::item:selected { background: %7; color: %1; }
         QAbstractItemView::item:focus { border-color: %16; }
+        QTreeWidget[workspace_table="true"]::item { border-width: 0; padding: 8px; }
+        QTreeWidget[workspace_table="true"]::item:first { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+        QTreeWidget[workspace_table="true"]::item:middle { border-radius: 0; }
+        QTreeWidget[workspace_table="true"]::item:last { border-top-left-radius: 0; border-bottom-left-radius: 0; }
         QListWidget#tag_list { background: transparent; }
         QListWidget[tag_selector="true"] { background: transparent; }
         QListWidget[tag_selector="true"]::item { padding: 3px 4px; }
@@ -499,6 +549,11 @@ void appearance::apply(const QSettings &settings, const QString &additional_styl
         QHeaderView::section { background: %2; color: %4; border: none; border-bottom: 1px solid %6; padding: 8px 12px; text-align: left; }
         QHeaderView::section:hover { color: %1; background: %3; }
         QScrollArea { border: none; background: transparent; }
+        QListWidget#plugin_list, QScrollArea#plugin_details { background: @inspector@; border: 1px solid %6; }
+        QScrollArea#plugin_details > QWidget, QScrollArea#plugin_details > QWidget > QWidget { background: transparent; }
+        QListWidget#plugin_list { padding: 4px; }
+        QAbstractScrollArea[rounded_surface="true"], QDialog#application_tags_dialog QScrollArea { border-radius: 12px; }
+        QPlainTextEdit[rounded_surface="true"] { padding: 6px; }
         QScrollBar:vertical { background: transparent; border: none; width: 12px; margin: 6px 3px; }
         QScrollBar::handle:vertical { background: %18; border: none; min-height: 32px; border-radius: 3px; }
         QScrollBar::handle:vertical:hover { background: %19; }
@@ -564,5 +619,5 @@ void appearance::apply(const QSettings &settings, const QString &additional_styl
     style.replace("@launch_height@", QString::number(scaled(settings, 44) - 16));
     style.replace("@navigation_height@", QString::number(scaled(settings, 40) - 20));
     style.replace("@indicator_size@", QString::number(scaled(settings, 18) - 4));
-    qApp->setStyleSheet(style + additional_style);
+    qApp->setStyleSheet(style);
 }

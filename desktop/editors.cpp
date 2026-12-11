@@ -28,6 +28,7 @@
 #include "DesktopService.h"
 #include "editors.h"
 #include "localization.h"
+#include "PluginPresentation.h"
 #include "UiHelpers.h"
 
 void confirm_application_termination(DesktopService &service, const qint64 id, QWidget *const parent) {
@@ -58,6 +59,15 @@ class FileDropZone final : public QWidget {
         return isEnabled() && available() && !paths.isEmpty() && (limit == 0 || paths.size() <= limit);
     }
 
+    void update_caption_color() {
+        const auto colors = PluginPresentation::widget_palette(*this);
+        const auto style = accepting && !colors.isEmpty()
+                               ? QStringLiteral("color: %1;").arg(colors.value("accentText").toString())
+                               : QString{};
+        if (caption->styleSheet() != style)
+            caption->setStyleSheet(style);
+    }
+
     void highlight(bool active) {
         if (accepting == active)
             return;
@@ -66,6 +76,7 @@ class FileDropZone final : public QWidget {
         caption->setText(active                ? QCoreApplication::translate("Fora.Deck", "Drop to check files")
                          : selection.isEmpty() ? prompt
                                                : selection);
+        update_caption_color();
         update();
     }
 
@@ -79,6 +90,8 @@ protected:
         }
         if (event->type() == QEvent::EnabledChange && !isEnabled())
             highlight(false);
+        if (event->type() == QEvent::StyleChange)
+            update_caption_color();
         return QWidget::event(event);
     }
 
@@ -91,11 +104,22 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setBrush(palette().color(accepting ? QPalette::Highlight : QPalette::Base));
-        painter.setPen(palette().color(accepting ? QPalette::Link : QPalette::Mid));
+        const auto colors = PluginPresentation::widget_palette(*this);
+        auto fill = palette().color(accepting ? QPalette::Highlight : QPalette::Base);
+        auto border = palette().color(accepting ? QPalette::Link : QPalette::Mid);
+        auto icon = palette().color(accepting ? QPalette::Link : QPalette::PlaceholderText);
+        if (!colors.isEmpty()) {
+            fill = QColor(colors.value(accepting ? "accent" : "surface").toString());
+            icon = QColor(colors.value(accepting ? "accentText" : "text").toString());
+            border = accepting ? fill : icon;
+            if (!accepting)
+                border.setAlphaF(0.35f);
+        }
+        painter.setBrush(fill);
+        painter.setPen(border);
         painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
         const int size = qMax(fontMetrics().height(), 18);
-        appearance::icon("download", palette().color(accepting ? QPalette::Link : QPalette::PlaceholderText))
+        appearance::icon("download", icon)
             .paint(&painter, QRect((width() - size) / 2, 9 - qRound(lift.currentValue().toReal()), size, size));
     }
 
@@ -458,7 +482,9 @@ protected:
         icon_painter.translate(size.width() / 2.0, size.height() / 2.0);
         const double angle = turn.currentValue().isValid() ? turn.currentValue().toDouble() : isChecked() ? 90.0 : 0.0;
         icon_painter.rotate(angle);
-        appearance::icon("chevron_right", palette().color(QPalette::PlaceholderText))
+        const auto colors = PluginPresentation::widget_palette(*this);
+        const QColor themed(colors.value(isChecked() || isDown() ? "accentText" : "text").toString());
+        appearance::icon("chevron_right", themed.isValid() ? themed : palette().color(QPalette::PlaceholderText))
             .paint(&icon_painter, QRect(-size.width() / 2, -size.height() / 2, size.width(), size.height()));
         icon_painter.end();
         option.icon = QIcon(icon_image);
@@ -472,6 +498,7 @@ public:
         setIcon(appearance::icon("chevron_right"));
         setProperty("quiet", true);
         setProperty("disclosure", true);
+        setProperty("plugin_painted_control", true);
         setCheckable(true);
         setAutoDefault(false);
         connect(&turn, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
@@ -503,6 +530,7 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
     heading->setSpacing(form_spacing);
     auto *heading_icon = new QLabel;
     const auto heading_size = appearance::scaled(*settings, 24);
+    heading_icon->setProperty("accent_icon", editing ? "edit" : "add_app");
     heading_icon->setPixmap(appearance::icon(editing ? "edit" : "add_app", dialog->palette().color(QPalette::Link))
                                 .pixmap(heading_size, heading_size));
     heading->addWidget(heading_icon);
@@ -833,6 +861,12 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
     save->setProperty("primary", true);
     save->setDefault(true);
     root->addWidget(buttons);
+    if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly)) {
+        presentation->apply_region(
+            "editors", dialog,
+            {{"body", root->itemAt(root->indexOf(body))}, {"actions", root->itemAt(root->indexOf(buttons))}});
+        QObject::connect(presentation, &PluginPresentation::changed, dialog, request_fit);
+    }
     const auto focus_name = context.parameters.value("focus_field").toString();
     auto *focus = focus_name.isEmpty() ? nullptr : dialog->findChild<QWidget *>(focus_name);
     if (focus && (launch_page->isAncestorOf(focus) || library_page->isAncestorOf(focus))) {
@@ -846,9 +880,10 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
         if (limit.isEmpty())
             return;
         const int width = qMin(appearance::scaled(*settings, 484), limit.width());
-        const int inner_width = qMax(1, width - 2 * margin);
+        const auto margins = root->contentsMargins();
+        const int inner_width = qMax(1, width - margins.left() - margins.right());
         const int form_width = qMax(inner_width, form->minimumSizeHint().width());
-        int height = 2 * margin;
+        int height = margins.top() + margins.bottom();
         for (int index = 0; index < root->count(); ++index) {
             auto *item = root->itemAt(index);
             if (item->isEmpty())
@@ -1173,6 +1208,10 @@ QDialog *tag_editor(const ui_context &context, QWidget *const parent) {
     buttons->button(QDialogButtonBox::Save)->setProperty("primary", true);
     buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("Fora.Deck", "Cancel"));
     layout->addWidget(buttons);
+    if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
+        presentation->apply_region(
+            "editors", dialog,
+            {{"body", layout->itemAt(layout->indexOf(name))}, {"actions", layout->itemAt(layout->indexOf(buttons))}});
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=] {
         const auto tag = name->text().trimmed();
@@ -1305,7 +1344,8 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
     tools->addWidget(up, 1, 0);
     tools->addWidget(down, 1, 1);
     form_layout->addLayout(tools);
-    root->addWidget(scroll(form), 1);
+    auto *body = scroll(form);
+    root->addWidget(body, 1);
     auto read_steps = [=] {
         QVector<scenario_step> steps;
         for (int row = 0; row < table->rowCount(); ++row) {
@@ -1350,6 +1390,10 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
     save_and_run->setAutoDefault(false);
     root->addWidget(save_and_run);
     root->addWidget(buttons);
+    if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
+        presentation->apply_region(
+            "editors", dialog,
+            {{"body", root->itemAt(root->indexOf(body))}, {"actions", root->itemAt(root->indexOf(buttons))}});
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     auto save_scenario = [=](const bool run) {
         scenario_record updated{dialog->property("saved_scenario_id").isValid()

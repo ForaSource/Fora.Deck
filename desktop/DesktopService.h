@@ -19,6 +19,7 @@
 #include "WorkspaceCoordinator.h"
 
 class Manager;
+class PluginCatalog;
 
 class DesktopService : public QObject {
     Q_OBJECT
@@ -26,6 +27,8 @@ class DesktopService : public QObject {
     Q_PROPERTY(QString section READ section NOTIFY navigation_changed)
     Q_PROPERTY(bool ready READ is_ready NOTIFY catalog_changed)
 private:
+    friend class PluginCatalog;
+    std::shared_ptr<std::atomic<quint64>> catalog_profile_revision = std::make_shared<std::atomic<quint64>>(0);
     std::shared_ptr<std::atomic<quint64>> request_sequence = std::make_shared<std::atomic<quint64>>(0);
     QThread worker_thread;
     Manager *worker;
@@ -280,6 +283,7 @@ signals:
     void scenario_steps_changed();
     void scenario_check_changed(qint64 id);
     void appearance_changed();
+    void theme_images_changed();
     void profile_state_changed();
     void profile_preview_ready(quint64 request_id, const QString &path, const profile_manifest &manifest);
     void paths_preview_ready(quint64 request_id, const QVector<path_relocation> &changes);

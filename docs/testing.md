@@ -30,7 +30,9 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 | `profile_settings_test` | Typed settings in backups, malformed values, retention of the destination's credential marker, and preservation of previous settings during restore. |
 | `library_model_test` and `path_search_test` | Application filters, ranking and sorting, CPU/RAM display, directory browsing with file metadata, bounded results, cancellation, and calculator queries. |
 | `notification_banner_test` | Action activation, replacement and dismissal, and the countdown when the parent window is hidden. |
-| `update_checker_test` and `ui_registry_test` | Offline release selection, update error and cancellation paths, and plugin compatibility and configuration rollback. |
+| `update_checker_test` | Offline release selection, update errors and cancellation. |
+| `plugin_package_test`, `plugin_catalog_test`, `plugin_presentation_test`, `plugin_javascript_test`, and `plugin_runner_test` | Verified package bytes, catalog permissions and confirmations, scoped presentation, the JavaScript example, isolation and protocol behavior. |
+| `plugin_native_test` | C++ approval and loading with a shared profile staging fixture, ignoring original UI modules, and rejecting an unsafe temporary directory on Linux. |
 
 The interactive checks below cover OS integrations such as installers, mounted drives and desktop sessions.
 
@@ -166,3 +168,27 @@ QT_LOGGING_RULES=foradeck.poll.debug=true ./cmake-build-linux-debug/foradeck
 ```
 
 Multi-config Windows builds place the executable under `tests/<configuration>/`. Do not run profiling when the task excludes benchmarks.
+
+## Plugin release checks
+
+- On baseline Linux CI, `FORADECK_REQUIRE_PLUGIN_SANDBOX=1` makes missing Bubblewrap namespaces a failing
+  check for the runner suite. Normal local runs retain an explicit skip for the positive runner cases when
+  namespaces are unavailable. The test for a missing launcher and the direct unsandboxed worker rejection do
+  not require namespaces.
+- On native Debian 13 with Bubblewrap and user namespaces enabled, run
+  `QT_QPA_PLATFORM=offscreen /usr/bin/foradeck --check-plugin-sandbox` for the installed DEB. Run the same
+  argument on the AppImage (set `APPIMAGE_EXTRACT_AND_RUN=1` if FUSE is unavailable). This is separate from
+  `--check-startup` and must succeed on both package types before the release is marked verified.
+- For Windows x64, run `foradeck.exe --check-plugin-sandbox` from both the portable package and a clean
+  installation. The check starts the packaged JavaScript worker, waits for readiness after an isolated theme
+  request, and returns a nonzero exit code on failure. It does not read or write a user profile.
+- In a disposable GUI profile, load the source-tree Midnight Tide theme and select it without granting catalog
+  access. In dark and light modes inspect the blue-green library frame and rows, the mint selection with a
+  dark green navigation stripe, the active and inactive glyph colors, and the amber filled stars. Check the
+  tinted mark in the sidebar, title bar and tray. Check the colors of the Quick Search window,
+  menus, and tooltips. In **Add** and **Add application**, check that the drop prompt remains readable before,
+  during, and after a valid drag. Disable the plugin and confirm the built-in appearance returns.
+  Check that the fixture is absent from all release archives.
+- On an installation created by the current Windows installer, check that the Start menu and optional desktop
+  shortcuts display the themed mark in both small and large views. Disable the theme and check that both shortcuts
+  show the default mark again.

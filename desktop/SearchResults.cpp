@@ -20,6 +20,7 @@
 #include "editors.h"
 #include "PathHelpers.h"
 #include "PlatformIntegration.h"
+#include "PluginPresentation.h"
 #include "SearchQuery.h"
 #include "SearchResults.h"
 
@@ -143,10 +144,18 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         const auto area = option.rect.adjusted(2, 2, -2, -2);
-        if (option.state & QStyle::State_Selected)
-            appearance::paint_selection(*painter, area, option.palette, appearance::scaled(service.settings, 8),
+        const auto theme = option.widget ? PluginPresentation::widget_palette(*option.widget) : QJsonObject{};
+        const bool selected = option.state & QStyle::State_Selected;
+        const QColor themed_text(theme.value(selected ? "accentText" : "text").toString());
+        if (selected) {
+            auto selection_palette = option.palette;
+            if (themed_text.isValid()) {
+                const QColor marker(theme.value("selectionMarker").toString());
+                selection_palette.setColor(QPalette::Link, marker.isValid() ? marker : themed_text);
+            }
+            appearance::paint_selection(*painter, area, selection_palette, appearance::scaled(service.settings, 8),
                                         option.state & QStyle::State_HasFocus);
-        else if (option.state & QStyle::State_MouseOver) {
+        } else if (option.state & QStyle::State_MouseOver) {
             painter->setBrush(option.palette.alternateBase());
             painter->setPen(Qt::NoPen);
             painter->drawRoundedRect(area, appearance::scaled(service.settings, 8),
@@ -175,8 +184,11 @@ public:
         if (entry.type != search_entry::kind::message)
             icon.paint(painter, icon_rect);
         painter->setFont(option.font);
-        painter->setPen(option.palette.color(entry.type == search_entry::kind::message ? QPalette::PlaceholderText
-                                                                                       : QPalette::Text));
+        const auto title_color = themed_text.isValid() ? themed_text
+                                                       : option.palette.color(entry.type == search_entry::kind::message
+                                                                                  ? QPalette::PlaceholderText
+                                                                                  : QPalette::Text);
+        painter->setPen(title_color);
         auto text_rect = area.adjusted(icon_size + 28, 0, -14, 0);
         if (compact && index.row() < 10 && entry.type != search_entry::kind::message) {
             const auto shortcut = QKeySequence(Qt::ALT | (index.row() == 9 ? Qt::Key_0 : Qt::Key_1 + index.row()))
@@ -191,14 +203,17 @@ public:
                                       height);
             const auto badge_palette = QApplication::palette();
             painter->setPen(Qt::NoPen);
-            painter->setBrush(badge_palette.button());
+            // Use the surrounding popup color so the shortcut still has a visible chip on an unselected row.
+            const QColor badge_surface(theme.value(selected ? "surface" : "background").toString());
+            const QColor badge_text(theme.value("text").toString());
+            painter->setBrush(badge_surface.isValid() ? QBrush(badge_surface) : badge_palette.button());
             painter->drawRoundedRect(shortcut_rect, 5, 5);
             painter->setFont(shortcut_font);
-            painter->setPen(badge_palette.color(QPalette::PlaceholderText));
+            painter->setPen(badge_text.isValid() ? badge_text : badge_palette.color(QPalette::PlaceholderText));
             painter->drawText(shortcut_rect, Qt::AlignCenter, shortcut);
             text_rect.setRight(shortcut_rect.left() - appearance::scaled(service.settings, 16));
             painter->setFont(option.font);
-            painter->setPen(option.palette.color(QPalette::Text));
+            painter->setPen(title_color);
         }
         const auto detail =
             entry.type == search_entry::kind::workspace ? entry.path : QDir::toNativeSeparators(entry.path);
@@ -210,7 +225,7 @@ public:
             auto detail_font = option.font;
             detail_font.setPixelSize(appearance::scaled(service.settings, 12));
             painter->setFont(detail_font);
-            painter->setPen(option.palette.color(QPalette::PlaceholderText));
+            painter->setPen(themed_text.isValid() ? themed_text : option.palette.color(QPalette::PlaceholderText));
             const auto path_rect = text_rect.adjusted(0, text_rect.height() / 2 + 2, 0, 0);
             painter->drawText(path_rect, Qt::AlignTop | Qt::AlignLeft,
                               QFontMetrics(detail_font).elidedText(detail, Qt::ElideMiddle, path_rect.width()));

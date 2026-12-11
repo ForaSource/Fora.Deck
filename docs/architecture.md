@@ -87,15 +87,18 @@ limits live in [`CatalogTypes.h`](../src/CatalogTypes.h) and
 
 ## UI extension boundary
 
-[`UiRegistry.h`](../desktop/UiRegistry.h) defines named widget factories, default
-regions, replacements, styles and the `UiPlugin` interface. Plugins are native
-code loaded into the application process. IID and Qt metadata checks reject some
-incompatible modules; they do not provide isolation or a stable compiler/runtime
-ABI. Only trusted modules built for a compatible environment should be enabled.
+The [plugin SDK](../sdk/foradeck/plugin_v1.h) exposes catalog collections and a
+declarative UI. JavaScript runs in a separate platform sandbox. Fora.Deck owns
+catalog validation, permissions, confirmation dialogs, persistence and widget creation.
+Plugin permissions and approved package digests belong to the local profile.
+[PluginPresentation](../desktop/PluginPresentation.cpp) validates theme descriptors and applies them to hosted Qt
+widget scopes. It resolves the style for the main window, popups, menus, and tooltips at the surface that owns
+the widgets. Separate Qt windows are tracked as they appear so changing or disabling a theme also updates
+surfaces that are already open. Protected controls and trusted confirmations stay outside this path.
 
-The registry remains at a stable address during plugin configuration. Failed
-configuration restores its previous contents. Optional plugin name, version and
-author metadata can be inspected without loading a disabled module.
+[`UiRegistry.h`](../desktop/UiRegistry.h) owns built-in widget factories. C++ plugins use `PluginV1`,
+run in the application process, and require a matching compiler, runtime and ABI.
+See [Plugins](plugins.md#native-binaries-and-dependencies) for native loading and dependency trust.
 
 ## Build and delivery boundaries
 

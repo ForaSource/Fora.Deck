@@ -15,6 +15,7 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QRegularExpressionValidator>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -29,6 +30,7 @@
 #include "GithubTokenStore.h"
 #include "localization.h"
 #include "PlatformIntegration.h"
+#include "PluginManager.h"
 #include "ProfileView.h"
 #include "SelectionButton.h"
 #include "SettingsView.h"
@@ -56,8 +58,8 @@ void checkbox(QWidget *const page, QSettings &settings, const QString &key, cons
     page->layout()->addWidget(control);
 }
 
-void choices(QWidget *const page, QSettings &settings, const QString &key, const QString &text,
-             const QList<QPair<QString, QVariant>> &values, const QVariant &default_value) {
+QComboBox *choices(QWidget *const page, QSettings &settings, const QString &key, const QString &text,
+                   const QList<QPair<QString, QVariant>> &values, const QVariant &default_value) {
     auto *control = new QComboBox;
     control->setProperty("setting_key", key);
     for (const auto &value : values)
@@ -65,6 +67,7 @@ void choices(QWidget *const page, QSettings &settings, const QString &key, const
     const auto index = control->findData(settings.value(key, default_value));
     control->setCurrentIndex(qMax(0, index));
     field(static_cast<QVBoxLayout *>(page->layout()), text, control);
+    return control;
 }
 
 class OverlayRowsSlider final : public QSlider {
@@ -164,11 +167,33 @@ QWidget *general(const ui_context &context, QWidget *) {
 QWidget *appearance_page(const ui_context &context, QWidget *) {
     auto *widget = page(QCoreApplication::translate("Fora.Deck", "Appearance"));
     auto &settings = *context.settings;
-    choices(widget, settings, "appearance/theme", QCoreApplication::translate("Fora.Deck", "Theme"),
-            {{QCoreApplication::translate("Fora.Deck", "Dark"), "dark"},
-             {QCoreApplication::translate("Fora.Deck", "Light"), "light"},
-             {QCoreApplication::translate("Fora.Deck", "System"), "system"}},
-            "dark");
+    auto *theme = choices(widget, settings, "appearance/theme", QCoreApplication::translate("Fora.Deck", "Theme"),
+                          {{QCoreApplication::translate("Fora.Deck", "Dark"), "dark"},
+                           {QCoreApplication::translate("Fora.Deck", "Light"), "light"},
+                           {QCoreApplication::translate("Fora.Deck", "System"), "system"}},
+                          "dark");
+    theme->setObjectName("appearance_theme");
+    theme->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    theme->setMinimumContentsLength(12);
+    if (auto *manager = context.window->findChild<PluginManager *>(QString{}, Qt::FindDirectChildrenOnly)) {
+        const int built_in_count = theme->count();
+        const auto refresh_themes = [=](const QString &selected) {
+            const QSignalBlocker blocker(theme);
+            while (theme->count() > built_in_count)
+                theme->removeItem(built_in_count);
+            for (const auto &[id, name] : manager->available_themes())
+                theme->addItem(name, "plugin:" + id);
+            if (selected.startsWith("plugin:") && theme->findData(selected) < 0)
+                theme->addItem(QCoreApplication::translate("Fora.Deck", "Unavailable theme (%1)").arg(selected.mid(7)),
+                               selected);
+            theme->setCurrentIndex(qMax(0, theme->findData(selected)));
+        };
+        const auto selected = manager->selected_theme();
+        refresh_themes(selected.isEmpty() ? theme->currentData().toString() : "plugin:" + selected);
+        QObject::connect(
+            manager, &PluginManager::status_changed, theme, [=] { refresh_themes(theme->currentData().toString()); },
+            Qt::QueuedConnection);
+    }
 #ifdef Q_OS_WIN
     checkbox(widget, settings, "appearance/glass",
              QCoreApplication::translate("Fora.Deck", "Windows 11 system window material"), false);
@@ -626,70 +651,14 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
     return widget;
 }
 
-QWidget *plugins(const ui_context &context, QWidget *) {
-    auto *service = static_cast<DesktopService *>(context.service);
-    auto *widget = page(QCoreApplication::translate("Fora.Deck", "Interface modules"));
-    widget->layout()->addWidget(
-        label(QCoreApplication::translate(
-                  "Fora.Deck",
-                  "Native plugins can change interface areas and appearance. Enable only trusted modules; they run "
-                  "inside Fora.Deck. Changes take effect after restart."),
-              "muted"));
-    auto available = context.parameters.value("available_plugins").toStringList();
-    const auto enabled = context.settings->value("plugins/enabled").toStringList();
-    if (service->safe_mode()) {
-        widget->layout()->addWidget(
-            label(QCoreApplication::translate(
-                      "Fora.Deck",
-                      "Safe mode skips native modules. Saved enabled modules are listed below so you can disable "
-                      "a faulty module before restarting."),
-                  "muted"));
-        for (const auto &id : enabled)
-            if (!available.contains(id))
-                available.append(id);
-    }
-    const auto errors = context.parameters.value("plugin_errors").toMap();
-    const auto metadata = context.parameters.value("plugin_metadata").toMap();
-    for (const auto &id : available) {
-        const auto details = metadata.value(id).toMap();
-        const auto value = [&](const QString &key, const QString &alternate) {
-            auto text = details.value(key);
-            if (!text.isValid())
-                text = details.value(alternate);
-            return text.metaType().id() == QMetaType::QString ? text.toString().trimmed().left(256) : QString{};
-        };
-        const auto name = value("name", "Name");
-        const auto version = value("version", "Version");
-        const auto author = value("author", "Author");
-        auto *control = new QCheckBox(name.isEmpty() ? id : name);
-        control->setProperty("plugin_id", id);
-        control->setChecked(enabled.contains(id));
-        widget->layout()->addWidget(control);
-        QStringList information;
-        if (!name.isEmpty())
-            information.append(id);
-        if (!version.isEmpty())
-            information.append(QCoreApplication::translate("Fora.Deck", "Version %1").arg(version));
-        if (!author.isEmpty())
-            information.append(QCoreApplication::translate("Fora.Deck", "Author: %1").arg(author));
-        if (!information.isEmpty())
-            widget->layout()->addWidget(label(information.join(" · "), "muted"));
-        const auto error = errors.value(id).toString();
-        if (!error.isEmpty()) {
-            control->setToolTip(error);
-            // Keep an enabled failed module selectable so it can be disabled.
-            if (!control->isChecked())
-                control->setEnabled(false);
-            widget->layout()->addWidget(label(error, "muted"));
-        }
-    }
-    if (available.isEmpty() && !service->safe_mode())
-        widget->layout()->addWidget(
-            label(QCoreApplication::translate(
-                      "Fora.Deck", "No modules installed. Folder: plugins next to the Fora.Deck executable."),
-                  "muted"));
-    static_cast<QVBoxLayout *>(widget->layout())->addStretch();
-    return widget;
+QWidget *plugins(const ui_context &context, QWidget *parent) {
+    auto *dialog = new QDialog(parent);
+    dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "Plugins"));
+    dialog->setProperty("foradeckPluginProtected", true);
+    auto *layout = new QVBoxLayout(dialog);
+    if (auto *manager = context.window->findChild<PluginManager *>(QString{}, Qt::FindDirectChildrenOnly))
+        layout->addWidget(manager->create_page(dialog));
+    return dialog;
 }
 
 QWidget *help_page(const ui_context &context, QWidget *) {
@@ -741,7 +710,12 @@ QWidget *about(const ui_context &context, QWidget *) {
     identity->setSpacing(16);
     auto *logo = new QLabel;
     const auto logo_size = appearance::scaled(*context.settings, 64);
-    logo->setPixmap(appearance::logo().pixmap(logo_size, logo_size));
+    const auto update_logo = [logo, logo_size] {
+        logo->setPixmap(QGuiApplication::windowIcon().pixmap(logo_size, logo_size));
+    };
+    QObject::connect(static_cast<DesktopService *>(context.service), &DesktopService::theme_images_changed, logo,
+                     update_logo);
+    update_logo();
     identity->addWidget(logo, 0, Qt::AlignTop);
     auto *title = new QVBoxLayout;
     title->addWidget(label(QGuiApplication::applicationDisplayName(), "heading"));
@@ -850,6 +824,8 @@ QWidget *update_page(const ui_context &context, QWidget *) {
     auto *token_buttons = new QHBoxLayout;
     auto *save_token = button(QCoreApplication::translate("Fora.Deck", "Save token"));
     auto *remove_token = button(QCoreApplication::translate("Fora.Deck", "Delete token"));
+    save_token->setObjectName("save_github_token");
+    remove_token->setObjectName("delete_github_token");
     // Pressing Enter in the token field must not save the token instead of the regular settings.
     save_token->setAutoDefault(false);
     remove_token->setAutoDefault(false);
@@ -1064,7 +1040,9 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
     root->addWidget(label(QCoreApplication::translate("Fora.Deck", "Settings"), "heading"));
     root->addWidget(
         label(QCoreApplication::translate("Fora.Deck", "Fora.Deck appearance, behavior, and features"), "muted"));
-    auto *body = new QHBoxLayout;
+    auto *body_widget = new QWidget(dialog);
+    auto *body = new QHBoxLayout(body_widget);
+    body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(16);
     auto *categories = new QButtonGroup(dialog);
     auto *navigation = new QWidget;
@@ -1081,18 +1059,18 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         {QCoreApplication::translate("Fora.Deck", "Profile"), "settings_profile"},
         {QCoreApplication::translate("Fora.Deck", "Local data"), "settings_storage"},
         {QCoreApplication::translate("Fora.Deck", "File search"), "settings_files"},
-        {QCoreApplication::translate("Fora.Deck", "Plugins"), "settings_plugins"},
         {QCoreApplication::translate("Fora.Deck", "Update"), "settings_update"},
         {QCoreApplication::translate("Fora.Deck", "Quick help"), "settings_help"},
         {QCoreApplication::translate("Fora.Deck", "About"), "settings_about"}};
+    QList<QWidget *> palette_pages;
     for (const auto &section : sections) {
         const auto index = pages->count();
         auto *item = new SelectionButton(section.first);
-        const QHash<QString, QString> icons{
-            {"settings_general", "settings"}, {"settings_appearance", "palette"}, {"settings_hotkeys", "keyboard"},
-            {"settings_library", "library"},  {"settings_profile", "profile"},    {"settings_storage", "database"},
-            {"settings_files", "file"},       {"settings_plugins", "plugin"},     {"settings_update", "refresh"},
-            {"settings_help", "help"},        {"settings_about", "info"}};
+        const QHash<QString, QString> icons{{"settings_general", "settings"}, {"settings_appearance", "palette"},
+                                            {"settings_hotkeys", "keyboard"}, {"settings_library", "library"},
+                                            {"settings_profile", "profile"},  {"settings_storage", "database"},
+                                            {"settings_files", "file"},       {"settings_update", "refresh"},
+                                            {"settings_help", "help"},        {"settings_about", "info"}};
         item->setIcon(appearance::icon(icons.value(section.second), item->palette().color(QPalette::ButtonText)));
         item->setProperty("appearance_icon", icons.value(section.second));
         const auto icon_size = appearance::scaled(*context.settings, 20);
@@ -1107,7 +1085,12 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         contents->setMaximumWidth(appearance::scaled(*context.settings, 760));
         page_layout->addWidget(contents, 1);
         page_layout->addStretch();
-        pages->addWidget(scroll(holder));
+        auto *page = scroll(holder);
+        page->setProperty("rounded_surface", true);
+        if (section.second == "settings_update" || section.second == "settings_profile" ||
+            section.second == "settings_storage")
+            palette_pages.append(page);
+        pages->addWidget(page);
     }
     navigation_layout->addStretch();
     auto *navigation_scroll = scroll(navigation);
@@ -1123,7 +1106,15 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
     surface_layout->setContentsMargins(12, 12, 12, 12);
     surface_layout->addWidget(transition);
     body->addWidget(surface, 1);
-    root->addLayout(body, 1);
+    root->addWidget(body_widget, 1);
+    if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly)) {
+        presentation->apply_region("settings", body_widget,
+                                   {{"categories", body->itemAt(body->indexOf(navigation_scroll))},
+                                    {"pages", body->itemAt(body->indexOf(surface))}},
+                                   body);
+        for (auto *page : palette_pages)
+            presentation->apply_palette(page);
+    }
     QObject::connect(categories, &QButtonGroup::idClicked, pages, [=](const int index) {
         if (pages->currentIndex() == index)
             return;
@@ -1167,8 +1158,17 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                 continue;
             if (auto *box = qobject_cast<QCheckBox *>(control))
                 values.insert(key, box->isChecked());
-            if (auto *combo = qobject_cast<QComboBox *>(control))
-                values.insert(key, combo->currentData());
+            if (auto *combo = qobject_cast<QComboBox *>(control)) {
+                const auto value = combo->currentData();
+                if (key == "appearance/theme") {
+                    const auto selection = value.toString();
+                    const bool plugin = selection.startsWith("plugin:");
+                    values.insert("appearance/plugin_theme", plugin ? selection.mid(7) : QStringLiteral(""));
+                    if (plugin)
+                        continue;
+                }
+                values.insert(key, value);
+            }
             if (auto *slider = qobject_cast<QSlider *>(control))
                 values.insert(key, slider->value());
             if (auto *spin = qobject_cast<QSpinBox *>(control)) {
@@ -1200,13 +1200,6 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             categories->button(2)->click();
             return;
         }
-        QStringList enabled;
-        for (auto *box : dialog->findChildren<QCheckBox *>()) {
-            const auto id = box->property("plugin_id").toString();
-            if (!id.isEmpty() && box->isChecked())
-                enabled.append(id);
-        }
-        values.insert("plugins/enabled", enabled);
         const auto previous_global = QKeySequence::fromString(
             service->settings.value("shortcuts/global", desktop_platform::default_global_shortcut()).toString(),
             QKeySequence::PortableText);

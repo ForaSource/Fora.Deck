@@ -45,6 +45,7 @@
 #include "LibraryViews.h"
 #include "localization.h"
 #include "NotificationBanner.h"
+#include "PluginPresentation.h"
 #include "ProfileView.h"
 #include "SearchResults.h"
 #include "SearchTools.h"
@@ -54,6 +55,12 @@
 
 namespace {
 using namespace ui_helpers;
+
+void apply_plugin_region(DesktopService *service, const QString &region, QWidget *widget,
+                         const QList<PluginPresentation::RegionSlot> &items = {}, QBoxLayout *box = nullptr) {
+    if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
+        presentation->apply_region(region, widget, items, box);
+}
 
 class FavoriteButton final : public QPushButton {
     WidgetMotion burst{this, 190};
@@ -81,7 +88,9 @@ protected:
         const int size = qMin(limit, qRound(iconSize().width() * (1.0 + 0.12 * (1.0 - qAbs(2.0 * progress - 1.0)))));
         const QPointF center = QRectF(area).center();
         icon().paint(&painter, QRect(qRound(center.x() - size / 2.0), qRound(center.y() - size / 2.0), size, size));
-        auto color = palette().color(QPalette::Link);
+        QColor color(PluginPresentation::widget_palette(*this).value("favorite").toString());
+        if (!color.isValid())
+            color = palette().color(QPalette::Link);
         color.setAlphaF(static_cast<float>(1.0 - progress));
         painter.setPen(QPen(color, 1.5, Qt::SolidLine, Qt::RoundCap));
         const qreal inner = limit * (0.26 + 0.10 * progress);
@@ -415,6 +424,23 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         painter->setFont(option.font);
+        const auto colors = option.widget ? PluginPresentation::widget_palette(*option.widget) : QJsonObject{};
+        const bool plugin_themed = !colors.isEmpty();
+        const bool selected = option.state & QStyle::State_Selected;
+        const auto text_color =
+            option.palette.color(plugin_themed && selected ? QPalette::HighlightedText : QPalette::Text);
+        const auto secondary_color = plugin_themed ? text_color : option.palette.color(QPalette::PlaceholderText);
+        const auto focus_color = option.palette.color(plugin_themed ? QPalette::Highlight : QPalette::Link);
+        auto selection_palette = option.palette;
+        if (plugin_themed && selected)
+            selection_palette.setColor(QPalette::Link, text_color);
+        const QColor favorite_color(colors.value("favorite").toString());
+        const auto star_icon = [&] {
+            const bool favorite = index.data(LibraryModel::favorite_role).toBool();
+            const auto filled_color = favorite_color.isValid() ? favorite_color : focus_color;
+            const auto color = favorite && !(plugin_themed && selected) ? filled_color : secondary_color;
+            return appearance::icon(favorite ? "favorite_filled" : "favorite", color);
+        };
         if (!(index.flags() & Qt::ItemIsEnabled)) {
             painter->setPen(option.palette.color(QPalette::Disabled, QPalette::Text));
             painter->drawText(
@@ -432,11 +458,11 @@ public:
                                                                                           : QPalette::Button));
             painter->drawRoundedRect(rect, 10, 10);
             if (option.state & QStyle::State_Selected)
-                appearance::paint_selection(*painter, QRectF(rect).adjusted(.5, .5, -.5, -.5), option.palette, 10,
+                appearance::paint_selection(*painter, QRectF(rect).adjusted(.5, .5, -.5, -.5), selection_palette, 10,
                                             option.state & QStyle::State_HasFocus);
             else if (option.state & QStyle::State_HasFocus) {
                 painter->setBrush(Qt::NoBrush);
-                painter->setPen(QPen(option.palette.color(QPalette::Link), 2));
+                painter->setPen(QPen(focus_color, 2));
                 painter->drawRoundedRect(QRectF(rect).adjusted(1, 1, -1, -1), 10, 10);
             }
             const int icon_size = scaled_size(option, 42);
@@ -444,13 +470,10 @@ public:
             if (icon.isNull())
                 icon = appearance::icon("app");
             icon.paint(painter, QRect(body.topLeft(), QSize(icon_size, icon_size)));
-            const bool favorite = index.data(LibraryModel::favorite_role).toBool();
             const int slot = scaled_size(option, 24);
-            appearance::icon(favorite ? "favorite_filled" : "favorite",
-                             option.palette.color(favorite ? QPalette::Link : QPalette::PlaceholderText))
-                .paint(painter, QRect(body.right() - slot * 2, body.top(), slot, slot));
-            painter->setPen(option.palette.color(QPalette::Text));
-            appearance::icon("more", option.palette.color(QPalette::Text)).paint(painter, card_menu_rect(option));
+            star_icon().paint(painter, QRect(body.right() - slot * 2, body.top(), slot, slot));
+            painter->setPen(text_color);
+            appearance::icon("more", text_color).paint(painter, card_menu_rect(option));
             auto name_font = option.font;
             name_font.setWeight(QFont::Medium);
             painter->setFont(name_font);
@@ -475,7 +498,7 @@ public:
             painter->drawText(QRect(body.left(), name_top + metrics.height(), body.width(), metrics.height()),
                               Qt::AlignVCenter, metrics.elidedText(second_line, Qt::ElideRight, body.width()));
             painter->setFont(option.font);
-            painter->setPen(option.palette.color(QPalette::PlaceholderText));
+            painter->setPen(secondary_color);
             const int badge_height = scaled_size(option, 24);
             const QRect tags_rect(body.left(),
                                   body.bottom() - option.fontMetrics.height() - scaled_size(option, 8) - badge_height,
@@ -496,7 +519,7 @@ public:
                     painter, QRect(status_rect.left(), status_rect.center().y() - size / 2, size, size));
                 status_rect.adjust(scaled_size(option, 20), 0, 0, 0);
             }
-            painter->setPen(option.palette.color(QPalette::PlaceholderText));
+            painter->setPen(secondary_color);
             const auto usage = index.data(LibraryModel::process_usage_role).toString();
             painter->drawText(
                 status_rect, Qt::AlignVCenter,
@@ -511,7 +534,6 @@ public:
         const auto inset = scaled_size(option, 2);
         const auto padding = scaled_size(option, 12);
         const auto rect = option.rect.adjusted(0, inset, 0, -inset);
-        const bool selected = option.state & QStyle::State_Selected;
         const bool hover = option.state & QStyle::State_MouseOver;
         const bool focused = option.state & QStyle::State_HasFocus;
         auto row_rect = rect;
@@ -523,26 +545,21 @@ public:
         if (selected || hover || focused) {
             const auto radius = scaled_size(option, 8);
             if (selected)
-                appearance::paint_selection(*painter, QRectF(row_rect).adjusted(0.5, 0.5, -0.5, -0.5), option.palette,
-                                            radius, focused);
+                appearance::paint_selection(*painter, QRectF(row_rect).adjusted(0.5, 0.5, -0.5, -0.5),
+                                            selection_palette, radius, focused);
             else {
                 painter->setBrush(hover ? option.palette.alternateBase() : QBrush(Qt::NoBrush));
-                painter->setPen(focused ? QPen(option.palette.color(QPalette::Link), 2) : QPen(Qt::NoPen));
+                painter->setPen(focused ? QPen(focus_color, 2) : QPen(Qt::NoPen));
                 painter->drawRoundedRect(row_rect, radius, radius);
             }
         }
-        const auto text_color = option.palette.color(QPalette::Text);
         painter->setPen(text_color);
         auto text_rect = rect.adjusted(padding, 0, -padding, 0);
         if (index.column() == 0) {
             {
-                const auto favorite = index.data(LibraryModel::favorite_role).toBool();
-                const auto favorite_icon =
-                    appearance::icon(favorite ? "favorite_filled" : "favorite",
-                                     option.palette.color(favorite ? QPalette::Link : QPalette::PlaceholderText));
                 const auto star_size = scaled_size(option, 16);
-                favorite_icon.paint(painter,
-                                    QRect(text_rect.left(), rect.center().y() - star_size / 2, star_size, star_size));
+                star_icon().paint(painter,
+                                  QRect(text_rect.left(), rect.center().y() - star_size / 2, star_size, star_size));
                 text_rect.adjust(scaled_size(option, 32), 0, 0, 0);
             }
             const int size = qMin(scaled_size(option, 32), rect.height() - padding);
@@ -585,7 +602,7 @@ public:
             auto small = option.font;
             small.setPixelSize(scaled_size(option, 12));
             painter->setFont(small);
-            painter->setPen(option.palette.color(QPalette::PlaceholderText));
+            painter->setPen(secondary_color);
             painter->drawText(
                 text_rect, Qt::AlignVCenter,
                 QFontMetrics(small).elidedText(index.data().toString(), Qt::ElideRight, text_rect.width()));
@@ -601,12 +618,21 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         const auto rect = option.rect.adjusted(2, 2, -2, -2);
-        if (option.state & QStyle::State_Selected)
-            appearance::paint_selection(*painter, QRectF(rect).adjusted(.5, .5, -.5, -.5), option.palette, 6,
+        const auto colors = option.widget ? PluginPresentation::widget_palette(*option.widget) : QJsonObject{};
+        const bool selected = option.state & QStyle::State_Selected;
+        const QColor themed_text(colors.value(selected ? "accentText" : "text").toString());
+        if (selected) {
+            auto selection_palette = option.palette;
+            if (themed_text.isValid()) {
+                const QColor marker(colors.value("selectionMarker").toString());
+                selection_palette.setColor(QPalette::Link, marker.isValid() ? marker : themed_text);
+            }
+            appearance::paint_selection(*painter, QRectF(rect).adjusted(.5, .5, -.5, -.5), selection_palette, 6,
                                         option.state & QStyle::State_HasFocus);
-        else if (option.state & (QStyle::State_MouseOver | QStyle::State_HasFocus)) {
-            painter->setPen(option.state & QStyle::State_HasFocus ? QPen(option.palette.color(QPalette::Link), 2)
-                                                                  : QPen(Qt::NoPen));
+        } else if (option.state & (QStyle::State_MouseOver | QStyle::State_HasFocus)) {
+            const QColor accent(colors.value("accent").toString());
+            const auto focus_color = accent.isValid() ? accent : option.palette.color(QPalette::Link);
+            painter->setPen(option.state & QStyle::State_HasFocus ? QPen(focus_color, 2) : QPen(Qt::NoPen));
             painter->setBrush(option.state & QStyle::State_MouseOver ? option.palette.alternateBase()
                                                                      : QBrush(Qt::NoBrush));
             painter->drawRoundedRect(rect, 6, 6);
@@ -615,9 +641,9 @@ public:
         const auto count = index.data(Qt::UserRole + 1).toString();
         const int count_width = option.fontMetrics.horizontalAdvance(count) + 20;
         const auto body = rect.adjusted(12, 0, -12, 0);
-        painter->setPen(option.palette.color(QPalette::PlaceholderText));
+        painter->setPen(themed_text.isValid() ? themed_text : option.palette.color(QPalette::PlaceholderText));
         painter->drawText(body, Qt::AlignRight | Qt::AlignVCenter, count);
-        painter->setPen(option.palette.color(QPalette::Text));
+        painter->setPen(themed_text.isValid() ? themed_text : option.palette.color(QPalette::Text));
         painter->drawText(body.adjusted(0, 0, -count_width, 0), Qt::AlignLeft | Qt::AlignVCenter,
                           option.fontMetrics.elidedText('#' + index.data(Qt::UserRole).toString(), Qt::ElideRight,
                                                         qMax(0, body.width() - count_width)));
@@ -635,30 +661,42 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
     auto *brand = new QHBoxLayout;
     brand->setSpacing(10);
     auto *logo = new QLabel;
+    logo->setObjectName("brand_mark");
+    auto *wordmark = label({}, "brand");
+    wordmark->setObjectName("brand_wordmark");
     const auto update_logo = [=] {
         const auto size = appearance::scaled(service->settings, 32);
-        logo->setPixmap(appearance::logo().pixmap(size, size));
+        logo->setPixmap(qApp->windowIcon().pixmap(size, size));
         logo->setFixedSize(size, size);
+        const auto *presentation = service->findChild<PluginPresentation *>();
+        const auto branding = presentation ? presentation->image_theme().value("branding").toObject() : QJsonObject{};
+        const auto dot = branding.value("wordmarkDotColor").toString("#F16647");
+        auto text = QStringLiteral("Fora<span style=\"color:%1\">.</span>Deck").arg(dot);
+        if (const auto color = branding.value("wordmarkTextColor").toString(); !color.isEmpty())
+            text = QStringLiteral("<span style=\"color:%1\">%2</span>").arg(color, text);
+        wordmark->setText(text);
     };
     QObject::connect(service, &DesktopService::appearance_changed, logo, update_logo);
-    update_logo();
+    QObject::connect(service, &DesktopService::theme_images_changed, logo, update_logo);
     brand->addWidget(logo);
-    auto *wordmark = label("Fora<span style=\"color:#F16647\">.</span>Deck", "brand");
     wordmark->setTextFormat(Qt::RichText);
     wordmark->setWordWrap(false);
     wordmark->setAccessibleName("Fora.Deck");
     brand->addWidget(wordmark, 1);
+    update_logo();
     layout->addLayout(brand);
     layout->addSpacing(16);
     auto *group = new QButtonGroup(widget);
     group->setExclusive(true);
+    QList<PluginPresentation::RegionSlot> region_items;
     const QList<QStringList> links{
         {"library", QCoreApplication::translate("Fora.Deck", "Library"), "library"},
         {"favorites", QCoreApplication::translate("Fora.Deck", "Favorites"), "favorite"},
         {"running", QCoreApplication::translate("Fora.Deck", "Running applications"), "running"},
         {"scenarios", QCoreApplication::translate("Fora.Deck", "Scenarios"), "scenarios"},
         {"workspaces", QCoreApplication::translate("Workspaces", "Workspaces"), "workspaces"},
-        {"files", QCoreApplication::translate("Fora.Deck", "My files"), "saved_file"}};
+        {"files", QCoreApplication::translate("Fora.Deck", "My files"), "saved_file"},
+        {"plugins", QCoreApplication::translate("Fora.Deck", "Plugins"), "plugin"}};
     for (const auto &link : links) {
         if (link[0] == "scenarios")
             layout->addSpacing(12);
@@ -681,6 +719,11 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         item->setMinimumHeight(appearance::scaled(service->settings, 40));
         group->addButton(item);
         layout->addWidget(item);
+        if (link[0] == "plugins")
+            if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
+                presentation->apply_palette(item);
+        if (link[0] != "plugins")
+            region_items.append({link[0], layout->itemAt(layout->count() - 1)});
         QObject::connect(item, &QPushButton::clicked, widget, [=] { service->navigate(link[0]); });
     }
     layout->addSpacing(20);
@@ -775,7 +818,7 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         if (!item)
             return;
         const auto tag = item->data(Qt::UserRole).toString();
-        QMenu menu;
+        QMenu menu(tags);
         auto *edit = menu.addAction(QCoreApplication::translate("Fora.Deck", "Rename"));
         auto *remove = menu.addAction(QCoreApplication::translate("Fora.Deck", "Remove tag"));
         const auto *chosen = menu.exec(tags->viewport()->mapToGlobal(position));
@@ -796,6 +839,7 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
     layout->addWidget(action_button(context.actions.value("settings"), true));
     layout->addWidget(action_button(context.actions.value("tutorial"), true));
     rebuild();
+    apply_plugin_region(service, "navigation", widget, region_items);
     return widget;
 }
 
@@ -902,6 +946,8 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
     });
     layout->addLayout(tools);
     reload();
+    apply_plugin_region(service, "my_files", widget,
+                        {{"toolbar", heading}, {"entries", layout->itemAt(layout->indexOf(list))}});
     return widget;
 }
 
@@ -987,6 +1033,10 @@ QWidget *search_bar(const ui_context &context, QWidget *const parent) {
     QObject::connect(service->files, &FileManager::configuration_changed, widget, update_mode);
     QObject::connect(service, &DesktopService::navigation_changed, widget, update_mode);
     update_mode();
+    apply_plugin_region(service, "search_bar", widget,
+                        {{"toolbar", layout},
+                         {"results", root->itemAt(root->indexOf(results))},
+                         {"tools", root->itemAt(root->indexOf(tools))}});
     return widget;
 }
 
@@ -1128,15 +1178,14 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
          QCoreApplication::translate("Fora.Deck", "By date added")});
     sort->setAccessibleName(QCoreApplication::translate("Fora.Deck", "File sort order"));
     sort->setCurrentIndex(qBound(0, service->settings.value("files/sort", 0).toInt(), 6));
-    for (int index = 0; index < sort->count(); ++index)
-        sort->setItemIcon(index, appearance::icon("sort"));
-    QObject::connect(
-        service, &DesktopService::appearance_changed, sort,
-        [=] {
-            for (int index = 0; index < sort->count(); ++index)
-                sort->setItemIcon(index, appearance::icon("sort"));
-        },
-        Qt::QueuedConnection);
+    const auto refresh_sort_icons = [sort] {
+        const auto icon = appearance::icon("sort");
+        for (int index = 0; index < sort->count(); ++index)
+            sort->setItemIcon(index, icon);
+    };
+    QObject::connect(service, &DesktopService::appearance_changed, sort, refresh_sort_icons, Qt::QueuedConnection);
+    QObject::connect(service, &DesktopService::theme_images_changed, sort, refresh_sort_icons);
+    refresh_sort_icons();
     header->addWidget(sort);
     auto *presentation = new QComboBox;
     presentation->addItems(
@@ -1239,6 +1288,9 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
     QObject::connect(view, &SearchResults::height_changed, widget, update_enabled);
     update_view();
     update_enabled();
+    apply_plugin_region(
+        service, "file_workspace", widget,
+        {{"toolbar", header}, {"results", stack}, {"footer", footer}, {"status", root->itemAt(root->indexOf(status))}});
     return widget;
 }
 
@@ -1261,15 +1313,14 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
                     QCoreApplication::translate("Fora.Deck", "By status")});
     sort->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Application sort order"));
     sort->setCurrentIndex(qBound(0, service->settings.value("library/sort", 0).toInt(), 4));
-    for (int index = 0; index < sort->count(); ++index)
-        sort->setItemIcon(index, appearance::icon("sort"));
-    QObject::connect(
-        service, &DesktopService::appearance_changed, sort,
-        [=] {
-            for (int index = 0; index < sort->count(); ++index)
-                sort->setItemIcon(index, appearance::icon("sort"));
-        },
-        Qt::QueuedConnection);
+    const auto refresh_sort_icons = [sort] {
+        const auto icon = appearance::icon("sort");
+        for (int index = 0; index < sort->count(); ++index)
+            sort->setItemIcon(index, icon);
+    };
+    QObject::connect(service, &DesktopService::appearance_changed, sort, refresh_sort_icons, Qt::QueuedConnection);
+    QObject::connect(service, &DesktopService::theme_images_changed, sort, refresh_sort_icons);
+    refresh_sort_icons();
     const auto order =
         service->settings.value("library/sort_order", 0).toInt() == 1 ? Qt::DescendingOrder : Qt::AscendingOrder;
     service->filter.set_sort_mode(sort->currentIndex(), order);
@@ -1406,12 +1457,15 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
                                          QFileInfo(service->library_path()).absolutePath());
         if (path.isEmpty())
             return;
-        if (QMessageBox::question(widget, QCoreApplication::translate("Fora.Deck", "Restore library"),
-                                  QCoreApplication::translate(
-                                      "Fora.Deck",
-                                      "Replace only the database with this SQLite backup? Settings are not restored. "
-                                      "The current database files will be preserved."),
-                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
+        QMessageBox confirmation(
+            QMessageBox::Question, QCoreApplication::translate("Fora.Deck", "Restore library"),
+            QCoreApplication::translate("Fora.Deck",
+                                        "Replace only the database with this SQLite backup? Settings are not restored. "
+                                        "The current database files will be preserved."),
+            QMessageBox::Yes | QMessageBox::No, widget);
+        confirmation.setProperty("foradeckPluginProtected", true);
+        confirmation.setDefaultButton(QMessageBox::No);
+        if (confirmation.exec() == QMessageBox::Yes)
             service->restore_library(path);
     });
     QObject::connect(restore_profile, &QPushButton::clicked, widget, [=] { select_profile_restore(context, widget); });
@@ -1648,6 +1702,11 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
         update();
     });
     update();
+    apply_plugin_region(service, "library", widget,
+                        {{"toolbar", header},
+                         {"progress", root->itemAt(root->indexOf(progress))},
+                         {"results", root->itemAt(root->indexOf(library_transition))},
+                         {"footer", selection_tools}});
     return widget;
 }
 
@@ -2096,6 +2155,13 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
     result->setObjectName("details");
     result->setParent(parent);
     result->setProperty("panel", true);
+    apply_plugin_region(service, "details", result);
+    apply_plugin_region(service, "details", contents,
+                        {{"identity", identity},
+                         {"actions", identity_tools},
+                         {"metadata", root->itemAt(root->indexOf(process_usage))}});
+    apply_plugin_region(service, "details", file_contents,
+                        {{"identity", file_identity}, {"actions", file_tools}, {"metadata", handler_row}});
     return result;
 }
 
@@ -2461,6 +2527,10 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
         check_selected();
     });
     rebuild();
+    apply_plugin_region(
+        service, "scenarios", widget,
+        {{"list", columns->itemAt(columns->indexOf(master))}, {"detail", columns->itemAt(columns->indexOf(detail))}},
+        columns);
     return widget;
 }
 }

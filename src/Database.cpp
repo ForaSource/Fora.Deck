@@ -103,6 +103,8 @@ namespace {
 class Transaction {
     sqlite3 *connection;
     bool committed = false;
+    std::function<void()> before_commit;
+    bool *commit_result = nullptr;
 
 public:
     explicit Transaction(sqlite3 *const connection) : connection(connection) {
@@ -110,16 +112,26 @@ public:
             throw std::runtime_error(sqlite3_errmsg(connection));
         }
     }
+    Transaction(const Database &store, const catalog_write_check &check) : Transaction(store.get_connection()) {
+        if (check.validate)
+            check.validate(store.read(false));
+        before_commit = check.before_commit;
+        commit_result = check.committed;
+    }
     ~Transaction() {
         if (!committed) {
             sqlite3_exec(connection, "ROLLBACK TO desktop_write; RELEASE desktop_write;", nullptr, nullptr, nullptr);
         }
     }
     void commit() {
+        if (before_commit)
+            before_commit();
         if (sqlite3_exec(connection, "RELEASE desktop_write;", nullptr, nullptr, nullptr) != SQLITE_OK) {
             throw std::runtime_error(sqlite3_errmsg(connection));
         }
         committed = true;
+        if (commit_result)
+            *commit_result = true;
     }
 };
 
@@ -212,7 +224,7 @@ QString Database::restore_backup(const QString &source, const QString &destinati
     return {};
 }
 
-catalog_snapshot Database::read() const {
+catalog_snapshot Database::read(const bool check_availability) const {
     catalog_snapshot result;
     auto *connection = get_connection();
     foradeck::SqliteStatement applications(connection, R"(
@@ -240,7 +252,8 @@ catalog_snapshot Database::read() const {
         record.default_launch_profile = applications.qtext(12);
         record.executable_path = applications.qtext(13);
         record.launch_count = applications.number(14);
-        record.available = Application::target_available(record);
+        if (check_availability)
+            record.available = Application::target_available(record);
         rows.insert(record.id, result.applications.size());
         result.applications.append(std::move(record));
     }
@@ -423,10 +436,10 @@ void Database::write_source(const qint64 configuration_id, const app_record &rec
     }
 }
 
-qint64 Database::save_application(const app_record &record) {
+qint64 Database::save_application(const app_record &record, const catalog_write_check &check) {
     validate_application(record);
     auto *connection = get_connection();
-    Transaction transaction(connection);
+    Transaction transaction(*this, check);
     qint64 configuration_id = 0;
     if (record.id != 0) {
         foradeck::SqliteStatement current(
@@ -479,10 +492,10 @@ void Database::remove_application(const qint64 id) {
     remove_applications({id});
 }
 
-void Database::remove_applications(const QVector<qint64> &ids) {
+void Database::remove_applications(const QVector<qint64> &ids, const catalog_write_check &check) {
     if (ids.isEmpty())
         return;
-    Transaction transaction(get_connection());
+    Transaction transaction(*this, check);
     auto backup = delete_applications(ids);
     transaction.commit();
     last_removal = std::move(backup);
@@ -650,14 +663,14 @@ void Database::update_metadata(const QVector<qint64> &ids, const QStringList &ad
     transaction.commit();
 }
 
-void Database::save_filter(const saved_filter &record) {
+void Database::save_filter(const saved_filter &record, const catalog_write_check &check) {
     if (record.name.trimmed().isEmpty() || record.name.size() > 128 || record.name.contains(QChar::Null) ||
         record.query.size() > catalog_limits::text_length || record.query.contains(QChar::Null) ||
         (record.section != "library" && record.section != "favorites" && record.section != "running") ||
         (!record.tag.isEmpty() && !valid_tag_name(record.tag)) || record.sort_mode < 0 || record.sort_mode > 4 ||
         (record.sort_order != Qt::AscendingOrder && record.sort_order != Qt::DescendingOrder))
         throw std::invalid_argument(QCoreApplication::translate("Fora.Deck", "Invalid saved filter.").toStdString());
-    Transaction transaction(get_connection());
+    Transaction transaction(*this, check);
     foradeck::SqliteStatement names(get_connection(), "SELECT id,name FROM saved_filter;");
     while (names.next())
         if (names.number(0) != record.id && names.qtext(1).toCaseFolded() == record.name.toCaseFolded())
@@ -679,10 +692,12 @@ void Database::save_filter(const saved_filter &record) {
     transaction.commit();
 }
 
-void Database::remove_filter(const qint64 id) {
+void Database::remove_filter(const qint64 id, const catalog_write_check &check) {
+    Transaction transaction(*this, check);
     foradeck::SqliteStatement remove(get_connection(), "DELETE FROM saved_filter WHERE id=?;");
     remove.bind(1, id);
     remove.next();
+    transaction.commit();
 }
 
 void Database::update_filter_tags(const QString &old_name, const QString &new_name) {
@@ -705,10 +720,10 @@ void Database::update_filter_tags(const QString &old_name, const QString &new_na
     }
 }
 
-void Database::save_tag(const QString &old_name, const QString &new_name) {
+void Database::save_tag(const QString &old_name, const QString &new_name, const catalog_write_check &check) {
     if (!valid_tag_name(new_name))
         throw std::invalid_argument(QCoreApplication::translate("Fora.Deck", "Invalid tag name.").toStdString());
-    Transaction transaction(get_connection());
+    Transaction transaction(*this, check);
     foradeck::SqliteStatement existing(get_connection(), "SELECT name FROM tags;");
     while (existing.next()) {
         if (existing.qtext(0) != old_name && tag_name_key(existing.qtext(0)) == tag_name_key(new_name)) {
@@ -728,8 +743,8 @@ void Database::save_tag(const QString &old_name, const QString &new_name) {
     transaction.commit();
 }
 
-void Database::remove_tag(const QString &name) {
-    Transaction transaction(get_connection());
+void Database::remove_tag(const QString &name, const catalog_write_check &check) {
+    Transaction transaction(*this, check);
     foradeck::SqliteStatement statement(get_connection(), "DELETE FROM tags WHERE name = ?;");
     statement.bind(1, name);
     statement.next();
@@ -737,7 +752,7 @@ void Database::remove_tag(const QString &name) {
     transaction.commit();
 }
 
-qint64 Database::save_scenario(const scenario_record &record) {
+qint64 Database::save_scenario(const scenario_record &record, const catalog_write_check &check) {
     if (record.name.trimmed().isEmpty() || record.name.size() > 128 || record.steps.isEmpty() ||
         record.steps.size() > 1000) {
         throw std::invalid_argument(
@@ -745,7 +760,7 @@ qint64 Database::save_scenario(const scenario_record &record) {
                 .toStdString());
     }
     auto *connection = get_connection();
-    Transaction transaction(connection);
+    Transaction transaction(*this, check);
     auto id = record.id;
     if (id == 0) {
         foradeck::SqliteStatement insert(connection, "INSERT INTO desktop_scenario(name) VALUES(?);");
@@ -781,17 +796,19 @@ qint64 Database::save_scenario(const scenario_record &record) {
     return id;
 }
 
-void Database::remove_scenario(const qint64 id) {
+void Database::remove_scenario(const qint64 id, const catalog_write_check &check) {
+    Transaction transaction(*this, check);
     foradeck::SqliteStatement statement(get_connection(), "DELETE FROM desktop_scenario WHERE id = ?;");
     statement.bind(1, id);
     statement.next();
+    transaction.commit();
 }
 
-qint64 Database::save_workspace(const workspace_record &record) {
+qint64 Database::save_workspace(const workspace_record &record, const catalog_write_check &check) {
     if (const auto issue = foradeck::workspace_record_issue(record); !issue.isEmpty())
         throw std::invalid_argument(issue.toStdString());
     auto *connection = get_connection();
-    Transaction transaction(connection);
+    Transaction transaction(*this, check);
     auto id = record.id;
     const auto name = record.name.trimmed();
     const auto key = foradeck::workspace_name_key(name);
@@ -894,10 +911,12 @@ qint64 Database::save_workspace(const workspace_record &record) {
     return id;
 }
 
-void Database::remove_workspace(const qint64 id) {
+void Database::remove_workspace(const qint64 id, const catalog_write_check &check) {
+    Transaction transaction(*this, check);
     foradeck::SqliteStatement remove(get_connection(), "DELETE FROM workspace WHERE id=?;");
     remove.bind(1, id);
     remove.next();
+    transaction.commit();
 }
 
 void Database::record_launch(const qint64 id) {

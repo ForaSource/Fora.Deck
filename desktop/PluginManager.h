@@ -1,0 +1,63 @@
+#ifndef FORADECK_PLUGIN_MANAGER_H
+#define FORADECK_PLUGIN_MANAGER_H
+
+#include <map>
+#include <memory>
+#include <QSettings>
+
+#include "PluginCatalog.h"
+#include "PluginPackage.h"
+#include "PluginPresentation.h"
+
+class DesktopService;
+class QWidget;
+
+class PluginManager final : public QObject {
+    Q_OBJECT
+public:
+    PluginManager(DesktopService &service, QWidget &window);
+    ~PluginManager() override;
+    bool has_selected_theme() const;
+    QString selected_theme() const;
+    QList<QPair<QString, QString>> available_themes() const;
+    QWidget *create_page(QWidget *parent);
+
+private:
+    struct Session;
+    using Completion = std::function<void(const QJsonObject &)>;
+    void refresh();
+    void add_external_manifest(const QString &path);
+    bool save_external_manifests(const QStringList &paths);
+    void synchronize();
+    void start(const foradeck::plugin_package &package);
+    void stop(const QString &id);
+    void request(const QString &id, const QString &method, const QJsonObject &params, Completion complete);
+    void send_event(std::shared_ptr<Session> session, const QString &event, const QJsonObject &data);
+    void stop_native(Session &session);
+    void update_presentation();
+    bool approved(const foradeck::plugin_package &package) const;
+    QString setting_key(const foradeck::plugin_package &package, const QString &key) const;
+    QSet<QString> grants(const foradeck::plugin_package &package) const;
+    void set_enabled(const QString &id, bool enabled);
+    void edit_permissions(const foradeck::plugin_package &package, QWidget *parent);
+    void set_grants(const foradeck::plugin_package &package, const QSet<QString> &values);
+
+    DesktopService &service;
+    QWidget &window;
+    QSettings approvals;
+    QString profile_directory;
+    const QString interface_language;
+    QVector<foradeck::plugin_package> packages;
+    PluginPresentation presentation;
+    PluginCatalog catalog;
+    QHash<QString, QString> errors;
+    QSet<QString> attempted_native;
+    std::map<QString, std::shared_ptr<Session>> sessions;
+    bool profile_invalidated = false;
+    bool profile_suspended = false;
+
+signals:
+    void status_changed();
+};
+
+#endif

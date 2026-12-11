@@ -8,6 +8,7 @@
 #include "appearance.h"
 #include "LibrarySplitter.h"
 #include "localization.h"
+#include "PluginPresentation.h"
 
 namespace {
 class LibrarySplitterHandle final : public QSplitterHandle {
@@ -64,7 +65,10 @@ protected:
                                    ? qBound(half_height, qreal(cursor_position.y()), height() - half_height)
                                    : height() / 2.0;
         const qreal center_x = width() / 2.0;
-        const QColor color = dragging ? QColor("#F16647") : palette().color(QPalette::Text);
+        const auto colors = PluginPresentation::widget_palette(*this);
+        QColor color(colors.value(dragging ? "accent" : "text").toString());
+        if (!color.isValid())
+            color = dragging ? QColor("#F16647") : palette().color(QPalette::Text);
         QColor backdrop = color;
         backdrop.setAlpha(dragging ? 30 : 15);
         QPainter painter(this);
@@ -87,6 +91,7 @@ protected:
 public:
     LibrarySplitterHandle(const QSettings &settings, QSplitter *splitter)
         : QSplitterHandle(Qt::Horizontal, splitter), settings(settings) {
+        setProperty("plugin_painted_control", true);
         setMouseTracking(true);
     }
 };

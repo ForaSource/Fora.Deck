@@ -20,7 +20,6 @@ $diagnostics = Join-Path $PSScriptRoot '../../build/install-check'
 New-Item -ItemType Directory -Force -Path $diagnostics | Out-Null
 $start_info = [System.Diagnostics.ProcessStartInfo]::new()
 $start_info.FileName = Join-Path $install_path 'foradeck.exe'
-$start_info.Arguments = '--check-startup'
 $start_info.WorkingDirectory = [IO.Path]::GetTempPath()
 $start_info.UseShellExecute = $false
 $start_info.RedirectStandardOutput = $true
@@ -32,29 +31,32 @@ foreach ($name in @($start_info.Environment.Keys)) {
 }
 $start_info.Environment['QT_DEBUG_PLUGINS'] = '1'
 $start_info.Environment['QT_FORCE_STDERR_LOGGING'] = '1'
-$process = [System.Diagnostics.Process]::new()
-$process.StartInfo = $start_info
-$started = $false
-try {
-    $started = $process.Start()
-    if (-not $started) { throw 'Failed to start the installed application.' }
-    $stdout = $process.StandardOutput.ReadToEndAsync()
-    $stderr = $process.StandardError.ReadToEndAsync()
-    if (-not $process.WaitForExit(45000)) {
-        throw 'Installed application did not finish its startup check within 45 seconds.'
-    }
-    if ($process.ExitCode -ne 0) {
-        throw "Installed application startup check failed with exit code $($process.ExitCode)."
-    }
-    Write-Output 'MSVC Release install dependencies and isolated startup check passed.'
-} finally {
-    if ($started) {
-        if (-not $process.HasExited) {
-            $process.Kill($true)
-            $process.WaitForExit()
+foreach ($mode in @('startup', 'plugin-sandbox')) {
+    $start_info.Arguments = if ($mode -eq 'startup') { '--check-startup' } else { '--check-plugin-sandbox' }
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $start_info
+    $started = $false
+    try {
+        $started = $process.Start()
+        if (-not $started) { throw 'Failed to start the installed application.' }
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(45000)) {
+            throw 'Installed application did not finish its startup check within 45 seconds.'
         }
-        $stdout.GetAwaiter().GetResult() | Set-Content (Join-Path $diagnostics 'stdout.log') -Encoding utf8
-        $stderr.GetAwaiter().GetResult() | Set-Content (Join-Path $diagnostics 'stderr.log') -Encoding utf8
+        if ($process.ExitCode -ne 0) {
+            throw "Installed application check $mode failed with exit code $($process.ExitCode)."
+        }
+    } finally {
+        if ($started) {
+            if (-not $process.HasExited) {
+                $process.Kill($true)
+                $process.WaitForExit()
+            }
+            $stdout.GetAwaiter().GetResult() | Set-Content (Join-Path $diagnostics "$mode-stdout.log") -Encoding utf8
+            $stderr.GetAwaiter().GetResult() | Set-Content (Join-Path $diagnostics "$mode-stderr.log") -Encoding utf8
+        }
+        $process.Dispose()
     }
-    $process.Dispose()
 }
+Write-Output 'Install dependencies, isolated startup and plugin sandbox checks passed.'

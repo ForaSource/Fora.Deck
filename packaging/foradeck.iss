@@ -63,10 +63,11 @@ Type: files; Name: "{autodesktop}\XLibrary.lnk"
 
 [Files]
 Source: "{#PackageDir}\*"; DestDir: "{app}"; Excludes: "portable.flag,data\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\assets\foradeck.ico"; DestDir: "{app}"; DestName: "foradeck-shortcut.ico"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Fora.Deck"; Filename: "{app}\foradeck.exe"
-Name: "{autodesktop}\Fora.Deck"; Filename: "{app}\foradeck.exe"; Check: ShouldCreateDesktopShortcut
+Name: "{group}\Fora.Deck"; Filename: "{app}\foradeck.exe"; IconFilename: "{app}\foradeck-shortcut.ico"
+Name: "{autodesktop}\Fora.Deck"; Filename: "{app}\foradeck.exe"; IconFilename: "{app}\foradeck-shortcut.ico"; Check: ShouldCreateDesktopShortcut
 
 [Run]
 Filename: "{app}\foradeck.exe"; Description: "{cm:LaunchProgram,Fora.Deck}"; Flags: nowait postinstall skipifsilent

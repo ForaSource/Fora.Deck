@@ -4,6 +4,22 @@
 <context>
     <name>Fora.Deck</name>
     <message>
+        <source>JavaScript: isolated</source>
+        <translation>JavaScript: с изоляцией</translation>
+    </message>
+    <message>
+        <source>C++: no isolation</source>
+        <translation>C++: без изоляции</translation>
+    </message>
+    <message>
+        <source>Invalid or unavailable package</source>
+        <translation>Некорректный или недоступный пакет</translation>
+    </message>
+    <message>
+        <source>This C++ plugin was not built for this Fora.Deck ABI.</source>
+        <translation>Этот плагин C++ собран для несовместимого ABI Fora.Deck.</translation>
+    </message>
+    <message>
         <source>Drop files or applications here</source>
         <translation>Перетащите сюда файлы или приложения</translation>
     </message>
@@ -1330,10 +1346,6 @@ Applications: %1</source>
         <translation>Убрать из избранного</translation>
     </message>
     <message>
-        <source>Could not load </source>
-        <translation>Не удалось загрузить </translation>
-    </message>
-    <message>
         <source>Application behavior</source>
         <translation>Поведение приложения</translation>
     </message>
@@ -1968,6 +1980,10 @@ Automatic installation is unavailable for this copy or release. Follow the relea
     <message>
         <source>This launch configuration is already in the library.</source>
         <translation>Такая конфигурация запуска уже есть в библиотеке.</translation>
+    </message>
+    <message>
+        <source>Another launch configuration for this target is already listed.</source>
+        <translation>Для этой цели уже есть другая конфигурация запуска.</translation>
     </message>
     <message>
         <source>Choose an absolute old folder and an existing new folder.</source>
@@ -3132,10 +3148,6 @@ Technical reason: %3</source>
         <translation>Используйте Ctrl, Alt или Super с буквой, цифрой, F1–F24 или пробелом.</translation>
     </message>
     <message>
-        <source>Unknown C++ exception while loading plugin.</source>
-        <translation>Неизвестное исключение C++ при загрузке плагина.</translation>
-    </message>
-    <message>
         <source>Could not open the folder.</source>
         <translation>Не удалось открыть папку.</translation>
     </message>
@@ -3146,30 +3158,6 @@ Technical reason: %3</source>
     <message>
         <source>Wayland shortcuts request permission through the GlobalShortcuts portal when supported. If refused or unavailable, bind foradeck --overlay in system keyboard settings: KDE: Keyboard → Shortcuts; GNOME: Keyboard → Custom Shortcuts; Xfce: Keyboard → Application Shortcuts. Use foradeck for the library.</source>
         <translation>При поддержке Wayland горячие клавиши запрашивают разрешение через портал GlobalShortcuts. При отказе или недоступности задайте foradeck --overlay в системных настройках: KDE: Клавиатура → Комбинации клавиш; GNOME: Клавиатура → Пользовательские комбинации; Xfce: Клавиатура → Комбинации клавиш приложений. Для библиотеки используйте foradeck.</translation>
-    </message>
-    <message>
-        <source>Unsupported UI plugin interface (requires IID 1.0).</source>
-        <translation>Неподдерживаемый интерфейс UI-плагина (требуется IID 1.0).</translation>
-    </message>
-    <message>
-        <source>Missing or invalid Qt version metadata.</source>
-        <translation>Метаданные версии Qt отсутствуют или некорректны.</translation>
-    </message>
-    <message>
-        <source>Incompatible Qt major version.</source>
-        <translation>Несовместимая основная версия Qt.</translation>
-    </message>
-    <message>
-        <source>Plugin requires a newer Qt minor version.</source>
-        <translation>Плагину требуется более новая дополнительная версия Qt.</translation>
-    </message>
-    <message>
-        <source>Plugin configuration failed: %1</source>
-        <translation>Ошибка настройки плагина: %1</translation>
-    </message>
-    <message>
-        <source>Plugin configuration failed with an unknown C++ exception.</source>
-        <translation>При настройке плагина возникло неизвестное исключение C++.</translation>
     </message>
     <message>
         <source>Refresh availability</source>
@@ -3760,6 +3748,234 @@ Qt: %4
     <message>
         <source>File details</source>
         <translation>Сведения о файле</translation>
+    </message>
+    <message>
+        <source>Invalid plugin manifest.</source>
+        <translation>Некорректный манифест плагина.</translation>
+    </message>
+    <message>
+        <source>This plugin requires a different API version.</source>
+        <translation>Плагину требуется другая версия API.</translation>
+    </message>
+    <message>
+        <source>Missing or invalid plugin entry.</source>
+        <translation>Файл плагина отсутствует или повреждён.</translation>
+    </message>
+    <message>
+        <source>Duplicate plugin identifier.</source>
+        <translation>Повторяющийся идентификатор плагина.</translation>
+    </message>
+    <message>
+        <source>Read basic data</source>
+        <translation>Читать основные данные</translation>
+    </message>
+    <message>
+        <source>Read sensitive record details</source>
+        <translation>Читать чувствительные сведения записей</translation>
+    </message>
+    <message>
+        <source>Propose additions and edits</source>
+        <translation>Предлагать добавление и правки</translation>
+    </message>
+    <message>
+        <source>Propose changing launch targets</source>
+        <translation>Предлагать изменение целей запуска</translation>
+    </message>
+    <message>
+        <source>Propose removals</source>
+        <translation>Предлагать удаление</translation>
+    </message>
+    <message>
+        <source>Plugin files changed. Review the package before enabling it.</source>
+        <translation>Файлы плагина изменились. Проверьте пакет перед включением.</translation>
+    </message>
+    <message>
+        <source>Invalid plugin request.</source>
+        <translation>Некорректный запрос плагина.</translation>
+    </message>
+    <message>
+        <source>Could not start the isolated JavaScript plugin.</source>
+        <translation>Не удалось запустить изолированный JavaScript-плагин.</translation>
+    </message>
+    <message>
+        <source>Could not prepare the verified native plugin.</source>
+        <translation>Не удалось подготовить проверенный нативный плагин.</translation>
+    </message>
+    <message>
+        <source>Could not load the verified native plugin (Windows error %1).</source>
+        <translation>Не удалось загрузить проверенный нативный плагин (ошибка Windows %1).</translation>
+    </message>
+    <message>
+        <source>This native plugin has an incompatible interface.</source>
+        <translation>Интерфейс нативного плагина несовместим с этой версией.</translation>
+    </message>
+    <message>
+        <source>The native plugin failed to start.</source>
+        <translation>Нативный плагин не запустился.</translation>
+    </message>
+    <message>
+        <source>The native plugin failed to stop.</source>
+        <translation>Не удалось остановить нативный плагин.</translation>
+    </message>
+    <message>
+        <source>The native plugin event handler failed.</source>
+        <translation>Ошибка в обработчике события нативного плагина.</translation>
+    </message>
+    <message>
+        <source>Trust native plugin</source>
+        <translation>Доверие к нативному плагину</translation>
+    </message>
+    <message>
+        <source>Enable %1 only if you trust its author. Its code runs with access to your profile, files and system, using Fora.Deck's permissions.</source>
+        <translation>Включайте %1, только если доверяете его автору. Код плагина получает доступ к профилю, файлам и системе с правами Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>Could not save plugin settings.</source>
+        <translation>Не удалось сохранить настройки плагинов.</translation>
+    </message>
+    <message>
+        <source>Could not save plugin permissions.</source>
+        <translation>Не удалось сохранить разрешения плагина.</translation>
+    </message>
+    <message>
+        <source>Refresh plugins</source>
+        <translation>Обновить список плагинов</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Обновить</translation>
+    </message>
+    <message>
+        <source>Add plugin manifest…</source>
+        <translation>Добавить манифест плагина…</translation>
+    </message>
+    <message>
+        <source>Add manifest…</source>
+        <translation>Добавить манифест…</translation>
+    </message>
+    <message>
+        <source>Select a plugin manifest</source>
+        <translation>Выберите манифест плагина</translation>
+    </message>
+    <message>
+        <source>Remove manifest from list</source>
+        <translation>Удалить манифест из списка</translation>
+    </message>
+    <message>
+        <source>Safe mode skips all plugins. You can disable modules here.</source>
+        <translation>В безопасном режиме плагины не запускаются. Здесь их можно отключить.</translation>
+    </message>
+    <message>
+        <source>Installed plugins</source>
+        <translation>Установленные плагины</translation>
+    </message>
+    <message>
+        <source>Enable after restart</source>
+        <translation>Включить после перезапуска</translation>
+    </message>
+    <message>
+        <source>Restart to apply the change.</source>
+        <translation>Перезапустите приложение, чтобы применить изменение.</translation>
+    </message>
+    <message>
+        <source>Add a plugin manifest or place a package in the profile's addons folder.</source>
+        <translation>Добавьте манифест плагина или поместите пакет в папку addons текущего профиля.</translation>
+    </message>
+    <message>
+        <source>No plugins yet</source>
+        <translation>Плагинов пока нет</translation>
+    </message>
+    <message>
+        <source>Benefits</source>
+        <translation>Плюсы</translation>
+    </message>
+    <message>
+        <source>Limitations</source>
+        <translation>Ограничения</translation>
+    </message>
+    <message>
+        <source>Themes and interface extensions</source>
+        <translation>Темы и расширения интерфейса</translation>
+    </message>
+    <message>
+        <source>No compilation. Runs in an isolated process with per-plugin permissions.</source>
+        <translation>Без компиляции. Изолированный процесс и отдельные разрешения для каждого плагина.</translation>
+    </message>
+    <message>
+        <source>Limited to the Fora.Deck API. Catalog edits require confirmation.</source>
+        <translation>Доступ ограничен API Fora.Deck. Изменения каталога требуют подтверждения.</translation>
+    </message>
+    <message>
+        <source>Native and system integrations</source>
+        <translation>Нативные и системные интеграции</translation>
+    </message>
+    <message>
+        <source>Use Qt and native libraries. Integrate with files and operating system APIs.</source>
+        <translation>Можно использовать Qt и нативные библиотеки, работать с файлами и API операционной системы.</translation>
+    </message>
+    <message>
+        <source>Runs without isolation. Requires a compatible build, a trusted author and a restart to apply changes.</source>
+        <translation>Работает без изоляции. Нужна совместимая сборка и доверие к автору. Для применения изменений требуется перезапуск.</translation>
+    </message>
+    <message>
+        <source>Built-in</source>
+        <translation>Встроенная</translation>
+    </message>
+    <message>
+        <source>Unavailable theme (%1)</source>
+        <translation>Тема недоступна (%1)</translation>
+    </message>
+    <message>
+        <source>Permissions…</source>
+        <translation>Разрешения…</translation>
+    </message>
+    <message>
+        <source>Plugin permissions</source>
+        <translation>Разрешения плагина</translation>
+    </message>
+    <message>
+        <source>Presets</source>
+        <translation>Пресеты</translation>
+    </message>
+    <message>
+        <source>Manual</source>
+        <translation>Вручную</translation>
+    </message>
+    <message>
+        <source>Custom permissions</source>
+        <translation>Разрешения настроены вручную</translation>
+    </message>
+    <message>
+        <source>No catalog access</source>
+        <translation>Без доступа к каталогу</translation>
+    </message>
+    <message>
+        <source>Read basic data and propose edits</source>
+        <translation>Читать основные данные и предлагать правки</translation>
+    </message>
+    <message>
+        <source>Permission preset</source>
+        <translation>Пресет разрешений</translation>
+    </message>
+    <message>
+        <source>Presets cover all collections. Sensitive details, changes to launch targets and removals are available in Manual. Fora.Deck asks for confirmation before applying each proposed change.</source>
+        <translation>Пресеты действуют на все коллекции. Доступ к чувствительным сведениям, изменение целей запуска и удаление настраиваются на вкладке «Вручную». Fora.Deck запрашивает подтверждение перед применением каждой предложенной правки.</translation>
+    </message>
+    <message>
+        <source>Collection</source>
+        <translation>Коллекция</translation>
+    </message>
+    <message>
+        <source>Workspaces</source>
+        <translation>Рабочие пространства</translation>
+    </message>
+    <message>
+        <source>Could not save plugin settings. Check the settings again after restarting.</source>
+        <translation>Не удалось сохранить настройки плагинов. Проверьте их после перезапуска.</translation>
+    </message>
+    <message>
+        <source>Could not save plugin permissions. Check the settings again after restarting.</source>
+        <translation>Не удалось сохранить разрешения плагина. Проверьте их после перезапуска.</translation>
     </message>
 </context>
 <context>
@@ -4983,4 +5199,31 @@ Qt: %4
         <translation>Сохранённые положения окон (%1)</translation>
     </message>
 </context>
+  <context>
+    <name>PluginRunner</name>
+    <message>
+        <source>The Windows plugin sandbox could not be initialized.</source>
+        <translation>Не удалось подготовить песочницу плагинов Windows.</translation>
+    </message>
+    <message>
+        <source>The plugin worker is missing or not executable. Reinstall Fora.Deck.</source>
+        <translation>Исполняемый файл плагинов отсутствует или не запускается. Переустановите Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>JavaScript plugin isolation is not supported on this Linux architecture.</source>
+        <translation>Изоляция JavaScript-плагинов не поддерживается на этой архитектуре Linux.</translation>
+    </message>
+    <message>
+        <source>JavaScript plugin isolation is not supported on this platform.</source>
+        <translation>Изоляция JavaScript-плагинов не поддерживается на этой платформе.</translation>
+    </message>
+    <message>
+        <source>Bubblewrap is missing or not executable. Install bubblewrap to run JavaScript plugins.</source>
+        <translation>Bubblewrap не найден или не запускается. Установите bubblewrap для запуска JavaScript-плагинов.</translation>
+    </message>
+    <message>
+        <source>JavaScript plugin isolation failed. Check that Bubblewrap can create user namespaces.</source>
+        <translation>Не удалось изолировать JavaScript-плагин. Проверьте, может ли Bubblewrap создавать пространства имён пользователей.</translation>
+    </message>
+  </context>
 </TS>

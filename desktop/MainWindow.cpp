@@ -20,6 +20,7 @@
 #include "localization.h"
 #include "MainWindow.h"
 #include "NotificationBanner.h"
+#include "PluginManager.h"
 #include "ProfileView.h"
 #include "SettingsView.h"
 #include "UiHelpers.h"
@@ -49,6 +50,9 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
     pages->addWidget(context.registry->create("my_files", context, pages));
     pages->addWidget(context.registry->create("file_workspace", context, pages));
     pages->addWidget(context.registry->create("workspaces", context, pages));
+    auto *plugin_manager = context.window->findChild<PluginManager *>(QString{}, Qt::FindDirectChildrenOnly);
+    if (plugin_manager)
+        pages->addWidget(plugin_manager->create_page(pages));
     auto *transition = new PageTransition(pages);
     body->addWidget(transition, 1);
     auto *notice = new NotificationBanner(*context.settings, 20);
@@ -101,16 +105,22 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
         new LibrarySplitter(*context.settings, navigation, center, context.registry->create("details", context, widget),
                             widget, [service] { return !service->profile_busy() && !service->restart_required(); });
     root->addWidget(splitter);
+    if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
+        presentation->apply_region(
+            "shell", widget,
+            {{"search", body->itemAt(body->indexOf(search_bar))}, {"pages", body->itemAt(body->indexOf(transition))}},
+            body);
     QObject::connect(service, &DesktopService::navigation_changed, widget, [=] {
         const auto section = service->section();
-        const bool show_search = section != "workspaces";
+        const bool show_search = section != "workspaces" && section != "plugins";
         if (search_bar->isHidden() == show_search)
             search_bar->setVisible(show_search);
-        const int next = service->file_search_active() ? 3
-                         : section == "scenarios"      ? 1
-                         : section == "files"          ? 2
-                         : section == "workspaces"     ? 4
-                                                       : 0;
+        const int next = service->file_search_active()                ? 3
+                         : section == "scenarios"                     ? 1
+                         : section == "files"                         ? 2
+                         : section == "workspaces"                    ? 4
+                         : section == "plugins" && pages->count() > 5 ? 5
+                                                                      : 0;
         if (next == pages->currentIndex())
             return;
         const int direction = next == 3 ? 1 : pages->currentIndex() == 3 ? -1 : 0;
@@ -121,8 +131,7 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
 }
 
 MainWindow::MainWindow(DesktopService &service)
-    : service(service), hotkey("library", this), overlay_hotkey("quick_search", this),
-      overlay(std::make_unique<SearchOverlay>(service)), tray(this) {
+    : service(service), hotkey("library", this), overlay_hotkey("quick_search", this), tray(this) {
     if (!service.settings.contains("shortcuts/overlay")) {
         // The previous default now belongs to quick search; preserve other user assignments.
         if (service.settings.value("shortcuts/global").toString() == "Ctrl+Alt+Space")
@@ -134,6 +143,7 @@ MainWindow::MainWindow(DesktopService &service)
         update_layout();
     });
     setWindowTitle(QGuiApplication::applicationDisplayName());
+    qApp->setWindowIcon(appearance::logo());
     setWindowIcon(appearance::logo());
     const auto available = screen()->availableGeometry().size() - QSize(32, 64);
     setMinimumSize(QSize(960, 640).boundedTo(available));
@@ -153,13 +163,20 @@ MainWindow::MainWindow(DesktopService &service)
     register_settings_views(registry);
     registry.add_default("shell", shell);
     create_actions();
-    load_plugins();
-    appearance::apply(service.settings, registry.style_sheet());
+    plugin_manager = std::make_unique<PluginManager>(service, *this);
+    connect(service.findChild<PluginPresentation *>(), &PluginPresentation::changed, this, [this] {
+        apply_theme_images();
+        refresh_actions();
+    });
+    overlay = std::make_unique<SearchOverlay>(service);
+    appearance::apply(service.settings);
     setCentralWidget(registry.create("shell", context, this));
     auto *tray_menu = new QMenu(this);
     auto *show_action = tray_menu->addAction(QCoreApplication::translate("Fora.Deck", "Open Fora.Deck"));
     connect(show_action, &QAction::triggered, this, &MainWindow::show_library);
     tray_menu->addAction(context.actions.value("settings"));
+    if (!findChild<QWidget *>("plugins_page"))
+        tray_menu->addAction(context.actions.value("plugins"));
     tray_menu->addSeparator();
     tray_menu->addAction(context.actions.value("quit"));
     tray.setIcon(windowIcon());
@@ -209,16 +226,19 @@ MainWindow::MainWindow(DesktopService &service)
     if (!restoreGeometry(service.settings.value("window/geometry").toByteArray()))
         resize(QSize(1280, 800).boundedTo(available));
     apply_settings();
+    apply_theme_images();
     refresh_actions();
     update_layout();
 }
 
 MainWindow::~MainWindow() {
-    // Destroy plugin factories and widgets before unloading their code.
+    // Stop theme updates before destroying the widgets.
+    disconnect(service.findChild<PluginPresentation *>(), nullptr, this, nullptr);
     delete takeCentralWidget();
     for (auto *dialog : findChildren<QDialog *>(QString{}, Qt::FindDirectChildrenOnly))
         delete dialog;
-    registry = UiRegistry{};
+    appearance::set_icon_theme({});
+    qApp->setWindowIcon(appearance::logo());
 }
 
 void MainWindow::create_actions() {
@@ -246,6 +266,16 @@ void MainWindow::create_actions() {
         if (!isVisible())
             show_library();
         open_dialog("settings", context);
+    });
+    add("plugins", QCoreApplication::translate("Fora.Deck", "Plugins"), "plugin", [this] {
+        if (findChild<QWidget *>("plugins_page")) {
+            show_library();
+            service.navigate("plugins");
+            return;
+        }
+        auto *dialog = registry.create("settings_plugins", context, this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->show();
     });
     add("update_settings", QCoreApplication::translate("Fora.Deck", "Update"), "refresh", [this] {
         if (!isVisible())
@@ -408,23 +438,73 @@ void MainWindow::refresh_actions() {
     context.actions.value("favorite")
         ->setText(record && record->favorite ? QCoreApplication::translate("Fora.Deck", "Remove from favorites")
                                              : QCoreApplication::translate("Fora.Deck", "Add to favorites"));
-    context.actions.value("favorite")
-        ->setIcon(
-            appearance::icon(record && record->favorite ? "favorite_filled" : "favorite",
-                             palette().color(record && record->favorite ? QPalette::Link : QPalette::PlaceholderText)));
+    const bool favorite = record && record->favorite;
+    auto color = palette().color(favorite ? QPalette::Link : QPalette::PlaceholderText);
+    if (favorite) {
+        if (const auto *presentation = service.findChild<PluginPresentation *>()) {
+            const auto custom_color = presentation->favorite_color();
+            if (custom_color.isValid())
+                color = custom_color;
+        }
+    }
+    context.actions.value("favorite")->setIcon(appearance::icon(favorite ? "favorite_filled" : "favorite", color));
 }
 
-void MainWindow::apply_settings() {
-    appearance::apply(service.settings, registry.style_sheet());
-    for (auto *action : context.actions)
+void MainWindow::refresh_icons() {
+    const auto icons = service.findChild<PluginPresentation *>()->image_theme().value("icons").toObject();
+    const QColor icon_color(icons.value("color").toString());
+    for (auto *action : findChildren<QAction *>())
         if (const auto icon_name = action->property("appearance_icon").toString(); !icon_name.isEmpty())
             action->setIcon(appearance::icon(icon_name));
     for (auto *control : findChildren<QAbstractButton *>()) {
         const auto icon_name = control->property("appearance_icon").toString();
-        if (!icon_name.isEmpty())
-            control->setIcon(appearance::icon(icon_name, control->property("primary").toBool()
-                                                             ? QColor("#181A1D")
-                                                             : control->palette().color(QPalette::PlaceholderText)));
+        if (!icon_name.isEmpty()) {
+            const auto primary = control->property("primary").toBool();
+            const auto palette = PluginPresentation::widget_palette(*control);
+            const QColor themed(palette.value(primary ? "accentText" : "text").toString());
+            const auto color = themed.isValid() && (!primary && icon_color.isValid()) ? icon_color
+                               : themed.isValid()                                     ? themed
+                               : primary                                              ? QColor("#181A1D")
+                                         : control->palette().color(QPalette::PlaceholderText);
+            control->setIcon(appearance::icon(icon_name, color));
+        }
+    }
+}
+
+void MainWindow::apply_theme_images() {
+    const auto theme = service.findChild<PluginPresentation *>()->image_theme();
+    const auto new_branding = theme.value("branding").toObject();
+    const bool icons_changed = appearance::set_icon_theme(theme.value("icons").toObject());
+    if (!icons_changed && branding == new_branding)
+        return;
+    if (icons_changed) {
+        refresh_icons();
+        service.model.refresh_fallback_icons();
+    }
+    if (branding != new_branding) {
+        const bool mark_changed = branding.value("mark") != new_branding.value("mark") ||
+                                  branding.value("color") != new_branding.value("color");
+        branding = new_branding;
+        if (mark_changed) {
+            const auto icon = appearance::themed_logo(branding);
+            qApp->setWindowIcon(icon);
+            setWindowIcon(icon);
+            tray.setIcon(icon);
+#ifdef Q_OS_WIN
+            if (!application_paths::startup_check()) {
+                const bool custom_mark = branding.contains("mark") || branding.contains("color");
+                desktop_platform::update_shortcut_icon(custom_mark ? icon : QIcon{});
+            }
+#endif
+        }
+    }
+    emit service.theme_images_changed();
+}
+
+void MainWindow::apply_settings() {
+    appearance::apply(service.settings);
+    refresh_icons();
+    for (auto *control : findChildren<QAbstractButton *>()) {
         control->setIconSize(QSize(appearance::scaled(service.settings, 20), appearance::scaled(service.settings, 20)));
         if (control->property("icon_only").toBool())
             control->setFixedWidth(appearance::scaled(service.settings, 44));
@@ -459,72 +539,12 @@ void MainWindow::apply_settings() {
     update_layout();
 }
 
-void MainWindow::load_plugins() {
-    if (service.safe_mode()) {
-        context.parameters.insert("available_plugins", QStringList{});
-        return;
-    }
-    const QDir directory(QApplication::applicationDirPath() + "/plugins");
-    QStringList available;
-    QVariantMap metadata;
-    QVariantMap errors;
-    const auto enabled = service.settings.value("plugins/enabled").toStringList();
-    const auto report_error = [this, &errors](const QString &id, const QString &error) {
-        errors.insert(id, error);
-        if (service.settings.value("plugins/enabled").toStringList().contains(id))
-            QTimer::singleShot(0, &service, [this, id, error] {
-                service.notify(QCoreApplication::translate("Fora.Deck", "Could not load ") + id + ": " + error);
-            });
-    };
-    for (const auto &file : directory.entryInfoList(QDir::Files | QDir::NoSymLinks, QDir::Name)) {
-        if (!QLibrary::isLibrary(file.fileName()))
-            continue;
-        const auto id = file.fileName();
-        available.append(id);
-        try {
-            auto loader = std::make_unique<QPluginLoader>(file.absoluteFilePath());
-            const auto embedded = loader->metaData();
-            metadata.insert(id, embedded.value("MetaData").toObject().toVariantMap());
-            const auto compatibility_error = UiRegistry::plugin_compatibility_error(embedded);
-            if (!compatibility_error.isEmpty()) {
-                report_error(id, compatibility_error);
-                continue;
-            }
-            if (!enabled.contains(id))
-                continue;
-            // Registry callbacks may outlive a failed transaction or the loader itself.
-            loader->setLoadHints(QLibrary::PreventUnloadHint);
-            auto *instance = loader->instance();
-            auto *plugin = qobject_cast<UiPlugin *>(instance);
-            if (!plugin && instance && embedded.value("IID").toString() == UiRegistry::previous_plugin_iid)
-                plugin = static_cast<UiPlugin *>(instance->qt_metacast(UiRegistry::previous_plugin_iid));
-            if (!plugin) {
-                report_error(id, loader->errorString());
-                continue;
-            }
-            // Allocate loader ownership before publishing registry callbacks.
-            plugins.push_back(std::move(loader));
-            const auto error =
-                registry.configure_transaction([plugin](UiRegistry &candidate) { plugin->configure(candidate); });
-            if (!error.isEmpty())
-                report_error(id, error);
-        } catch (const std::exception &error) {
-            report_error(id, QString::fromUtf8(error.what()));
-        } catch (...) {
-            report_error(id, QCoreApplication::translate("Fora.Deck", "Unknown C++ exception while loading plugin."));
-        }
-    }
-    context.parameters.insert("available_plugins", available);
-    context.parameters.insert("plugin_metadata", metadata);
-    context.parameters.insert("plugin_errors", errors);
-}
-
 void MainWindow::update_layout() {
-    // A custom plugin shell manages its own layout.
     if (centralWidget())
         for (auto *splitter : centralWidget()->findChildren<QSplitter *>("library_splitter"))
             if (auto *library = dynamic_cast<LibrarySplitter *>(splitter))
-                library->update_layout((service.section() != "scenarios" && service.section() != "workspaces"));
+                library->update_layout(service.section() != "scenarios" && service.section() != "workspaces" &&
+                                       service.section() != "plugins");
 }
 
 void MainWindow::show_library() {
@@ -544,6 +564,10 @@ void MainWindow::show_overlay() {
 
 void MainWindow::start() {
     const bool startup_check = application_paths::startup_check();
+#ifdef Q_OS_WIN
+    if (!startup_check && !plugin_manager->has_selected_theme())
+        desktop_platform::update_shortcut_icon({});
+#endif
     const auto offer_welcome = [this, startup_check] {
         if (startup_check || welcome_offered || !service.is_ready() || service.profile_busy() ||
             service.restart_required())
@@ -598,7 +622,9 @@ void MainWindow::show_welcome() {
     root->setSpacing(16);
     auto *logo = new QLabel;
     const auto logo_size = appearance::scaled(service.settings, 64);
-    logo->setPixmap(appearance::logo().pixmap(logo_size, logo_size));
+    const auto update_logo = [logo, logo_size] { logo->setPixmap(qApp->windowIcon().pixmap(logo_size, logo_size)); };
+    connect(&service, &DesktopService::theme_images_changed, logo, update_logo);
+    update_logo();
     root->addWidget(logo, 0, Qt::AlignHCenter);
     root->addWidget(label(QGuiApplication::applicationDisplayName(), "heading"), 0, Qt::AlignHCenter);
     root->addWidget(label(QCoreApplication::translate("Fora.Deck", "Your applications. One home."), "heading"));
@@ -636,6 +662,7 @@ void MainWindow::show_welcome() {
     auto *later = button(QCoreApplication::translate("Fora.Deck", "Start with an empty library"), "quiet");
     auto *tour = button(QCoreApplication::translate("Fora.Deck", "Take a quick tour"));
     tour->setIcon(appearance::icon("help"));
+    tour->setProperty("appearance_icon", "help");
     root->addWidget(tour);
     connect(tour, &QPushButton::clicked, dialog, [this, dialog] {
         dialog->accept();
@@ -706,6 +733,7 @@ void MainWindow::show_tutorial() {
             icon->setPixmap(appearance::icon(icon_name, palette().color(QPalette::WindowText)).pixmap(size, size));
         };
         connect(&service, &DesktopService::appearance_changed, icon, refresh_icon);
+        connect(&service, &DesktopService::theme_images_changed, icon, refresh_icon);
         refresh_icon();
         layout->addWidget(icon);
         layout->addWidget(label(topic[1], "heading"));

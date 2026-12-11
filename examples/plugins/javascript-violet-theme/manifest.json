@@ -1,0 +1,10 @@
+{
+  "id": "example.violet-theme-js",
+  "name": "Violet Mark",
+  "name_ru": "Фиолетовый акцент",
+  "theme_name": "Violet Mark",
+  "theme_name_ru": "Фиолетовый акцент",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "js"
+}

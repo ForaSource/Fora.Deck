@@ -278,13 +278,22 @@ void Manager::poll(const bool force) {
     }
 }
 
-void Manager::save_application(const app_record &record) {
+void Manager::save_application(const app_record &record, const catalog_write_check &check) {
     const auto current = std::ranges::find_if(std::as_const(this->catalog.applications),
                                               [&](const app_record &item) { return item.id == record.id; });
-    if (Application::file_target(record) &&
-        (record.id == 0 || (current != this->catalog.applications.cend() && current->path != record.path)))
+    const bool resolve =
+        Application::file_target(record) &&
+        (record.id == 0 || (current != this->catalog.applications.cend() && current->path != record.path));
+    auto guarded = check;
+    if (resolve && guarded.validate) {
+        guarded.validate = [validate = check.validate, &record](const catalog_snapshot &snapshot) {
+            validate(snapshot);
+            Application::resolve_application(record.path);
+        };
+    } else if (resolve) {
         Application::resolve_application(record.path);
-    const auto id = this->store->save_application(record);
+    }
+    const auto id = this->store->save_application(record, guarded);
     this->refresh();
     emit this->application_saved(this->request_id, id);
 }
@@ -293,17 +302,17 @@ void Manager::resolve_application(const QString &path) {
     emit this->resolved(this->request_id, path, Application::resolve_application(path));
 }
 
-void Manager::remove_applications(const QVector<qint64> &ids, const bool remember) {
+void Manager::remove_applications(const QVector<qint64> &ids, const bool remember, const catalog_write_check &check) {
     if (ids.isEmpty())
         return;
     QStringList dismissed;
     if (remember) {
         const QSet<qint64> selected(ids.cbegin(), ids.cend());
-        for (const auto &record : this->store->read().applications)
+        for (const auto &record : this->store->read(false).applications)
             if (selected.contains(record.id))
                 dismissed.append(Application::target_key(record));
     }
-    this->store->remove_applications(ids);
+    this->store->remove_applications(ids, check);
     emit discovery_dismissed(dismissed);
     emit this->undo_changed(this->store->can_undo_removal());
     this->refresh();
@@ -324,47 +333,47 @@ void Manager::update_metadata(const QVector<qint64> &ids, const QStringList &add
     this->refresh();
 }
 
-void Manager::save_filter(const saved_filter &record) {
-    this->store->save_filter(record);
+void Manager::save_filter(const saved_filter &record, const catalog_write_check &check) {
+    this->store->save_filter(record, check);
     this->refresh();
 }
 
-void Manager::remove_filter(const qint64 id) {
-    this->store->remove_filter(id);
+void Manager::remove_filter(const qint64 id, const catalog_write_check &check) {
+    this->store->remove_filter(id, check);
     this->refresh();
 }
 
-void Manager::save_tag(const QString &old_name, const QString &new_name) {
-    this->store->save_tag(old_name, new_name);
+void Manager::save_tag(const QString &old_name, const QString &new_name, const catalog_write_check &check) {
+    this->store->save_tag(old_name, new_name, check);
     emit this->tag_renamed(old_name, new_name);
     this->refresh();
 }
 
-void Manager::remove_tag(const QString &name) {
-    this->store->remove_tag(name);
+void Manager::remove_tag(const QString &name, const catalog_write_check &check) {
+    this->store->remove_tag(name, check);
     emit this->tag_renamed(name, {});
     this->refresh();
 }
 
-void Manager::save_workspace(const workspace_record &record) {
-    const auto id = store->save_workspace(record);
+void Manager::save_workspace(const workspace_record &record, const catalog_write_check &check) {
+    const auto id = store->save_workspace(record, check);
     refresh();
     emit workspace_saved(request_id, id);
 }
 
-void Manager::remove_workspace(const qint64 id) {
-    store->remove_workspace(id);
+void Manager::remove_workspace(const qint64 id, const catalog_write_check &check) {
+    store->remove_workspace(id, check);
     refresh();
 }
 
-void Manager::save_scenario(const scenario_record &record) {
-    const auto id = this->store->save_scenario(record);
+void Manager::save_scenario(const scenario_record &record, const catalog_write_check &check) {
+    const auto id = this->store->save_scenario(record, check);
     this->refresh();
     emit this->scenario_saved(this->request_id, id);
 }
 
-void Manager::remove_scenario(const qint64 id) {
-    this->store->remove_scenario(id);
+void Manager::remove_scenario(const qint64 id, const catalog_write_check &check) {
+    this->store->remove_scenario(id, check);
     this->refresh();
 }
 
@@ -772,8 +781,30 @@ void Manager::review_inventory(const discovery_inventory &inventory,
     check_cancel();
     poll(true);
     QSet<QString> found;
-    for (const auto &record : inventory.records)
-        found.insert(Application::launch_key(record));
+    QSet<QString> saved_configurations;
+    QSet<QString> offered_targets;
+    for (const auto &record : std::as_const(catalog.applications)) {
+        saved_configurations.insert(Application::launch_key(record));
+        offered_targets.insert(Application::target_key(record));
+    }
+    QVector<app_record> records;
+    auto issues = inventory.issues;
+    for (const auto &record : inventory.records) {
+        check_cancel();
+        const auto configuration = Application::launch_key(record);
+        const auto target = Application::target_key(record);
+        found.insert(configuration);
+        // Keep exact matches for discovery metadata updates, even when the user has several variants.
+        if (saved_configurations.contains(configuration) || !offered_targets.contains(target)) {
+            records.append(record);
+            offered_targets.insert(target);
+        } else {
+            issues.append({record.discovery_source.isEmpty() ? record.path : record.discovery_source,
+                           QCoreApplication::translate(
+                               "Fora.Deck", "Another launch configuration for this target is already listed."),
+                           discovery_issue_kind::duplicate});
+        }
+    }
     QVector<app_record> removed;
     QVector<app_record> cleanup;
     for (const auto &record : std::as_const(catalog.applications)) {
@@ -793,7 +824,7 @@ void Manager::review_inventory(const discovery_inventory &inventory,
     }
     check_cancel();
     defer_result = true;
-    emit inventory_ready(request_id, inventory.records, removed, cleanup, inventory.issues);
+    emit inventory_ready(request_id, records, removed, cleanup, issues);
 }
 
 discovery_changes Manager::prepare_discovery_changes(const inventory_choices &inventory,

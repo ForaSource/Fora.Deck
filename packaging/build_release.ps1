@@ -224,6 +224,7 @@ try {
     foreach ($dll in Get-ChildItem -LiteralPath $package -Filter 'Qt6*.dll' -File) {
         $module = $dll.BaseName.Substring(3)
         if ($module -in @('Svg', 'SvgWidgets')) { [void]$modules.Add('qtsvg') }
+        elseif ($module -like 'Qml*') { [void]$modules.Add('qtdeclarative') }
         elseif ($module -notin $base_libraries) { throw "Add source/licensing support for $($dll.Name)." }
     }
     if (@(Get-ChildItem -LiteralPath "$package/plugins/imageformats" -Filter '*.dll' -ErrorAction SilentlyContinue |

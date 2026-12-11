@@ -17,6 +17,7 @@ class Localization {
     QTranslator qt_russian;
 
 public:
+    static QString language(const QString &preference);
     void apply(const QString &preference = "system");
 };
 

@@ -15,6 +15,12 @@ struct discovery_changes {
     QVector<qint64> removals;
 };
 
+struct catalog_write_check {
+    std::function<void(const catalog_snapshot &)> validate;
+    std::function<void()> before_commit;
+    bool *committed = nullptr;
+};
+
 class Database {
 private:
     struct removal_snapshot {
@@ -55,23 +61,23 @@ public:
     void apply_relocation(const QVector<path_relocation> &changes);
     static void validate_application(const app_record &record);
     static QString restore_backup(const QString &source, const QString &destination);
-    catalog_snapshot read() const;
+    catalog_snapshot read(bool check_availability = true) const;
     void consolidate_duplicate_applications();
-    qint64 save_application(const app_record &record);
+    qint64 save_application(const app_record &record, const catalog_write_check &check = {});
     void remove_application(qint64 id);
-    void remove_applications(const QVector<qint64> &ids);
+    void remove_applications(const QVector<qint64> &ids, const catalog_write_check &check = {});
     bool can_undo_removal() const { return !last_removal.catalog.applications.isEmpty(); }
     void undo_removal();
     void update_metadata(const QVector<qint64> &ids, const QStringList &add_tags, const QStringList &remove_tags,
                          int favorite);
-    void save_tag(const QString &old_name, const QString &new_name);
-    void save_filter(const saved_filter &record);
-    void remove_filter(qint64 id);
-    void remove_tag(const QString &name);
-    qint64 save_scenario(const scenario_record &record);
-    void remove_scenario(qint64 id);
-    qint64 save_workspace(const workspace_record &record);
-    void remove_workspace(qint64 id);
+    void save_tag(const QString &old_name, const QString &new_name, const catalog_write_check &check = {});
+    void save_filter(const saved_filter &record, const catalog_write_check &check = {});
+    void remove_filter(qint64 id, const catalog_write_check &check = {});
+    void remove_tag(const QString &name, const catalog_write_check &check = {});
+    qint64 save_scenario(const scenario_record &record, const catalog_write_check &check = {});
+    void remove_scenario(qint64 id, const catalog_write_check &check = {});
+    qint64 save_workspace(const workspace_record &record, const catalog_write_check &check = {});
+    void remove_workspace(qint64 id, const catalog_write_check &check = {});
     void save_target_shortcut(bool scenario, qint64 id, const QString &sequence);
     void record_launch(qint64 id);
     void record_file_use(const QString &path);

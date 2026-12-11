@@ -64,9 +64,14 @@ if(WIN32)
     set(CMAKE_INSTALL_BINDIR ".")
 endif()
 include(GNUInstallDirs)
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent Network)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent Network Svg)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Qml)
 find_package(Qt6 6.5 REQUIRED COMPONENTS LinguistTools)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(FORADECK_BWRAP_EXECUTABLE "" CACHE FILEPATH "Trusted absolute bubblewrap path for custom Linux builds")
+    if(FORADECK_BWRAP_EXECUTABLE AND NOT IS_ABSOLUTE "${FORADECK_BWRAP_EXECUTABLE}")
+        message(FATAL_ERROR "FORADECK_BWRAP_EXECUTABLE must be an absolute path.")
+    endif()
     find_package(Qt6 6.5 REQUIRED COMPONENTS DBus)
     find_package(X11)
     find_package(PkgConfig QUIET)
@@ -75,6 +80,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endif()
 endif()
 
+include(cmake/plugin_abi.cmake)
 include(cmake/qtkeychain.cmake)
 
 FetchContent_Declare(sqlite3
@@ -110,6 +116,7 @@ add_library(foradeck_core STATIC
         src/WorkspaceTypes.h src/WorkspaceTypes.cpp
         src/CatalogTypes.h
         src/OperationTypes.h
+        src/PluginPackage.h src/PluginPackage.cpp
         src/PathHelpers.h
         src/ApplicationPaths.h
         src/SearchQuery.h
@@ -172,7 +179,15 @@ target_link_libraries(foradeck_core PUBLIC
     PRIVATE Qt6::Network
 )
 
+target_compile_definitions(foradeck_core PRIVATE FORADECK_PLUGIN_ABI="${foradeck_plugin_abi}")
+
 add_library(foradeck_desktop STATIC
+        desktop/PluginCatalog.h desktop/PluginCatalog.cpp
+        desktop/PluginManager.h desktop/PluginManager.cpp
+        desktop/NativePluginImage.h desktop/NativePluginImage.cpp
+        desktop/PluginPresentation.h desktop/PluginPresentation.cpp
+        desktop/PluginRunner.h desktop/PluginRunner.cpp
+        sdk/foradeck/plugin_v1.h
         desktop/CatalogReview.h desktop/CatalogReview.cpp
         desktop/ProfileView.h desktop/ProfileView.cpp
         desktop/PlatformIntegration.h
@@ -201,6 +216,14 @@ add_library(foradeck_desktop STATIC
 )
 set_target_properties(foradeck_desktop PROPERTIES AUTOMOC ON)
 qt_add_executable(foradeck WIN32 main.cpp)
+qt_add_executable(foradeck-plugin-host WIN32 src/plugin_script_host.cpp src/plugin_protocol.h)
+set_target_properties(foradeck-plugin-host PROPERTIES AUTOMOC ON)
+target_link_libraries(foradeck-plugin-host PRIVATE Qt6::Core Qt6::Qml)
+add_dependencies(foradeck foradeck-plugin-host)
+if(WIN32)
+    target_link_libraries(foradeck-plugin-host PRIVATE advapi32)
+    target_link_libraries(foradeck_desktop PRIVATE userenv)
+endif()
 if(FORADECK_ENABLE_BROWSER_EXTENSION)
     add_executable(foradeck-browser-host src/browser_import_host.cpp src/browser_import_protocol.h)
     target_link_libraries(foradeck-browser-host PRIVATE Qt6::Network)
@@ -281,6 +304,8 @@ endif()
 qt_add_resources(foradeck_desktop application_images
         PREFIX "/"
         FILES assets/foradeck.ico
+        assets/fora_deck_mark.svg
+        assets/forasource_mark.svg
         assets/checkbox-check.png
         assets/checkbox-mixed.png
         assets/combobox-chevron.png
@@ -289,9 +314,12 @@ qt_add_resources(foradeck_desktop application_images
         assets/fonts/inter-semibold.ttf
         assets/fonts/OFL.txt
 )
+if(FORADECK_BWRAP_EXECUTABLE)
+    target_compile_definitions(foradeck_desktop PRIVATE FORADECK_BWRAP_EXECUTABLE="${FORADECK_BWRAP_EXECUTABLE}")
+endif()
 target_compile_definitions(foradeck PRIVATE FORADECK_VERSION="${FORADECK_RELEASE_VERSION}")
 
-target_link_libraries(foradeck_desktop PUBLIC foradeck_core Qt6::Widgets Qt6::Network PRIVATE qt6keychain)
+target_link_libraries(foradeck_desktop PUBLIC foradeck_core Qt6::Widgets Qt6::Network PRIVATE Qt6::Svg qt6keychain)
 target_link_libraries(foradeck PRIVATE foradeck_desktop)
 
 if(WIN32)
@@ -351,7 +379,7 @@ if(FORADECK_ENABLE_CLANG_TIDY)
     endforeach()
 endif()
 
-install(TARGETS foradeck RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS foradeck foradeck-plugin-host RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 if(FORADECK_ENABLE_BROWSER_EXTENSION)
     install(TARGETS foradeck-browser-host RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     install(DIRECTORY browser-extension/ DESTINATION ${browser_extension_directory})
@@ -366,7 +394,8 @@ else()
     install(FILES assets/fonts/OFL.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/Fora.Deck/inter)
 endif()
 if(WIN32)
-    install(IMPORTED_RUNTIME_ARTIFACTS Qt6::Concurrent RUNTIME DESTINATION .)
+    # The worker embeds ECMAScript without importing QML modules or loading QML tooling.
+    install(IMPORTED_RUNTIME_ARTIFACTS Qt6::Concurrent Qt6::Qml RUNTIME DESTINATION .)
     # Deploy Qt only during install; the packager adds the CRT from the selected toolchain.
     qt_generate_deploy_app_script(TARGET foradeck OUTPUT_SCRIPT foradeck_deploy_script
             NO_TRANSLATIONS NO_COMPILER_RUNTIME)

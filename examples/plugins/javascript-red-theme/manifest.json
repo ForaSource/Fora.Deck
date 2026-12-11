@@ -1,0 +1,10 @@
+{
+  "id": "example.red-theme-js",
+  "name": "Midnight Tide",
+  "name_ru": "Полуночный прилив",
+  "theme_name": "Midnight Tide",
+  "theme_name_ru": "Полуночный прилив",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "js"
+}

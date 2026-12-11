@@ -27,6 +27,10 @@ To bundle a one-click Firefox install in that build, place the Mozilla-signed XP
 steps place it alongside the development extension as `foradeck.xpi`. Verify installation from
 **Connect to browser** in a clean Firefox profile.
 
+Before shipping a build with plugins, complete the [plugin release checks](testing.md#plugin-release-checks)
+on the actual binaries. A skipped namespace-dependent test or the regular startup check is not a substitute
+for this verification.
+
 ## Combined packaging from Windows
 
 Use PowerShell 7, a configured Windows Release build, Inno Setup 6.3+, and Docker Desktop running Linux x86_64 containers:
@@ -83,10 +87,10 @@ AppImage includes Qt, its X11/Wayland plugins and the C++ runtime; DEB uses syst
 
 ## Linux packages
 
-For native Debian 13 packaging, install the [build dependencies](building.md#linux) plus Python **3.11+**, `curl`, `file`, `dpkg-dev` and `desktop-file-utils`. Enable matching `deb-src` repositories for exact system Qt source packages. The Docker target already supplies these requirements.
+For native Debian 13 packaging, install the [build dependencies](building.md#linux) plus Python **3.11+**, `curl`, `file`, `dpkg-dev`, `desktop-file-utils` and `qt6-svg-plugins`. Enable matching `deb-src` repositories for exact system Qt source packages. The Docker target already supplies these requirements.
 
 ```sh
-sudo apt-get install python3 curl file dpkg-dev desktop-file-utils
+sudo apt-get install python3 curl file dpkg-dev desktop-file-utils qt6-svg-plugins
 # For the standard Debian 13 deb822 sources file:
 sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources
 sudo apt-get update

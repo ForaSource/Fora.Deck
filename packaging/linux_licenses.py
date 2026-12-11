@@ -89,6 +89,8 @@ def _qt_module(path):
         module = name[6:].split(".so", 1)[0]
         if module in {"Svg", "SvgWidgets"}:
             return "qtsvg"
+        if module.startswith("Qml"):
+            return "qtdeclarative"
         if "Wayland" in module:
             return "qtwayland"
         if module in {"Core", "Gui", "Widgets", "Network", "Concurrent", "DBus", "Xml",

@@ -76,6 +76,7 @@ void select_root_recovery(const ui_context &context, QWidget *const parent) {
         return;
 
     auto *dialog = new QDialog(parent);
+    dialog->setProperty("foradeckPluginProtected", true);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "Preview path recovery"));
     prepare_dialog(dialog, context, {1040, 600}, {640, 400});
@@ -190,6 +191,7 @@ void select_profile_restore(const ui_context &context, QWidget *const parent) {
     if (path.isEmpty())
         return;
     auto *dialog = new QDialog(parent);
+    dialog->setProperty("foradeckPluginProtected", true);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "Restore complete profile"));
     prepare_dialog(dialog, context, {640, 540}, {440, 360});
@@ -274,6 +276,7 @@ QWidget *profile_view(const ui_context &context, QWidget *const parent) {
     layout->setSpacing(12);
     layout->addWidget(label(QCoreApplication::translate("Fora.Deck", "Profile and diagnostics"), "subheading"));
     auto *diagnostics = new QPlainTextEdit;
+    diagnostics->setProperty("rounded_surface", true);
     diagnostics->setReadOnly(true);
     diagnostics->setMinimumHeight(220);
     diagnostics->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Current profile diagnostics"));

@@ -4,8 +4,10 @@
 #include <QHeaderView>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPainter>
 #include <QScreen>
 #include <QScrollBar>
+#include <QStyledItemDelegate>
 #include <QTableWidget>
 #include <QTimer>
 #include <QWindow>
@@ -17,6 +19,59 @@
 
 namespace {
 using namespace ui_helpers;
+
+class CatalogReviewDelegate : public QStyledItemDelegate {
+public:
+    CatalogReviewDelegate(QTableWidget *table, const LibraryModel &model, QVector<app_record> records,
+                          const bool wrap_path, const int padding)
+        : QStyledItemDelegate(table), table(table), model(model), records(std::move(records)), wrap_path(wrap_path),
+          padding(padding) {}
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        if (!wrap_path || index.column() != 2)
+            return QStyledItemDelegate::sizeHint(option, index);
+        const auto width = table->columnWidth(index.column());
+        const auto text_width = qMax(1, width - 2 * padding);
+        const auto text = index.data(Qt::DisplayRole).toString();
+        const auto bounds = option.fontMetrics.boundingRect(0, 0, text_width, 0, path_flags, text);
+        return {width, bounds.height() + 2 * padding};
+    }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        if (!wrap_path || index.column() != 2) {
+            QStyledItemDelegate::paint(painter, option, index);
+            return;
+        }
+        auto background = option;
+        initStyleOption(&background, index);
+        background.text.clear();
+        table->style()->drawControl(QStyle::CE_ItemViewItem, &background, painter, table);
+        const auto color = option.state.testFlag(QStyle::State_Selected) ? QPalette::HighlightedText : QPalette::Text;
+        painter->save();
+        painter->setFont(background.font);
+        painter->setPen(background.palette.color(color));
+        painter->drawText(option.rect.adjusted(padding, padding, -padding, -padding), path_flags,
+                          index.data(Qt::DisplayRole).toString());
+        painter->restore();
+    }
+
+protected:
+    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override {
+        QStyledItemDelegate::initStyleOption(option, index);
+        if (index.column() == 0) {
+            option->icon = model.application_icon(records.at(index.row()));
+            option->features |= QStyleOptionViewItem::HasDecoration;
+        }
+    }
+
+private:
+    static constexpr int path_flags = int(Qt::AlignLeft | Qt::AlignVCenter) | Qt::TextWrapAnywhere;
+    QTableWidget *table;
+    const LibraryModel &model;
+    const QVector<app_record> records;
+    const bool wrap_path;
+    const int padding;
+};
 
 QDialog *make_dialog(const ui_context &context, const QString &title) {
     auto *dialog = new QDialog(context.window);
@@ -51,6 +106,7 @@ void show_catalog_review(const ui_context &context) {
     auto *search = new QLineEdit;
     search->setPlaceholderText(QCoreApplication::translate("Fora.Deck", "Search name, source or target"));
     search->setAccessibleName(search->placeholderText());
+    search->setClearButtonEnabled(true);
     layout->addWidget(search);
     auto *tools = new QHBoxLayout;
     auto *all = button(QCoreApplication::translate("Fora.Deck", "Select all"));
@@ -70,9 +126,14 @@ void show_catalog_review(const ui_context &context) {
                                       QCoreApplication::translate("Fora.Deck", "Working directory")});
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    const auto icon_size = appearance::scaled(*context.settings, 22);
+    table->setIconSize({icon_size, icon_size});
+    table->setItemDelegate(
+        new CatalogReviewDelegate(table, service->model, records, scan, appearance::scaled(*context.settings, 8)));
+    QObject::connect(&service->model, &LibraryModel::icon_ready, table->viewport(), qOverload<>(&QWidget::update));
     table->verticalHeader()->hide();
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-    table->horizontalHeader()->setStretchLastSection(true);
+    table->horizontalHeader()->setStretchLastSection(!scan);
     table->setColumnWidth(0, appearance::scaled(*context.settings, 220));
     table->setColumnWidth(1, appearance::scaled(*context.settings, 160));
     table->setColumnWidth(2, appearance::scaled(*context.settings, 250));
@@ -81,6 +142,13 @@ void show_catalog_review(const ui_context &context) {
         table->setColumnHidden(3, true);
         table->setColumnHidden(4, true);
         table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    }
+    if (scan) {
+        table->setShowGrid(false);
+        table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        table->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);
+        table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     }
     if (removal) {
         table->setColumnHidden(1, false);
@@ -197,17 +265,29 @@ void show_catalog_review(const ui_context &context) {
     });
     update_count();
     dialog->ensurePolished();
-    const auto row_height = qMax(table->verticalHeader()->defaultSectionSize(),
-                                 table->fontMetrics().height() + appearance::scaled(*context.settings, 12));
+    const auto row_height =
+        qMax(table->verticalHeader()->defaultSectionSize(),
+             qMax(icon_size, table->fontMetrics().height()) + appearance::scaled(*context.settings, 16));
     table->verticalHeader()->setDefaultSectionSize(row_height);
+    table->verticalHeader()->setMinimumSectionSize(row_height);
     const auto table_frame = table->horizontalHeader()->sizeHint().height() + 2 * table->frameWidth();
     const auto visible_rows = qBound(1, table->rowCount(), 10);
     const auto scrollbar_height = scan ? 0 : table->horizontalScrollBar()->sizeHint().height();
-    // Measure the surrounding controls with a content-sized table before allowing manual resizing.
-    table->setFixedHeight(table_frame + visible_rows * row_height + scrollbar_height);
-    layout->activate();
     const auto available = dialog->screen()->availableGeometry().size() - QSize(32, 64);
     const auto width = qMin(appearance::scaled(*context.settings, scan ? 800 : 900), available.width());
+    auto content_height = visible_rows * row_height;
+    if (scan && table->rowCount() > 0) {
+        dialog->resize(width, dialog->height());
+        layout->activate();
+        table->resizeRowsToContents();
+        content_height = 0;
+        for (int row = 0; row < visible_rows; ++row)
+            content_height += table->rowHeight(row);
+        table->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    }
+    // Measure the surrounding controls with a content-sized table before allowing manual resizing.
+    table->setFixedHeight(table_frame + qMin(content_height, available.height()) + scrollbar_height);
+    layout->activate();
     const auto height = layout->hasHeightForWidth() ? layout->totalHeightForWidth(width) : layout->sizeHint().height();
     table->setMaximumHeight(QWIDGETSIZE_MAX);
     table->setMinimumHeight(table_frame + row_height + scrollbar_height);
