@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QJsonValue>
 #include <QLabel>
@@ -60,6 +61,131 @@ QLabel *plain_label(const QString &text, QWidget *parent = nullptr) {
     label->setTextFormat(Qt::PlainText);
     label->setWordWrap(true);
     return label;
+}
+
+class PluginPage final : public QWidget {
+public:
+    PluginPage(const QSettings &settings, QWidget *parent)
+        : QWidget(parent), comparison_width(appearance::scaled(settings, 540)) {
+        setObjectName("plugins_page");
+        const int gap = appearance::scaled(settings, 12);
+        content->setSpacing(gap);
+        header->setSpacing(gap);
+        actions->setSpacing(gap);
+        heading->setProperty("heading", true);
+        reload->setObjectName("refresh_plugins");
+        reload->setToolTip(message("Refresh plugins"));
+        reload->setAccessibleName(message("Refresh plugins"));
+        add->setObjectName("add_plugin_manifest");
+        add->setToolTip(message("Add plugin manifest…"));
+        add->setAccessibleName(message("Add plugin manifest…"));
+        actions->addWidget(reload);
+        actions->addWidget(add);
+        header->addWidget(heading, 1);
+        header->addLayout(actions);
+        content->addLayout(header);
+    }
+
+    QVBoxLayout *const content = new QVBoxLayout(this);
+    QPushButton *const reload = ui_helpers::button(message("Refresh"), nullptr, "refresh");
+    QPushButton *const add = ui_helpers::button(message("Add manifest…"), "primary", "add");
+    QBoxLayout *const cards = new QHBoxLayout;
+
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        const auto margins = content->contentsMargins();
+        const int available = width() - margins.left() - margins.right();
+        const int actions_width = reload->sizeHint().width() + actions->spacing() + add->sizeHint().width();
+        const int header_width = heading->sizeHint().width() + header->spacing() + actions_width;
+        header->setDirection(available >= header_width ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+        actions->setDirection(available >= actions_width ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+        cards->setDirection(available >= comparison_width ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    }
+
+private:
+    QLabel *const heading = plain_label(message("Plugins"), this);
+    QBoxLayout *const header = new QHBoxLayout;
+    QBoxLayout *const actions = new QHBoxLayout;
+    const int comparison_width;
+};
+
+QFrame *plugin_type_card(const QString &name, const QString &tagline, const QString &benefits,
+                         const QString &limitations, const QSettings &settings) {
+    auto *card = new QFrame;
+    card->setProperty("card", true);
+    auto *layout = new QVBoxLayout(card);
+    const int padding = qMin(appearance::scaled(settings, 16), 20);
+    layout->setContentsMargins(padding, padding, padding, padding);
+    layout->setSpacing(appearance::scaled(settings, 14));
+
+    auto *header = new QVBoxLayout;
+    header->setSpacing(4);
+    auto *title = plain_label(name, card);
+    title->setObjectName("plugin_type_name");
+    title->setProperty("application_title", true);
+    header->addWidget(title);
+    auto *subtitle = plain_label(tagline, card);
+    subtitle->setProperty("muted", true);
+    header->addWidget(subtitle);
+    layout->addLayout(header);
+
+    const auto add_section = [card, layout](const QString &heading, const QString &text) {
+        auto *section = new QVBoxLayout;
+        section->setSpacing(4);
+        auto *label = plain_label(heading, card);
+        label->setProperty("subheading", true);
+        section->addWidget(label);
+        auto *description = plain_label(text, card);
+        description->setProperty("muted", true);
+        section->addWidget(description);
+        layout->addLayout(section);
+    };
+    add_section(message("Benefits"), benefits);
+    add_section(message("Limitations"), limitations);
+    layout->addStretch();
+    return card;
+}
+
+QScrollArea *plugin_type_comparison(const QSettings &settings, PluginPage *page) {
+    auto *area = new QScrollArea(page);
+    area->setObjectName("plugin_type_comparison");
+    area->setWidgetResizable(true);
+    auto *content = new QWidget;
+    auto *layout = new QVBoxLayout(content);
+    const int gap = appearance::scaled(settings, 16);
+    layout->setContentsMargins(0, gap, 0, gap);
+    layout->setSpacing(gap);
+
+    auto *intro = new QVBoxLayout;
+    intro->setSpacing(4);
+    auto *title = plain_label(message("No plugins yet"), content);
+    title->setProperty("subheading", true);
+    intro->addWidget(title);
+    auto *hint =
+        plain_label(message("Add a plugin manifest or place a package in the profile's addons folder."), content);
+    hint->setProperty("muted", true);
+    intro->addWidget(hint);
+    layout->addLayout(intro);
+
+    auto *cards = page->cards;
+    cards->setSpacing(gap);
+    cards->addWidget(
+        plugin_type_card(QStringLiteral("JavaScript"), message("Themes and interface extensions"),
+                         message("No compilation. Runs in an isolated process with per-plugin permissions."),
+                         message("Limited to the Fora.Deck API. Catalog edits require confirmation."), settings),
+        1);
+    cards->addWidget(
+        plugin_type_card(QStringLiteral("C++"), message("Native and system integrations"),
+                         message("Use Qt and native libraries. Integrate with files and operating system APIs."),
+                         message("Runs without isolation. Requires a compatible build, a trusted author and a restart "
+                                 "to apply changes."),
+                         settings),
+        1);
+    layout->addLayout(cards);
+    layout->addStretch();
+    area->setWidget(content);
+    return area;
 }
 
 QString approval_path(const DesktopService &service) {
@@ -702,22 +828,11 @@ void PluginManager::update_presentation() {
 }
 
 QWidget *PluginManager::create_page(QWidget *parent) {
-    auto *page = new QWidget(parent);
-    page->setObjectName("plugins_page");
-    auto *layout = new QVBoxLayout(page);
-    layout->setSpacing(12);
-    auto *heading = plain_label(message("Plugins"), page);
-    heading->setProperty("heading", true);
-    layout->addWidget(heading);
-    auto *reload = new QPushButton(message("Refresh plugins"), page);
-    reload->setObjectName("refresh_plugins");
-    auto *add = new QPushButton(message("Add plugin manifest…"), page);
-    add->setObjectName("add_plugin_manifest");
-    auto *actions = new QHBoxLayout;
-    actions->addWidget(add);
-    actions->addWidget(reload);
-    actions->addStretch();
-    layout->addLayout(actions);
+    auto *page = new PluginPage(service.settings, parent);
+    auto *layout = page->content;
+    const int gap = appearance::scaled(service.settings, 12);
+    auto *reload = page->reload;
+    auto *add = page->add;
     connect(reload, &QPushButton::clicked, this, &PluginManager::refresh);
     connect(add, &QPushButton::clicked, this, [this, page] {
         const auto path =
@@ -726,21 +841,25 @@ QWidget *PluginManager::create_page(QWidget *parent) {
     });
     if (service.safe_mode())
         layout->addWidget(plain_label(message("Safe mode skips all plugins. You can disable modules here."), page));
-    auto *list = new QListWidget(page);
+    auto *management = new QWidget(page);
+    auto *body = new QHBoxLayout(management);
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(gap);
+    auto *list = new QListWidget(management);
     list->setObjectName("plugin_list");
     list->setProperty("rounded_surface", true);
     list->setTextElideMode(Qt::ElideRight);
     list->setMinimumWidth(appearance::scaled(service.settings, 160));
     list->setAccessibleName(message("Installed plugins"));
-    auto *body = new QHBoxLayout;
-    body->setSpacing(12);
     body->addWidget(list, 1);
-    auto *details_area = new QScrollArea(page);
+    auto *details_area = new QScrollArea(management);
     details_area->setObjectName("plugin_details");
     details_area->setProperty("rounded_surface", true);
     details_area->setWidgetResizable(true);
     body->addWidget(details_area, 2);
-    layout->addLayout(body, 1);
+    layout->addWidget(management, 1);
+    auto *comparison = plugin_type_comparison(service.settings, page);
+    layout->addWidget(comparison, 1);
 
     const auto show_details = [=, this] {
         // A click can rebuild this page. Defer destruction until the current signal unwinds.
@@ -817,9 +936,6 @@ QWidget *PluginManager::create_page(QWidget *parent) {
                     content->addWidget(remove, 0, Qt::AlignLeft);
                 }
             }
-        } else {
-            content->addWidget(
-                plain_label(message("Add a plugin manifest or place a package in the profile's addons folder.")));
         }
 
         auto *appearance = new QFormLayout;
@@ -841,6 +957,11 @@ QWidget *PluginManager::create_page(QWidget *parent) {
         };
         for (const auto &region : presentation.regions())
             choice(region, "appearance/regions/" + region, presentation.providers(region));
+        const bool has_packages = list->count() > 0;
+        list->setVisible(has_packages);
+        management->setVisible(has_packages || appearance->rowCount() > 0);
+        layout->setStretchFactor(management, has_packages ? 1 : 0);
+        comparison->setVisible(!has_packages);
         content->addLayout(appearance);
         content->addStretch();
     };

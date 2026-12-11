@@ -115,6 +115,10 @@ private slots:
             QVERIFY(list);
             QVERIFY(add);
             QCOMPARE(list->count(), 0);
+            auto *comparison = page->findChild<QWidget *>("plugin_type_comparison");
+            QVERIFY(comparison);
+            QVERIFY(comparison->isVisibleTo(page));
+            QVERIFY(!list->isVisibleTo(page));
 
             QTimer::singleShot(0, page, [&] {
                 auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
@@ -132,6 +136,8 @@ private slots:
             add->click();
             dialog_timeout.stop();
             QTRY_COMPARE(list->count(), 1);
+            QVERIFY(!comparison->isVisibleTo(page));
+            QVERIFY(list->isVisibleTo(page));
             auto *enabled = page->findChild<QCheckBox *>();
             QVERIFY(enabled);
             QVERIFY(enabled->isEnabled());
@@ -162,6 +168,10 @@ private slots:
             QVERIFY(remove);
             remove->click();
             QTRY_COMPARE(list->count(), 0);
+            auto *comparison = page->findChild<QWidget *>("plugin_type_comparison");
+            QVERIFY(comparison);
+            QVERIFY(comparison->isVisibleTo(page));
+            QVERIFY(!list->isVisibleTo(page));
         }
     }
 

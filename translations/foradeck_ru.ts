@@ -3842,8 +3842,16 @@ Qt: %4
         <translation>Обновить список плагинов</translation>
     </message>
     <message>
+        <source>Refresh</source>
+        <translation>Обновить</translation>
+    </message>
+    <message>
         <source>Add plugin manifest…</source>
         <translation>Добавить манифест плагина…</translation>
+    </message>
+    <message>
+        <source>Add manifest…</source>
+        <translation>Добавить манифест…</translation>
     </message>
     <message>
         <source>Select a plugin manifest</source>
@@ -3872,6 +3880,42 @@ Qt: %4
     <message>
         <source>Add a plugin manifest or place a package in the profile's addons folder.</source>
         <translation>Добавьте манифест плагина или поместите пакет в папку addons текущего профиля.</translation>
+    </message>
+    <message>
+        <source>No plugins yet</source>
+        <translation>Плагинов пока нет</translation>
+    </message>
+    <message>
+        <source>Benefits</source>
+        <translation>Плюсы</translation>
+    </message>
+    <message>
+        <source>Limitations</source>
+        <translation>Ограничения</translation>
+    </message>
+    <message>
+        <source>Themes and interface extensions</source>
+        <translation>Темы и расширения интерфейса</translation>
+    </message>
+    <message>
+        <source>No compilation. Runs in an isolated process with per-plugin permissions.</source>
+        <translation>Без компиляции. Изолированный процесс и отдельные разрешения для каждого плагина.</translation>
+    </message>
+    <message>
+        <source>Limited to the Fora.Deck API. Catalog edits require confirmation.</source>
+        <translation>Доступ ограничен API Fora.Deck. Изменения каталога требуют подтверждения.</translation>
+    </message>
+    <message>
+        <source>Native and system integrations</source>
+        <translation>Нативные и системные интеграции</translation>
+    </message>
+    <message>
+        <source>Use Qt and native libraries. Integrate with files and operating system APIs.</source>
+        <translation>Можно использовать Qt и нативные библиотеки, работать с файлами и API операционной системы.</translation>
+    </message>
+    <message>
+        <source>Runs without isolation. Requires a compatible build, a trusted author and a restart to apply changes.</source>
+        <translation>Работает без изоляции. Нужна совместимая сборка и доверие к автору. Для применения изменений требуется перезапуск.</translation>
     </message>
     <message>
         <source>Built-in</source>

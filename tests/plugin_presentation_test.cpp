@@ -1,6 +1,8 @@
 #include <QComboBox>
 #include <QDialog>
+#include <QDir>
 #include <QDragEnterEvent>
+#include <QFile>
 #include <QHeaderView>
 #include <QHelpEvent>
 #include <QJsonArray>
@@ -306,6 +308,19 @@ void PluginPresentationTest::red_palette_themes_library_chrome() {
 void PluginPresentationTest::red_palette_themes_hover_and_dialog_contents() {
     QTemporaryDir profile;
     QVERIFY(profile.isValid());
+    const QDir root(profile.path());
+    QVERIFY(root.mkpath("addons/sample"));
+    {
+        QFile manifest(root.filePath("addons/sample/manifest.json"));
+        QFile script(root.filePath("addons/sample/main.js"));
+        const QByteArray json =
+            R"({"id":"example.sample","name":"Sample","version":"1.0.0","api_version":1,"kind":"js"})";
+        const QByteArray code = "void 0;";
+        QVERIFY(manifest.open(QIODevice::WriteOnly));
+        QCOMPARE(manifest.write(json), json.size());
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        QCOMPARE(script.write(code), code.size());
+    }
     const auto database_path = profile.filePath("foradeck.db");
     {
         Database database(database_path);

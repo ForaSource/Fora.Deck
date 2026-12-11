@@ -549,6 +549,9 @@ void appearance::apply(const QSettings &settings) {
         QHeaderView::section { background: %2; color: %4; border: none; border-bottom: 1px solid %6; padding: 8px 12px; text-align: left; }
         QHeaderView::section:hover { color: %1; background: %3; }
         QScrollArea { border: none; background: transparent; }
+        QListWidget#plugin_list, QScrollArea#plugin_details { background: @inspector@; border: 1px solid %6; }
+        QScrollArea#plugin_details > QWidget, QScrollArea#plugin_details > QWidget > QWidget { background: transparent; }
+        QListWidget#plugin_list { padding: 4px; }
         QAbstractScrollArea[rounded_surface="true"], QDialog#application_tags_dialog QScrollArea { border-radius: 12px; }
         QPlainTextEdit[rounded_surface="true"] { padding: 6px; }
         QScrollBar:vertical { background: transparent; border: none; width: 12px; margin: 6px 3px; }
