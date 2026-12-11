@@ -14,8 +14,10 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QMenu>
 #include <QMimeData>
 #include <QNetworkProxy>
 #include <QPlainTextEdit>
@@ -177,6 +179,51 @@ private slots:
         qApp->setAttribute(Qt::AA_DontUseNativeDialogs);
     }
 
+    void sidebar_tag_style_survives_rename_and_restart() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.service->save_tag({}, "work");
+        auto *tags = desktop.window->findChild<QListWidget *>("tag_list");
+        QVERIFY(tags);
+        QTRY_COMPARE(tags->count(), 1);
+        const auto choose = [tags](const QVariant &value) {
+            QTimer::singleShot(0, tags, [value] {
+                auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+                if (!menu)
+                    return;
+                for (auto *entry : menu->actions()) {
+                    auto *submenu = entry->menu();
+                    if (!submenu)
+                        continue;
+                    for (auto *option : submenu->actions()) {
+                        if (option->data() != value)
+                            continue;
+                        menu->setActiveAction(entry);
+                        QTest::keyClick(menu, Qt::Key_Right);
+                        submenu->setActiveAction(option);
+                        QTest::keyClick(submenu, Qt::Key_Return);
+                        return;
+                    }
+                }
+                menu->close();
+            });
+            emit tags->customContextMenuRequested(tags->visualItemRect(tags->item(0)).center());
+        };
+        choose(QStringLiteral("keyboard"));
+        choose(207);
+        desktop.service->save_tag("work", "Office");
+        QTRY_COMPARE(tags->item(0)->data(Qt::UserRole).toString(), QStringLiteral("Office"));
+        desktop.reopen();
+        tags = desktop.window->findChild<QListWidget *>("tag_list");
+        QVERIFY(tags);
+        QTRY_COMPARE(tags->count(), 1);
+        QCOMPARE(tags->item(0)->data(Qt::UserRole + 2).toString(), QStringLiteral("keyboard"));
+        QCOMPARE(tags->item(0)->data(Qt::UserRole + 3).toInt(), 207);
+        desktop.service->remove_tag("Office");
+        QTRY_COMPARE(tags->count(), 0);
+        QVERIFY(desktop.service->settings.value("appearance/tags").toMap().isEmpty());
+    }
+
     void document_drop_is_local_and_requires_confirmation() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());
@@ -185,8 +232,10 @@ private slots:
         QVERIFY(launcher);
         QCOMPARE(launcher->text(), QString("Add"));
         QVERIFY(!desktop.window->findChild<QPushButton *>("contextual_add_menu"));
-        auto *discover = desktop.window->findChild<QPushButton *>("discover_applications");
-        QVERIFY(discover && !discover->menu());
+        QVERIFY(!desktop.window->findChild<QPushButton *>("discover_applications"));
+        auto *actions = desktop.window->findChild<QPushButton *>("library_actions");
+        auto *discover = desktop.window->findChild<QAction *>("discover");
+        QVERIFY(actions && actions->menu() && discover && actions->menu()->actions().contains(discover));
         capture_widget(desktop.window.get(), "my-files.png");
         const auto path = desktop.file("notes.txt", "notes");
         QVERIFY(!path.isEmpty());
@@ -1335,10 +1384,8 @@ private slots:
         desktop.service->files->configure(file_search_mode::basic, {}, exclusions);
         auto *group = desktop.window->findChild<QWidget *>("file_search_switch");
         auto *add = desktop.window->findChild<QPushButton *>("contextual_add");
-        auto *discover = desktop.window->findChild<QPushButton *>("discover_applications");
         QVERIFY(group);
         QVERIFY(add);
-        QVERIFY(discover);
         QTRY_VERIFY(group->isVisible());
         auto *applications = group->findChild<QPushButton *>("search_applications");
         auto *files = group->findChild<QPushButton *>("search_files");
@@ -1351,14 +1398,16 @@ private slots:
         };
         const auto group_geometry = geometry(group);
         const auto add_geometry = geometry(add);
-        const auto discover_geometry = geometry(discover);
+        auto *search = desktop.window->findChild<QLineEdit *>("search_input");
+        QVERIFY(search);
+        const auto search_geometry = geometry(search);
         QVERIFY(add->width() >= add->sizeHint().width());
         files->click();
         QVERIFY(desktop.service->file_search_active());
         QCoreApplication::processEvents();
         QCOMPARE(geometry(group), group_geometry);
         QCOMPARE(geometry(add), add_geometry);
-        QCOMPARE(geometry(discover), discover_geometry);
+        QCOMPARE(geometry(search), search_geometry);
         QVERIFY(add->width() >= add->sizeHint().width());
 
         applications->click();
@@ -1366,7 +1415,7 @@ private slots:
         QCoreApplication::processEvents();
         QCOMPARE(geometry(group), group_geometry);
         QCOMPARE(geometry(add), add_geometry);
-        QCOMPARE(geometry(discover), discover_geometry);
+        QCOMPARE(geometry(search), search_geometry);
     }
 
     void mode_pill_reverses_from_the_current_frame() {

@@ -12,7 +12,9 @@ with English as the fallback. Appearance settings control the theme, text size, 
 
 ## Application search
 
-The library offers **List** and **Cards** views of the same filtered and sorted applications.
+Choose **List** or **Cards** from **Library actions** (…) to change the view.
+Click the star beside the sort menu for **Favorites first**. Click it again to return to the previous order.
+The star changes the order of the full list. **Favorites** in the sidebar shows only starred applications.
 Switching views keeps the selected applications. Use Ctrl/Shift for multiple selection;
 the footer then offers tag assignment, removal and clearing the selection.
 Right-click an application or use its actions menu for launch options and editing.
@@ -23,9 +25,14 @@ Use **Add application manually…** to paste a path or enter a Steam AppID, Wind
 Review the suggested name and target in the editor, then click **Add**.
 Open **More options** for **Launch settings**, including launch arguments and a shortcut key, or choose a target such as a Steam game.
 Use **In the library** to set tags, favorites, or search aliases.
-The scan button beside **Add** starts discovery for installed applications.
+Choose **Library actions** (…) → **Find installed applications** to start discovery.
 Settings and quick help are at the bottom of navigation.
-On narrower windows the inspector is hidden; **Details** opens the selected application's dialog.
+Right-click a sidebar tag to choose its **Icon** or **Color**. These choices are saved in the current profile.
+The details pane shows launches recorded by Fora.Deck, the last launch time in the local time zone,
+the configured global hotkey and any search aliases.
+**Quick actions** shows the current keyboard shortcuts for opening the folder, copying the launch target
+and requesting a new instance. Applications may reuse an existing window.
+On narrower windows the inspector is hidden. **Details** opens the selected application's dialog.
 
 Search by application name, executable filename, or aliases from **Edit application → More options → In the library**.
 Search handles case, repeated spaces, Unicode normalization, initials such as `vsc`, word prefixes,

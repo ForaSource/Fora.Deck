@@ -5,7 +5,7 @@
 ## Discovering and adding applications
 
 Discovery finds Windows system apps, registry and Start menu entries, Linux desktop entries, and installed Steam games.
-Use **Find installed applications** beside **Add** to start discovery.
+Choose **Library actions** (…) → **Find installed applications** to start discovery.
 To add your own application, use **Add** to choose or drop an application file or shortcut. You can also drop it onto the main window.
 Review the suggested name, target and launch options, then confirm with **Add**.
 The editor accepts EXE, LNK, BAT and CMD on Windows, and desktop entries, AppImages and supported executables on Linux.
