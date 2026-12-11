@@ -13,7 +13,6 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QLabel>
-#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
@@ -262,11 +261,8 @@ bool valid_panel(const QJsonObject &panel) {
 }
 
 bool protected_widget(const QWidget &widget) {
-    if (widget.property(protected_property).toBool() || qobject_cast<const QMessageBox *>(&widget) ||
-        qobject_cast<const QFileDialog *>(&widget))
-        return true;
-    const auto *input = qobject_cast<const QLineEdit *>(&widget);
-    return input && input->echoMode() != QLineEdit::Normal;
+    return widget.property(protected_property).toBool() || qobject_cast<const QMessageBox *>(&widget) ||
+           qobject_cast<const QFileDialog *>(&widget);
 }
 
 bool protected_subtree(const QWidget *widget) {
@@ -335,10 +331,12 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "QListWidget%1#plugin_list::item:selected:focus, "
                 "QTreeWidget%1[workspace_table=\"true\"]::item:selected:focus, "
                 "QListWidget%1[tag_selector=\"true\"]::item:selected:focus { border-color: %5; }\n"
-                "QLineEdit%1, QComboBox%1, QSpinBox%1, QKeySequenceEdit%1, QLabel%1#application_icon_preview "
+                "QLineEdit%1, QComboBox%1, QSpinBox%1, QKeySequenceEdit%1, QLabel%1#application_icon_preview, "
+                "QPlainTextEdit%1#application_aliases "
                 "{ border-color: %2; }\n"
                 "QLabel%1#application_icon_preview { background-color: %3; }\n"
                 "QLineEdit%1:focus, QComboBox%1:focus, QSpinBox%1:focus, QKeySequenceEdit%1:focus, "
+                "QPlainTextEdit%1#application_aliases:focus, QTextEdit%1#inspector_application_path:focus, "
                 "QPushButton%1[keyboard_focus=\"true\"]:focus, "
                 "QToolButton%1[keyboard_focus=\"true\"]:focus { border-color: %4; }\n"
                 "QTabBar%1::tab { background-color: %3; color: %2; }\n"

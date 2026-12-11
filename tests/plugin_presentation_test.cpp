@@ -27,6 +27,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextDocument>
+#include <QTextEdit>
 #include <QToolTip>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -130,13 +131,14 @@ void PluginPresentationTest::theme_excludes_protected_controls_and_child_windows
     QCOMPARE(normal->palette().color(QPalette::WindowText), QColor("#202020"));
     QCOMPARE(protected_widget->palette().color(QPalette::WindowText), original);
     QCOMPARE(protected_widget->font(), protected_font);
-    QCOMPARE(credential->palette().color(QPalette::Text), credential_color);
+    QCOMPARE(credential->palette().color(QPalette::Text), QColor("#202020"));
     QCOMPARE(consent_label.palette().color(QPalette::WindowText), consent_color);
     auto *dynamic_label = new QLabel("Dynamic", &view);
     dynamic_label->ensurePolished();
     QCOMPARE(dynamic_label->palette().color(QPalette::WindowText), QColor("#202020"));
     presentation.remove("example");
     QCOMPARE(normal->palette().color(QPalette::WindowText), normal_color);
+    QCOMPARE(credential->palette().color(QPalette::Text), credential_color);
 }
 
 void PluginPresentationTest::red_palette_themes_header_and_secondary_text_then_restores() {
@@ -347,6 +349,7 @@ void PluginPresentationTest::red_palette_themes_hover_and_dialog_contents() {
     approvals.setValue("appearance/theme", "red");
     approvals.sync();
     MainWindow window(service);
+    window.resize(1680, 770);
     window.show();
     auto *presentation = service.findChild<PluginPresentation *>();
     auto *list = window.findChild<QTreeView *>("application_list");
@@ -387,6 +390,16 @@ void PluginPresentationTest::red_palette_themes_hover_and_dialog_contents() {
     QVERIFY(edit && settings_action);
     list->setCurrentIndex(index);
     QTRY_VERIFY(edit->isEnabled());
+    const auto sample = [](QWidget &root, const QWidget &widget, const QPoint &point) {
+        const auto image = root.grab().toImage();
+        return image.pixelColor((QPointF(widget.mapTo(&root, point)) * image.devicePixelRatio()).toPoint());
+    };
+    auto *path = window.findChild<QTextEdit *>("inspector_application_path");
+    QVERIFY(path && path->isVisible());
+    path->setFocus();
+    QTRY_VERIFY(path->hasFocus());
+    QCOMPARE(sample(*path, *path, {path->width() / 2, 0}), QColor("#ffffff"));
+
     edit->trigger();
     auto *editor = window.findChild<QDialog *>("application_editor");
     QVERIFY(editor);
@@ -397,16 +410,19 @@ void PluginPresentationTest::red_palette_themes_hover_and_dialog_contents() {
         if (button->property("disclosure").toBool())
             button->setChecked(true);
     QCoreApplication::processEvents();
-    const auto sample = [](QWidget &root, const QWidget &widget, const QPoint &point) {
-        const auto image = root.grab().toImage();
-        return image.pixelColor((QPointF(widget.mapTo(&root, point)) * image.devicePixelRatio()).toPoint());
-    };
     const auto editor_form_color = sample(*editor, *form->widget(), {1, 1});
     QTRY_VERIFY(tabs->isVisible());
     const auto tab = tabs->tabRect(tabs->currentIndex());
     const auto tab_image = tabs->grab().toImage();
     const auto editor_tab_color =
         tab_image.pixelColor((QPointF(tab.left() + 4, tab.center().y()) * tab_image.devicePixelRatio()).toPoint());
+    tabs->setCurrentIndex(1);
+    auto *aliases = editor->findChild<QPlainTextEdit *>("application_aliases");
+    QVERIFY(aliases && aliases->isVisible());
+    QCOMPARE(aliases->palette().color(QPalette::Base), QColor("#ff5050"));
+    aliases->setFocus();
+    QTRY_VERIFY(aliases->hasFocus());
+    QCOMPARE(sample(*aliases, *aliases, {aliases->width() / 2, 0}), QColor("#ffffff"));
     editor->reject();
 
     settings_action->trigger();
@@ -438,7 +454,14 @@ void PluginPresentationTest::red_palette_themes_hover_and_dialog_contents() {
     QVERIFY(channel && token);
     QCOMPARE(channel->palette().color(QPalette::Button), QColor("#ff5050"));
     QCOMPARE(token->echoMode(), QLineEdit::Password);
-    QVERIFY(!token->property("foradeckPluginThemeScope").isValid());
+    QCOMPARE(token->palette().color(QPalette::Base), QColor("#ff5050"));
+    QCOMPARE(token->palette().color(QPalette::PlaceholderText), QColor("#000000"));
+    token->setFocus();
+    QTRY_VERIFY(token->hasFocus());
+    QCOMPARE(sample(*token, *token, {token->width() / 2, 0}), QColor("#ffffff"));
+    token->setText("sample_token");
+    QCOMPARE(token->displayText().size(), token->text().size());
+    QVERIFY(token->displayText() != token->text());
     settings->close();
 
     service.navigate("workspaces");
