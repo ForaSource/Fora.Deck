@@ -1457,12 +1457,15 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
                                          QFileInfo(service->library_path()).absolutePath());
         if (path.isEmpty())
             return;
-        if (QMessageBox::question(widget, QCoreApplication::translate("Fora.Deck", "Restore library"),
-                                  QCoreApplication::translate(
-                                      "Fora.Deck",
-                                      "Replace only the database with this SQLite backup? Settings are not restored. "
-                                      "The current database files will be preserved."),
-                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
+        QMessageBox confirmation(
+            QMessageBox::Question, QCoreApplication::translate("Fora.Deck", "Restore library"),
+            QCoreApplication::translate("Fora.Deck",
+                                        "Replace only the database with this SQLite backup? Settings are not restored. "
+                                        "The current database files will be preserved."),
+            QMessageBox::Yes | QMessageBox::No, widget);
+        confirmation.setProperty("foradeckPluginProtected", true);
+        confirmation.setDefaultButton(QMessageBox::No);
+        if (confirmation.exec() == QMessageBox::Yes)
             service->restore_library(path);
     });
     QObject::connect(restore_profile, &QPushButton::clicked, widget, [=] { select_profile_restore(context, widget); });

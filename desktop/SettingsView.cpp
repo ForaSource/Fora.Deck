@@ -824,6 +824,8 @@ QWidget *update_page(const ui_context &context, QWidget *) {
     auto *token_buttons = new QHBoxLayout;
     auto *save_token = button(QCoreApplication::translate("Fora.Deck", "Save token"));
     auto *remove_token = button(QCoreApplication::translate("Fora.Deck", "Delete token"));
+    save_token->setObjectName("save_github_token");
+    remove_token->setObjectName("delete_github_token");
     // Pressing Enter in the token field must not save the token instead of the regular settings.
     save_token->setAutoDefault(false);
     remove_token->setAutoDefault(false);

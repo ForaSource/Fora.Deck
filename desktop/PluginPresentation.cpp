@@ -14,7 +14,6 @@
 #include <QJsonArray>
 #include <QLabel>
 #include <QMenu>
-#include <QMessageBox>
 #include <QPainter>
 #include <QPointer>
 #include <QPushButton>
@@ -261,8 +260,7 @@ bool valid_panel(const QJsonObject &panel) {
 }
 
 bool protected_widget(const QWidget &widget) {
-    return widget.property(protected_property).toBool() || qobject_cast<const QMessageBox *>(&widget) ||
-           qobject_cast<const QFileDialog *>(&widget);
+    return widget.property(protected_property).toBool() || qobject_cast<const QFileDialog *>(&widget);
 }
 
 bool protected_subtree(const QWidget *widget) {
@@ -296,6 +294,8 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
         const auto foreground = QColor(palette.value("text").toString()).name();
         const auto accent = QColor(palette.value("accent").toString()).name();
         const auto accent_text = QColor(palette.value("accentText").toString()).name();
+        const auto muted = mix_color(QColor(surface), QColor(foreground), 0.55).name();
+        const auto outline = mix_color(QColor(surface), QColor(foreground), 0.30).name();
         // The bundled checkbox glyph is dark. Use the lighter color from the validated accent pair.
         const auto check_fill = luminance(QColor(accent)) >= luminance(QColor(accent_text)) ? accent : accent_text;
         style +=
@@ -335,6 +335,7 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "QPlainTextEdit%1#application_aliases "
                 "{ border-color: %2; }\n"
                 "QLabel%1#application_icon_preview { background-color: %3; }\n"
+                "QPushButton%1[primary=\"true\"]:enabled { border-color: transparent; }\n"
                 "QLineEdit%1:focus, QComboBox%1:focus, QSpinBox%1:focus, QKeySequenceEdit%1:focus, "
                 "QPlainTextEdit%1#application_aliases:focus, QTextEdit%1#inspector_application_path:focus, "
                 "QPushButton%1[keyboard_focus=\"true\"]:focus, "
@@ -356,13 +357,16 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "QLineEdit%1, QComboBox%1, QAbstractItemView%1, QTextEdit%1, QPlainTextEdit%1 "
                 "{ selection-background-color: %4; selection-color: %5; }\n"
                 "QPushButton%1, QToolButton%1 { background-color: %3; }\n"
+                "QPushButton%1 { border-color: %8; }\n"
+                "QPushButton%1:disabled { border-color: %9; }\n"
                 "QPushButton%1:hover:enabled, QToolButton%1:hover:enabled { background-color: %6; border-color: %2; }\n"
                 "QPushButton%1:pressed:enabled, QToolButton%1:pressed:enabled { border-color: %4; }\n"
                 "QPushButton%1[primary=\"true\"], QPushButton%1:checked, QToolButton%1:checked "
                 "{ background-color: %4; color: %5; }\n"
                 "QPushButton%1[navigation=\"true\"], QPushButton%1[quiet=\"true\"], QPushButton%1[segment=\"true\"], "
                 "QLineEdit%1 QToolButton%1, QToolButton%1#notification_dismiss "
-                "{ background-color: transparent; }\n"
+                "{ background-color: transparent; border-color: transparent; }\n"
+                "QPushButton%1[disclosure=\"true\"] { border-color: transparent; }\n"
                 "QPushButton%1[navigation=\"true\"]:hover, QPushButton%1[quiet=\"true\"]:hover, "
                 "QPushButton%1[segment=\"true\"]:hover, QToolButton%1#notification_dismiss:hover "
                 "{ background-color: %3; }\n"
@@ -375,7 +379,8 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "QPushButton%1[disclosure=\"true\"]:checked:hover:enabled, "
                 "QPushButton%1[disclosure=\"true\"]:checked:pressed:enabled { border-color: %5; }\n"
                 "QPushButton%1[primary=\"true\"]:hover:enabled { background-color: %4; border-color: %5; }\n"
-                "QPushButton%1:disabled, QToolButton%1:disabled { background-color: %3; border-color: transparent; }\n"
+                "QPushButton%1:disabled, QToolButton%1:disabled { background-color: %3; }\n"
+                "QToolButton%1:disabled { border-color: transparent; }\n"
                 "QWidget%1#settings_surface, QStatusBar%1 { background-color: %3; }\n"
                 "QSlider%1::groove:horizontal { height: 6px; border: 1px solid %2; border-radius: 3px; "
                 "background-color: %3; }\n"
@@ -402,14 +407,13 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "QFrame%1#notification { background-color: %6; border-color: %2; }\n"
                 "QProgressBar%1#notification_progress { background-color: %3; border: none; border-radius: 2px; }\n"
                 "QProgressBar%1#notification_progress::chunk { background-color: %4; border-radius: 2px; }\n")
-                .arg(scope, foreground, surface, accent, accent_text, background, check_fill);
+                .arg(scope, foreground, surface, accent, accent_text, background, check_fill, muted, outline);
         const auto pressed = mix_color(QColor(accent), QColor(accent_text), 0.125);
         const auto pressed_fill = contrast(pressed, QColor(accent_text)) >= 4.5 &&
                                           contrast(pressed, QColor(surface)) >= 3 &&
                                           contrast(pressed, QColor(background)) >= 3
                                       ? pressed.name()
                                       : accent;
-        const auto muted = mix_color(QColor(surface), QColor(foreground), 0.55);
         const auto progress = mix_color(QColor(surface), QColor(accent), 0.25);
         const auto progress_fill = contrast(progress, QColor(foreground)) >= 4.5 ? progress.name() : background;
         style += QStringLiteral("QPushButton%1[primary=\"true\"]:pressed:enabled "
@@ -419,8 +423,7 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                                 "QFrame%1#discovery_panel { background-color: %6; border-color: %7; }\n"
                                 "QFrame%1[card=\"true\"] { border-color: %7; }\n"
                                 "QFrame%1#inspector_separator { background-color: %7; }\n")
-                     .arg(scope, pressed_fill, accent_text, muted.name(), progress_fill, surface,
-                          mix_color(QColor(surface), QColor(foreground), 0.30).name());
+                     .arg(scope, pressed_fill, accent_text, muted, progress_fill, surface, outline);
 
         if (!chevron.isEmpty())
             style += QStringLiteral("QComboBox%1::down-arrow { image: url(\"%2\"); }\n").arg(scope, chevron);

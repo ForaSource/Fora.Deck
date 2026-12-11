@@ -656,6 +656,7 @@ void PluginManager::set_enabled(const QString &id, const bool enabled) {
                                         "profile, files and system, using Fora.Deck's permissions.")
                                     .arg(package.display_name(interface_language)),
                                 QMessageBox::Yes | QMessageBox::Cancel, &window);
+            consent.setProperty("foradeckPluginProtected", true);
             consent.setTextFormat(Qt::PlainText);
             consent.setDefaultButton(QMessageBox::Cancel);
             consent.setEscapeButton(QMessageBox::Cancel);

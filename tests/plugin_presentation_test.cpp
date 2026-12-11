@@ -3,8 +3,10 @@
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QFile>
+#include <QFileDialog>
 #include <QHeaderView>
 #include <QHelpEvent>
+#include <QInputDialog>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
@@ -28,6 +30,7 @@
 #include <QTest>
 #include <QTextDocument>
 #include <QTextEdit>
+#include <QTimer>
 #include <QToolTip>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -386,8 +389,9 @@ void PluginPresentationTest::red_palette_themes_hover_and_dialog_contents() {
     QCOMPARE(row.pixelColor(20, 24), QColor("#ffffff"));
 
     auto *edit = window.findChild<QAction *>("edit_application");
+    auto *remove = window.findChild<QAction *>("remove_application");
     auto *settings_action = window.findChild<QAction *>("settings");
-    QVERIFY(edit && settings_action);
+    QVERIFY(edit && remove && settings_action);
     list->setCurrentIndex(index);
     QTRY_VERIFY(edit->isEnabled());
     const auto sample = [](QWidget &root, const QWidget &widget, const QPoint &point) {
@@ -451,7 +455,16 @@ void PluginPresentationTest::red_palette_themes_hover_and_dialog_contents() {
     update_category->click();
     auto *channel = pages->currentWidget()->findChild<QComboBox *>();
     auto *token = pages->currentWidget()->findChild<QLineEdit *>();
-    QVERIFY(channel && token);
+    auto *save_token = pages->currentWidget()->findChild<QPushButton *>("save_github_token");
+    auto *delete_token = pages->currentWidget()->findChild<QPushButton *>("delete_github_token");
+    QVERIFY(channel && token && save_token && delete_token);
+    const auto button_border = [&sample](QPushButton &button) {
+        return sample(button, button, {button.width() / 2, 0});
+    };
+    QVERIFY(!save_token->isEnabled());
+    QVERIFY(!delete_token->isEnabled());
+    QCOMPARE(button_border(*save_token), QColor("#b33838"));
+    QCOMPARE(button_border(*delete_token), QColor("#b33838"));
     QCOMPARE(channel->palette().color(QPalette::Button), QColor("#ff5050"));
     QCOMPARE(token->echoMode(), QLineEdit::Password);
     QCOMPARE(token->palette().color(QPalette::Base), QColor("#ff5050"));
@@ -460,6 +473,9 @@ void PluginPresentationTest::red_palette_themes_hover_and_dialog_contents() {
     QTRY_VERIFY(token->hasFocus());
     QCOMPARE(sample(*token, *token, {token->width() / 2, 0}), QColor("#ffffff"));
     token->setText("sample_token");
+    QVERIFY(save_token->isEnabled());
+    QVERIFY(!delete_token->isEnabled());
+    QCOMPARE(button_border(*save_token), QColor("#732424"));
     QCOMPARE(token->displayText().size(), token->text().size());
     QVERIFY(token->displayText() != token->text());
     settings->close();
@@ -505,6 +521,26 @@ void PluginPresentationTest::red_palette_themes_hover_and_dialog_contents() {
     const QPoint tag_center(tag_rect.right() - 12, tag_rect.center().y());
     QCOMPARE(sample(*tags->viewport(), *tags->viewport(), tag_center), QColor("#ffffff"));
     QVERIFY(sample(*tags->viewport(), *tags->viewport(), tag_rect.topLeft()) != QColor("#ffffff"));
+    tag_dialog->reject();
+    QTRY_VERIFY(remove->isEnabled());
+
+    QColor confirmation_background;
+    QColor confirmation_caption;
+    QTimer::singleShot(0, &window, [&] {
+        auto *modal = QApplication::activeModalWidget();
+        if (auto *confirmation = qobject_cast<QMessageBox *>(modal)) {
+            confirmation_background =
+                sample(*confirmation, *confirmation, {confirmation->width() / 2, confirmation->height() - 3});
+            confirmation_caption = confirmation->property("foradeckPluginCaptionColor").value<QColor>();
+            confirmation->button(QMessageBox::Cancel)->click();
+        } else if (modal) {
+            modal->close();
+        }
+    });
+    remove->trigger();
+    QCOMPARE(confirmation_background, QColor("#ff3434"));
+    QCOMPARE(confirmation_caption, QColor("#ff3434"));
+    QCOMPARE(list->model()->rowCount(), 1);
 }
 
 void PluginPresentationTest::theme_colors_navigation_marker_and_favorite_stars() {
@@ -725,7 +761,11 @@ void PluginPresentationTest::theme_separates_windows_menus_and_tooltips() {
     QMenu menu(&dialog);
     auto *submenu = menu.addMenu("More");
     submenu->addAction("Entry");
+    QInputDialog input_dialog(&main);
     QMessageBox consent(&main);
+    consent.setProperty("foradeckPluginProtected", true);
+    QFileDialog file_dialog(&main);
+    file_dialog.setOption(QFileDialog::DontUseNativeDialog);
     QDialog protected_dialog(&main);
     protected_dialog.setProperty("foradeckPluginProtected", true);
     QMenu protected_menu(&protected_dialog);
@@ -772,9 +812,15 @@ void PluginPresentationTest::theme_separates_windows_menus_and_tooltips() {
     choices.showPopup();
     QCOMPARE(choices.view()->viewport()->palette().color(QPalette::Base), QColor("#a0d0ff"));
     choices.hidePopup();
+    input_dialog.show();
+    QCOMPARE(center_color(input_dialog), QColor("#ffc0a0"));
+    input_dialog.hide();
     consent.show();
     QCOMPARE(consent.styleSheet(), original_consent);
     consent.hide();
+    file_dialog.show();
+    QVERIFY(file_dialog.styleSheet().isEmpty());
+    file_dialog.hide();
     protected_dialog.show();
     protected_menu.popup(protected_dialog.mapToGlobal(QPoint(2, 2)));
     QVERIFY(protected_menu.styleSheet().isEmpty());
