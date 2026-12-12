@@ -1,17 +1,23 @@
+#include <algorithm>
 #include <QAction>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QCryptographicHash>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QLabel>
+#include <QLayout>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTextEdit>
@@ -19,9 +25,12 @@
 #include <QTreeView>
 #include <QtTest>
 
+#include "appearance.h"
 #include "Database.h"
 #include "DesktopService.h"
 #include "MainWindow.h"
+#include "plugin_market.h"
+#include "PluginManager.h"
 #include "PluginPackage.h"
 #include "PluginPresentation.h"
 
@@ -39,6 +48,107 @@ class PluginJavaScriptTest : public QObject {
     }
 
 private slots:
+    void empty_plugin_cards_fit_wrapped_text() {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+        QWidget host;
+        PluginManager manager(service, host);
+        for (const int scale : {100, 150, 200}) {
+            service.settings.setValue("appearance/text_scale", scale);
+            appearance::apply(service.settings);
+            std::unique_ptr<QWidget> page(manager.create_page(nullptr));
+            auto *area = page->findChild<QScrollArea *>("plugin_type_comparison");
+            QVERIFY(area);
+            QList<QLabel *> descriptions;
+            for (auto *label : area->findChildren<QLabel *>())
+                if (label->property("muted").toBool() && label->parentWidget()->property("card").toBool())
+                    descriptions.append(label);
+            QCOMPARE(descriptions.size(), 2);
+            descriptions[0]->setText(
+                QStringLiteral("Темы и расширения работают изолированно. Вы выбираете, к каким данным дать доступ."));
+            descriptions[1]->setText(QStringLiteral(
+                "Нативные плагины имеют полный доступ к системе. Для запуска нужны совместимая сборка и перезапуск."));
+            page->show();
+            for (const int width : {1840, 830, 540, 1260, 1840}) {
+                page->resize(width, 720);
+                QCoreApplication::processEvents();
+                const bool stacked = page->contentsRect().width() - page->layout()->contentsMargins().left() -
+                                         page->layout()->contentsMargins().right() <
+                                     appearance::scaled(service.settings, 580);
+                QTRY_COMPARE(descriptions[0]->parentWidget()->y() != descriptions[1]->parentWidget()->y(), stacked);
+                QTRY_VERIFY(std::ranges::all_of(descriptions, [](const QLabel *text) {
+                    return text->height() >= text->heightForWidth(text->width());
+                }));
+                const auto directory = qEnvironmentVariable("FORADECK_TEST_CAPTURES");
+                if (!directory.isEmpty())
+                    QVERIFY(page->grab().save(
+                        QDir(directory).filePath(QString("plugins-%1-%2.png").arg(scale).arg(width))));
+                QCOMPARE(area->horizontalScrollBar()->maximum(), 0);
+            }
+        }
+    }
+
+    void installed_market_package_is_selected_without_inheriting_permissions() {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        const auto database_path = profile.filePath("foradeck.db");
+        const auto settings_path = profile.filePath("plugin-authorizations.ini");
+        const QString prefix = "packages/sample.theme/";
+        foradeck::market_plugin plugin;
+        plugin.package.id = "sample.theme";
+        const QByteArray json = R"({"id":"sample.theme","name":"Theme","version":"1","api_version":1,"kind":"js"})";
+        const QByteArray readme = "# Theme\n\n| Author | ForaSource |\n";
+        const QByteArray script = "/* theme */";
+        const QByteArray license = "MIT";
+        const QMap<QString, QByteArray> files{
+            {"manifest.json", json}, {"main.js", script}, {"README.md", readme}, {"LICENSE", license}};
+        for (auto it = files.cbegin(); it != files.cend(); ++it) {
+            const auto &data = it.value();
+            plugin.hashes[it.key()] = QCryptographicHash::hash("blob " + QByteArray::number(data.size()) + '\0' + data,
+                                                               QCryptographicHash::Sha1)
+                                          .toHex();
+        }
+        QVERIFY(plugin.read_metadata(json, readme));
+        {
+            QSettings settings(settings_path, QSettings::IniFormat);
+            settings.setValue(prefix + "grants", QStringList{"catalog.tags.read"});
+            settings.setValue(prefix + "enabled", true);
+            settings.sync();
+            DesktopService service(nullptr, profile.path(), database_path);
+            MainWindow window(service);
+            auto *market = window.findChild<foradeck::PluginMarket *>();
+            auto *page = window.findChild<QWidget *>("plugins_page");
+            QVERIFY(market && page);
+            auto *list = page->findChild<QListWidget *>("plugin_list");
+            QVERIFY(list && list->count() == 0);
+            emit market->downloaded(plugin, script, license);
+            QTRY_COMPARE(list->count(), 1);
+            QCOMPARE(list->currentItem()->text(), QStringLiteral("Theme"));
+            const auto *enabled = page->findChild<QCheckBox *>();
+            QVERIFY(enabled && !enabled->isChecked());
+            settings.sync();
+            QVERIFY(!settings.contains(prefix + "grants"));
+            QVERIFY(!settings.contains(prefix + "enabled"));
+        }
+        DesktopService service(nullptr, profile.path(), database_path);
+        MainWindow window(service);
+        auto *page = window.findChild<QWidget *>("plugins_page");
+        QVERIFY(page);
+        const auto *badge = page->findChild<QLabel *>("plugin_trust");
+        QVERIFY(badge && badge->property("official").toBool());
+        auto *remove = page->findChild<QPushButton *>("uninstall_plugin");
+        QVERIFY(remove);
+        QTimer::singleShot(0, page, [] {
+            auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            dialog->button(QMessageBox::Yes)->click();
+        });
+        remove->click();
+        QTRY_COMPARE(page->findChild<QListWidget *>("plugin_list")->count(), 0);
+        QVERIFY(foradeck::scan_plugin_packages(profile.path()).isEmpty());
+    }
+
     void permission_presets_and_manual_changes_are_staged_until_saved() {
         QTemporaryDir profile;
         const QDir root(profile.path());

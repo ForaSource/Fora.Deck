@@ -11,7 +11,8 @@ an older release may have a different interface or feature set.
 | [Catalog management](catalog.md) | Discovery, import/export, duplicate handling, bulk editing, and removal. |
 | [Profiles and recovery](profile.md) | Storage modes, complete backups, moved applications, and diagnostics. |
 | [Updates](updates.md) | Stable/Preview channels, installers, portable upgrades, and optional GitHub tokens. |
-| [Plugins](plugins.md) | JavaScript permissions, native module trust, API v1 and safe mode. |
+| [Plugins](plugins.md) | [Plugin market](plugins.md#plugin-market), local installation, JavaScript permissions, native module trust, API v1 and safe mode. |
+| [Create a plugin with AI](plugin-authoring.md) | Attach this single file to a chat for JavaScript and C++ examples, the embedded SDK and installation steps. |
 
 ## Developing and maintaining Fora.Deck
 

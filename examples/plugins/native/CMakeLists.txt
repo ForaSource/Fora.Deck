@@ -9,7 +9,16 @@ set_target_properties(foradeck_workspace_plugin PROPERTIES
         PREFIX "" OUTPUT_NAME plugin)
 target_include_directories(foradeck_workspace_plugin PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../../sdk")
 target_link_libraries(foradeck_workspace_plugin PRIVATE Qt6::Core)
-file(READ "${CMAKE_CURRENT_LIST_DIR}/manifest.json.in" manifest_template)
+set(manifest_template [=[
+{
+  "id": "example.workspaces-cpp",
+  "name": "Workspace list (C++)",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "cpp",
+  "abi": "@foradeck_plugin_abi@"
+}
+]=])
 string(CONFIGURE "${manifest_template}" manifest @ONLY)
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/manifests/$<CONFIG>/manifest.json" CONTENT "${manifest}")
 # Keep the generated manifest separate from the binary's directory for single-config generators too.

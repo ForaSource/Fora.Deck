@@ -117,6 +117,7 @@ add_library(foradeck_core STATIC
         src/CatalogTypes.h
         src/OperationTypes.h
         src/PluginPackage.h src/PluginPackage.cpp
+        src/plugin_market.h src/plugin_market.cpp
         src/PathHelpers.h
         src/ApplicationPaths.h
         src/SearchQuery.h

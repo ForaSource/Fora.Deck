@@ -1,8 +1,10 @@
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "plugin_market.h"
 #include "PluginPackage.h"
 
 namespace {
@@ -14,7 +16,90 @@ bool write_file(const QString &path, const QByteArray &bytes) {
 
 class PluginPackageTest : public QObject {
     Q_OBJECT
+    static QByteArray blob_id(const QByteArray &data) {
+        return QCryptographicHash::hash("blob " + QByteArray::number(data.size()) + '\0' + data,
+                                        QCryptographicHash::Sha1)
+            .toHex();
+    }
 private slots:
+    void market_filters_paths_and_distinguishes_source_packages() {
+        using namespace foradeck;
+        QString error;
+        QVERIFY(market_index(R"({"truncated":true,"tree":[]})", error).isEmpty());
+        QVERIFY(!error.isEmpty());
+        QJsonArray tree;
+        for (const auto *id : {"vendor.plugin", "..", "nested/sub", "../other", "a\\b"}) {
+            for (const auto *name : {"manifest.json.in", "CMakeLists.txt", "README.md", "LICENSE"})
+                tree.append(QJsonObject{
+                    {"path", QString("plugins/%1/%2").arg(id, name)}, {"mode", "100644"}, {"type", "blob"}});
+        }
+        const auto plugins =
+            market_index(QJsonDocument(QJsonObject{{"truncated", false}, {"tree", tree}}).toJson(), error);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(plugins.size(), 1);
+        auto source = plugins.first();
+        QCOMPARE(source.package.id, QStringLiteral("vendor.plugin"));
+        QVERIFY(source.source_only());
+        const QByteArray json =
+            R"({"id":"vendor.plugin","name":"Native","version":"2","api_version":1,"kind":"cpp","abi":"@foradeck_plugin_abi@","author":"Someone"})";
+        const QByteArray readme = "# Native\n\nExample integration.";
+        source.hashes["manifest.json.in"] = blob_id(json);
+        source.hashes["README.md"] = blob_id(readme);
+        QVERIFY(source.read_metadata(json, readme));
+        QCOMPARE(source.author, QStringLiteral("Someone"));
+        QCOMPARE(plugin_trust(source.author, source.package.kind), market_trust::reviewed);
+        QCOMPARE(plugin_trust("ForaSource", plugin_kind::native), market_trust::official);
+        QCOMPARE(plugin_trust("Someone", plugin_kind::javascript), market_trust::trusted);
+        QTemporaryDir profile;
+        QVERIFY(!install_market_plugin(source, "code", "license", profile.path(), {}).error.isEmpty());
+        QVERIFY(scan_plugin_packages(profile.path()).isEmpty());
+    }
+
+    void verifies_installs_and_removes_market_package() {
+        using namespace foradeck;
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        market_plugin plugin;
+        plugin.package.id = "sample.theme";
+        const QByteArray json = R"({"id":"sample.theme","name":"Theme","version":"1","api_version":1,"kind":"js"})";
+        const QByteArray readme = "# Theme\n\nSample theme.\n\n| Author | ForaSource |\n";
+        const QByteArray entry = "/* theme */";
+        const QByteArray license = "MIT";
+        plugin.hashes = {{"manifest.json", blob_id(json)},
+                         {"README.md", blob_id(readme)},
+                         {"main.js", blob_id(entry)},
+                         {"LICENSE", blob_id(license)}};
+        QVERIFY(!plugin.read_metadata(json + " ", readme));
+        QVERIFY(!plugin.read_metadata(json, readme + " "));
+        QVERIFY(plugin.read_metadata(json, readme));
+        QCOMPARE(plugin_trust(plugin.author, plugin.package.kind), market_trust::official);
+        QCOMPARE(plugin.description, QStringLiteral("Sample theme."));
+        QVERIFY(!install_market_plugin(plugin, "changed", license, profile.path(), {}).error.isEmpty());
+        QVERIFY(scan_plugin_packages(profile.path()).isEmpty());
+        QTemporaryDir external;
+        QVERIFY(write_file(external.filePath("manifest.json"), json));
+        QVERIFY(write_file(external.filePath("main.js"), entry));
+        QVERIFY(!install_market_plugin(plugin, entry, license, profile.path(), {external.filePath("manifest.json")})
+                     .error.isEmpty());
+        const auto installed = install_market_plugin(plugin, entry, license, profile.path(), {});
+        QVERIFY2(installed.error.isEmpty(), qPrintable(installed.error));
+        const auto found = scan_plugin_packages(profile.path());
+        QCOMPARE(found.size(), 1);
+        QCOMPARE(verified_plugin_entry(found.first()), entry);
+        QCOMPARE(installed.manifest_path, found.first().manifest_path);
+        QVERIFY(!install_market_plugin(plugin, entry, license, profile.path(), {}).error.isEmpty());
+        const auto extra = profile.filePath("addons/sample.theme/user.txt");
+        QVERIFY(write_file(extra, "keep"));
+        QVERIFY(!remove_market_plugin(installed, profile.path()));
+        QVERIFY(QFile::remove(extra));
+        QVERIFY(write_file(profile.filePath("addons/sample.theme/main.js"), "modified"));
+        QVERIFY(!remove_market_plugin(installed, profile.path()));
+        QVERIFY(write_file(profile.filePath("addons/sample.theme/main.js"), entry));
+        QVERIFY(remove_market_plugin(installed, profile.path()));
+        QVERIFY(scan_plugin_packages(profile.path()).isEmpty());
+        QVERIFY(QFile::exists(external.filePath("manifest.json")));
+    }
+
     void reads_localized_plugin_and_theme_names() {
         QTemporaryDir profile;
         const auto path = profile.filePath("manifest.json");

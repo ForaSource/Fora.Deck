@@ -3,6 +3,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDeadlineTimer>
+#include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
@@ -11,6 +12,7 @@
 #include <QHBoxLayout>
 #include <QJsonValue>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPluginLoader>
@@ -21,6 +23,7 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QStackedWidget>
+#include <QStyledItemDelegate>
 #include <QTabBar>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -38,8 +41,10 @@ const QString plugin_theme_key = QStringLiteral("appearance/plugin_theme");
 const QString legacy_theme_key = QStringLiteral("appearance/theme");
 using foradeck::plugin_kind;
 using foradeck::plugin_package;
+using foradeck::PluginMarket;
 using foradeck::plugin::PluginHost;
 using foradeck::plugin::PluginV1;
+using ui_helpers::label;
 
 const QStringList collections{"catalog.applications", "catalog.tags", "catalog.savedFilters", "workspaces",
                               "scenarios"};
@@ -63,10 +68,87 @@ QLabel *plain_label(const QString &text, QWidget *parent = nullptr) {
     return label;
 }
 
+QLabel *trust_badge(const QString &author, plugin_kind kind) {
+    const auto trust = foradeck::plugin_trust(author, kind);
+    auto *badge = plain_label(trust == foradeck::market_trust::official  ? message("Official")
+                              : trust == foradeck::market_trust::trusted ? message("Trusted")
+                                                                         : message("Reviewed by developers"));
+    badge->setObjectName("plugin_trust");
+    badge->setProperty("official", trust == foradeck::market_trust::official);
+    badge->setToolTip(message("Market label based on the listed author and plugin type. Permissions are separate."));
+    return badge;
+}
+
+QLabel *plugin_icon(const QString &name, int size) {
+    auto *icon = new QLabel;
+    icon->setObjectName("plugin_icon");
+    icon->setProperty("accent_icon", name);
+    icon->setAlignment(Qt::AlignCenter);
+    icon->setFixedSize(size, size);
+    const int glyph = size * 3 / 5;
+    icon->setPixmap(appearance::icon(name, icon->palette().color(QPalette::Link)).pixmap(glyph, glyph));
+    return icon;
+}
+
+QFrame *divider() {
+    auto *line = new QFrame;
+    line->setObjectName("inspector_separator");
+    line->setFixedHeight(1);
+    return line;
+}
+
+class PluginListDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override {
+        return {0, option.fontMetrics.height() * 2 + 24};
+    }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        const auto bounds = option.rect.adjusted(2, 2, -2, -2);
+        const bool selected = option.state.testFlag(QStyle::State_Selected);
+        auto palette = option.palette;
+        const auto colors = option.widget ? PluginPresentation::widget_palette(*option.widget) : QJsonObject{};
+        if (!colors.isEmpty()) {
+            const QColor marker(colors.value("selectionMarker").toString());
+            palette.setColor(QPalette::Link, marker.isValid() ? marker : palette.highlightedText().color());
+        }
+        if (selected)
+            appearance::paint_selection(*painter, bounds, palette, 8, option.state.testFlag(QStyle::State_HasFocus));
+        else if (option.state.testFlag(QStyle::State_MouseOver)) {
+            painter->setBrush(palette.alternateBase());
+            painter->setPen(Qt::NoPen);
+            painter->drawRoundedRect(bounds, 8, 8);
+        }
+        const int size = option.fontMetrics.height() + 4;
+        const auto color = selected ? palette.highlightedText().color() : palette.text().color();
+        appearance::icon(index.data(Qt::UserRole + 1).toString(), color)
+            .paint(painter, QRect(bounds.left() + 12, bounds.center().y() - size / 2, size, size));
+        auto text = bounds.adjusted(size + 22, 0, -8, 0);
+        text.setHeight(bounds.height() / 2);
+        auto font = option.font;
+        font.setWeight(QFont::DemiBold);
+        painter->setFont(font);
+        painter->setPen(color);
+        painter->drawText(text, Qt::AlignLeft | Qt::AlignBottom,
+                          QFontMetrics(font).elidedText(index.data().toString(), Qt::ElideRight, text.width()));
+        text.translate(0, text.height() + 2);
+        painter->setFont(option.font);
+        if (!selected)
+            painter->setPen(palette.placeholderText().color());
+        painter->drawText(
+            text, Qt::AlignLeft | Qt::AlignTop,
+            option.fontMetrics.elidedText(index.data(Qt::UserRole + 2).toString(), Qt::ElideRight, text.width()));
+        painter->restore();
+    }
+};
+
 class PluginPage final : public QWidget {
 public:
     PluginPage(const QSettings &settings, QWidget *parent)
-        : QWidget(parent), comparison_width(appearance::scaled(settings, 540)) {
+        : QWidget(parent), comparison_width(appearance::scaled(settings, 580)) {
         setObjectName("plugins_page");
         const int gap = appearance::scaled(settings, 12);
         content->setSpacing(gap);
@@ -84,14 +166,43 @@ public:
         header->addWidget(heading, 1);
         header->addLayout(actions);
         content->addLayout(header);
+        tabs->setObjectName("application_options_tabs");
+        tabs->setDrawBase(false);
+        tabs->setExpanding(false);
+        tabs->addTab(message("My plugins"));
+        tabs->addTab(message("Plugin market"));
+        content->addWidget(tabs);
+        content->addWidget(pages, 1);
+        pages->addWidget(installed);
+        pages->addWidget(store);
+        connect(tabs, &QTabBar::currentChanged, pages, &QStackedWidget::setCurrentIndex);
+        connect(tabs, &QTabBar::currentChanged, this, [this](int index) { add->setVisible(index == 0); });
+        connect(browse, &QPushButton::clicked, this, [this] { tabs->setCurrentIndex(1); });
     }
 
     QVBoxLayout *const content = new QVBoxLayout(this);
-    QPushButton *const reload = ui_helpers::button(message("Refresh"), nullptr, "refresh");
-    QPushButton *const add = ui_helpers::button(message("Add manifest…"), "primary", "add");
+    QPushButton *const reload = ui_helpers::button(message("Refresh"), "quiet", "refresh");
+    QPushButton *const add = ui_helpers::button(message("Add manifest…"), nullptr, "add");
+    QPushButton *const browse = ui_helpers::button(message("Browse plugins"), "primary", "grid");
+    QTabBar *const tabs = new QTabBar;
+    QWidget *const installed = new QWidget;
+    QWidget *const store = new QWidget;
     QBoxLayout *const cards = new QHBoxLayout;
+    QBoxLayout *const body = new QHBoxLayout;
+    QBoxLayout *const filters = new QHBoxLayout;
+    bool requested = false;
+    QString selection;
+    std::function<void()> render_market;
 
 protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (event->type() == QEvent::Resize || event->type() == QEvent::FontChange) {
+            if (auto *text = qobject_cast<QLabel *>(watched); text && text->width() > 0)
+                text->setMinimumHeight(text->heightForWidth(text->width()));
+        }
+        return QWidget::eventFilter(watched, event);
+    }
+
     void resizeEvent(QResizeEvent *event) override {
         QWidget::resizeEvent(event);
         const auto margins = content->contentsMargins();
@@ -100,92 +211,195 @@ protected:
         const int header_width = heading->sizeHint().width() + header->spacing() + actions_width;
         header->setDirection(available >= header_width ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
         actions->setDirection(available >= actions_width ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
-        cards->setDirection(available >= comparison_width ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+        const auto direction = available >= comparison_width ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
+        cards->setDirection(direction);
+        body->setDirection(direction);
+        filters->setDirection(direction);
     }
 
 private:
     QLabel *const heading = plain_label(message("Plugins"), this);
     QBoxLayout *const header = new QHBoxLayout;
     QBoxLayout *const actions = new QHBoxLayout;
+    QStackedWidget *const pages = new QStackedWidget;
     const int comparison_width;
 };
-
-QFrame *plugin_type_card(const QString &name, const QString &tagline, const QString &benefits,
-                         const QString &limitations, const QSettings &settings) {
-    auto *card = new QFrame;
-    card->setProperty("card", true);
-    auto *layout = new QVBoxLayout(card);
-    const int padding = qMin(appearance::scaled(settings, 16), 20);
-    layout->setContentsMargins(padding, padding, padding, padding);
-    layout->setSpacing(appearance::scaled(settings, 14));
-
-    auto *header = new QVBoxLayout;
-    header->setSpacing(4);
-    auto *title = plain_label(name, card);
-    title->setObjectName("plugin_type_name");
-    title->setProperty("application_title", true);
-    header->addWidget(title);
-    auto *subtitle = plain_label(tagline, card);
-    subtitle->setProperty("muted", true);
-    header->addWidget(subtitle);
-    layout->addLayout(header);
-
-    const auto add_section = [card, layout](const QString &heading, const QString &text) {
-        auto *section = new QVBoxLayout;
-        section->setSpacing(4);
-        auto *label = plain_label(heading, card);
-        label->setProperty("subheading", true);
-        section->addWidget(label);
-        auto *description = plain_label(text, card);
-        description->setProperty("muted", true);
-        section->addWidget(description);
-        layout->addLayout(section);
-    };
-    add_section(message("Benefits"), benefits);
-    add_section(message("Limitations"), limitations);
-    layout->addStretch();
-    return card;
-}
 
 QScrollArea *plugin_type_comparison(const QSettings &settings, PluginPage *page) {
     auto *area = new QScrollArea(page);
     area->setObjectName("plugin_type_comparison");
     area->setWidgetResizable(true);
+    area->setAlignment(Qt::AlignHCenter);
     auto *content = new QWidget;
-    auto *layout = new QVBoxLayout(content);
+    // Measure wrapped labels at the same width that the scroll area gives the cards.
+    content->setMaximumWidth(appearance::scaled(settings, 820));
     const int gap = appearance::scaled(settings, 16);
+    auto *layout = new QVBoxLayout(content);
     layout->setContentsMargins(0, gap, 0, gap);
     layout->setSpacing(gap);
-
-    auto *intro = new QVBoxLayout;
-    intro->setSpacing(4);
-    auto *title = plain_label(message("No plugins yet"), content);
-    title->setProperty("subheading", true);
-    intro->addWidget(title);
-    auto *hint =
-        plain_label(message("Add a plugin manifest or place a package in the profile's addons folder."), content);
-    hint->setProperty("muted", true);
-    intro->addWidget(hint);
-    layout->addLayout(intro);
-
-    auto *cards = page->cards;
-    cards->setSpacing(gap);
-    cards->addWidget(
-        plugin_type_card(QStringLiteral("JavaScript"), message("Themes and interface extensions"),
-                         message("No compilation. Runs in an isolated process with per-plugin permissions."),
-                         message("Limited to the Fora.Deck API. Catalog edits require confirmation."), settings),
-        1);
-    cards->addWidget(
-        plugin_type_card(QStringLiteral("C++"), message("Native and system integrations"),
-                         message("Use Qt and native libraries. Integrate with files and operating system APIs."),
-                         message("Runs without isolation. Requires a compatible build, a trusted author and a restart "
-                                 "to apply changes."),
-                         settings),
-        1);
-    layout->addLayout(cards);
-    layout->addStretch();
+    layout->addStretch(2);
+    layout->addWidget(plugin_icon("plugin", 4 * gap), 0, Qt::AlignHCenter);
+    auto *title = label(message("No plugins yet"), "heading");
+    title->setAlignment(Qt::AlignCenter);
+    layout->addWidget(title);
+    auto *hint = label(message("Choose a plugin from the market or add a local manifest."), "muted");
+    hint->setAlignment(Qt::AlignCenter);
+    layout->addWidget(hint);
+    page->browse->setObjectName("browse_plugins");
+    layout->addWidget(page->browse, 0, Qt::AlignHCenter);
+    layout->addSpacing(gap);
+    const auto add_type = [&](const QString &name, const QString &icon, const QString &text) {
+        auto *card = new QFrame;
+        card->setProperty("card", true);
+        auto *row = new QHBoxLayout(card);
+        row->setContentsMargins(gap, gap, gap, gap);
+        row->setSpacing(gap);
+        row->addWidget(plugin_icon(icon, 2 * gap), 0, Qt::AlignTop);
+        auto *info = new QVBoxLayout;
+        info->addWidget(label(name, "subheading"));
+        info->addWidget(label(text, "muted"));
+        info->addStretch();
+        row->addLayout(info, 1);
+        page->cards->addWidget(card);
+    };
+    add_type("JavaScript", "lock",
+             message("Themes and extensions run in isolation. You choose which data they can access."));
+    add_type("C++", "settings",
+             message("Native integrations have full system access. They need a compatible build and a restart."));
+    page->cards->setSpacing(gap);
+    layout->addLayout(page->cards);
+    layout->addStretch(3);
+    for (auto *text : content->findChildren<QLabel *>())
+        if (text->wordWrap())
+            text->installEventFilter(page);
     area->setWidget(content);
     return area;
+}
+
+void setup_market(PluginPage *page, PluginMarket &market, QListWidget *list, const QString &language,
+                  const QSettings &settings) {
+    const int gap = appearance::scaled(settings, 12);
+    auto *layout = new QVBoxLayout(page->store);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(gap);
+    auto *search = new QLineEdit;
+    search->setObjectName("plugin_search");
+    search->setPlaceholderText(message("Search by name or author"));
+    search->setAccessibleName(search->placeholderText());
+    search->setClearButtonEnabled(true);
+    search->addAction(appearance::icon("search"), QLineEdit::LeadingPosition);
+    auto *kind = new QComboBox;
+    kind->setAccessibleName(message("Plugin type"));
+    kind->addItems({message("All types"), "JavaScript", "C++"});
+    page->filters->addWidget(search, 1);
+    page->filters->addWidget(kind);
+    layout->addLayout(page->filters);
+    auto *status = label({}, "muted");
+    status->setObjectName("market_status");
+    layout->addWidget(status);
+    auto *area = new QScrollArea;
+    area->setObjectName("plugin_market");
+    area->setWidgetResizable(true);
+    layout->addWidget(area, 1);
+    page->render_market = [=, &market] {
+        page->reload->setEnabled(page->tabs->currentIndex() == 0 || !market.busy());
+        if (page->tabs->currentIndex() != 1)
+            return;
+        const bool loading = market.busy() && market.active_id().isEmpty();
+        if (auto *old = area->takeWidget())
+            old->deleteLater();
+        auto *items = new QWidget;
+        auto *rows = new QVBoxLayout(items);
+        rows->setContentsMargins(0, 0, 0, gap);
+        rows->setSpacing(gap);
+        const auto query = search->text().trimmed();
+        int count = 0;
+        for (const auto &plugin : market.plugins()) {
+            const auto &package = plugin.package;
+            const auto name = package.display_name(language);
+            const bool js = package.kind == plugin_kind::javascript;
+            if ((kind->currentIndex() != 0 && kind->currentIndex() != (js ? 1 : 2)) ||
+                !(name + " " + package.name + " " + package.id + " " + plugin.author)
+                     .contains(query, Qt::CaseInsensitive))
+                continue;
+            ++count;
+            auto *card = new QFrame;
+            card->setProperty("card", true);
+            auto *body = new QVBoxLayout(card);
+            body->setSpacing(gap);
+            body->setContentsMargins(gap * 2, gap + 4, gap * 2, gap + 4);
+            auto *header = new QHBoxLayout;
+            header->setSpacing(gap);
+            header->addWidget(plugin_icon(package.theme_name.isEmpty() ? "plugin" : "palette", gap * 4));
+            auto *info = new QVBoxLayout;
+            info->setSpacing(4);
+            info->addWidget(label(name, "application_title"));
+            QStringList metadata;
+            if (!plugin.author.isEmpty())
+                metadata << plugin.author;
+            metadata << (js ? "JavaScript" : "C++") << message("Version %1").arg(package.version);
+            info->addWidget(label(metadata.join("   ·   "), "muted"));
+            header->addLayout(info, 1);
+            header->addWidget(trust_badge(plugin.author, package.kind), 0, Qt::AlignVCenter);
+            body->addLayout(header);
+            const auto description =
+                language == "ru" && !plugin.description_ru.isEmpty()
+                    ? plugin.description_ru
+                    : QCoreApplication::translate("MarketDescriptions", plugin.description.toUtf8().constData());
+            if (!description.isEmpty())
+                body->addWidget(plain_label(description));
+            if (plugin.source_only())
+                body->addWidget(label(message("Source only. A compatible C++ build is required."), "muted"));
+            auto *actions = new QHBoxLayout;
+            auto *github = ui_helpers::button("GitHub", "quiet", "external");
+            QObject::connect(github, &QPushButton::clicked, page,
+                             [url = plugin.github_url()] { QDesktopServices::openUrl(url); });
+            actions->addWidget(github);
+            actions->addStretch();
+            int row = 0;
+            while (row < list->count() && list->item(row)->data(Qt::UserRole + 3).toString() != package.id)
+                ++row;
+            if (row < list->count()) {
+                auto *open = ui_helpers::button(message("View installed"), nullptr, "chevron_right");
+                QObject::connect(open, &QPushButton::clicked, page, [page, list, row] {
+                    page->tabs->setCurrentIndex(0);
+                    list->setCurrentRow(row);
+                });
+                actions->addWidget(open);
+            } else if (!plugin.source_only()) {
+                auto *install =
+                    ui_helpers::button(market.active_id() == package.id ? message("Installing…") : message("Install"),
+                                       "primary", "download");
+                install->setObjectName("install_plugin");
+                install->setEnabled(!market.busy() && page->add->isEnabled());
+                QObject::connect(install, &QPushButton::clicked, page,
+                                 [&market, id = package.id] { market.download(id); });
+                actions->addWidget(install);
+            }
+            body->addLayout(actions);
+            rows->addWidget(card);
+        }
+        rows->addStretch();
+        area->setWidget(items);
+        status->setText(loading                      ? message("Loading plugins from GitHub…")
+                        : !market.error().isEmpty()  ? market.error()
+                        : market.plugins().isEmpty() ? message("No plugins are available yet.")
+                        : count == 0                 ? message("No matching plugins.")
+                                     : QStringLiteral("ForaSource / Fora.Deck.Plugins  ·  %1").arg(count));
+    };
+    QObject::connect(search, &QLineEdit::textChanged, page, page->render_market);
+    QObject::connect(kind, &QComboBox::currentIndexChanged, page, page->render_market);
+    QObject::connect(&market, &PluginMarket::changed, page, page->render_market);
+    QObject::connect(page->tabs, &QTabBar::currentChanged, page, [page, &market](int index) {
+        if (index == 1 && !page->requested) {
+            page->requested = true;
+            if (market.plugins().isEmpty() && !market.busy()) {
+                market.refresh();
+                return;
+            }
+        }
+        page->render_market();
+    });
 }
 
 QString approval_path(const DesktopService &service) {
@@ -283,6 +497,7 @@ PluginManager::PluginManager(DesktopService &service, QWidget &window)
       presentation(&service), catalog(service, &window, this) {
     presentation.set_main_window(&window);
     approvals.setFallbacksEnabled(false);
+    connect(&market, &PluginMarket::downloaded, this, &PluginManager::install);
     connect(&service, &DesktopService::catalog_changed, this, &PluginManager::synchronize, Qt::QueuedConnection);
     connect(&service, &DesktopService::profile_state_changed, this, &PluginManager::synchronize, Qt::QueuedConnection);
     connect(&service, &DesktopService::profile_state_changed, this, [this] {
@@ -405,6 +620,62 @@ void PluginManager::refresh() {
         stop(id);
     synchronize();
     emit status_changed();
+}
+
+bool PluginManager::can_install() const {
+    return !profile_invalidated && !profile_suspended && !service.profile_busy();
+}
+
+void PluginManager::install(const foradeck::market_plugin &plugin, const QByteArray &entry, const QByteArray &license) {
+    if (!can_install() || sessions.contains(plugin.package.id)) {
+        service.notify(message("The profile is busy. Try installing the plugin again later."));
+        return;
+    }
+    const auto package = foradeck::install_market_plugin(plugin, entry, license, profile_directory,
+                                                         approvals.value(external_manifests_key).toStringList());
+    if (!package.error.isEmpty()) {
+        service.notify(package.error);
+        return;
+    }
+    // Installation never inherits grants from a previously removed copy, even with identical bytes.
+    approvals.remove("packages/" + package.id);
+    approvals.setValue(setting_key(package, "market_digest"), package.digest.toHex());
+    approvals.setValue(setting_key(package, "market_author"), plugin.author);
+    approvals.sync();
+    if (approvals.status() != QSettings::NoError) {
+        foradeck::remove_market_plugin(package, profile_directory);
+        service.notify(message("Could not save plugin settings."));
+        return;
+    }
+    errors.remove(package.id);
+    refresh();
+    emit installed(package.manifest_path);
+    service.notify(
+        message("%1 installed. Enable it when you are ready.").arg(package.display_name(interface_language)));
+}
+
+void PluginManager::uninstall(const plugin_package &package) {
+    if (!can_install() ||
+        !ui_helpers::confirm(
+            &window, message("Uninstall plugin"),
+            message("Remove %1 and its files from this profile?").arg(package.display_name(interface_language)),
+            message("Uninstall")) ||
+        !can_install())
+        return;
+    if (package.digest.isEmpty() ||
+        approvals.value(setting_key(package, "market_digest")).toByteArray() != package.digest.toHex() ||
+        !foradeck::remove_market_plugin(package, profile_directory)) {
+        service.notify(message("Could not uninstall the plugin. Check its files and refresh."));
+        return;
+    }
+    approvals.remove("packages/" + package.id);
+    approvals.sync();
+    errors.remove(package.id);
+    if (service.settings.value(plugin_theme_key).toString() == package.id)
+        service.settings.remove(plugin_theme_key);
+    refresh();
+    if (sessions.contains(package.id))
+        service.notify(message("Restart to apply the change."));
 }
 
 void PluginManager::add_external_manifest(const QString &path) {
@@ -830,11 +1101,16 @@ void PluginManager::update_presentation() {
 
 QWidget *PluginManager::create_page(QWidget *parent) {
     auto *page = new PluginPage(service.settings, parent);
-    auto *layout = page->content;
+    auto *layout = new QVBoxLayout(page->installed);
+    layout->setContentsMargins(0, 0, 0, 0);
     const int gap = appearance::scaled(service.settings, 12);
     auto *reload = page->reload;
     auto *add = page->add;
-    connect(reload, &QPushButton::clicked, this, &PluginManager::refresh);
+    connect(reload, &QPushButton::clicked, page, [this, page] {
+        refresh();
+        if (page->tabs->currentIndex() == 1)
+            market.refresh();
+    });
     connect(add, &QPushButton::clicked, this, [this, page] {
         const auto path =
             QFileDialog::getOpenFileName(page, message("Select a plugin manifest"), {}, message("JSON files (*.json)"));
@@ -842,15 +1118,19 @@ QWidget *PluginManager::create_page(QWidget *parent) {
     });
     if (service.safe_mode())
         layout->addWidget(plain_label(message("Safe mode skips all plugins. You can disable modules here."), page));
-    auto *management = new QWidget(page);
-    auto *body = new QHBoxLayout(management);
+    auto *management = new QWidget(page->installed);
+    auto *body = page->body;
+    management->setLayout(body);
     body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(gap);
     auto *list = new QListWidget(management);
+    list->setItemDelegate(new PluginListDelegate(list));
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     list->setObjectName("plugin_list");
     list->setProperty("rounded_surface", true);
     list->setTextElideMode(Qt::ElideRight);
-    list->setMinimumWidth(appearance::scaled(service.settings, 160));
+    list->setMinimumWidth(appearance::scaled(service.settings, 188));
+    list->setMinimumHeight(appearance::scaled(service.settings, 86));
     list->setAccessibleName(message("Installed plugins"));
     body->addWidget(list, 1);
     auto *details_area = new QScrollArea(management);
@@ -873,9 +1153,6 @@ QWidget *PluginManager::create_page(QWidget *parent) {
         content->setSpacing(10);
         const auto *selected = list->currentItem();
         if (selected) {
-            auto *title = plain_label(selected->text());
-            title->setProperty("subheading", true);
-            content->addWidget(title);
             const auto path = selected->data(Qt::UserRole).toString();
             const auto match = std::ranges::find(packages, path, &plugin_package::manifest_path);
             if (match != packages.end()) {
@@ -885,7 +1162,22 @@ QWidget *PluginManager::create_page(QWidget *parent) {
                 const bool enabled = approved(package) && approvals.value(setting_key(package, "enabled")).toBool();
                 const bool running = sessions.contains(id);
                 const auto current_error = package.error.isEmpty() ? errors.value(id) : package.error;
+                const bool managed =
+                    package.error.isEmpty() && !package.digest.isEmpty() &&
+                    approvals.value(setting_key(package, "market_digest")).toByteArray() == package.digest.toHex() &&
+                    path == QDir(QFileInfo(profile_directory).canonicalFilePath())
+                                .filePath("addons/" + id + "/manifest.json");
+                const auto author =
+                    managed ? approvals.value(setting_key(package, "market_author")).toString() : QString{};
+                auto *summary_row = new QHBoxLayout;
+                summary_row->setSpacing(gap);
+                summary_row->addWidget(plugin_icon(package.theme_name.isEmpty() ? "plugin" : "palette", gap * 4));
+                auto *identity = new QVBoxLayout;
+                identity->setSpacing(4);
+                identity->addWidget(label(selected->text(), "application_title"));
                 QStringList metadata;
+                if (!author.isEmpty())
+                    metadata.append(author);
                 if (package.error.isEmpty() || native)
                     metadata.append(trust_label(package.kind));
                 if (!package.version.isEmpty())
@@ -893,22 +1185,42 @@ QWidget *PluginManager::create_page(QWidget *parent) {
                 if (!metadata.isEmpty()) {
                     auto *summary = plain_label(metadata.join(QStringLiteral("  ·  ")));
                     summary->setProperty("muted", true);
-                    content->addWidget(summary);
+                    identity->addWidget(summary);
                 }
+                summary_row->addLayout(identity, 1);
+                content->addLayout(summary_row);
+                if (managed)
+                    content->addWidget(trust_badge(author, package.kind), 0, Qt::AlignLeft);
+                content->addSpacing(4);
+                content->addWidget(divider());
                 auto *toggle = new QCheckBox(native ? message("Enable after restart") : message("Enabled"), details);
                 toggle->setChecked(enabled);
                 toggle->setEnabled(!profile_invalidated && package.error.isEmpty() &&
                                    (!service.safe_mode() || enabled));
                 connect(toggle, &QCheckBox::toggled, this, [this, id](bool value) { set_enabled(id, value); });
-                content->addWidget(toggle);
-                if (enabled && running)
-                    content->addWidget(plain_label(message("Running")));
+                auto *activation = new QHBoxLayout;
+                activation->addWidget(toggle);
+                activation->addStretch();
+                if (running) {
+                    auto *state = plain_label(message("Running"));
+                    state->setProperty("status_kind", "running");
+                    activation->addWidget(state);
+                }
+                content->addLayout(activation);
                 if (native && enabled != running)
                     content->addWidget(plain_label(message("Restart to apply the change.")));
-                if (!current_error.isEmpty())
-                    content->addWidget(plain_label(current_error));
+                if (!current_error.isEmpty()) {
+                    auto *warning = plain_label(current_error);
+                    warning->setProperty("status_kind", "warning");
+                    content->addWidget(warning);
+                }
+                if (!package.theme_name.isEmpty() && current_error.isEmpty() && selected_theme() != id)
+                    content->addWidget(
+                        label(enabled ? message("Select this theme in Settings → Appearance.")
+                                      : message("After enabling, select the theme in Settings → Appearance."),
+                              "muted"));
                 if (!native && approved(package)) {
-                    auto *permissions = new QPushButton(message("Permissions…"), details);
+                    auto *permissions = ui_helpers::button(message("Permissions…"), nullptr, "lock");
                     permissions->setObjectName("edit_plugin_permissions");
                     permissions->setEnabled(!profile_invalidated && !profile_suspended);
                     connect(permissions, &QPushButton::clicked, this,
@@ -917,12 +1229,21 @@ QWidget *PluginManager::create_page(QWidget *parent) {
                 }
                 if (auto *panel = presentation.create_panel(id, details))
                     content->addWidget(panel);
-                if (approvals.value(external_manifests_key).toStringList().contains(path)) {
-                    auto *location = plain_label(QDir::toNativeSeparators(path));
-                    location->setProperty("muted", true);
-                    location->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-                    content->addWidget(location);
-                    auto *remove = new QPushButton(message("Remove manifest from list"), details);
+                content->addSpacing(4);
+                content->addWidget(divider());
+                content->addWidget(label(managed ? message("Plugin market") : message("Local manifest"), "subheading"));
+                auto *location = plain_label(QDir::toNativeSeparators(path));
+                location->setProperty("caption", true);
+                location->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+                content->addWidget(location);
+                if (managed) {
+                    auto *remove = ui_helpers::button(message("Uninstall"), "quiet", "trash");
+                    remove->setObjectName("uninstall_plugin");
+                    remove->setEnabled(can_install());
+                    connect(remove, &QPushButton::clicked, page, [this, package] { uninstall(package); });
+                    content->addWidget(remove, 0, Qt::AlignLeft);
+                } else if (approvals.value(external_manifests_key).toStringList().contains(path)) {
+                    auto *remove = ui_helpers::button(message("Remove manifest from list"), "quiet", "trash");
                     remove->setObjectName("remove_plugin_manifest");
                     remove->setEnabled(!profile_invalidated && !profile_suspended);
                     connect(remove, &QPushButton::clicked, this, [this, path] {
@@ -968,8 +1289,10 @@ QWidget *PluginManager::create_page(QWidget *parent) {
     };
     connect(list, &QListWidget::currentRowChanged, page, show_details);
     const auto update_list = [=, this] {
-        add->setEnabled(!profile_invalidated && !profile_suspended && !service.profile_busy());
-        const auto selected = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toString() : QString{};
+        add->setEnabled(can_install());
+        const auto selected = !page->selection.isEmpty() ? std::exchange(page->selection, QString{})
+                              : list->currentItem()      ? list->currentItem()->data(Qt::UserRole).toString()
+                                                         : QString{};
         const QSignalBlocker block(list);
         list->clear();
         int selected_row = 0;
@@ -981,16 +1304,33 @@ QWidget *PluginManager::create_page(QWidget *parent) {
             auto *item = new QListWidgetItem(name.isEmpty() ? fallback : name, list);
             item->setToolTip(item->text().toHtmlEscaped());
             item->setData(Qt::UserRole, entry.manifest_path);
+            item->setData(Qt::UserRole + 1, entry.theme_name.isEmpty() ? "plugin" : "palette");
+            const auto state = !entry.error.isEmpty() || errors.contains(entry.id) ? message("Error")
+                               : sessions.contains(entry.id)                       ? message("Running")
+                               : approved(entry) && approvals.value(setting_key(entry, "enabled")).toBool()
+                                   ? message("Enabled")
+                                   : message("Disabled");
+            item->setData(Qt::UserRole + 2,
+                          (entry.kind == plugin_kind::javascript ? QStringLiteral("JS") : QStringLiteral("C++")) +
+                              "  ·  " + state);
+            item->setData(Qt::UserRole + 3, entry.id);
+            item->setData(Qt::AccessibleDescriptionRole, state);
             if (entry.manifest_path == selected)
                 selected_row = list->count() - 1;
         }
         if (list->count())
             list->setCurrentRow(selected_row);
         show_details();
+        page->render_market();
     };
     connect(this, &PluginManager::status_changed, page, update_list, Qt::QueuedConnection);
-    connect(&service, &DesktopService::profile_state_changed, add,
-            [this, add] { add->setEnabled(!profile_invalidated && !profile_suspended && !service.profile_busy()); });
+    connect(&service, &DesktopService::profile_state_changed, page, update_list);
+    connect(this, &PluginManager::installed, page, [page](const QString &path) {
+        page->selection = path;
+        if (page->tabs->currentIndex() == 1)
+            page->tabs->setCurrentIndex(0);
+    });
+    setup_market(page, market, list, interface_language, service.settings);
     update_list();
     presentation.apply_palette(page);
     return page;

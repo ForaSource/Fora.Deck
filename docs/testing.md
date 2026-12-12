@@ -4,6 +4,8 @@ These are existing checks and release scenarios. Run the relevant checks for the
 
 ## Existing automated checks
 
+The application builds without `examples/`. CMake registers `plugin_native_test` when the native example is present and `plugin_javascript_test` when both the JavaScript workspace and Violet Mark examples are present.
+
 CTest is enabled by default with `BUILD_TESTING=ON` and requires Qt Test matching the application Qt. Tests use temporary profiles/local fixtures; they do not require real GitHub/Steam access or the user's catalog. Linux portal testing runs inside its own `dbus-run-session`.
 
 ```sh

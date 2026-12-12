@@ -3910,6 +3910,142 @@ Qt: %4
         <translation>Не удалось сохранить разрешения плагина.</translation>
     </message>
     <message>
+        <source>My plugins</source>
+        <translation>Мои плагины</translation>
+    </message>
+    <message>
+        <source>Plugin market</source>
+        <translation>Маркет плагинов</translation>
+    </message>
+    <message>
+        <source>Browse plugins</source>
+        <translation>Открыть маркет</translation>
+    </message>
+    <message>
+        <source>Official</source>
+        <translation>Официальный</translation>
+    </message>
+    <message>
+        <source>Trusted</source>
+        <translation>Доверенный</translation>
+    </message>
+    <message>
+        <source>Reviewed by developers</source>
+        <translation>Проверен разработчиками</translation>
+    </message>
+    <message>
+        <source>Market label based on the listed author and plugin type. Permissions are separate.</source>
+        <translation>Метка маркета зависит от указанного автора и типа плагина. Разрешения выдаются отдельно.</translation>
+    </message>
+    <message>
+        <source>Choose a plugin from the market or add a local manifest.</source>
+        <translation>Выберите плагин в маркете или добавьте манифест с компьютера.</translation>
+    </message>
+    <message>
+        <source>Themes and extensions run in isolation. You choose which data they can access.</source>
+        <translation>Темы и расширения работают изолированно. Вы выбираете, к каким данным дать доступ.</translation>
+    </message>
+    <message>
+        <source>Native integrations have full system access. They need a compatible build and a restart.</source>
+        <translation>Нативные плагины имеют полный доступ к системе. Для запуска нужны совместимая сборка и перезапуск.</translation>
+    </message>
+    <message>
+        <source>Search by name or author</source>
+        <translation>Поиск по названию или автору</translation>
+    </message>
+    <message>
+        <source>Plugin type</source>
+        <translation>Тип плагина</translation>
+    </message>
+    <message>
+        <source>All types</source>
+        <translation>Все типы</translation>
+    </message>
+    <message>
+        <source>Source only. A compatible C++ build is required.</source>
+        <translation>В репозитории есть только исходный код. Для установки нужна совместимая сборка C++.</translation>
+    </message>
+    <message>
+        <source>View installed</source>
+        <translation>Открыть в списке</translation>
+    </message>
+    <message>
+        <source>Installing…</source>
+        <translation>Установка…</translation>
+    </message>
+    <message>
+        <source>Install</source>
+        <translation>Установить</translation>
+    </message>
+    <message>
+        <source>Loading plugins from GitHub…</source>
+        <translation>Загружаем плагины с GitHub…</translation>
+    </message>
+    <message>
+        <source>No plugins are available yet.</source>
+        <translation>В маркете пока нет плагинов.</translation>
+    </message>
+    <message>
+        <source>No matching plugins.</source>
+        <translation>По вашему запросу ничего не найдено.</translation>
+    </message>
+    <message>
+        <source>The profile is busy. Try installing the plugin again later.</source>
+        <translation>Профиль занят. Попробуйте установить плагин позже.</translation>
+    </message>
+    <message>
+        <source>%1 installed. Enable it when you are ready.</source>
+        <translation>Плагин «%1» установлен. Теперь его можно включить.</translation>
+    </message>
+    <message>
+        <source>Uninstall plugin</source>
+        <translation>Удаление плагина</translation>
+    </message>
+    <message>
+        <source>Remove %1 and its files from this profile?</source>
+        <translation>Удалить «%1» и его файлы из этого профиля?</translation>
+    </message>
+    <message>
+        <source>Uninstall</source>
+        <translation>Удалить плагин</translation>
+    </message>
+    <message>
+        <source>Could not uninstall the plugin. Check its files and refresh.</source>
+        <translation>Не удалось удалить плагин. Проверьте его файлы и обновите список.</translation>
+    </message>
+    <message>
+        <source>Select this theme in Settings → Appearance.</source>
+        <translation>Выберите тему в разделе «Настройки → Оформление».</translation>
+    </message>
+    <message>
+        <source>After enabling, select the theme in Settings → Appearance.</source>
+        <translation>После включения выберите тему в разделе «Настройки → Оформление».</translation>
+    </message>
+    <message>
+        <source>Local manifest</source>
+        <translation>Локальный манифест</translation>
+    </message>
+    <message>
+        <source>Disabled</source>
+        <translation>Отключено</translation>
+    </message>
+    <message>
+        <source>Could not load the plugin market. Check your connection and refresh.</source>
+        <translation>Не удалось загрузить маркет. Проверьте подключение и обновите список.</translation>
+    </message>
+    <message>
+        <source>Some plugins could not be verified. Refresh to try again.</source>
+        <translation>Часть плагинов не прошла проверку. Обновите список, чтобы повторить попытку.</translation>
+    </message>
+    <message>
+        <source>Plugin verification failed. Refresh the market and try again.</source>
+        <translation>Плагин не прошёл проверку. Обновите маркет и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Could not install this plugin. Check the profile folder and available space.</source>
+        <translation>Не удалось установить плагин. Проверьте папку профиля и свободное место на диске.</translation>
+    </message>
+    <message>
         <source>Refresh plugins</source>
         <translation>Обновить список плагинов</translation>
     </message>
@@ -4048,6 +4184,13 @@ Qt: %4
     <message>
         <source>Could not save plugin permissions. Check the settings again after restarting.</source>
         <translation>Не удалось сохранить разрешения плагина. Проверьте их после перезапуска.</translation>
+    </message>
+</context>
+<context>
+    <name>MarketDescriptions</name>
+    <message>
+        <source>An official dark violet theme for Fora.Deck, developed by ForaSource.</source>
+        <translation>Тёмная тема с фиолетовыми акцентами от ForaSource.</translation>
     </message>
 </context>
 <context>

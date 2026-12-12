@@ -26,6 +26,8 @@ struct plugin_package {
 };
 
 inline constexpr int plugin_api_version = 1;
+bool valid_plugin_id(const QString &id);
+plugin_package parse_plugin_manifest(const QByteArray &manifest_bytes, bool source_template = false);
 plugin_package read_plugin_package(const QString &manifest_path);
 QVector<plugin_package> scan_plugin_packages(const QString &profile_directory,
                                              const QStringList &external_manifests = {});
