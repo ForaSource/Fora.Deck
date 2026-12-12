@@ -68,6 +68,8 @@ you trust its author. Its compiler, architecture, Qt and runtime ABI must be com
 
 To generate a plugin from an idea, attach the [standalone authoring guide](plugin-authoring.md)
 to your AI assistant. It includes the API reference, complete examples and native SDK files.
+On Windows, `AI-PLUGIN-GENERATION-MANUAL.md` is next to `foradeck.exe` in both the installed
+and portable versions.
 
 Start from the [JavaScript example](../examples/plugins/javascript) or the
 [C++ example](../examples/plugins/native). The manifest contains `id`, `name`, `version`, `api_version: 1`

@@ -332,6 +332,14 @@ try {
     if ((Get-FileHash -LiteralPath "$installed/build-info.json").Hash -cne $candidate_metadata_hash) {
         throw 'Installer and portable contain different build metadata.'
     }
+    $manual_name = 'AI-PLUGIN-GENERATION-MANUAL.md'
+    $manual_hash = (Get-FileHash -LiteralPath "$PSScriptRoot/../../docs/plugin-authoring.md").Hash
+    foreach ($package_root in @($portable, $installed)) {
+        $manual_path = Join-Path $package_root $manual_name
+        if ((Get-FileHash -LiteralPath $manual_path).Hash -cne $manual_hash) {
+            throw "Packaged plugin authoring guide differs from the source: $manual_path"
+        }
+    }
     & "$PSScriptRoot/check_install.ps1" -InstallPath $installed
     $catalog_fixture = prepare_catalog_fixture
     uninstall_candidate $installed 'fresh'
