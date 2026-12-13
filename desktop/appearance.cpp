@@ -589,6 +589,9 @@ void appearance::apply(const QSettings &settings) {
         QLabel[error="true"] { color: %15; }
         QFrame[card="true"] { background: @inspector@; border: 1px solid %6; border-radius: 12px; }
         QFrame[card="true"] QLabel { background: transparent; border: none; }
+        QWidget#plugins_page QLabel#plugin_icon { background: %7; border-radius: 12px; }
+        QWidget#plugins_page QLabel#plugin_trust { background: %5; color: %1; border-radius: 7px; padding: 5px 9px; font-size: %14px; font-weight: 600; }
+        QWidget#plugins_page QLabel#plugin_trust[official="true"] { background: %7; color: %1; border: 1px solid %16; }
         QFrame#settings_surface { background: %2; }
         QToolTip { background: %3; color: %1; border: 1px solid %6; padding: 6px; }
         QStatusBar { background: %2; color: %4; }

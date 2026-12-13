@@ -22,11 +22,6 @@ QString message(const char *text) {
     return QCoreApplication::translate("Fora.Deck", text);
 }
 
-bool valid_id(const QString &id) {
-    static const QRegularExpression pattern(R"(\A[a-z0-9]+(?:[.-][a-z0-9]+)*\z)");
-    return id.size() <= 80 && pattern.match(id).hasMatch();
-}
-
 bool valid_display_text(const QString &text, const qsizetype limit) {
     return !text.isEmpty() && text.size() <= limit && std::ranges::none_of(text, [](const QChar character) {
         return character.category() == QChar::Other_Control || character.category() == QChar::Other_Format;
@@ -46,24 +41,22 @@ QByteArray package_file(const QDir &directory, const QString &name, const qint64
     return content;
 }
 
-plugin_package inspect_package(const QString &manifest_path, QByteArray *entry_bytes = nullptr) {
+}
+
+bool foradeck::valid_plugin_id(const QString &id) {
+    static const QRegularExpression pattern(R"(\A[a-z0-9]+(?:[.-][a-z0-9]+)*\z)");
+    return id.size() <= 80 && pattern.match(id).hasMatch();
+}
+
+foradeck::plugin_package foradeck::parse_plugin_manifest(const QByteArray &manifest_bytes, bool source_template) {
     plugin_package result;
-    result.manifest_path = manifest_path;
-    const QFileInfo manifest_file(manifest_path);
-    const auto directory = manifest_file.absoluteDir();
-    if (!manifest_file.isAbsolute() ||
-        QFileInfo(directory.absolutePath()).canonicalFilePath() != directory.absolutePath()) {
-        result.error = message("Invalid plugin manifest.");
-        return result;
-    }
-    const auto manifest_bytes = package_file(directory, manifest_file.fileName(), manifest_limit);
     const auto manifest = QJsonDocument::fromJson(manifest_bytes).object();
     result.id = manifest.value("id").toString();
     result.name = manifest.value("name").toString().trimmed();
     result.version = manifest.value("version").toString().trimmed();
     const auto kind = manifest.value("kind").toString();
-    if (!valid_id(result.id) || !valid_display_text(result.name, 120) || !valid_display_text(result.version, 32) ||
-        (kind != "js" && kind != "cpp")) {
+    if (!valid_plugin_id(result.id) || !valid_display_text(result.name, 120) ||
+        !valid_display_text(result.version, 32) || (kind != "js" && kind != "cpp")) {
         result.error = message("Invalid plugin manifest.");
         return result;
     }
@@ -85,10 +78,25 @@ plugin_package inspect_package(const QString &manifest_path, QByteArray *entry_b
         return result;
     }
     result.kind = kind == "js" ? plugin_kind::javascript : plugin_kind::native;
-    if (result.kind == plugin_kind::native && manifest.value("abi").toString() != FORADECK_PLUGIN_ABI) {
+    if (result.kind == plugin_kind::native &&
+        manifest.value("abi").toString() != (source_template ? "@foradeck_plugin_abi@" : FORADECK_PLUGIN_ABI)) {
         result.error = message("This C++ plugin was not built for this Fora.Deck ABI.");
-        return result;
     }
+    return result;
+}
+
+namespace {
+plugin_package inspect_package(const QString &manifest_path, QByteArray *entry_bytes = nullptr) {
+    const QFileInfo manifest_file(manifest_path);
+    const auto directory = manifest_file.absoluteDir();
+    const bool valid_path = manifest_file.isAbsolute() &&
+                            QFileInfo(directory.absolutePath()).canonicalFilePath() == directory.absolutePath();
+    const auto manifest_bytes =
+        valid_path ? package_file(directory, manifest_file.fileName(), manifest_limit) : QByteArray{};
+    auto result = parse_plugin_manifest(manifest_bytes);
+    result.manifest_path = manifest_path;
+    if (!result.error.isEmpty())
+        return result;
     const auto bytes = package_file(directory, plugin_entry_name(result.kind),
                                     result.kind == plugin_kind::javascript ? script_limit : library_limit);
     QStringDecoder utf8(QStringDecoder::Utf8);
@@ -163,7 +171,7 @@ QVector<foradeck::plugin_package> foradeck::scan_plugin_packages(const QString &
             continue;
         seen_paths.insert(path);
         auto package = inspect_package(path);
-        if (valid_id(package.id)) {
+        if (valid_plugin_id(package.id)) {
             const auto prior = ids.constFind(package.id);
             if (prior == ids.cend()) {
                 ids.insert(package.id, packages.size());

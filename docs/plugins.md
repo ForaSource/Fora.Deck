@@ -7,12 +7,43 @@
 A package consists of a JSON manifest and one entry file beside it: `main.js` for JavaScript, `plugin.dll` on
 Windows or `plugin.so` on Linux for C++.
 
-- Open **Plugins** in the sidebar, choose **Add manifest…**, and select the JSON file from any directory.
+### Plugin market
+
+Open **Plugins → Plugin market** to browse the [Fora.Deck.Plugins registry](https://github.com/ForaSource/Fora.Deck.Plugins/tree/main/plugins).
+Search by name, ID or author, filter by type, and use **GitHub** to inspect the source and permissions.
+**Refresh** reloads the catalog. Browsing uses public GitHub requests without the update checker's token.
+
+Choose **Install** to download a package to the active profile and select it under **My plugins**.
+Fora.Deck checks the files against the Git tree, validates the package and moves it into
+`addons/<id>/` with its README and license. Existing IDs and directories are never overwritten.
+Enable the plugin separately. For a theme, select it in **Settings → Appearance** after enabling it.
+**Uninstall** removes a market package after confirmation. If you have added files to its directory,
+move them elsewhere first.
+
+The market reads `plugins/<id>/manifest.json` or the C++ source template `manifest.json.in`.
+For native plugins the registry currently accepts source code only. A source-only listing links to GitHub and needs a
+compatible build before it can be added manually. Fora.Deck does not run build scripts from the registry.
+
+| Market label | Meaning |
+| --- | --- |
+| Official | The listed author is ForaSource, for either plugin type. |
+| Trusted | Other JavaScript packages in the registry. |
+| Reviewed by developers | Other C++ packages in the registry. |
+
+These labels follow the registry's author and type metadata. The author comes from `author` in the
+manifest or the README's **Author** row. Labels do not verify a digital signature or grant permissions.
+Local imports receive no market label. Changing an installed manifest or entry invalidates its label.
+
+### Local packages
+
+- Open **Plugins → My plugins**, choose **Add manifest…**, and select the JSON file from any directory.
   Fora.Deck remembers the absolute path in the active profile and reads the package from that location on each start.
   If you move the files, use **Remove manifest from list** and add the manifest from its new location.
   Removing a manifest from the list leaves the package files on disk.
 - For automatic discovery, place each package in its own directory under `addons/` in the active profile and
   name the manifest `manifest.json`.
+
+### Activation and permissions
 
 The details pane labels JavaScript packages as isolated and C++ API v1 packages as unisolated.
 Enable the package from **Plugins**. JavaScript starts or stops immediately. C++ changes take effect
@@ -34,6 +65,11 @@ Native code runs inside Fora.Deck with access to the profile, files and system. 
 you trust its author. Its compiler, architecture, Qt and runtime ABI must be compatible with Fora.Deck.
 
 ## Authoring API v1 packages
+
+To generate a plugin from an idea, attach the [standalone authoring guide](plugin-authoring.md)
+to your AI assistant. It includes the API reference, complete examples and native SDK files.
+On Windows, `AI-PLUGIN-GENERATION-MANUAL.md` is next to `foradeck.exe` in both the installed
+and portable versions.
 
 Start from the [JavaScript example](../examples/plugins/javascript) or the
 [C++ example](../examples/plugins/native). The manifest contains `id`, `name`, `version`, `api_version: 1`

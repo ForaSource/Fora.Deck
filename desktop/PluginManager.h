@@ -5,6 +5,7 @@
 #include <memory>
 #include <QSettings>
 
+#include "plugin_market.h"
 #include "PluginCatalog.h"
 #include "PluginPackage.h"
 #include "PluginPresentation.h"
@@ -26,6 +27,9 @@ private:
     struct Session;
     using Completion = std::function<void(const QJsonObject &)>;
     void refresh();
+    bool can_install() const;
+    void install(const foradeck::market_plugin &plugin, const QByteArray &entry, const QByteArray &license);
+    void uninstall(const foradeck::plugin_package &package);
     void add_external_manifest(const QString &path);
     bool save_external_manifests(const QStringList &paths);
     void synchronize();
@@ -50,6 +54,7 @@ private:
     QVector<foradeck::plugin_package> packages;
     PluginPresentation presentation;
     PluginCatalog catalog;
+    foradeck::PluginMarket market{this};
     QHash<QString, QString> errors;
     QSet<QString> attempted_native;
     std::map<QString, std::shared_ptr<Session>> sessions;
@@ -58,6 +63,7 @@ private:
 
 signals:
     void status_changed();
+    void installed(const QString &path);
 };
 
 #endif

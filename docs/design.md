@@ -71,6 +71,11 @@ The application editor uses a turning chevron for its additional options, and th
 row-count slider keeps its value visible while dragging. A successful addition to favorites from
 the inspector briefly highlights the star. Each control reflects its state with animations disabled.
 
+The **Plugins** page has two tabs. **My plugins** shows a marketplace shortcut and a short comparison when empty.
+Once packages are present, rows show their type and status. The details pane separates activation and access
+from file location and removal. **Plugin market** keeps search and type filters above the results.
+Trust labels use text so they remain readable without relying on color.
+
 ## Shared implementation
 
 | Owner | Design responsibility |

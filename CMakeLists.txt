@@ -117,6 +117,7 @@ add_library(foradeck_core STATIC
         src/CatalogTypes.h
         src/OperationTypes.h
         src/PluginPackage.h src/PluginPackage.cpp
+        src/plugin_market.h src/plugin_market.cpp
         src/PathHelpers.h
         src/ApplicationPaths.h
         src/SearchQuery.h
@@ -401,6 +402,7 @@ if(WIN32)
             NO_TRANSLATIONS NO_COMPILER_RUNTIME)
     install(SCRIPT "${foradeck_deploy_script}")
     install(FILES LICENSE DESTINATION .)
+    install(FILES docs/plugin-authoring.md DESTINATION . RENAME AI-PLUGIN-GENERATION-MANUAL.md)
 else()
     install(FILES packaging/io.github.ForaSource.ForaDeck.desktop
             DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
