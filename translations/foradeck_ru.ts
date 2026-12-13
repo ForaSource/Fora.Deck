@@ -3458,56 +3458,112 @@ Qt: %4
         <translation>Короткое обучение Fora.Deck</translation>
     </message>
     <message>
-        <source>Add → Edit → Tags → Favorites</source>
-        <translation>Добавить → Изменить → Теги → Избранное</translation>
+        <source>Build your library</source>
+        <translation>Соберите свою библиотеку</translation>
     </message>
     <message>
-        <source>Add an application from a file or find installed applications. Edit its name, arguments and tags. Use Ctrl or Shift to select several entries and edit them together. Removing an entry keeps its files.</source>
-        <translation>Добавьте приложение из файла или найдите установленные программы. Измените название, аргументы и теги. Ctrl и Shift помогают выделять несколько записей для общего редактирования. Удаление записи сохраняет её файлы.</translation>
+        <source>Drag an app or shortcut into the window. To add several apps at once, scan your computer and choose which ones to keep. Removing a library entry leaves its files on disk.</source>
+        <translation>Перетащите приложение или ярлык в окно. Чтобы добавить несколько программ сразу, запустите поиск и отметьте нужные в списке. Если убрать программу из библиотеки, её файлы останутся на диске.</translation>
+    </message>
+    <message>
+        <source>Library actions (…) → Find installed applications</source>
+        <translation>Действия библиотеки (…) → Найти установленные приложения</translation>
+    </message>
+    <message>
+        <source>Find apps by name or tag</source>
+        <translation>Ищите по названию и тегам</translation>
+    </message>
+    <message>
+        <source>Search by name, alias or filename. Add #work to show only apps with that tag, or -#games to exclude games. Quick search also opens paths and calculates expressions.</source>
+        <translation>Введите название, псевдоним или имя файла. Добавьте #работа, чтобы оставить программы с этим тегом, или -#игры, чтобы исключить игры. Быстрый поиск также открывает пути и считает выражения.</translation>
+    </message>
+    <message>
+        <source>#work browser     ·     (2 + 3) * 4</source>
+        <translation>#работа браузер     ·     (2 + 3) * 4</translation>
+    </message>
+    <message>
+        <source>Keep documents handy</source>
+        <translation>Держите документы под рукой</translation>
+    </message>
+    <message>
+        <source>Drop a document into the window to add it to My files. To find other files by name, enable file search, save your settings and switch to Files above the results.</source>
+        <translation>Перетащите документ в окно, чтобы добавить его в «Свои файлы». Для поиска других документов по имени включите файловый поиск, сохраните настройки и выберите «Файлы» над результатами.</translation>
+    </message>
+    <message>
+        <source>Settings → File search</source>
+        <translation>Настройки → Файловый поиск</translation>
+    </message>
+    <message>
+        <source>Launch apps in sequence</source>
+        <translation>Запускайте программы по порядку</translation>
+    </message>
+    <message>
+        <source>Create a scenario and set a delay before each launch. For example, give your local server time to start before opening a browser. Stopping a scenario leaves open apps running.</source>
+        <translation>Создайте сценарий и задайте задержку перед каждым запуском. Например, дайте локальному серверу время запуститься перед открытием браузера. При остановке сценария открытые программы продолжат работать.</translation>
+    </message>
+    <message>
+        <source>Server → 5 seconds → Browser</source>
+        <translation>Сервер → 5 секунд → Браузер</translation>
+    </message>
+    <message>
+        <source>Reopen a project</source>
+        <translation>Вернитесь к работе над проектом</translation>
+    </message>
+    <message>
+        <source>Save apps, folders, documents and links together in a workspace. Type @ followed by its name in quick search to find it again.</source>
+        <translation>Соберите программы, папки, документы и ссылки в рабочее пространство. Чтобы найти его в быстром поиске, введите @ и название пространства.</translation>
+    </message>
+    <message>
+        <source>@Design     ·     @Study</source>
+        <translation>@Дизайн     ·     @Учёба</translation>
+    </message>
+    <message>
+        <source>Add plugins and themes</source>
+        <translation>Подключите плагины и темы</translation>
+    </message>
+    <message>
+        <source>Check the author and permissions in the plugin market. After installation, enable the plugin in My plugins. For a theme, also select it in Settings → Appearance.</source>
+        <translation>В маркете проверьте автора и разрешения плагина. После установки включите его в разделе «Мои плагины». Если это тема, выберите её в разделе «Настройки → Оформление».</translation>
+    </message>
+    <message>
+        <source>Plugins → Plugin market → Install</source>
+        <translation>Плагины → Маркет плагинов → Установить</translation>
+    </message>
+    <message>
+        <source>Set up keyboard shortcuts</source>
+        <translation>Настройте горячие клавиши</translation>
+    </message>
+    <message>
+        <source>Choose shortcuts for the library and quick search. To launch a favorite app or scenario directly, assign a shortcut in its editor.</source>
+        <translation>Задайте сочетания для библиотеки и быстрого поиска. Для запуска отдельной программы или сценария откройте редактор и назначьте горячие клавиши.</translation>
+    </message>
+    <message>
+        <source>Settings → Keyboard shortcuts</source>
+        <translation>Настройки → Горячие клавиши</translation>
+    </message>
+    <message>
+        <source>Back up your library</source>
+        <translation>Сохраните копию библиотеки</translation>
+    </message>
+    <message>
+        <source>A profile backup keeps your library, scenarios, workspaces and settings together. Copy your documents separately. You can reopen this tour in Settings → Quick help.</source>
+        <translation>В резервную копию профиля входят библиотека, сценарии, рабочие пространства и настройки. Сами документы скопируйте отдельно. Повторить обучение можно в разделе «Настройки → Краткая справка».</translation>
+    </message>
+    <message>
+        <source>Settings → Profile → Back up profile…</source>
+        <translation>Настройки → Профиль → Создать резервную копию…</translation>
     </message>
     <message>
         <source>Back</source>
         <translation>Назад</translation>
     </message>
     <message>
-        <source>Create a scenario, choose applications and set a delay before each launch. Review problems before starting and follow each step&apos;s status. Stop leaves already opened applications running.</source>
-        <translation>Создайте сценарий, выберите приложения и задержку перед каждым запуском. Исправьте проблемы перед стартом и следите за состоянием шагов. При остановке уже открытые приложения продолжают работать.</translation>
-    </message>
-    <message>
-        <source>Find it in a few keystrokes</source>
-        <translation>Находите за пару нажатий</translation>
-    </message>
-    <message>
         <source>Finish</source>
         <translation>Готово</translation>
     </message>
     <message>
-        <source>Keep Fora.Deck close</source>
-        <translation>Держите Fora.Deck под рукой</translation>
-    </message>
-    <message>
-        <source>Make the library yours</source>
-        <translation>Настройте библиотеку под себя</translation>
-    </message>
-    <message>
         <source>Next</source>
         <translation>Далее</translation>
-    </message>
-    <message>
-        <source>Open your workspace in order</source>
-        <translation>Открывайте рабочие приложения по порядку</translation>
-    </message>
-    <message>
-        <source>Search by name, alias or filename. Add #work to narrow results or -#games to exclude a tag. Quick search can also browse a path or calculate an expression.</source>
-        <translation>Ищите по названию, псевдониму или имени файла. Добавьте #работа для сужения результатов или -#игры для исключения тега. Быстрый поиск также открывает пути и вычисляет выражения.</translation>
-    </message>
-    <message>
-        <source>Settings → Keyboard shortcuts / Quick help</source>
-        <translation>Настройки → Горячие клавиши / Краткая справка</translation>
-    </message>
-    <message>
-        <source>Settings → Keyboard shortcuts shows your current bindings for the library, quick search and individual applications or scenarios. Settings also contains local data information, profile backups and quick help.</source>
-        <translation>В разделе «Настройки → Горячие клавиши» показаны сочетания для библиотеки, быстрого поиска, приложений и сценариев. В настройках также есть сведения о локальных данных, резервные копии профиля и краткая справка.</translation>
     </message>
     <message>
         <source>Step %1 of %2</source>

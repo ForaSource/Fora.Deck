@@ -24,7 +24,8 @@ private:
     std::unique_ptr<class PluginManager> plugin_manager;
     QJsonObject branding;
     bool quitting = false;
-    bool welcome_offered = false;
+    bool tutorial_pending = false;
+    void offer_tutorial();
     void show_welcome();
     void show_tutorial();
     void create_actions();

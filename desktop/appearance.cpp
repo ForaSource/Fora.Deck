@@ -617,8 +617,8 @@ void appearance::apply(const QSettings &settings) {
         QProgressBar#notification_progress::chunk { background: #F16647; border-radius: 2px; }
         QFrame#discovery_panel { background: %3; border: 1px solid %6; border-radius: 12px; }
         QLabel#discovery_percentage, QLabel#update_percentage { color: %1; font-weight: 600; }
-        QProgressBar#discovery_bar, QProgressBar#update_progress { background: %5; border: none; border-radius: 4px; }
-        QProgressBar#discovery_bar::chunk, QProgressBar#update_progress::chunk { background: #F16647; border-radius: 4px; }
+        QProgressBar#discovery_bar, QProgressBar#update_progress, QProgressBar#tutorial_progress { background: %5; border: none; border-radius: 4px; }
+        QProgressBar#discovery_bar::chunk, QProgressBar#update_progress::chunk, QProgressBar#tutorial_progress::chunk { background: #F16647; border-radius: 4px; }
         QSplitter::handle { background: %3; }
         QSplitter::handle:hover, QSplitter::handle:pressed { background: %16; }
         QSplitter#library_splitter::handle,

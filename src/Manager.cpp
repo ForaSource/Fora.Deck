@@ -30,6 +30,7 @@ void Manager::initialize(const quint64 id) {
         store = std::make_unique<Database>(database_path);
         store->consolidate_duplicate_applications();
         emit schema_changed(store->schema_version());
+        emit first_run_loaded(store->is_first_run());
         refresh();
         monitor = new QTimer(this);
         monitor->setInterval(2500);

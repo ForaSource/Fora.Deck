@@ -484,6 +484,21 @@ void PluginPresentationTest::red_palette_themes_hover_and_dialog_contents() {
     QVERIFY(progress && progress->isVisible());
     QCOMPARE(sample(*progress, *progress, {progress->width() / 4, progress->height() / 2}), QColor("#ffffff"));
     QVERIFY(sample(*progress, *progress, {progress->width() * 3 / 4, progress->height() / 2}) != QColor("#ffffff"));
+    auto *help = settings->findChild<QAbstractButton *>("settings_help_category");
+    QVERIFY(help);
+    help->click();
+    auto *tour_button = pages->currentWidget()->findChild<QPushButton *>();
+    QVERIFY(tour_button);
+    tour_button->click();
+    auto *tour = settings->findChild<QDialog *>("tutorial");
+    QVERIFY(tour);
+    auto *tour_surface = tour->findChild<QFrame *>("tutorial_surface");
+    auto *tour_progress = tour->findChild<QProgressBar *>("tutorial_progress");
+    QVERIFY(tour_surface && tour_progress);
+    QTRY_COMPARE(sample(*tour, *tour_surface, {0, 0}), QColor("#ff3434"));
+    QCOMPARE(sample(*tour, *tour_surface, {12, 12}), QColor("#ff5050"));
+    QCOMPARE(sample(*tour, *tour_progress, {10, 4}), QColor("#ffffff"));
+    tour->reject();
     settings->close();
 
     service.navigate("workspaces");

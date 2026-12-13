@@ -56,6 +56,8 @@ public:
     sqlite3 *get_connection() const noexcept { return this->connection.get(); }
 
     int schema_version() const;
+    bool is_first_run() const;
+    void complete_first_run();
     void backup_database(const QString &destination) const;
     QVector<path_relocation> preview_relocation(const QString &old_root, const QString &new_root) const;
     void apply_relocation(const QVector<path_relocation> &changes);

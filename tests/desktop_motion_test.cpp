@@ -184,6 +184,85 @@ private slots:
         qApp->setAttribute(Qt::AA_DontUseNativeDialogs);
     }
 
+    void first_run_tutorial_data() {
+        QTest::addColumn<QString>("dismissal");
+        QTest::newRow("close") << QString("close");
+        QTest::newRow("escape") << QString("escape");
+        QTest::newRow("finish") << QString("finish");
+    }
+
+    void first_run_tutorial() {
+        QFETCH(QString, dismissal);
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        TestDesktop desktop;
+        const auto tutorial = [&] { return desktop.window->findChild<QDialog *>("tutorial"); };
+        if (dismissal == "escape") {
+            QTRY_VERIFY(desktop.service->is_ready());
+            desktop.service->settings.setValue("onboarding/completed", true);
+            QVERIFY(!tutorial());
+        }
+        desktop.window->show_library();
+        QTRY_VERIFY(tutorial() && tutorial()->isVisible());
+        QVERIFY(desktop.service->is_first_run());
+        QVERIFY(!desktop.window->findChild<QDialog *>("welcome"));
+        auto *dialog = tutorial();
+        desktop.trigger("tutorial");
+        QCOMPARE(desktop.window->findChildren<QDialog *>("tutorial").size(), 1);
+        if (dismissal == "close") {
+            QVERIFY(dialog->close());
+        } else if (dismissal == "escape") {
+            QTest::keyClick(dialog, Qt::Key_Escape);
+        } else {
+            auto *surface = dialog->findChild<QFrame *>("tutorial_surface");
+            auto *pages = dialog->findChild<QStackedWidget *>();
+            auto *bar = dialog->findChild<QProgressBar *>("tutorial_progress");
+            auto *next = dialog->findChild<QPushButton *>("tutorial_next");
+            auto *back = dialog->findChild<QPushButton *>("tutorial_back");
+            QVERIFY(surface && pages && bar && next && back);
+            QVERIFY(surface->property("card").toBool());
+            QVERIFY(!back->isEnabled());
+            QCOMPARE(bar->maximum(), pages->count());
+            next->click();
+            back->click();
+            QCOMPARE(pages->currentIndex(), 0);
+            bool plugins = false;
+            const auto initial_size = dialog->size();
+            for (int step = 0; step < pages->count(); ++step) {
+                QCOMPARE(pages->currentIndex(), step);
+                QCOMPARE(bar->value(), step + 1);
+                auto *page = qobject_cast<QScrollArea *>(pages->currentWidget());
+                QVERIFY(page);
+                for (auto *text : page->findChildren<QLabel *>())
+                    plugins |= text->text() == QCoreApplication::translate("Fora.Deck", "Add plugins and themes");
+                for (const auto size : {initial_size, dialog->minimumSize()}) {
+                    dialog->resize(size);
+                    QCoreApplication::processEvents();
+                    QCOMPARE(page->horizontalScrollBar()->maximum(), 0);
+                    QVERIFY(dialog->rect().contains(next->geometry()));
+                    capture_widget(dialog, QString("tour-%1-%2.png").arg(step + 1).arg(size.width()));
+                }
+                next->click();
+            }
+            QVERIFY(plugins);
+            QVERIFY(!dialog->isVisible());
+        }
+        // Restart immediately to exercise shutdown with a pending database write.
+        desktop.service->settings.setValue("onboarding/completed", false);
+        desktop.reopen();
+        desktop.window->show_library();
+        QTRY_VERIFY(desktop.service->is_ready());
+        QVERIFY(!desktop.service->is_first_run());
+        QVERIFY(!tutorial());
+        desktop.trigger("tutorial");
+        QTRY_VERIFY(tutorial() && tutorial()->isVisible());
+        tutorial()->reject();
+        QVERIFY(!desktop.service->is_first_run());
+    }
+
     void sidebar_tag_style_survives_rename_and_restart() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());

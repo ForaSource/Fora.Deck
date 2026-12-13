@@ -25,7 +25,8 @@ The previous catalog stays available as a safety copy. If you rename or replace 
 Choose **Settings → Profile → Back up profile…** to create a `.foradeckprofile` file.
 Backups created by older versions are also accepted by **Restore profile…**.
 It includes application cards and launch configurations, aliases, all tags, scenarios, workspaces with resource order and placement, settings, hotkey assignments,
-saved filter records, saved file paths and file favorites/tags, discovery sources, and launch/file usage history.
+saved filter records, saved file paths and file favorites/tags, discovery sources, launch/file usage history,
+and whether you have dismissed the [quick tour](usage.md#first-launch).
 This transfers more than the [JSON catalog format](catalog.md#json-import-and-export).
 
 Backups contain private paths and arguments. They retain saved paths rather than the documents at those paths;

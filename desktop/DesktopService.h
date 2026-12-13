@@ -107,6 +107,8 @@ private:
     quint64 update_request_id = 0;
     quint64 update_source_request_id = 0;
     int current_schema_version = 0;
+    bool first_run = false;
+    bool first_run_save_pending = false;
     bool restart_pending = false;
     QString library_file;
     qint64 selected_id = 0;
@@ -144,6 +146,9 @@ public:
     QString library_error() const { return opening_error.user_message; }
     QString library_path() const { return library_file; }
     int schema_version() const { return current_schema_version; }
+    bool is_first_run() const { return first_run && !first_run_save_pending; }
+    void complete_onboarding();
+    void complete_first_run();
     bool profile_busy() const { return profile_status == operation_state::loading || (files && files->is_saving()); }
     bool restart_required() const { return restart_pending; }
     QVector<launch_profile> launch_profiles(const app_record &record);

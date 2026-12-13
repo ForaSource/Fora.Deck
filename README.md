@@ -69,7 +69,7 @@ Live tab sharing through a browser extension requires a [development build with 
 
 ## Quick start
 
-1. Open Fora.Deck and choose discovery, manual entry, or profile restoration on the welcome screen.
+1. Take or dismiss the [quick tour](docs/usage.md#first-launch), then drag an app or shortcut into the library.
 2. Add tags and favorites to the apps you use most.
 3. Open quick search with <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd>, type a name, and press <kbd>Enter</kbd>.
    On Wayland, configure a shortcut first; see [Linux setup](docs/usage.md#linux-setup).
