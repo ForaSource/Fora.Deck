@@ -592,7 +592,17 @@ void appearance::apply(const QSettings &settings) {
         QWidget#plugins_page QLabel#plugin_icon { background: %7; border-radius: 12px; }
         QWidget#plugins_page QLabel#plugin_trust { background: %5; color: %1; border-radius: 7px; padding: 5px 9px; font-size: %14px; font-weight: 600; }
         QWidget#plugins_page QLabel#plugin_trust[official="true"] { background: %7; color: %1; border: 1px solid %16; }
-        QFrame#settings_surface { background: %2; }
+        QFrame#settings_surface { background: %2; border: none; }
+        QFrame#settings_divider { background: %6; border: none; }
+        QFrame#settings_surface QPlainTextEdit[rounded_surface="true"], QListWidget#file_search_roots, QListWidget#file_search_exclusions { background: %3; border: 1px solid %6; border-radius: 8px; padding: 6px; }
+        QFrame#settings_surface QPlainTextEdit[rounded_surface="true"]:focus, QListWidget#file_search_roots:focus, QListWidget#file_search_exclusions:focus { border-color: %16; }
+        QSlider#overlay_rows { min-height: %12px; }
+        QSlider#overlay_rows::groove:horizontal { height: 6px; border-radius: 3px; background: %6; }
+        QSlider#overlay_rows::sub-page:horizontal { background: %16; border-radius: 3px; }
+        QSlider#overlay_rows::handle:horizontal { width: 14px; margin: -6px 0; border-radius: 9px; border: 2px solid %16; background: %16; }
+        QSlider#overlay_rows::handle:horizontal:hover, QSlider#overlay_rows::handle:horizontal:focus { border-color: %1; }
+        QDialogButtonBox#settings_buttons QPushButton { min-height: %10px; min-width: 5em; }
+        QTabBar#shortcut_tabs::tab { padding: 6px 8px; margin-right: 4px; }
         QToolTip { background: %3; color: %1; border: 1px solid %6; padding: 6px; }
         QStatusBar { background: %2; color: %4; }
         QFrame#notification { background: %5; border: 1px solid %6; border-radius: 12px; }
@@ -603,9 +613,9 @@ void appearance::apply(const QSettings &settings) {
         QProgressBar#notification_progress { background: %3; border: none; border-radius: 2px; }
         QProgressBar#notification_progress::chunk { background: #F16647; border-radius: 2px; }
         QFrame#discovery_panel { background: %3; border: 1px solid %6; border-radius: 12px; }
-        QLabel#discovery_percentage { color: %1; font-weight: 600; }
-        QProgressBar#discovery_bar { background: %5; border: none; border-radius: 4px; }
-        QProgressBar#discovery_bar::chunk { background: #F16647; border-radius: 4px; }
+        QLabel#discovery_percentage, QLabel#update_percentage { color: %1; font-weight: 600; }
+        QProgressBar#discovery_bar, QProgressBar#update_progress { background: %5; border: none; border-radius: 4px; }
+        QProgressBar#discovery_bar::chunk, QProgressBar#update_progress::chunk { background: #F16647; border-radius: 4px; }
         QSplitter::handle { background: %3; }
         QSplitter::handle:hover, QSplitter::handle:pressed { background: %16; }
         QSplitter#library_splitter::handle,

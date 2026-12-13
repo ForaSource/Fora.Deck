@@ -1,4 +1,5 @@
 #include <memory>
+#include <QAbstractTextDocumentLayout>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QClipboard>
@@ -7,6 +8,7 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFormLayout>
 #include <QHeaderView>
 #include <QKeySequenceEdit>
 #include <QLineEdit>
@@ -15,6 +17,7 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QRegularExpressionValidator>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
@@ -22,6 +25,7 @@
 #include <QStylePainter>
 #include <QSysInfo>
 #include <QTabBar>
+#include <QTextEdit>
 #include <QTreeWidget>
 #include <QUrl>
 
@@ -42,17 +46,51 @@ using namespace ui_helpers;
 
 QWidget *page(const QString &title) {
     auto *widget = new QWidget;
-    auto *layout = new QVBoxLayout(widget);
-    layout->setContentsMargins(24, 20, 24, 24);
-    layout->setSpacing(12);
-    layout->addWidget(label(title, "subheading"));
-    layout->addSpacing(8);
+    settings_layout(widget, title);
     return widget;
 }
 
+void setting_field(QVBoxLayout *layout, const QString &name, QWidget *control) {
+    auto *caption = label(name);
+    caption->setBuddy(control);
+    if (control->accessibleName().isEmpty())
+        control->setAccessibleName(name);
+    caption->setFixedWidth(caption->fontMetrics().horizontalAdvance("M") * 16);
+    auto *row = new QFormLayout;
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setHorizontalSpacing(12);
+    row->setVerticalSpacing(6);
+    row->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    row->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    row->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    row->addRow(caption, control);
+    layout->addLayout(row);
+}
+
+// Keep the native indicator and keyboard interaction while allowing long descriptions to wrap.
+class SettingsCheckBox final : public QCheckBox {
+protected:
+    bool hitButton(const QPoint &point) const override { return rect().contains(point); }
+
+public:
+    explicit SettingsCheckBox(const QString &text) {
+        setAccessibleName(text);
+        auto *caption = label(text);
+        caption->setAttribute(Qt::WA_TransparentForMouseEvents);
+        auto *row = new QHBoxLayout(this);
+        row->setContentsMargins(QCheckBox::sizeHint().width(), 6, 2, 6);
+        row->addWidget(caption);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    }
+    QSize minimumSizeHint() const override { return layout()->minimumSize().expandedTo(QCheckBox::sizeHint()); }
+    QSize sizeHint() const override {
+        return layout() ? layout()->sizeHint().expandedTo(QCheckBox::sizeHint()) : QCheckBox::sizeHint();
+    }
+};
+
 void checkbox(QWidget *const page, QSettings &settings, const QString &key, const QString &text,
               const bool default_value) {
-    auto *control = new QCheckBox(text);
+    auto *control = new SettingsCheckBox(text);
     control->setProperty("setting_key", key);
     control->setChecked(settings.value(key, default_value).toBool());
     page->layout()->addWidget(control);
@@ -66,7 +104,7 @@ QComboBox *choices(QWidget *const page, QSettings &settings, const QString &key,
         control->addItem(value.first, value.second);
     const auto index = control->findData(settings.value(key, default_value));
     control->setCurrentIndex(qMax(0, index));
-    field(static_cast<QVBoxLayout *>(page->layout()), text, control);
+    setting_field(static_cast<QVBoxLayout *>(page->layout()), text, control);
     return control;
 }
 
@@ -99,8 +137,6 @@ public:
         setRange(3, 10);
         setSingleStep(1);
         setPageStep(1);
-        setTickInterval(maximum() - minimum());
-        setTickPosition(QSlider::TicksBelow);
         connect(&squeeze, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
         const auto animate = [this](qreal target) {
             squeeze.move(squeeze.currentValue().isValid() ? squeeze.currentValue().toReal() : 1.0, target);
@@ -113,7 +149,6 @@ public:
 QWidget *general(const ui_context &context, QWidget *) {
     auto *widget = page(QCoreApplication::translate("Fora.Deck", "Application behavior"));
     auto &settings = *context.settings;
-    widget->layout()->addWidget(action_button(context.actions.value("welcome")));
     choices(
         widget, settings, "interface/language", QCoreApplication::translate("Fora.Deck", "Interface language"),
         {{QCoreApplication::translate("Fora.Deck", "System language"), "system"}, {"English", "en"}, {"Русский", "ru"}},
@@ -125,7 +160,7 @@ QWidget *general(const ui_context &context, QWidget *) {
              QCoreApplication::translate("Fora.Deck", "Minimize to tray on close"), true);
     choices(widget, settings, "behavior/after_launch",
             QCoreApplication::translate("Fora.Deck", "After launching an application"),
-            {{QCoreApplication::translate("Fora.Deck", "Keep the window open in the background"), "keep"},
+            {{QCoreApplication::translate("Fora.Deck", "Keep window in background"), "keep"},
              {QCoreApplication::translate("Fora.Deck", "Minimize the window"), "minimize"}},
             "keep");
     choices(widget, settings, "behavior/relaunch", QCoreApplication::translate("Fora.Deck", "Launch again"),
@@ -136,12 +171,15 @@ QWidget *general(const ui_context &context, QWidget *) {
             {{QCoreApplication::translate("Fora.Deck", "Show the library"), "show"},
              {QCoreApplication::translate("Fora.Deck", "Start in the tray"), "tray"}},
             "show");
-    widget->layout()->addWidget(label(QCoreApplication::translate("Fora.Deck", "Running applications"), "subheading"));
+    settings_section(static_cast<QVBoxLayout *>(widget->layout()),
+                     QCoreApplication::translate("Fora.Deck", "Running applications"));
     checkbox(widget, settings, "monitoring/memory", QCoreApplication::translate("Fora.Deck", "Show memory usage"),
              true);
     checkbox(widget, settings, "monitoring/cpu", QCoreApplication::translate("Fora.Deck", "Show CPU usage"), true);
     auto *reset = button(QCoreApplication::translate("Fora.Deck", "Reset settings…"), "danger");
-    widget->layout()->addWidget(reset);
+    auto *layout = static_cast<QVBoxLayout *>(widget->layout());
+    layout->addSpacing(8);
+    settings_actions(layout, {action_button(context.actions.value("welcome")), reset});
     QObject::connect(reset, &QPushButton::clicked, widget, [=] {
         auto *service = static_cast<DesktopService *>(context.service);
         if (!confirm(widget, QCoreApplication::translate("Fora.Deck", "Reset settings"),
@@ -220,10 +258,8 @@ QWidget *appearance_page(const ui_context &context, QWidget *) {
     QObject::connect(slider, &QSlider::valueChanged, number,
                      [number](int value) { number->setText(QString::number(value)); });
     const auto caption = QCoreApplication::translate("Fora.Deck", "Visible results in quick search");
-    auto *buddy = label(caption, "muted");
-    buddy->setBuddy(slider);
+    settings_section(static_cast<QVBoxLayout *>(widget->layout()), caption);
     slider->setAccessibleName(caption);
-    widget->layout()->addWidget(buddy);
     widget->layout()->addWidget(row);
     widget->layout()->addWidget(
         label(QCoreApplication::translate("Fora.Deck",
@@ -245,6 +281,7 @@ QWidget *hotkeys(const ui_context &context, QWidget *) {
     tabs->setObjectName("shortcut_tabs");
     tabs->setDrawBase(false);
     tabs->setExpanding(true);
+    tabs->setUsesScrollButtons(true);
     tabs->setElideMode(Qt::ElideNone);
     tabs->setFocusPolicy(Qt::StrongFocus);
     auto *pages = new QStackedWidget;
@@ -281,10 +318,11 @@ QWidget *hotkeys(const ui_context &context, QWidget *) {
         for (const auto &value : group.values) {
             auto *control = new QKeySequenceEdit(QKeySequence::fromString(
                 context.settings->value(value[0], value[2]).toString(), QKeySequence::PortableText));
+            control->setMinimumWidth(appearance::scaled(*context.settings, 192));
             control->setMaximumSequenceLength(1);
             control->setClearButtonEnabled(true);
             control->setProperty("setting_key", value[0]);
-            field(layout, value[1], control);
+            setting_field(layout, value[1], control);
         }
 #ifdef Q_OS_LINUX
         if (pages->count() == 0)
@@ -398,7 +436,7 @@ QWidget *hotkeys(const ui_context &context, QWidget *) {
 QWidget *library_settings(const ui_context &context, QWidget *) {
     auto *service = static_cast<DesktopService *>(context.service);
     auto *widget = page(QCoreApplication::translate("Fora.Deck", "Application sources"));
-    widget->layout()->addWidget(action_button(context.actions.value("library_health")));
+    auto *layout = static_cast<QVBoxLayout *>(widget->layout());
 #ifdef Q_OS_WIN
     checkbox(widget, *context.settings, "sources/registry",
              QCoreApplication::translate("Fora.Deck", "Registered Windows applications"), true);
@@ -429,13 +467,11 @@ QWidget *library_settings(const ui_context &context, QWidget *) {
              true);
     widget->layout()->addWidget(
         label(QCoreApplication::translate("Fora.Deck", "Runs at startup and during application scans."), "muted"));
-    widget->layout()->addWidget(action_button(context.actions.value("discover")));
     auto *clear_exclusions = button(QCoreApplication::translate("Fora.Deck", "Reset discovery exclusions"));
-    widget->layout()->addWidget(clear_exclusions);
+    settings_actions(layout, {action_button(context.actions.value("discover")), clear_exclusions});
     QObject::connect(clear_exclusions, &QPushButton::clicked, service, &DesktopService::clear_discovery_exclusions);
     widget->layout()->addWidget(context.registry->create("discovery_progress", context, widget));
-    widget->layout()->addWidget(
-        label(QCoreApplication::translate("Fora.Deck", "Library import and export"), "subheading"));
+    settings_section(layout, QCoreApplication::translate("Fora.Deck", "Library import and export"));
     widget->layout()->addWidget(
         label(QCoreApplication::translate(
                   "Fora.Deck",
@@ -445,8 +481,7 @@ QWidget *library_settings(const ui_context &context, QWidget *) {
               "muted"));
     auto *import = button(QCoreApplication::translate("Fora.Deck", "Import…"), nullptr, "import");
     auto *export_button = button(QCoreApplication::translate("Fora.Deck", "Export…"), nullptr, "export");
-    widget->layout()->addWidget(import);
-    widget->layout()->addWidget(export_button);
+    settings_actions(layout, {import, export_button});
     QObject::connect(import, &QPushButton::clicked, widget, [=] {
         const auto path =
             QFileDialog::getOpenFileName(widget, QCoreApplication::translate("Fora.Deck", "Import library"), {},
@@ -462,7 +497,8 @@ QWidget *library_settings(const ui_context &context, QWidget *) {
             service->export_catalog(path);
     });
     auto *clear = button(QCoreApplication::translate("Fora.Deck", "Clear usage history"));
-    widget->layout()->addWidget(clear);
+    layout->addSpacing(4);
+    settings_actions(layout, {action_button(context.actions.value("library_health")), clear});
     QObject::connect(clear, &QPushButton::clicked, widget, [=] {
         if (confirm(widget, QCoreApplication::translate("Fora.Deck", "Usage history"),
                     QCoreApplication::translate("Fora.Deck",
@@ -486,23 +522,30 @@ QWidget *storage_page(const ui_context &context, QWidget *) {
                   "credential store."),
               "muted"));
     const auto add_path = [=](const QString &title, const QString &path) {
-        widget->layout()->addWidget(label(title, "subheading"));
-        auto *value = label(QDir::toNativeSeparators(path), "muted");
-        value->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        settings_section(static_cast<QVBoxLayout *>(widget->layout()), title);
+        auto *value = new QTextEdit;
+        value->setAccessibleName(title);
+        value->setReadOnly(true);
+        value->setTabChangesFocus(true);
+        value->setFrameShape(QFrame::NoFrame);
+        value->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        value->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        value->document()->setDocumentMargin(2);
+        QObject::connect(value->document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged, value,
+                         [value](const QSizeF &size) { value->setFixedHeight(qCeil(size.height()) + 2); });
+        value->setPlainText(QDir::toNativeSeparators(path));
         widget->layout()->addWidget(value);
+        return value;
     };
     add_path(QCoreApplication::translate("Fora.Deck", "Settings file"), context.settings->fileName());
-    auto *database = label("", "muted");
-    database->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-    widget->layout()->addWidget(label(QCoreApplication::translate("Fora.Deck", "Catalog database"), "subheading"));
-    widget->layout()->addWidget(database);
-    const auto update_path = [=] { database->setText(QDir::toNativeSeparators(service->library_path())); };
+    auto *database = add_path(QCoreApplication::translate("Fora.Deck", "Catalog database"), {});
+    const auto update_path = [=] { database->setPlainText(QDir::toNativeSeparators(service->library_path())); };
     QObject::connect(service, &DesktopService::catalog_changed, widget, update_path);
     update_path();
-    widget->layout()->addWidget(label(application_paths::portable_mode()
-                                          ? QCoreApplication::translate("Fora.Deck", "Current mode: portable")
-                                          : QCoreApplication::translate("Fora.Deck", "Current mode: installed"),
-                                      "subheading"));
+    settings_section(static_cast<QVBoxLayout *>(widget->layout()),
+                     application_paths::portable_mode()
+                         ? QCoreApplication::translate("Fora.Deck", "Current mode: portable")
+                         : QCoreApplication::translate("Fora.Deck", "Current mode: installed"));
     widget->layout()->addWidget(label(
         QCoreApplication::translate(
             "Fora.Deck",
@@ -512,7 +555,7 @@ QWidget *storage_page(const ui_context &context, QWidget *) {
             "alone does not transfer installed-mode data; use a complete profile backup to move your library."),
         "muted"));
     auto *folder = button(QCoreApplication::translate("Fora.Deck", "Open profile folder"));
-    widget->layout()->addWidget(folder);
+    static_cast<QVBoxLayout *>(widget->layout())->addWidget(folder, 0, Qt::AlignLeft);
     QObject::connect(folder, &QPushButton::clicked, service, &DesktopService::open_profile_folder);
     static_cast<QVBoxLayout *>(widget->layout())->addStretch();
     return widget;
@@ -528,8 +571,8 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
     mode->addItem(QCoreApplication::translate("Fora.Deck", "Basic"), "basic");
     mode->addItem(QCoreApplication::translate("Fora.Deck", "Full (not recommended)"), "full");
     mode->setCurrentIndex(qMax(0, mode->findData(context.settings->value("files/mode", "off").toString())));
-    field(static_cast<QVBoxLayout *>(widget->layout()), QCoreApplication::translate("Fora.Deck", "Indexing mode"),
-          mode);
+    setting_field(static_cast<QVBoxLayout *>(widget->layout()),
+                  QCoreApplication::translate("Fora.Deck", "Indexing mode"), mode);
     widget->layout()->addWidget(
         label(QCoreApplication::translate(
                   "Fora.Deck",
@@ -567,17 +610,29 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
     });
     const auto limit_label = QCoreApplication::translate("Fora.Deck", "Maximum results in the Files tab");
     limit_preset->setAccessibleName(limit_label);
-    field(static_cast<QVBoxLayout *>(widget->layout()), limit_label, limit_control);
+    setting_field(static_cast<QVBoxLayout *>(widget->layout()), limit_label, limit_control);
     const auto path_list = [=](const QString &title, const QString &key, const bool allow_files) {
-        widget->layout()->addWidget(label(title, "subheading"));
+        settings_section(static_cast<QVBoxLayout *>(widget->layout()), title);
         auto *paths = new QListWidget;
         paths->setObjectName(allow_files ? "file_search_exclusions" : "file_search_roots");
         paths->setProperty("setting_key", key);
         paths->setAccessibleName(title);
-        paths->setMaximumHeight(120);
+        paths->setFixedHeight(appearance::scaled(*context.settings, 90));
+        paths->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
         paths->addItems(context.settings->value(key).toStringList());
         widget->layout()->addWidget(paths);
-        auto *tools = new QHBoxLayout;
+        auto *empty = label(allow_files ? QCoreApplication::translate("Fora.Deck", "No exclusions")
+                                        : QCoreApplication::translate("Fora.Deck", "No additional folders"),
+                            "muted");
+        widget->layout()->addWidget(empty);
+        const auto refresh_paths = [=] {
+            paths->setVisible(paths->count() > 0);
+            empty->setVisible(paths->count() == 0);
+        };
+        QObject::connect(paths->model(), &QAbstractItemModel::rowsInserted, paths, refresh_paths);
+        QObject::connect(paths->model(), &QAbstractItemModel::rowsRemoved, paths, refresh_paths);
+        refresh_paths();
+        auto *tools = new AdaptiveToolbar;
         auto *add = button(QCoreApplication::translate("Fora.Deck", "Add folder"));
         auto *remove = button(QCoreApplication::translate("Fora.Deck", "Remove selected"));
         tools->addWidget(add);
@@ -599,7 +654,9 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
             });
         }
         tools->addWidget(remove);
-        tools->addStretch();
+        remove->setEnabled(false);
+        QObject::connect(paths, &QListWidget::currentRowChanged, remove,
+                         [remove](int row) { remove->setEnabled(row >= 0); });
         QObject::connect(remove, &QPushButton::clicked, widget, [=] { delete paths->takeItem(paths->currentRow()); });
         static_cast<QVBoxLayout *>(widget->layout())->addLayout(tools);
     };
@@ -612,6 +669,8 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
                   "including inside additional folders. Excluding a folder excludes all its subfolders. "
                   "These rules take effect after Save."),
               "muted"));
+    settings_section(static_cast<QVBoxLayout *>(widget->layout()),
+                     QCoreApplication::translate("Fora.Deck", "File index diagnostics"));
     auto *status = label(service->files->status(), "muted");
     status->setObjectName("file_index_status");
     widget->layout()->addWidget(status);
@@ -620,6 +679,7 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
     auto *diagnostics = new QPlainTextEdit(service->files->diagnostics_text());
     diagnostics->setObjectName("file_index_diagnostics");
     diagnostics->setReadOnly(true);
+    diagnostics->setProperty("rounded_surface", true);
     diagnostics->setAccessibleName(QCoreApplication::translate("Fora.Deck", "File index diagnostics"));
     diagnostics->setMinimumHeight(appearance::scaled(*context.settings, 180));
     widget->layout()->addWidget(diagnostics);
@@ -631,7 +691,7 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
         "muted"));
     auto *scan = button(QCoreApplication::translate("Fora.Deck", "Refresh file index"));
     scan->setEnabled(service->files->is_enabled());
-    widget->layout()->addWidget(scan);
+    static_cast<QVBoxLayout *>(widget->layout())->addWidget(scan, 0, Qt::AlignLeft);
     QObject::connect(service->files, &FileManager::configuration_changed, scan,
                      [=] { scan->setEnabled(service->files->is_enabled()); });
     QObject::connect(scan, &QPushButton::clicked, service->files, &FileManager::rescan);
@@ -663,7 +723,8 @@ QWidget *plugins(const ui_context &context, QWidget *parent) {
 
 QWidget *help_page(const ui_context &context, QWidget *) {
     auto *widget = page(QCoreApplication::translate("Fora.Deck", "Quick help"));
-    widget->layout()->addWidget(action_button(context.actions.value("tutorial")));
+    auto *layout = static_cast<QVBoxLayout *>(widget->layout());
+    layout->addWidget(action_button(context.actions.value("tutorial")), 0, Qt::AlignLeft);
     const QList<QPair<QString, QString>> topics{
         {QCoreApplication::translate("Fora.Deck", "Search"),
          QCoreApplication::translate("Fora.Deck",
@@ -692,8 +753,8 @@ QWidget *help_page(const ui_context &context, QWidget *) {
              "another application "
              "may be refused. On Wayland, system permission or a desktop shortcut may be required.")}};
     for (const auto &topic : topics) {
-        widget->layout()->addWidget(label(topic.first, "subheading"));
-        widget->layout()->addWidget(label(topic.second, "muted"));
+        settings_section(layout, topic.first);
+        widget->layout()->addWidget(label(topic.second));
     }
     static_cast<QVBoxLayout *>(widget->layout())->addStretch();
     return widget;
@@ -701,11 +762,7 @@ QWidget *help_page(const ui_context &context, QWidget *) {
 
 QWidget *about(const ui_context &context, QWidget *) {
     auto *widget = page(QCoreApplication::translate("Fora.Deck", "About"));
-    auto *card = new QFrame;
-    card->setProperty("card", true);
-    auto *card_layout = new QVBoxLayout(card);
-    card_layout->setContentsMargins(24, 24, 24, 24);
-    card_layout->setSpacing(12);
+    auto *layout = static_cast<QVBoxLayout *>(widget->layout());
     auto *identity = new QHBoxLayout;
     identity->setSpacing(16);
     auto *logo = new QLabel;
@@ -725,22 +782,18 @@ QWidget *about(const ui_context &context, QWidget *) {
     title->addWidget(version);
     title->addWidget(label(QCoreApplication::translate("Fora.Deck", "By ForaSource"), "muted"));
     identity->addLayout(title, 1);
-    card_layout->addLayout(identity);
-    card_layout->addWidget(
+    layout->addLayout(identity);
+    layout->addWidget(
         label(QCoreApplication::translate("Fora.Deck", "Application library for Windows and Linux"), "subheading"));
-    card_layout->addWidget(
-        label(QCoreApplication::translate("Fora.Deck",
-                                          "Applications, tags, and scenarios in one place. The catalog is stored "
-                                          "locally; no internet connection is required."),
-              "muted"));
+    layout->addWidget(label(QCoreApplication::translate(
+                                "Fora.Deck", "Applications, tags, and scenarios in one place. The catalog is stored "
+                                             "locally; no internet connection is required."),
+                            "muted"));
     auto *github = button(QCoreApplication::translate("Fora.Deck", "Open GitHub ↗"));
     auto *issues = button(QCoreApplication::translate("Fora.Deck", "Report an issue ↗"));
     auto *documentation = button(QCoreApplication::translate("Fora.Deck", "Open documentation ↗"));
     auto *copy = button(QCoreApplication::translate("Fora.Deck", "Copy version and environment"));
-    card_layout->addWidget(github);
-    card_layout->addWidget(issues);
-    card_layout->addWidget(documentation);
-    card_layout->addWidget(copy);
+    settings_actions(layout, {github, issues, documentation, copy});
     QObject::connect(github, &QPushButton::clicked, widget,
                      [] { desktop_platform::open_url(QUrl("https://github.com/ForaSource/Fora.Deck")); });
     QObject::connect(issues, &QPushButton::clicked, widget,
@@ -760,9 +813,7 @@ QWidget *about(const ui_context &context, QWidget *) {
         static_cast<DesktopService *>(context.service)
             ->notify(QCoreApplication::translate("Fora.Deck", "Version and environment copied."));
     });
-    widget->layout()->addWidget(card);
-    widget->layout()->addWidget(
-        label(QCoreApplication::translate("Fora.Deck", "Technologies and licenses"), "subheading"));
+    settings_section(layout, QCoreApplication::translate("Fora.Deck", "Technologies and licenses"));
     widget->layout()->addWidget(
         label(QString(QCoreApplication::translate(
                           "Fora.Deck", "Qt %1 · C++23 · SQLite · QtKeychain · Inter\nFora.Deck — "
@@ -776,25 +827,68 @@ QWidget *about(const ui_context &context, QWidget *) {
 QWidget *update_page(const ui_context &context, QWidget *) {
     auto *service = static_cast<DesktopService *>(context.service);
     auto *widget = page(QCoreApplication::translate("Fora.Deck", "Update"));
-    auto *card = new QFrame;
-    card->setProperty("card", true);
-    auto *card_layout = new QVBoxLayout(card);
-    card_layout->setContentsMargins(24, 24, 24, 24);
-    card_layout->setSpacing(12);
+    auto *layout = static_cast<QVBoxLayout *>(widget->layout());
     // The checker and its cache outlive the settings window.
-    auto *updates = &static_cast<DesktopService *>(context.service)->updates;
+    auto *updates = &service->updates;
     auto request_started = std::make_shared<bool>(false);
     QObject::connect(widget, &QObject::destroyed, updates, [updates, request_started] {
         // Closing settings does not cancel the automatic startup check.
         if (*request_started)
             updates->cancel();
     });
+    const auto version = QCoreApplication::applicationVersion();
+    if (!version.isEmpty())
+        layout->addWidget(
+            label(QCoreApplication::translate("Fora.Deck", "Current version: %1").arg(version), "subheading"));
     auto *channel = new QComboBox;
     channel->addItem(QCoreApplication::translate("Fora.Deck", "Stable"), "stable");
     channel->addItem(QCoreApplication::translate("Fora.Deck", "Preview"), "preview");
     channel->setCurrentIndex(channel->findData(updates->channel()));
-    field(card_layout, QCoreApplication::translate("Fora.Deck", "Update channel"), channel);
-    card_layout->addWidget(
+    auto *check_update = button(QCoreApplication::translate("Fora.Deck", "Check for updates"), nullptr, "refresh");
+    check_update->setObjectName("check_update");
+    auto *update_status =
+        label(QCoreApplication::translate(
+                  "Fora.Deck", "Checks GitHub Releases at startup and on request for the selected channel. "
+                               "Results are cached for 60 seconds without a token or 5 seconds with a token."),
+              "muted");
+    auto *update_progress = new QProgressBar;
+    update_progress->setObjectName("update_progress");
+    update_progress->setTextVisible(false);
+    update_progress->setFixedHeight(8);
+    auto *percentage = label("");
+    percentage->setObjectName("update_percentage");
+    percentage->setWordWrap(false);
+    percentage->hide();
+    update_progress->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Update download progress"));
+    update_progress->hide();
+    auto *cancel_update = button(QCoreApplication::translate("Fora.Deck", "Cancel check"));
+    cancel_update->setObjectName("cancel_update");
+    cancel_update->setAutoDefault(false);
+    cancel_update->hide();
+    auto *release_button =
+        button(QCoreApplication::translate("Fora.Deck", "Open release on GitHub ↗"), nullptr, "external");
+    release_button->hide();
+    auto *install_update = button(QCoreApplication::translate("Fora.Deck", "Update now"), "primary", "download");
+    install_update->setAutoDefault(false);
+    install_update->hide();
+    auto *status_row = new QHBoxLayout;
+    status_row->setSpacing(12);
+    status_row->addWidget(update_status, 1);
+    status_row->addWidget(percentage);
+    status_row->addWidget(cancel_update);
+    layout->addLayout(status_row);
+    layout->addWidget(update_progress);
+    auto *actions = new QWidget;
+    auto *update_actions = new AdaptiveToolbar;
+    update_actions->addWidget(install_update);
+    update_actions->addWidget(check_update);
+    update_actions->addWidget(release_button);
+    actions->setLayout(update_actions);
+    layout->addWidget(actions);
+    settings_section(layout, QCoreApplication::translate("Fora.Deck", "Update channel"));
+    channel->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Update channel"));
+    layout->addWidget(channel);
+    layout->addWidget(
         label(QCoreApplication::translate(
                   "Fora.Deck", "Stable includes published stable releases. Preview also includes pre-releases. "
                                "Changing the channel takes effect immediately and cancels any current update request."),
@@ -816,12 +910,16 @@ QWidget *update_page(const ui_context &context, QWidget *) {
     token->setMaxLength(1024);
     token->setValidator(new QRegularExpressionValidator(QRegularExpression("[A-Za-z0-9_]*"), token));
     token->setPlaceholderText(QCoreApplication::translate("Fora.Deck", "Paste a GitHub Personal Access Token"));
-    field(card_layout, QCoreApplication::translate("Fora.Deck", "Personal GitHub token (optional)"), token);
-    card_layout->addWidget(label(
-        QCoreApplication::translate("Fora.Deck", "For public releases, use a token without additional permissions. "
-                                                 "It is sent only to the GitHub API."),
-        "muted"));
-    auto *token_buttons = new QHBoxLayout;
+    const auto token_title = QCoreApplication::translate("Fora.Deck", "Personal GitHub token (optional)");
+    settings_section(layout, token_title);
+    token->setAccessibleName(token_title);
+    auto *token_status = label(
+        tokens->has_token()
+            ? QCoreApplication::translate("Fora.Deck", "A personal token is saved in the system secret store.")
+            : QCoreApplication::translate("Fora.Deck", "No token saved. Update checks use unauthenticated requests."),
+        "muted");
+    layout->addWidget(token_status);
+    layout->addWidget(token);
     auto *save_token = button(QCoreApplication::translate("Fora.Deck", "Save token"));
     auto *remove_token = button(QCoreApplication::translate("Fora.Deck", "Delete token"));
     save_token->setObjectName("save_github_token");
@@ -829,49 +927,21 @@ QWidget *update_page(const ui_context &context, QWidget *) {
     // Pressing Enter in the token field must not save the token instead of the regular settings.
     save_token->setAutoDefault(false);
     remove_token->setAutoDefault(false);
-    token_buttons->addWidget(save_token);
-    token_buttons->addWidget(remove_token);
-    card_layout->addLayout(token_buttons);
-    auto *token_status = label(
-        tokens->has_token()
-            ? QCoreApplication::translate("Fora.Deck", "A personal token is saved in the system secret store.")
-            : QCoreApplication::translate("Fora.Deck", "No token saved. Update checks use unauthenticated requests."),
-        "muted");
-    card_layout->addWidget(token_status);
-    card_layout->addWidget(label(
+    settings_actions(layout, {save_token, remove_token});
+    layout->addWidget(label(
+        QCoreApplication::translate("Fora.Deck", "For public releases, use a token without additional permissions. "
+                                                 "It is sent only to the GitHub API."),
+        "caption"));
+    layout->addWidget(label(
         QCoreApplication::translate("Fora.Deck", "Save token and Delete token take effect immediately. "
                                                  "The token is not stored in the settings file or library export."),
-        "muted"));
-    auto *check_update = button(QCoreApplication::translate("Fora.Deck", "Check for updates"));
-    auto *update_status =
-        label(QCoreApplication::translate(
-                  "Fora.Deck", "Checks GitHub Releases at startup and on request for the selected channel. "
-                               "Results are cached for 60 seconds without a token or 5 seconds with a token."),
-              "muted");
-    auto *update_progress = new QProgressBar;
-    update_progress->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Update download progress"));
-    update_progress->hide();
-    auto *cancel_update = button(QCoreApplication::translate("Fora.Deck", "Cancel"));
-    cancel_update->hide();
-    auto *release_button =
-        button(QCoreApplication::translate("Fora.Deck", "Open release on GitHub ↗"), nullptr, "external");
-    release_button->hide();
-    auto *install_update = button(QCoreApplication::translate("Fora.Deck", "Update now"), "primary", "download");
-    install_update->setAutoDefault(false);
-    install_update->hide();
-    card_layout->addWidget(check_update);
-    card_layout->addWidget(update_status);
-    card_layout->addWidget(update_progress);
-    card_layout->addWidget(cancel_update);
-    card_layout->addWidget(install_update);
-    card_layout->addWidget(release_button);
+        "caption"));
     QObject::connect(channel, &QComboBox::currentIndexChanged, widget,
                      [=] { updates->set_channel(channel->currentData().toString()); });
     QObject::connect(updates, &UpdateChecker::channel_changed, widget, [=] {
         channel->setCurrentIndex(channel->findData(updates->channel()));
         release_button->hide();
         install_update->hide();
-        update_progress->hide();
         update_status->setText(QCoreApplication::translate("Fora.Deck", "Channel changed. Check for updates."));
     });
     auto open_release = [=] {
@@ -913,6 +983,7 @@ QWidget *update_page(const ui_context &context, QWidget *) {
     QObject::connect(tokens, &GithubTokenStore::failed, widget, [=](const QString &message) {
         token_status->setText(message);
         update_progress->hide();
+        percentage->hide();
         update_status->setText(message);
     });
     QObject::connect(tokens, &GithubTokenStore::read_finished, widget, [=](const QString &value) {
@@ -921,14 +992,23 @@ QWidget *update_page(const ui_context &context, QWidget *) {
         // Token retrieval may finish after the background request has started.
         *request_started = !was_busy && updates->is_busy();
     });
-    QObject::connect(updates, &UpdateChecker::busy_changed, widget, [=] {
-        cancel_update->setVisible(updates->is_busy());
-        release_button->setEnabled(!updates->is_busy());
-        if (!updates->is_busy()) {
+    const auto refresh_update_actions = [=] {
+        const bool busy = updates->is_busy();
+        cancel_update->setVisible(busy);
+        actions->setVisible(!busy);
+        if (busy) {
+            cancel_update->setText(QCoreApplication::translate("Fora.Deck", "Cancel check"));
+            update_status->setText(QCoreApplication::translate("Fora.Deck", "Checking for updates…"));
+            update_progress->setRange(0, 0);
+            update_progress->show();
+        } else {
             *request_started = false;
             update_progress->hide();
+            percentage->hide();
         }
-    });
+    };
+    QObject::connect(updates, &UpdateChecker::busy_changed, widget, refresh_update_actions);
+    refresh_update_actions();
     QObject::connect(check_update, &QPushButton::clicked, widget, [=] {
         release_button->hide();
         install_update->hide();
@@ -941,15 +1021,11 @@ QWidget *update_page(const ui_context &context, QWidget *) {
         updates->cancel();
         update_status->setText(QCoreApplication::translate("Fora.Deck", "Update cancelled."));
     });
-    QObject::connect(updates, &UpdateChecker::failed, widget, [=](const QString &message) {
-        update_progress->hide();
-        update_status->setText(message);
-    });
+    QObject::connect(updates, &UpdateChecker::failed, widget,
+                     [=](const QString &message) { update_status->setText(message); });
     QObject::connect(updates, &UpdateChecker::operation_changed, widget, [=](const operation_result &result) {
-        if (result.state == operation_state::cancelled) {
-            update_progress->hide();
+        if (result.state == operation_state::cancelled)
             update_status->setText(QCoreApplication::translate("Fora.Deck", "Update cancelled."));
-        }
     });
     QObject::connect(updates, &UpdateChecker::up_to_date, widget, [=](const bool releases_exist) {
         update_status->setText(
@@ -959,15 +1035,20 @@ QWidget *update_page(const ui_context &context, QWidget *) {
     });
     QObject::connect(
         updates, &UpdateChecker::download_progress, widget, [=](const qint64 received, const qint64 total) {
+            if (percentage->isHidden())
+                cancel_update->setText(QCoreApplication::translate("Fora.Deck", "Cancel download"));
+            const int percent = static_cast<int>(received * 100 / total);
             update_progress->setRange(0, 100);
-            update_progress->setValue(static_cast<int>(received * 100 / total));
+            update_progress->setValue(percent);
+            percentage->setText(QString::number(percent) + '%');
+            percentage->show();
             update_progress->show();
             update_status->setText(QCoreApplication::translate("Fora.Deck", "Downloading update… %1 / %2 MiB")
                                        .arg(received / (1024.0 * 1024.0), 0, 'f', 1)
                                        .arg(total / (1024.0 * 1024.0), 0, 'f', 1));
         });
     auto show_available_update = [=] {
-        release_button->show();
+        release_button->setVisible(updates->can_install());
         install_update->setText(
             QCoreApplication::translate("Fora.Deck", updates->can_install() ? "Update now" : "Open release"));
         const auto icon_name = updates->can_install() ? "download" : "external";
@@ -980,13 +1061,6 @@ QWidget *update_page(const ui_context &context, QWidget *) {
     QObject::connect(updates, &UpdateChecker::update_available, widget, show_available_update);
     if (!updates->available_version().isEmpty())
         show_available_update();
-    if (updates->is_busy()) {
-        update_status->setText(QCoreApplication::translate("Fora.Deck", "Checking for updates…"));
-        update_progress->setRange(0, 0);
-        update_progress->show();
-        cancel_update->show();
-        release_button->setEnabled(false);
-    }
     QObject::connect(install_update, &QPushButton::clicked, widget, [=] {
         if (updates->is_busy() || tokens->is_busy() || updates->available_version().isEmpty())
             return;
@@ -1022,10 +1096,30 @@ QWidget *update_page(const ui_context &context, QWidget *) {
             update_status->setText(error);
         }
     });
-    widget->layout()->addWidget(card);
-    static_cast<QVBoxLayout *>(widget->layout())->addStretch();
+    layout->addStretch();
     return widget;
 }
+
+class SettingsBody final : public QWidget {
+public:
+    using QWidget::QWidget;
+    QScrollArea *navigation = nullptr;
+    int expanded_width = 0;
+    int compact_width = 0;
+    int content_width = 0;
+
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        const bool compact = width() < expanded_width + content_width;
+        const int target = compact ? compact_width : expanded_width;
+        if (navigation->minimumWidth() == target)
+            return;
+        for (auto *item : navigation->widget()->findChildren<QPushButton *>())
+            item->setText(compact ? QString{} : item->accessibleName());
+        navigation->setFixedWidth(target);
+    }
+};
 
 QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
     auto *service = static_cast<DesktopService *>(context.service);
@@ -1033,23 +1127,20 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
     auto *overlay_hotkey = static_cast<GlobalHotkey *>(context.parameters.value("overlay_hotkey").value<QObject *>());
     auto *dialog = new QDialog(parent);
     dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "Fora.Deck settings"));
-    prepare_dialog(dialog, context, {960, 700}, {640, 420});
+    prepare_dialog(dialog, context, {980, 700}, {640, 420});
     auto *root = new QVBoxLayout(dialog);
-    root->setContentsMargins(24, 20, 24, 20);
-    root->setSpacing(16);
-    root->addWidget(label(QCoreApplication::translate("Fora.Deck", "Settings"), "heading"));
-    root->addWidget(
-        label(QCoreApplication::translate("Fora.Deck", "Fora.Deck appearance, behavior, and features"), "muted"));
-    auto *body_widget = new QWidget(dialog);
+    root->setContentsMargins(14, 14, 14, 12);
+    root->setSpacing(12);
+    auto *body_widget = new SettingsBody(dialog);
     auto *body = new QHBoxLayout(body_widget);
     body->setContentsMargins(0, 0, 0, 0);
-    body->setSpacing(16);
+    body->setSpacing(12);
     auto *categories = new QButtonGroup(dialog);
     auto *navigation = new QWidget;
     navigation->setObjectName("settings_categories");
     auto *navigation_layout = new QVBoxLayout(navigation);
-    navigation_layout->setContentsMargins(0, 4, 0, 4);
-    navigation_layout->setSpacing(8);
+    navigation_layout->setContentsMargins(6, 8, 6, 8);
+    navigation_layout->setSpacing(4);
     auto *pages = new QStackedWidget;
     const QList<QPair<QString, QString>> sections{
         {QCoreApplication::translate("Fora.Deck", "General"), "settings_general"},
@@ -1063,6 +1154,7 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         {QCoreApplication::translate("Fora.Deck", "Quick help"), "settings_help"},
         {QCoreApplication::translate("Fora.Deck", "About"), "settings_about"}};
     QList<QWidget *> palette_pages;
+    const auto icon_size = appearance::scaled(*context.settings, 20);
     for (const auto &section : sections) {
         const auto index = pages->count();
         auto *item = new SelectionButton(section.first);
@@ -1073,19 +1165,16 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                                             {"settings_help", "help"},        {"settings_about", "info"}};
         item->setIcon(appearance::icon(icons.value(section.second), item->palette().color(QPalette::ButtonText)));
         item->setProperty("appearance_icon", icons.value(section.second));
-        const auto icon_size = appearance::scaled(*context.settings, 20);
         item->setIconSize({icon_size, icon_size});
         item->setObjectName(section.second + "_category");
+        item->setAccessibleName(section.first);
+        item->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        body_widget->expanded_width =
+            qMax(body_widget->expanded_width, item->fontMetrics().horizontalAdvance(section.first) + icon_size + 48);
         categories->addButton(item, index);
         navigation_layout->addWidget(item);
-        auto *holder = new QWidget;
-        auto *page_layout = new QHBoxLayout(holder);
-        page_layout->setContentsMargins(0, 0, 0, 0);
-        auto *contents = context.registry->create(section.second, context, holder);
-        contents->setMaximumWidth(appearance::scaled(*context.settings, 760));
-        page_layout->addWidget(contents, 1);
-        page_layout->addStretch();
-        auto *page = scroll(holder);
+        auto *contents = context.registry->create(section.second, context, pages);
+        auto *page = scroll(contents);
         page->setProperty("rounded_surface", true);
         if (section.second == "settings_update" || section.second == "settings_profile" ||
             section.second == "settings_storage")
@@ -1095,15 +1184,18 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
     navigation_layout->addStretch();
     auto *navigation_scroll = scroll(navigation);
     navigation_scroll->setObjectName("settings_navigation");
-    navigation_scroll->setMinimumWidth(appearance::scaled(*context.settings, 184));
-    navigation_scroll->setMaximumWidth(appearance::scaled(*context.settings, 220));
+    body_widget->navigation = navigation_scroll;
+    const int scrollbar_width = navigation_scroll->verticalScrollBar()->sizeHint().width();
+    body_widget->expanded_width += scrollbar_width;
+    body_widget->compact_width = icon_size + scrollbar_width + 44;
+    body_widget->content_width = appearance::scaled(*context.settings, 480);
     auto *transition = new PageTransition(pages);
     body->addWidget(navigation_scroll);
     auto *surface = new QFrame;
     surface->setObjectName("settings_surface");
     surface->setProperty("card", true);
     auto *surface_layout = new QVBoxLayout(surface);
-    surface_layout->setContentsMargins(12, 12, 12, 12);
+    surface_layout->setContentsMargins(6, 6, 6, 6);
     surface_layout->addWidget(transition);
     body->addWidget(surface, 1);
     root->addWidget(body_widget, 1);
@@ -1115,6 +1207,10 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         for (auto *page : palette_pages)
             presentation->apply_palette(page);
     }
+    // A section can be selected before the dialog has its final viewport size.
+    QObject::connect(
+        categories, &QButtonGroup::idClicked, navigation_scroll,
+        [=] { navigation_scroll->ensureWidgetVisible(categories->checkedButton(), 0, 4); }, Qt::QueuedConnection);
     QObject::connect(categories, &QButtonGroup::idClicked, pages, [=](const int index) {
         if (pages->currentIndex() == index)
             return;
@@ -1137,6 +1233,7 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
     buttons->button(QDialogButtonBox::Save)->setText(QCoreApplication::translate("Fora.Deck", "Save"));
     buttons->button(QDialogButtonBox::Save)->setProperty("primary", true);
     buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("Fora.Deck", "Cancel"));
+    buttons->setObjectName("settings_buttons");
     root->addWidget(buttons);
     const auto update_save = [=] {
         buttons->button(QDialogButtonBox::Save)->setEnabled(!service->profile_busy() && !service->restart_required());

@@ -478,6 +478,11 @@ void PluginPresentationTest::red_palette_themes_hover_and_dialog_contents() {
     QCOMPARE(button_border(*save_token), QColor("#732424"));
     QCOMPARE(token->displayText().size(), token->text().size());
     QVERIFY(token->displayText() != token->text());
+    emit service.updates.download_progress(50, 100);
+    auto *progress = pages->currentWidget()->findChild<QProgressBar *>("update_progress");
+    QVERIFY(progress && progress->isVisible());
+    QCOMPARE(sample(*progress, *progress, {progress->width() / 4, progress->height() / 2}), QColor("#ffffff"));
+    QVERIFY(sample(*progress, *progress, {progress->width() * 3 / 4, progress->height() / 2}) != QColor("#ffffff"));
     settings->close();
 
     service.navigate("workspaces");

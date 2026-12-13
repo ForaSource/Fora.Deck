@@ -1434,8 +1434,8 @@ Applications: %1</source>
         <translation>После запуска приложения</translation>
     </message>
     <message>
-        <source>Keep the window open in the background</source>
-        <translation>Оставить окно открытым на заднем плане</translation>
+        <source>Keep window in background</source>
+        <translation>Оставить окно в фоне</translation>
     </message>
     <message>
         <source>Minimize the window</source>
@@ -1447,7 +1447,7 @@ Applications: %1</source>
     </message>
     <message>
         <source>Switch to the open window</source>
-        <translation>Переключиться на открытое окно</translation>
+        <translation>Перейти к открытому окну</translation>
     </message>
     <message>
         <source>Open a new instance</source>
@@ -1523,7 +1523,7 @@ Applications: %1</source>
     </message>
     <message>
         <source>Application actions</source>
-        <translation>Действия с приложением</translation>
+        <translation>Действия</translation>
     </message>
     <message>
         <source>Show the library from any application</source>
@@ -1783,11 +1783,19 @@ Fora.Deck — MIT; Inter — OFL 1.1
     </message>
     <message>
         <source>Check for updates</source>
-        <translation>Проверить наличие обновления</translation>
+        <translation>Проверить обновления</translation>
     </message>
     <message>
         <source>Checks GitHub Releases at startup and on request, including pre-releases. Results are cached for 60 seconds without a token or 5 seconds with a token.</source>
         <translation>Проверяет выпуски на GitHub при запуске и по запросу, включая предварительные версии. Результат кэшируется на 60 секунд без токена или на 5 секунд с токеном.</translation>
+    </message>
+    <message>
+        <source>Cancel check</source>
+        <translation>Отменить проверку</translation>
+    </message>
+    <message>
+        <source>Cancel download</source>
+        <translation>Отменить загрузку</translation>
     </message>
     <message>
         <source>Update download progress</source>
@@ -2377,7 +2385,7 @@ Technical reason: %3</source>
     </message>
     <message>
         <source>Export safe diagnostics…</source>
-        <translation>Экспорт диагностики без личных данных…</translation>
+        <translation>Экспорт диагностики…</translation>
     </message>
     <message>
         <source>The diagnostic export contains service versions, mode, and error codes. It excludes the application catalog, arguments, settings contents, and tokens.</source>
@@ -2393,7 +2401,7 @@ Technical reason: %3</source>
     </message>
     <message>
         <source>Back up profile…</source>
-        <translation>Создать резервную копию профиля…</translation>
+        <translation>Создать резервную копию…</translation>
     </message>
     <message>
         <source>Restore profile…</source>
@@ -2409,7 +2417,7 @@ Technical reason: %3</source>
     </message>
     <message>
         <source>Recover moved folder…</source>
-        <translation>Восстановить пути после переноса папки…</translation>
+        <translation>Найти перемещённую папку…</translation>
     </message>
     <message>
         <source>The profile was restored. Restart Fora.Deck to apply its settings before making further changes.</source>
@@ -3193,11 +3201,11 @@ Technical reason: %3</source>
     </message>
     <message>
         <source>Stable includes published stable releases. Preview also includes pre-releases. Changing the channel takes effect immediately and cancels any current update request.</source>
-        <translation>Стабильный канал включает опубликованные стабильные релизы. Предварительный также включает предварительные версии. Смена канала применяется сразу и отменяет текущий запрос обновления.</translation>
+        <translation>В стабильном канале выходят только готовые версии, в предварительном доступны и тестовые. Смена канала сразу отменяет текущую проверку или загрузку.</translation>
     </message>
     <message>
         <source>Checks GitHub Releases at startup and on request for the selected channel. Results are cached for 60 seconds without a token or 5 seconds with a token.</source>
-        <translation>Проверяет релизы GitHub при запуске и по запросу для выбранного канала. Результаты кэшируются на 60 секунд без токена или на 5 секунд с токеном.</translation>
+        <translation>Fora.Deck проверяет обновления на GitHub при запуске и по запросу. Результат хранится 60 секунд без токена и 5 секунд с токеном.</translation>
     </message>
     <message>
         <source>Channel changed. Check for updates.</source>
@@ -3294,6 +3302,14 @@ Technical reason: %3</source>
     <message>
         <source>Installed mode uses your operating system&apos;s user data folders. A portable.flag next to the executable selects the data folder beside it. An AppImage uses &lt;AppImage&gt;.data beside the image. Moving the executable alone does not transfer installed-mode data; use a complete profile backup to move your library.</source>
         <translation>Установленное приложение использует пользовательские каталоги данных ОС. Файл portable.flag рядом с исполняемым файлом выбирает папку data рядом с ним. AppImage использует папку &lt;AppImage&gt;.data рядом с образом. Перемещение одного исполняемого файла не переносит данные установленной программы; для переноса библиотеки используйте полную резервную копию профиля.</translation>
+    </message>
+    <message>
+        <source>No additional folders</source>
+        <translation>Дополнительных папок нет</translation>
+    </message>
+    <message>
+        <source>No exclusions</source>
+        <translation>Исключений нет</translation>
     </message>
     <message>
         <source>Local data</source>
