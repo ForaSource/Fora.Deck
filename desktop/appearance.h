@@ -9,7 +9,7 @@ class QPainter;
 class QJsonObject;
 
 namespace appearance {
-enum class icon_state { normal, navigation, navigation_selected };
+enum class icon_state { normal, navigation, navigation_selected, item_selected };
 QIcon icon(const QString &name, const QColor &color = {}, icon_state state = icon_state::normal);
 bool set_icon_theme(const QJsonObject &icons);
 QIcon logo();

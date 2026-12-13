@@ -64,7 +64,9 @@ bool appearance::set_icon_theme(const QJsonObject &icons) {
 
 QIcon appearance::icon(const QString &name, const QColor &requested_color, const icon_state state) {
     QColor color;
-    if (state == icon_state::navigation_selected)
+    if (state == icon_state::item_selected)
+        color = requested_color;
+    else if (state == icon_state::navigation_selected)
         color = QColor(icon_theme.value("selectedColor").toString());
     if (!color.isValid())
         color = QColor(icon_theme.value("colors").toObject().value(name).toString());
@@ -389,18 +391,19 @@ int appearance::scaled(const QSettings &settings, const int size) {
 void appearance::paint_selection(QPainter &painter, const QRectF &rect, const QPalette &palette, const qreal radius,
                                  const bool focused) {
     painter.setPen(Qt::NoPen);
+    if (focused) {
+        painter.setBrush(palette.color(QPalette::Link));
+        painter.drawRoundedRect(rect, radius, radius);
+    }
+    const qreal inset = focused ? 2.0 : 0.0;
+    const qreal inner_radius = qMax(0.0, radius - inset);
     painter.setBrush(palette.color(QPalette::Highlight));
-    painter.drawRoundedRect(rect, radius, radius);
+    painter.drawRoundedRect(rect.adjusted(inset, inset, -inset, -inset), inner_radius, inner_radius);
     const qreal marker_width = qMax(3.0, rect.height() / 18.0);
     const qreal marker_height = qMax(0.0, qMin(rect.height() - 8, rect.height() * 0.5));
     painter.setBrush(palette.color(QPalette::Link));
     painter.drawRoundedRect(QRectF(rect.left(), rect.center().y() - marker_height / 2, marker_width, marker_height),
                             marker_width / 2, marker_width / 2);
-    if (focused) {
-        painter.setBrush(Qt::NoBrush);
-        painter.setPen(QPen(palette.color(QPalette::Link), 2));
-        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), radius, radius);
-    }
 }
 
 void appearance::apply(const QSettings &settings) {

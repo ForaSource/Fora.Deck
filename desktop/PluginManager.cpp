@@ -124,7 +124,8 @@ public:
         }
         const int size = option.fontMetrics.height() + 4;
         const auto color = selected ? palette.highlightedText().color() : palette.text().color();
-        appearance::icon(index.data(Qt::UserRole + 1).toString(), color)
+        const auto state = selected ? appearance::icon_state::item_selected : appearance::icon_state::normal;
+        appearance::icon(index.data(Qt::UserRole + 1).toString(), color, state)
             .paint(painter, QRect(bounds.left() + 12, bounds.center().y() - size / 2, size, size));
         auto text = bounds.adjusted(size + 22, 0, -8, 0);
         text.setHeight(bounds.height() / 2);

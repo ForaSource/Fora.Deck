@@ -53,6 +53,7 @@ private slots:
     void red_palette_themes_hover_and_dialog_contents();
     void theme_colors_navigation_marker_and_favorite_stars();
     void theme_colors_icons_and_replaces_branding();
+    void selected_plugin_row_keeps_contrast_and_rounded_focus();
     void theme_colors_drop_zone_and_prompt_in_both_add_dialogs();
     void theme_separates_windows_menus_and_tooltips();
     void palette_themes_native_control_states();
@@ -625,6 +626,40 @@ void PluginPresentationTest::theme_colors_navigation_marker_and_favorite_stars()
     presentation->remove("custom");
     QCOMPARE(marker_color(), original_marker);
     QCOMPARE(icon_color(), original_star);
+}
+
+void PluginPresentationTest::selected_plugin_row_keeps_contrast_and_rounded_focus() {
+    QTemporaryDir profile;
+    DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+    MainWindow window(service);
+    auto *list = window.findChild<QListWidget *>("plugin_list");
+    QVERIFY(list);
+    auto *item = new QListWidgetItem(list);
+    appearance::set_icon_theme({{"colors", QJsonObject{{"plugin", "#005500"}}}});
+    const auto restore = qScopeGuard([] { appearance::set_icon_theme({}); });
+    QStyleOptionViewItem option;
+    option.initFrom(list);
+    option.state |= QStyle::State_Selected | QStyle::State_HasFocus;
+    option.rect = QRect(0, 0, 240, 64);
+    option.palette.setColor(QPalette::Highlight, QColor("#005500"));
+    option.palette.setColor(QPalette::HighlightedText, Qt::white);
+    option.palette.setColor(QPalette::Link, Qt::white);
+    for (const auto *name : {"plugin", "palette"}) {
+        item->setData(Qt::UserRole + 1, name);
+        QImage image(option.rect.size(), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::black);
+        QPainter painter(&image);
+        list->itemDelegate()->paint(&painter, option, list->model()->index(0, 0));
+        painter.end();
+        int brightest = 0;
+        for (int y = 8; y < 56; ++y)
+            for (int x = 14; x < 14 + option.fontMetrics.height() + 4; ++x)
+                brightest = qMax(brightest, image.pixelColor(x, y).red());
+        QVERIFY(brightest > 200);
+        // The outer arc should contain only the focus color over the black background.
+        const auto corner = image.pixelColor(4, 4);
+        QCOMPARE(corner.green(), corner.red());
+    }
 }
 
 void PluginPresentationTest::theme_colors_icons_and_replaces_branding() {
