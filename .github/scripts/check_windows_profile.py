@@ -49,6 +49,7 @@ def seed_release(database, migrated_catalog, version):
         source.backup(connection)
         connection.execute("PRAGMA foreign_keys=ON")
         connection.execute("BEGIN")
+        connection.execute("DROP TABLE profile_state")
         connection.execute("DROP TABLE workspace_browser_set")
         if version == 9:
             connection.execute("DROP TABLE workspace_window")
