@@ -26,7 +26,8 @@ Ordinary CI creates no tags, release Drafts or deployments. Its Linux packages a
 
 ## Diagnostics and limits
 
-Windows Build and `linux-clang-debug` jobs have a **15-minute** timeout. The other Linux build and package jobs have **10 minutes**.
+`windows-msvc-Debug` has a **25-minute** timeout. The other Windows Build jobs and `linux-clang-debug` have **15 minutes**.
+The other Linux build and package jobs have **10 minutes**.
 Lint and format jobs have **5 minutes**. Release workflow limits are 5 minutes for validation, 45 for each platform
 and 15 for Draft assembly.
 

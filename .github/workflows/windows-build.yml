@@ -21,7 +21,7 @@ jobs:
   windows-build:
     name: windows-${{ matrix.compiler }}-${{ matrix.configuration }}${{ matrix.browser_extension == 'ON' && '-browser-extension' || '' }}
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.compiler == 'msvc' && matrix.configuration == 'Debug' && 25 || 15 }}
     strategy:
       fail-fast: false
       matrix:
