@@ -172,8 +172,10 @@ An empty entry, such as `menus: {}`, opts into styling that surface with the top
 
 Themes without `surfaces` use the shared palette and font on registered areas. System dialogs, plugin trust and catalog proposal
 confirmations, and protected controls retain their built-in or system appearance.
-The Plugins page and the Profile, Local Data, and Update pages use the theme colors with host-controlled
-typography and layout. The GitHub token field uses the theme colors and continues to mask typed characters.
+The Plugins page, including plugin panels, and the Profile, Local Data, and Update pages use theme colors
+with host-controlled typography and layout. The plugin permissions editor uses `surfaces.popups.palette`
+when supplied and falls back to the shared palette. The GitHub token field uses the theme colors and
+continues to mask typed characters.
 Profile-restore confirmations retain their built-in appearance.
 The [Midnight Tide JavaScript example](../examples/plugins/javascript-red-theme) uses deep blue-green
 surfaces, pale text, mint accents, a dark green selection stripe, and amber favorite stars. It uses lighter

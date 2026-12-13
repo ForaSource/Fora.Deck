@@ -443,6 +443,8 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
         if (region == "shell" || region == "navigation" || region == "settings" || region == "editors" ||
             region == "main_window" || region == "popups")
             style += QStringLiteral("QWidget%1 { background-color: %2; }\n").arg(root, background);
+        if (region == "host_palette")
+            style += QStringLiteral("QDialog%1 { background-color: %2; }\n").arg(root, background);
         if (region == "menus")
             style += QStringLiteral("QWidget%1 { background-color: %2; }\n"
                                     "QMenu%3::item:selected:enabled, QAbstractItemView%3::item:selected, "
@@ -857,7 +859,6 @@ QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent
         return nullptr;
     const State::Panel panel = *current;
     auto *result = new QWidget(parent);
-    result->setProperty(protected_property, true);
     auto *layout = new QVBoxLayout(result);
     auto *title = panel_label(panel.description.value("title").toString(), result);
     title->setProperty("subheading", true);
@@ -990,7 +991,7 @@ void PluginPresentation::refresh_theme(QWidget *widget) {
     if (scope.region == "host_palette")
         theme.remove("font");
     if (scope.region == "main_window" || qobject_cast<QDialog *>(widget)) {
-        const auto colors = opted_in ? theme.value("palette").toObject() : QJsonObject{};
+        const auto colors = theme.value("palette").toObject();
         const QColor caption(colors.value("background").toString());
         const auto value = caption.isValid() ? QVariant{caption} : QVariant{};
         if (widget->property("foradeckPluginCaptionColor") != value)

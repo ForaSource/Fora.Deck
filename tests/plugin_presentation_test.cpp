@@ -939,9 +939,22 @@ void PluginPresentationTest::palette_themes_native_control_states() {
     const QList<QColor> expected{QColor("#bc94eb"), QColor("#a984d4"), QColor("#231a2e"),
                                  QColor("#bc94eb"), QColor("#231a2e"), QColor("#231a2e")};
     QCOMPARE(actual, expected);
+
+    const QJsonObject button{{"type", "button"}, {"id", "refresh"}, {"text", "Refresh"}};
+    const QJsonObject description{{"title", "Example panel"}, {"elements", QJsonArray{button}}};
+    QVERIFY(presentation.publish("example", "ui.panels.publish", {{"panel", description}}).contains("result"));
+    auto *panel = presentation.create_panel("example", &root);
+    QVERIFY(panel);
+    layout.addWidget(panel);
+    panel->show();
+    auto *panel_button = panel->findChild<QPushButton *>();
+    QVERIFY(panel_button);
+    const auto panel_fill = [&] { return pixel(*panel_button, {14, panel_button->height() / 2}); };
+    QCOMPARE(panel_fill(), QColor("#231a2e"));
     primary.setEnabled(true);
     presentation.choose_theme({});
     QCOMPARE(button_fill(), original);
+    QVERIFY(panel_fill() != QColor("#231a2e"));
 }
 
 void PluginPresentationTest::rejected_panel_keeps_working_description() {

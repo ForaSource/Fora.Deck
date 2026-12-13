@@ -962,7 +962,6 @@ void PluginManager::edit_permissions(const plugin_package &package, QWidget *par
     QDialog dialog(parent);
     dialog.setObjectName("plugin_permissions");
     dialog.setWindowTitle(message("Plugin permissions"));
-    dialog.setProperty("foradeckPluginProtected", true);
     auto *layout = new QVBoxLayout(&dialog);
     auto *title = plain_label(package.display_name(interface_language));
     title->setProperty("subheading", true);
@@ -1061,6 +1060,7 @@ void PluginManager::edit_permissions(const plugin_package &package, QWidget *par
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    presentation.apply_palette(&dialog);
     const auto available = dialog.screen()->availableGeometry().size() - QSize(32, 64);
     dialog.resize(QSize(appearance::scaled(service.settings, 540), appearance::scaled(service.settings, 300))
                       .boundedTo(available));
