@@ -1,7 +1,7 @@
 # Fora.Deck documentation
 
-Start with the [project README](../README.md) for an overview and downloads. These guides describe the current source tree;
-an older release may have a different interface or feature set.
+Start with the [project README](../README.md) for downloads or the [quick start](../README.md#quick-start)
+for your first search. If you already use a release candidate, see [upgrading to 1.0.0](updates.md#upgrading-to-100).
 
 ## Using Fora.Deck
 
@@ -15,6 +15,9 @@ an older release may have a different interface or feature set.
 | [Create a plugin with AI](plugin-authoring.md) | Attach this single file to a chat for JavaScript and C++ examples, the embedded SDK and installation steps. |
 
 ## Developing and maintaining Fora.Deck
+
+See the [contribution guide](../CONTRIBUTING.md) for bug reports and pull requests.
+Report suspected vulnerabilities privately through the [security policy](../SECURITY.md).
 
 | Guide | Contents |
 | --- | --- |

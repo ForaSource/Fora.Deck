@@ -20,7 +20,8 @@
   <a href="#get-foradeck">Download</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/README.md">Documentation</a> ·
-  <a href="#contributing">Contributing</a>
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="SECURITY.md">Security</a>
 </p>
 
 # Fora.Deck
@@ -31,8 +32,6 @@ Organize them with tags, find them from a compact launcher, and open everything 
 Give your browser both `#work` and `#personal`, keep development tools under `#dev`, and find a document without leaving search.
 Your catalog and settings stay on your computer. The interface supports English and Russian.
 
-> **Under active development.** Features and interfaces are still evolving. Feedback and contributions are welcome.
-
 ## Features
 
 | | What you can do |
@@ -42,6 +41,8 @@ Your catalog and settings stay on your computer. The interface supports English 
 | **Quick search** | Find apps by name, filename, or alias, with typo and English/Russian keyboard layout correction. |
 | **Files and calculations** | Search supported documents and media by filename, save them to My files, browse folders, or calculate an expression. |
 | **Launch scenarios** | Open a group of apps in a defined order, with optional delays and browser profiles. |
+| **[Workspaces](docs/usage.md#workspaces)** | Open apps, files, folders and browser tabs together. Restore window positions on Windows and compatible X11 desktops. |
+| **[Plugins](docs/plugins.md)** | Browse the plugin market, install themes and choose which catalog data JavaScript plugins can access. |
 | **Desktop integration** | Assign shortcuts, switch to running apps where supported, or launch a new instance. |
 | **Make it yours** | Choose a light, dark, or system theme, adjust text size, and use English or Russian. |
 | **Keep your library** | Transfer application entries as JSON or create a complete profile backup. |
@@ -50,18 +51,16 @@ Your catalog and settings stay on your computer. The interface supports English 
 
 ## Get Fora.Deck
 
-Download a package from [GitHub Releases](https://github.com/ForaSource/Fora.Deck/releases).
-Pre-releases are development builds; read the release notes before upgrading.
-
-New profile backups use `.foradeckprofile`. Existing profiles and backups are supported when upgrading.
-See [profiles](docs/profile.md#storage-modes).
+Choose a stable build from [GitHub Releases](https://github.com/ForaSource/Fora.Deck/releases).
+Builds marked **Pre-release** are for testing.
 
 | Platform | Package |
 | --- | --- |
 | **Windows 10/11 x64** | Use the installer, or extract the portable ZIP into a writable folder and run `foradeck.exe`. |
 | **Linux x86_64** | Use the DEB on Debian 13, or the AppImage on a compatible system. See [Linux setup](docs/usage.md#linux-setup). |
 
-For a portable upgrade, keep the existing profile data. See [profiles and backups](docs/profile.md) and [updates](docs/updates.md).
+Already using Fora.Deck? Open **Settings → Update → Check for updates**.
+See [upgrading to 1.0.0](docs/updates.md#upgrading-to-100) for release candidates and portable profiles.
 To build from source, start with [BUILDING.md](BUILDING.md).
 
 Standard packages can import saved browser sessions and connect to supported running browsers through DevTools.
@@ -82,11 +81,8 @@ See the [user guide](docs/usage.md) for search, file indexing, shortcuts, and sc
 
 ## Contributing
 
-Bug reports, interface feedback, documentation improvements, and focused pull requests are welcome.
-
-- [Report a bug](https://github.com/ForaSource/Fora.Deck/issues/new) with reproduction steps, your OS and desktop session, and relevant screenshots.
-- [Suggest an improvement](https://github.com/ForaSource/Fora.Deck/issues) and describe the workflow it would help with. Discuss larger changes before implementing them.
-- For code contributions, read the [architecture](docs/architecture.md), [build instructions](BUILDING.md), and [verification guide](docs/testing.md).
+Read the [contribution guide](CONTRIBUTING.md) to report a bug, suggest an improvement or submit a pull request.
+For suspected vulnerabilities, use the [private reporting instructions](SECURITY.md).
 
 Fora.Deck is built with C++23, Qt 6 Widgets, and SQLite. See the [documentation index](docs/README.md) for technical guides.
 

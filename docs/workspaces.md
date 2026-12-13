@@ -119,7 +119,7 @@ test ambiguity, cancellation, readiness and placement independently of window
 manager policy. Offscreen startup checks cover initialization. The interactive
 matrix and pilot are required for release readiness.
 
-### v0.10.0 release acceptance
+### Release acceptance
 
 Use the candidate SHA and the packages built from that SHA. Compare package hashes with `SHA256SUMS.txt`
 and source metadata with `build-info.json`. Check the candidate ref, PR head and hosted workflow runs
@@ -149,13 +149,14 @@ Run the interactive checks below on the candidate packages. Xvfb and headless We
 | KDE on Wayland | Launch an application, file, folder and URL. Test the configured shortcut through the desktop portal. Confirm the UI explains that capture and placement are unavailable. |
 
 On each session, check EN and RU, light and dark palettes, keyboard ordering and selection, large text and narrow
-windows. Use a disposable v9 profile with an app and scenario. Check the pre-migration snapshot, restart with the
-migrated profile, export a complete backup, delete a catalog application, and restore the backup. The workspace
+windows. Use a disposable profile from before workspace support with an app and scenario. Check the pre-migration
+snapshot and restart with the migrated profile. Create a workspace linked to the app, export a complete backup,
+delete the app from the catalog and restore the backup. The workspace
 should show its missing application after deletion and regain the link and layout after restore.
 
 ### Five-person opt-in pilot
 
-Use v0.10.0 candidate packages and assign one tester to each interactive matrix row.
+Use packages from the candidate commit and assign one tester to each interactive matrix row.
 Record the package, commit, OS/session, display count and scale for each participant, plus any unrepresented environment.
 Use a separate test profile or export a full backup first. Ask each tester to share only observations and any
 run diagnostics they choose to export. The export contains status codes and durations. Paths, window titles,
@@ -176,5 +177,4 @@ workspace names, and URL contents stay local.
 | Zero data loss, unexpected termination, unsafe moves, critical crashes, corruption or unintended launches | Incident count, details and disposition |
 
 Collect raw counts and qualitative observations. The sample size is five. Review the feedback and repeat the
-affected checks on the final candidate. The original workspace release was
-[Fora.Deck v0.9.0](https://github.com/ForaSource/Fora.Deck/releases/tag/v0.9.0).
+affected checks on the final candidate.

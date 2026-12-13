@@ -16,26 +16,25 @@ Use these displayed paths when locating your profile; operating-system configura
 The file index is a separate, rebuildable `file-index.sqlite` cache. Saved file paths, file favorites/tags and usage history are durable profile data;
 the index is not a copy of the documents themselves.
 
-On the first launch after upgrading from an older installed build, Fora.Deck copies the previous catalog and settings to the new profile directory.
+On the first launch after upgrading from an installed XLibrary build, Fora.Deck copies the previous catalog and settings to the new profile directory.
 For portable copies it creates `foradeck.db` in the existing `data/` directory. Close the previous build before migrating.
 The previous catalog stays available as a safety copy. If you rename or replace an AppImage, move its adjacent profile directory to match the new filename before launching it.
 
 ## Complete backups
 
 Choose **Settings → Profile → Back up profile…** to create a `.foradeckprofile` file.
-Backups created by older versions are also accepted by **Restore profile…**.
-It includes application cards and launch configurations, aliases, all tags, scenarios, workspaces with resource order and placement, settings, hotkey assignments,
+The backup includes application cards and launch configurations, aliases, all tags, scenarios, workspaces with resource order and placement, settings, hotkey assignments,
 saved filter records, saved file paths and file favorites/tags, discovery sources, launch/file usage history,
 and whether you have dismissed the [quick tour](usage.md#first-launch).
 This transfers more than the [JSON catalog format](catalog.md#json-import-and-export).
 
 Backups contain private paths and arguments. They retain saved paths rather than the documents at those paths;
 copy documents separately when moving computers. Native plugin binaries and OS-stored GitHub tokens are not included.
-The local token remains local.
+See [updating portable copies](updates.md#upgrading-to-100) before replacing a ZIP or AppImage.
 
 ## Restoring a profile
 
-1. Choose **Settings → Profile → Restore profile…** and select the backup.
+1. Choose **Settings → Profile → Restore profile…** and select the backup. You can also select a backup from an older version.
 2. Review the preview. Fora.Deck checks the format, schema, date, contents, and file fingerprint before replacement.
 3. Confirm restoration and restart Fora.Deck when prompted to apply all settings.
 
