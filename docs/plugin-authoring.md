@@ -718,6 +718,9 @@ Q_DECLARE_INTERFACE(foradeck::plugin::PluginV1, FORADECK_PLUGIN_V1_IID)
 
 ### LICENSE
 
+Keep this notice with copies or substantial portions of the Fora.Deck SDK. It covers the SDK code you
+copy into your project. You can choose a separate license for your own plugin code.
+
 ```text
 MIT License
 

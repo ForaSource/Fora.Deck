@@ -2,6 +2,18 @@
 
 [Documentation index](README.md) · [Profile backups](profile.md)
 
+## Upgrading to 1.0.0
+
+1. [Back up your profile](profile.md#complete-backups) before replacing the application. A catalog JSON export
+   transfers application entries only.
+2. Open **Settings → Update**, select **Stable** and choose **Check for updates**. Once published, the final
+   `1.0.0` release ranks above `1.0.0-rc.1`. You can upgrade directly from the release candidate.
+3. Choose **Update now** if offered and confirm. Finish the Windows installation wizard.
+   If you see **Open release**, choose the matching package and close Fora.Deck before replacing it.
+4. For a portable ZIP, keep `data/` beside the new executable. If the AppImage filename changes, rename
+   its adjacent directory to match, including the `.data` suffix. Check the [active profile](profile.md#storage-modes)
+   after restarting.
+
 ## Checking and choosing a channel
 
 Fora.Deck checks this project's GitHub Releases at startup. A notification about a newer version links to **Settings → Update**.
@@ -29,7 +41,7 @@ see [storage modes](profile.md#storage-modes). A complete profile backup is usef
 
 If an older build shows only a release link, download its matching Fora.Deck installer from the release page.
 On Windows, new installations default to `%LOCALAPPDATA%\Programs\Fora.Deck`. In-place upgrades reuse the registered
-installation directory and update the standard shortcuts. The first launch migrates the [profile](profile.md#storage-modes).
+installation directory and update the standard shortcuts. When upgrading from XLibrary, the first launch migrates the [profile](profile.md#storage-modes).
 Update any custom shortcuts or scripts to use `foradeck.exe` on Windows or `foradeck` on Linux.
 
 ## Optional GitHub token
