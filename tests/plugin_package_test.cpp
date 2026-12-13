@@ -22,6 +22,19 @@ class PluginPackageTest : public QObject {
             .toHex();
     }
 private slots:
+    void unavailable_market_index_uses_bundled_hashes() {
+        QString error;
+        const auto plugins = foradeck::market_index({}, error);
+        QVERIFY(!plugins.isEmpty());
+        QVERIFY(!error.isEmpty());
+        for (const auto &plugin : plugins) {
+            for (const auto *name : {"manifest.json", "README.md", "main.js", "LICENSE"})
+                QCOMPARE(plugin.hashes.value(name).size(), 40);
+        }
+        QVERIFY(foradeck::market_index(R"({"truncated":false,"tree":[]})", error).isEmpty());
+        QVERIFY(error.isEmpty());
+    }
+
     void market_filters_paths_and_distinguishes_source_packages() {
         using namespace foradeck;
         QString error;

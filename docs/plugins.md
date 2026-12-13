@@ -12,6 +12,9 @@ Windows or `plugin.so` on Linux for C++.
 Open **Plugins → Plugin market** to browse the [Fora.Deck.Plugins registry](https://github.com/ForaSource/Fora.Deck.Plugins/tree/main/plugins).
 Search by name, ID or author, filter by type, and use **GitHub** to inspect the source and permissions.
 **Refresh** reloads the catalog. Browsing uses public GitHub requests without the update checker's token.
+If the GitHub API request fails, Fora.Deck uses the file list and hashes bundled with the app.
+It still fetches files from the registry and checks their hashes. New or changed plugins may be missing
+until the API is available again. An internet connection is still required.
 
 Choose **Install** to download a package to the active profile and select it under **My plugins**.
 Fora.Deck checks the files against the Git tree, validates the package and moves it into

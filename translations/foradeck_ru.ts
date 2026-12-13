@@ -4050,6 +4050,10 @@ Qt: %4
         <translation>Не удалось загрузить маркет. Проверьте подключение и обновите список.</translation>
     </message>
     <message>
+        <source>GitHub API unavailable. Showing the bundled plugin list.</source>
+        <translation>API GitHub недоступен. Показан список плагинов из этой версии Fora.Deck.</translation>
+    </message>
+    <message>
         <source>Some plugins could not be verified. Refresh to try again.</source>
         <translation>Часть плагинов не прошла проверку. Обновите список, чтобы повторить попытку.</translation>
     </message>
