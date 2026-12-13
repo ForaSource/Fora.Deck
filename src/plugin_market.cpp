@@ -70,12 +70,17 @@ QUrl market_plugin::github_url() const {
 }
 
 QVector<market_plugin> market_index(const QByteArray &data, QString &error) {
-    const auto root = QJsonDocument::fromJson(data).object();
     error.clear();
+    // GitHub can throttle the tree API while raw files remain available.
+    QFile snapshot(":/assets/plugin_market.json");
+    const bool bundled = data.isEmpty() && snapshot.open(QIODevice::ReadOnly);
+    const auto root = QJsonDocument::fromJson(bundled ? snapshot.readAll() : data).object();
     if (!root.value("tree").isArray() || root.value("truncated").toBool(true)) {
         error = message("Could not load the plugin market. Check your connection and refresh.");
         return {};
     }
+    if (bundled)
+        error = message("GitHub API unavailable. Showing the bundled plugin list.");
     QMap<QString, market_plugin> folders;
     const auto tree = root.value("tree").toArray();
     const QStringList names{"manifest.json", "manifest.json.in", "README.md",
@@ -254,6 +259,8 @@ void PluginMarket::load_next() {
             });
     }
     if (in_flight == 0) {
+        if (available.isEmpty() && !load_error.isEmpty())
+            load_error = message("Could not load the plugin market. Check your connection and refresh.");
         std::ranges::sort(available, {}, [](const market_plugin &plugin) { return plugin.package.id; });
         loading = false;
         emit changed();

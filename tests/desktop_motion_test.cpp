@@ -22,18 +22,23 @@
 #include <QNetworkProxy>
 #include <QPlainTextEdit>
 #include <QProcess>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScreen>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QStandardPaths>
+#include <QTabBar>
 #include <QTableWidget>
 #include <QTcpServer>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QTranslator>
 #include <QTreeWidget>
 #include <QtTest>
 #include <QUrl>
@@ -177,6 +182,85 @@ private slots:
         qApp->setStyle("Fusion");
         qApp->setApplicationDisplayName("Fora.Deck");
         qApp->setAttribute(Qt::AA_DontUseNativeDialogs);
+    }
+
+    void first_run_tutorial_data() {
+        QTest::addColumn<QString>("dismissal");
+        QTest::newRow("close") << QString("close");
+        QTest::newRow("escape") << QString("escape");
+        QTest::newRow("finish") << QString("finish");
+    }
+
+    void first_run_tutorial() {
+        QFETCH(QString, dismissal);
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        TestDesktop desktop;
+        const auto tutorial = [&] { return desktop.window->findChild<QDialog *>("tutorial"); };
+        if (dismissal == "escape") {
+            QTRY_VERIFY(desktop.service->is_ready());
+            desktop.service->settings.setValue("onboarding/completed", true);
+            QVERIFY(!tutorial());
+        }
+        desktop.window->show_library();
+        QTRY_VERIFY(tutorial() && tutorial()->isVisible());
+        QVERIFY(desktop.service->is_first_run());
+        QVERIFY(!desktop.window->findChild<QDialog *>("welcome"));
+        auto *dialog = tutorial();
+        desktop.trigger("tutorial");
+        QCOMPARE(desktop.window->findChildren<QDialog *>("tutorial").size(), 1);
+        if (dismissal == "close") {
+            QVERIFY(dialog->close());
+        } else if (dismissal == "escape") {
+            QTest::keyClick(dialog, Qt::Key_Escape);
+        } else {
+            auto *surface = dialog->findChild<QFrame *>("tutorial_surface");
+            auto *pages = dialog->findChild<QStackedWidget *>();
+            auto *bar = dialog->findChild<QProgressBar *>("tutorial_progress");
+            auto *next = dialog->findChild<QPushButton *>("tutorial_next");
+            auto *back = dialog->findChild<QPushButton *>("tutorial_back");
+            QVERIFY(surface && pages && bar && next && back);
+            QVERIFY(surface->property("card").toBool());
+            QVERIFY(!back->isEnabled());
+            QCOMPARE(bar->maximum(), pages->count());
+            next->click();
+            back->click();
+            QCOMPARE(pages->currentIndex(), 0);
+            bool plugins = false;
+            const auto initial_size = dialog->size();
+            for (int step = 0; step < pages->count(); ++step) {
+                QCOMPARE(pages->currentIndex(), step);
+                QCOMPARE(bar->value(), step + 1);
+                auto *page = qobject_cast<QScrollArea *>(pages->currentWidget());
+                QVERIFY(page);
+                for (auto *text : page->findChildren<QLabel *>())
+                    plugins |= text->text() == QCoreApplication::translate("Fora.Deck", "Add plugins and themes");
+                for (const auto size : {initial_size, dialog->minimumSize()}) {
+                    dialog->resize(size);
+                    QCoreApplication::processEvents();
+                    QCOMPARE(page->horizontalScrollBar()->maximum(), 0);
+                    QVERIFY(dialog->rect().contains(next->geometry()));
+                    capture_widget(dialog, QString("tour-%1-%2.png").arg(step + 1).arg(size.width()));
+                }
+                next->click();
+            }
+            QVERIFY(plugins);
+            QVERIFY(!dialog->isVisible());
+        }
+        // Restart immediately to exercise shutdown with a pending database write.
+        desktop.service->settings.setValue("onboarding/completed", false);
+        desktop.reopen();
+        desktop.window->show_library();
+        QTRY_VERIFY(desktop.service->is_ready());
+        QVERIFY(!desktop.service->is_first_run());
+        QVERIFY(!tutorial());
+        desktop.trigger("tutorial");
+        QTRY_VERIFY(tutorial() && tutorial()->isVisible());
+        tutorial()->reject();
+        QVERIFY(!desktop.service->is_first_run());
     }
 
     void sidebar_tag_style_survives_rename_and_restart() {
@@ -1530,6 +1614,97 @@ private slots:
         QVERIFY(preset && manual);
         QCOMPARE(preset->currentData().toInt(), 0);
         QCOMPARE(manual->value(), 2);
+        dialog->reject();
+    }
+
+    void settings_pages_fit() {
+        const auto old_version = QCoreApplication::applicationVersion();
+        const auto restore_version = qScopeGuard([&] { QCoreApplication::setApplicationVersion(old_version); });
+        QCoreApplication::setApplicationVersion(qEnvironmentVariable("FORADECK_TEST_VERSION", "1.2.3"));
+        QTranslator translator;
+        QTranslator widgets;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+            QVERIFY(widgets.load(QFileInfo(translator.filePath()).dir().filePath("qt_widgets_ru.qm")));
+            qApp->installTranslator(&widgets);
+        }
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.trigger("settings");
+        auto *dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        auto *surface = dialog->findChild<QFrame *>("settings_surface");
+        QVERIFY(surface);
+        auto *pages = surface->findChild<QStackedWidget *>();
+        auto *navigation = dialog->findChild<QScrollArea *>("settings_navigation");
+        QVERIFY(pages && navigation);
+        const auto categories = navigation->findChildren<QPushButton *>();
+        QCOMPARE(categories.size(), pages->count());
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(buttons);
+        const auto initial_size = dialog->size();
+        for (const auto size : {initial_size, dialog->minimumSize()}) {
+            dialog->resize(size);
+            for (auto *category : categories) {
+                category->click();
+                QCoreApplication::processEvents();
+                auto *page = qobject_cast<QScrollArea *>(pages->currentWidget());
+                QVERIFY(page);
+                const auto name = category->objectName();
+                QCOMPARE(name, page->widget()->objectName() + "_category");
+                QVERIFY(!category->accessibleName().isEmpty());
+                const auto center = category->mapTo(navigation->viewport(), category->rect().center());
+                QVERIFY(navigation->viewport()->rect().contains(center));
+                QVERIFY(dialog->rect().contains(buttons->geometry()));
+                capture_widget(dialog, name + QString::number(size.width()) + ".png");
+                if (!category->text().isEmpty())
+                    QVERIFY(category->width() >= category->fontMetrics().horizontalAdvance(category->text()) +
+                                                     category->iconSize().width() + 32);
+                QVERIFY2(page->horizontalScrollBar()->maximum() == 0, qPrintable(name));
+                if (auto *tabs = page->findChild<QTabBar *>("shortcut_tabs")) {
+                    for (int i = 0; i < tabs->count(); ++i) {
+                        tabs->setCurrentIndex(i);
+                        QCoreApplication::processEvents();
+                        QCOMPARE(page->horizontalScrollBar()->maximum(), 0);
+                        capture_widget(dialog, "shortcuts-" + QString::number(i) + "-" + QString::number(size.width()) +
+                                                   ".png");
+                    }
+                }
+            }
+            QCOMPARE(navigation->horizontalScrollBar()->maximum(), 0);
+            if (initial_size == dialog->minimumSize())
+                break;
+        }
+        dialog->resize(initial_size);
+        desktop.trigger("update_settings");
+        auto *bar = dialog->findChild<QProgressBar *>("update_progress");
+        auto *percentage = dialog->findChild<QLabel *>("update_percentage");
+        auto *cancel = dialog->findChild<QPushButton *>("cancel_update");
+        auto *check = dialog->findChild<QPushButton *>("check_update");
+        QVERIFY(bar && percentage && cancel && check);
+        QVERIFY(check->isVisible());
+        QVERIFY(!bar->isVisible());
+        auto &updates = desktop.service->updates;
+        // Intercept the request synchronously before the checker can contact GitHub.
+        connect(&updates, &UpdateChecker::check_started, dialog, [&] {
+            const auto stop = qScopeGuard([&] { updates.cancel(); });
+            QVERIFY(bar->isVisible());
+            QCOMPARE(bar->maximum(), 0);
+            emit updates.download_progress(3565158, 110939340);
+            QCoreApplication::processEvents();
+            capture_widget(dialog, "download.png");
+            QVERIFY(bar->isVisible() && percentage->isVisible() && cancel->isVisible() && !check->isVisible());
+            QVERIFY(dialog->rect().contains(QRect(bar->mapTo(dialog, QPoint()), bar->size())));
+            cancel->click();
+            QVERIFY(!updates.is_busy());
+            QCOMPARE(bar->value(), 3);
+            QCOMPARE(percentage->text(), "3%");
+        });
+        updates.check();
+        QVERIFY(!updates.is_busy());
+        QVERIFY(check->isVisible());
+        QVERIFY(!bar->isVisible() && !percentage->isVisible() && !cancel->isVisible());
         dialog->reject();
     }
 

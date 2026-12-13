@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QLineEdit>
 #include <QMenu>
+#include <QProgressBar>
 #include <QStackedWidget>
 #include <QStyleHints>
 
@@ -158,7 +159,14 @@ MainWindow::MainWindow(DesktopService &service)
     context.parameters.insert("overlay_hotkey", QVariant::fromValue(static_cast<QObject *>(&overlay_hotkey)));
     register_editors(registry);
     setAcceptDrops(true);
-    connect(&service, &DesktopService::catalog_preview_ready, this, [this] { show_catalog_review(context); });
+    connect(&service, &DesktopService::catalog_preview_ready, this, [this] {
+        auto *tour = findChild<QDialog *>("tutorial");
+        if (tour && tour->isVisible()) {
+            connect(tour, &QDialog::finished, this, [this] { show_catalog_review(context); }, Qt::QueuedConnection);
+            return;
+        }
+        show_catalog_review(context);
+    });
     register_library_views(registry);
     register_settings_views(registry);
     registry.add_default("shell", shell);
@@ -206,6 +214,8 @@ MainWindow::MainWindow(DesktopService &service)
     connect(&service, &DesktopService::file_selection_changed, this, &MainWindow::refresh_actions);
     connect(&service, &DesktopService::catalog_changed, this, &MainWindow::refresh_actions);
     connect(&service, &DesktopService::profile_state_changed, this, &MainWindow::refresh_actions);
+    connect(&service, &DesktopService::catalog_changed, this, &MainWindow::offer_tutorial);
+    connect(&service, &DesktopService::profile_state_changed, this, &MainWindow::offer_tutorial);
     connect(&service, &DesktopService::discovery_changed, this, &MainWindow::refresh_actions);
     connect(&service, &DesktopService::discovery_progress_changed, this, &MainWindow::refresh_actions);
     connect(&service, &DesktopService::navigation_changed, this, &MainWindow::update_layout);
@@ -556,6 +566,19 @@ void MainWindow::show_library() {
     raise();
     activateWindow();
     context.actions.value("focus_search")->trigger();
+    if (!application_paths::startup_check()) {
+        tutorial_pending = true;
+        QTimer::singleShot(0, this, &MainWindow::offer_tutorial);
+    }
+}
+
+void MainWindow::offer_tutorial() {
+    if (!tutorial_pending || !isVisible() || !service.is_ready() || service.profile_busy() ||
+        service.restart_required())
+        return;
+    tutorial_pending = false;
+    if (service.is_first_run())
+        show_tutorial();
 }
 
 void MainWindow::show_overlay() {
@@ -568,16 +591,6 @@ void MainWindow::start() {
     if (!startup_check && !plugin_manager->has_selected_theme())
         desktop_platform::update_shortcut_icon({});
 #endif
-    const auto offer_welcome = [this, startup_check] {
-        if (startup_check || welcome_offered || !service.is_ready() || service.profile_busy() ||
-            service.restart_required())
-            return;
-        welcome_offered = true;
-        if (!service.settings.value("onboarding/completed", false).toBool())
-            show_welcome();
-    };
-    connect(&service, &DesktopService::catalog_changed, this, offer_welcome);
-    QTimer::singleShot(0, this, offer_welcome);
     if (service.safe_mode() && !startup_check)
         QTimer::singleShot(0, &service, [this] {
             service.notify(
@@ -670,12 +683,7 @@ void MainWindow::show_welcome() {
     });
     root->addWidget(later);
     connect(later, &QPushButton::clicked, dialog, &QDialog::reject);
-    connect(dialog, &QDialog::finished, this, [this] {
-        if (!service.profile_busy() && !service.restart_required()) {
-            service.settings.setValue("onboarding/completed", true);
-            service.settings.sync();
-        }
-    });
+    connect(dialog, &QDialog::finished, &service, &DesktopService::complete_onboarding);
     dialog->setWindowModality(Qt::WindowModal);
     dialog->open();
 }
@@ -689,74 +697,124 @@ void MainWindow::show_tutorial() {
     auto *parent = QApplication::activeModalWidget();
     auto *dialog = new QDialog(parent ? parent : this);
     dialog->setObjectName("tutorial");
+    connect(dialog, &QDialog::finished, this, [this] {
+        tutorial_pending = false;
+        service.complete_first_run();
+        service.complete_onboarding();
+    });
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "A quick tour of Fora.Deck"));
-    prepare_dialog(dialog, context, {640, 500}, {420, 340});
+    prepare_dialog(dialog, context, {640, 384}, {420, 320});
     auto *root = new QVBoxLayout(dialog);
-    root->setContentsMargins(28, 24, 28, 24);
+    root->setContentsMargins(24, 20, 24, 20);
     root->setSpacing(16);
+    auto *header = new QHBoxLayout;
+    header->setSpacing(16);
     auto *progress = label("", "muted");
-    root->addWidget(progress);
+    progress->setWordWrap(false);
+    header->addWidget(progress);
+    auto *bar = new QProgressBar;
+    bar->setObjectName("tutorial_progress");
+    bar->setTextVisible(false);
+    bar->setFixedHeight(8);
+    header->addWidget(bar, 1);
+    root->addLayout(header);
     auto *pages = new QStackedWidget;
     const QList<QStringList> topics{
-        {"search", QCoreApplication::translate("Fora.Deck", "Find it in a few keystrokes"),
-         QCoreApplication::translate("Fora.Deck",
-                                     "Search by name, alias or filename. Add #work to narrow results or -#games to "
-                                     "exclude a tag. Quick search can also browse a path or calculate an expression."),
-         QStringLiteral("#work browser     ·     (2 + 3) * 4")},
-        {"library", QCoreApplication::translate("Fora.Deck", "Make the library yours"),
+        {"library", QCoreApplication::translate("Fora.Deck", "Build your library"),
          QCoreApplication::translate(
-             "Fora.Deck",
-             "Add an application from a file or find installed applications. Edit its name, arguments and tags. Use "
-             "Ctrl or Shift to select several entries and edit them together. Removing an entry keeps its files."),
-         QCoreApplication::translate("Fora.Deck", "Add → Edit → Tags → Favorites")},
-        {"scenarios", QCoreApplication::translate("Fora.Deck", "Open your workspace in order"),
+             "Fora.Deck", "Drag an app or shortcut into the window. To add several apps at once, scan your "
+                          "computer and choose which ones to keep. Removing a library entry leaves its files on "
+                          "disk."),
+         QCoreApplication::translate("Fora.Deck", "Library actions (…) → Find installed applications")},
+        {"search", QCoreApplication::translate("Fora.Deck", "Find apps by name or tag"),
          QCoreApplication::translate(
-             "Fora.Deck",
-             "Create a scenario, choose applications and set a delay before each launch. Review problems before "
-             "starting and follow each step's status. Stop leaves already opened applications running."),
-         QCoreApplication::translate("Fora.Deck", "Waiting → Delay → Launching → Success")},
-        {"keyboard", QCoreApplication::translate("Fora.Deck", "Keep Fora.Deck close"),
+             "Fora.Deck", "Search by name, alias or filename. Add #work to show only apps with that tag, or "
+                          "-#games to exclude games. Quick search also opens paths and calculates expressions."),
+         QCoreApplication::translate("Fora.Deck", "#work browser     ·     (2 + 3) * 4")},
+        {"saved_file", QCoreApplication::translate("Fora.Deck", "Keep documents handy"),
+         QCoreApplication::translate(
+             "Fora.Deck", "Drop a document into the window to add it to My files. To find other files by name, "
+                          "enable file search, save your settings and switch to Files above the results."),
+         QCoreApplication::translate("Fora.Deck", "Settings → File search")},
+        {"scenarios", QCoreApplication::translate("Fora.Deck", "Launch apps in sequence"),
+         QCoreApplication::translate(
+             "Fora.Deck", "Create a scenario and set a delay before each launch. For example, give your local "
+                          "server time to start before opening a browser. Stopping a scenario leaves open apps "
+                          "running."),
+         QCoreApplication::translate("Fora.Deck", "Server → 5 seconds → Browser")},
+        {"workspaces", QCoreApplication::translate("Fora.Deck", "Reopen a project"),
+         QCoreApplication::translate(
+             "Fora.Deck", "Save apps, folders, documents and links together in a workspace. Type @ followed by "
+                          "its name in quick search to find it again."),
+         QCoreApplication::translate("Fora.Deck", "@Design     ·     @Study")},
+        {"plugin", QCoreApplication::translate("Fora.Deck", "Add plugins and themes"),
+         QCoreApplication::translate(
+             "Fora.Deck", "Check the author and permissions in the plugin market. After installation, enable the "
+                          "plugin in My plugins. For a theme, also select it in Settings → Appearance."),
+         QCoreApplication::translate("Fora.Deck", "Plugins → Plugin market → Install")},
+        {"keyboard", QCoreApplication::translate("Fora.Deck", "Set up keyboard shortcuts"),
          QCoreApplication::translate("Fora.Deck",
-                                     "Settings → Keyboard shortcuts shows your current bindings for the library, quick "
-                                     "search and individual applications or scenarios. Settings also contains local "
-                                     "data information, profile backups and quick help."),
-         QCoreApplication::translate("Fora.Deck", "Settings → Keyboard shortcuts / Quick help")}};
+                                     "Choose shortcuts for the library and quick search. To launch a favorite app or "
+                                     "scenario directly, assign a shortcut in its editor."),
+         QCoreApplication::translate("Fora.Deck", "Settings → Keyboard shortcuts")},
+        {"profile", QCoreApplication::translate("Fora.Deck", "Back up your library"),
+         QCoreApplication::translate(
+             "Fora.Deck", "A profile backup keeps your library, scenarios, workspaces and settings together. "
+                          "Copy your documents separately. You can reopen this tour in Settings → Quick help."),
+         QCoreApplication::translate("Fora.Deck", "Settings → Profile → Back up profile…")}};
     for (const auto &topic : topics) {
         auto *contents = new QWidget;
         auto *layout = new QVBoxLayout(contents);
         layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(20);
+        layout->setSpacing(16);
+        auto *title = new QHBoxLayout;
+        title->setSpacing(14);
         auto *icon = new QLabel;
         const auto refresh_icon = [this, icon, icon_name = topic[0]] {
-            const auto size = appearance::scaled(service.settings, 48);
+            const auto size = appearance::scaled(service.settings, 36);
             icon->setPixmap(appearance::icon(icon_name, palette().color(QPalette::WindowText)).pixmap(size, size));
         };
         connect(&service, &DesktopService::appearance_changed, icon, refresh_icon);
         connect(&service, &DesktopService::theme_images_changed, icon, refresh_icon);
         refresh_icon();
-        layout->addWidget(icon);
-        layout->addWidget(label(topic[1], "heading"));
-        layout->addWidget(label(topic[2], "muted"));
-        auto *example = new QFrame;
-        example->setProperty("card", true);
-        auto *example_layout = new QVBoxLayout(example);
-        example_layout->setContentsMargins(16, 16, 16, 16);
-        example_layout->addWidget(label(topic[3], "subheading"));
-        layout->addWidget(example);
+        title->addWidget(icon, 0, Qt::AlignVCenter);
+        title->addWidget(label(topic[1], "heading"), 1);
+        layout->addLayout(title);
+        layout->addWidget(label(topic[2]));
         layout->addStretch();
-        pages->addWidget(ui_helpers::scroll(contents));
+        auto *divider = new QFrame;
+        divider->setObjectName("settings_divider");
+        divider->setFixedHeight(1);
+        layout->addWidget(divider);
+        layout->addWidget(label(topic[3], "subheading"));
+        auto *page = ui_helpers::scroll(contents);
+        page->viewport()->setAutoFillBackground(false);
+        contents->setAutoFillBackground(false);
+        pages->addWidget(page);
     }
+    bar->setRange(0, pages->count());
+    auto *surface = new QFrame;
+    surface->setObjectName("tutorial_surface");
+    surface->setProperty("card", true);
+    auto *body = new QVBoxLayout(surface);
+    body->setContentsMargins(22, 20, 22, 20);
     auto *transition = new PageTransition(pages);
-    root->addWidget(transition, 1);
+    transition->setAutoFillBackground(false);
+    body->addWidget(transition);
+    root->addWidget(surface, 1);
     auto *controls = new QHBoxLayout;
     auto *back = button(QCoreApplication::translate("Fora.Deck", "Back"));
     auto *next = button("", "primary");
+    back->setObjectName("tutorial_back");
+    next->setObjectName("tutorial_next");
+    next->setDefault(true);
     controls->addWidget(back);
     controls->addStretch();
     controls->addWidget(next);
     root->addLayout(controls);
     const auto update = [=] {
+        bar->setValue(pages->currentIndex() + 1);
         progress->setText(QCoreApplication::translate("Fora.Deck", "Step %1 of %2")
                               .arg(pages->currentIndex() + 1)
                               .arg(pages->count()));

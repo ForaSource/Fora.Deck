@@ -70,6 +70,7 @@ signals:
     void locations_observed(const QVariantMap &locations);
     void location_changed(const QString &path);
     void schema_changed(int version);
+    void first_run_loaded(bool first_run);
     void profile_inspected(quint64 request_id, const QString &path, const profile_manifest &manifest);
     void paths_inspected(quint64 request_id, const QVector<path_relocation> &changes);
     void profile_replaced(const QString &recovery_path, bool previous_autostart);

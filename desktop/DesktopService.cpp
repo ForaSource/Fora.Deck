@@ -157,6 +157,7 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
     connect(&worker_thread, &QThread::finished, worker, &QObject::deleteLater);
     connect(worker, &Manager::location_changed, this, [this](const QString &path) { library_file = path; });
     connect(worker, &Manager::schema_changed, this, [this](const int version) { current_schema_version = version; });
+    connect(worker, &Manager::first_run_loaded, this, [this](bool value) { first_run = value; });
     connect(worker, &Manager::profile_inspected, this, &DesktopService::profile_preview_ready);
     connect(worker, &Manager::paths_inspected, this, &DesktopService::paths_preview_ready);
     connect(worker, &Manager::profile_replaced, this, [this](const QString &recovery, const bool previous_autostart) {
@@ -379,8 +380,25 @@ DesktopService::~DesktopService() {
     discovery_pool.waitForDone();
     launch_profile_queue.clear();
     launch_profile_pool.waitForDone();
-    worker_thread.quit();
+    // Let a queued dismissal reach SQLite even when the user immediately exits.
+    if (first_run_save_pending)
+        QMetaObject::invokeMethod(worker, [] { QThread::currentThread()->quit(); }, Qt::QueuedConnection);
+    else
+        worker_thread.quit();
     worker_thread.wait();
+}
+
+void DesktopService::complete_onboarding() {
+    if (profile_busy() || restart_required() || settings.value("onboarding/completed", false).toBool())
+        return;
+    settings.setValue("onboarding/completed", true);
+    settings.sync();
+}
+
+void DesktopService::complete_first_run() {
+    if (!is_first_run())
+        return;
+    enqueue("complete_first_run", [](Manager &manager) { manager.store->complete_first_run(); });
 }
 
 void DesktopService::refresh_availability() {
@@ -418,6 +436,11 @@ quint64 DesktopService::begin_operation(const QString &operation) {
 }
 
 void DesktopService::publish_result(const operation_result &result) {
+    if (result.operation == "complete_first_run") {
+        first_run_save_pending = result.state == operation_state::loading;
+        if (result.state == operation_state::completed)
+            first_run = false;
+    }
     if (result.operation == "undo_removal" && result.state == operation_state::completed &&
         !last_removal_exclusions.isEmpty()) {
         auto targets = settings.value("sources/dismissed_targets").toStringList();

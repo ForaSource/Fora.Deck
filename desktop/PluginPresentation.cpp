@@ -391,6 +391,7 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "QWidget%1#settings_surface, QStatusBar%1 { background-color: %3; }\n"
                 "QSlider%1::groove:horizontal { height: 6px; border: 1px solid %2; border-radius: 3px; "
                 "background-color: %3; }\n"
+                "QSlider%1#overlay_rows::sub-page:horizontal { background-color: %4; }\n"
                 "QSlider%1::handle:horizontal { width: 14px; margin: -5px 0; border-radius: 7px; "
                 "border: 2px solid %4; background-color: %4; }\n"
                 "QSlider%1::handle:horizontal:hover, QSlider%1::handle:horizontal:focus "
@@ -401,7 +402,10 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "border-radius: 4px; text-align: center; }\n"
                 "QProgressBar%1::chunk { border-radius: 3px; }\n"
                 "QProgressBar%1#discovery_bar { border: none; }\n"
-                "QProgressBar%1#discovery_bar::chunk { background-color: %4; }\n"
+                "QProgressBar%1#update_progress, QProgressBar%1#tutorial_progress { background-color: %9; border: "
+                "none; }\n"
+                "QProgressBar%1#discovery_bar::chunk, QProgressBar%1#update_progress::chunk, "
+                "QProgressBar%1#tutorial_progress::chunk { background-color: %4; }\n"
                 "QFrame%1[segmented=\"true\"] "
                 "{ background-color: %6; selection-background-color: %4; selection-color: %5; }\n"
                 "QLabel%1[key_hint=\"true\"] { background-color: %6; color: %2; border-color: %2; }\n"
@@ -429,7 +433,7 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                                 "QProgressBar%1::chunk { background-color: %5; }\n"
                                 "QFrame%1#discovery_panel { background-color: %6; border-color: %7; }\n"
                                 "QFrame%1[card=\"true\"] { border-color: %7; }\n"
-                                "QFrame%1#inspector_separator { background-color: %7; }\n")
+                                "QFrame%1#inspector_separator, QFrame%1#settings_divider { background-color: %7; }\n")
                      .arg(scope, pressed_fill, accent_text, muted, progress_fill, surface, outline);
 
         if (!chevron.isEmpty())
@@ -441,6 +445,8 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
         if (region == "shell" || region == "navigation" || region == "settings" || region == "editors" ||
             region == "main_window" || region == "popups")
             style += QStringLiteral("QWidget%1 { background-color: %2; }\n").arg(root, background);
+        if (region == "host_palette")
+            style += QStringLiteral("QDialog%1 { background-color: %2; }\n").arg(root, background);
         if (region == "menus")
             style += QStringLiteral("QWidget%1 { background-color: %2; }\n"
                                     "QMenu%3::item:selected:enabled, QAbstractItemView%3::item:selected, "
@@ -855,7 +861,6 @@ QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent
         return nullptr;
     const State::Panel panel = *current;
     auto *result = new QWidget(parent);
-    result->setProperty(protected_property, true);
     auto *layout = new QVBoxLayout(result);
     auto *title = panel_label(panel.description.value("title").toString(), result);
     title->setProperty("subheading", true);
@@ -988,7 +993,7 @@ void PluginPresentation::refresh_theme(QWidget *widget) {
     if (scope.region == "host_palette")
         theme.remove("font");
     if (scope.region == "main_window" || qobject_cast<QDialog *>(widget)) {
-        const auto colors = opted_in ? theme.value("palette").toObject() : QJsonObject{};
+        const auto colors = theme.value("palette").toObject();
         const QColor caption(colors.value("background").toString());
         const auto value = caption.isValid() ? QVariant{caption} : QVariant{};
         if (widget->property("foradeckPluginCaptionColor") != value)

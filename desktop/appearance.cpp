@@ -64,7 +64,9 @@ bool appearance::set_icon_theme(const QJsonObject &icons) {
 
 QIcon appearance::icon(const QString &name, const QColor &requested_color, const icon_state state) {
     QColor color;
-    if (state == icon_state::navigation_selected)
+    if (state == icon_state::item_selected)
+        color = requested_color;
+    else if (state == icon_state::navigation_selected)
         color = QColor(icon_theme.value("selectedColor").toString());
     if (!color.isValid())
         color = QColor(icon_theme.value("colors").toObject().value(name).toString());
@@ -389,18 +391,19 @@ int appearance::scaled(const QSettings &settings, const int size) {
 void appearance::paint_selection(QPainter &painter, const QRectF &rect, const QPalette &palette, const qreal radius,
                                  const bool focused) {
     painter.setPen(Qt::NoPen);
+    if (focused) {
+        painter.setBrush(palette.color(QPalette::Link));
+        painter.drawRoundedRect(rect, radius, radius);
+    }
+    const qreal inset = focused ? 2.0 : 0.0;
+    const qreal inner_radius = qMax(0.0, radius - inset);
     painter.setBrush(palette.color(QPalette::Highlight));
-    painter.drawRoundedRect(rect, radius, radius);
+    painter.drawRoundedRect(rect.adjusted(inset, inset, -inset, -inset), inner_radius, inner_radius);
     const qreal marker_width = qMax(3.0, rect.height() / 18.0);
     const qreal marker_height = qMax(0.0, qMin(rect.height() - 8, rect.height() * 0.5));
     painter.setBrush(palette.color(QPalette::Link));
     painter.drawRoundedRect(QRectF(rect.left(), rect.center().y() - marker_height / 2, marker_width, marker_height),
                             marker_width / 2, marker_width / 2);
-    if (focused) {
-        painter.setBrush(Qt::NoBrush);
-        painter.setPen(QPen(palette.color(QPalette::Link), 2));
-        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), radius, radius);
-    }
 }
 
 void appearance::apply(const QSettings &settings) {
@@ -451,6 +454,7 @@ void appearance::apply(const QSettings &settings) {
     font.setStyleHint(QFont::SansSerif);
     font.setPixelSize(scaled(settings, 14));
     qApp->setFont(font);
+    // Keep each stylesheet literal below MSVC's length limit.
     QString style = R"(
         QWidget { color: %1; font-family: "@font_family@"; font-size: %11px; }
         QMainWindow { background: %3; }
@@ -530,7 +534,8 @@ void appearance::apply(const QSettings &settings) {
         QTabBar#application_options_tabs::tab:selected { color: %1; background: %7; font-weight: 600; }
         QTabBar#application_options_tabs[keyboard_focus="true"]::tab:selected:focus { border-color: %16; }
         QTabBar#application_options_tabs::scroller { width: 2em; }
-        QTabBar#application_options_tabs QToolButton { padding: 0; min-width: 0; min-height: 0; border-radius: 6px; }
+        QTabBar#application_options_tabs QToolButton { padding: 0; min-width: 0; min-height: 0; border-radius: 6px; })"
+                    R"(
         QAbstractItemView { background: %2; border: none; outline: none; selection-background-color: %7; }
         QAbstractItemView::item { padding: 6px; border: 2px solid transparent; border-radius: 8px; }
         QAbstractItemView::item:hover { background: %17; }
@@ -592,7 +597,17 @@ void appearance::apply(const QSettings &settings) {
         QWidget#plugins_page QLabel#plugin_icon { background: %7; border-radius: 12px; }
         QWidget#plugins_page QLabel#plugin_trust { background: %5; color: %1; border-radius: 7px; padding: 5px 9px; font-size: %14px; font-weight: 600; }
         QWidget#plugins_page QLabel#plugin_trust[official="true"] { background: %7; color: %1; border: 1px solid %16; }
-        QFrame#settings_surface { background: %2; }
+        QFrame#settings_surface { background: %2; border: none; }
+        QFrame#settings_divider { background: %6; border: none; }
+        QFrame#settings_surface QPlainTextEdit[rounded_surface="true"], QListWidget#file_search_roots, QListWidget#file_search_exclusions { background: %3; border: 1px solid %6; border-radius: 8px; padding: 6px; }
+        QFrame#settings_surface QPlainTextEdit[rounded_surface="true"]:focus, QListWidget#file_search_roots:focus, QListWidget#file_search_exclusions:focus { border-color: %16; }
+        QSlider#overlay_rows { min-height: %12px; }
+        QSlider#overlay_rows::groove:horizontal { height: 6px; border-radius: 3px; background: %6; }
+        QSlider#overlay_rows::sub-page:horizontal { background: %16; border-radius: 3px; }
+        QSlider#overlay_rows::handle:horizontal { width: 14px; margin: -6px 0; border-radius: 9px; border: 2px solid %16; background: %16; }
+        QSlider#overlay_rows::handle:horizontal:hover, QSlider#overlay_rows::handle:horizontal:focus { border-color: %1; }
+        QDialogButtonBox#settings_buttons QPushButton { min-height: %10px; min-width: 5em; }
+        QTabBar#shortcut_tabs::tab { padding: 6px 8px; margin-right: 4px; }
         QToolTip { background: %3; color: %1; border: 1px solid %6; padding: 6px; }
         QStatusBar { background: %2; color: %4; }
         QFrame#notification { background: %5; border: 1px solid %6; border-radius: 12px; }
@@ -603,9 +618,9 @@ void appearance::apply(const QSettings &settings) {
         QProgressBar#notification_progress { background: %3; border: none; border-radius: 2px; }
         QProgressBar#notification_progress::chunk { background: #F16647; border-radius: 2px; }
         QFrame#discovery_panel { background: %3; border: 1px solid %6; border-radius: 12px; }
-        QLabel#discovery_percentage { color: %1; font-weight: 600; }
-        QProgressBar#discovery_bar { background: %5; border: none; border-radius: 4px; }
-        QProgressBar#discovery_bar::chunk { background: #F16647; border-radius: 4px; }
+        QLabel#discovery_percentage, QLabel#update_percentage { color: %1; font-weight: 600; }
+        QProgressBar#discovery_bar, QProgressBar#update_progress, QProgressBar#tutorial_progress { background: %5; border: none; border-radius: 4px; }
+        QProgressBar#discovery_bar::chunk, QProgressBar#update_progress::chunk, QProgressBar#tutorial_progress::chunk { background: #F16647; border-radius: 4px; }
         QSplitter::handle { background: %3; }
         QSplitter::handle:hover, QSplitter::handle:pressed { background: %16; }
         QSplitter#library_splitter::handle,

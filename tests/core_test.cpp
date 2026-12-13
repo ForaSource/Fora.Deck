@@ -232,12 +232,30 @@ private slots:
         QCOMPARE(apps.front().tags, QStringList{"legacy"});
         foradeck::validate_profile(migrated.get_connection());
     }
+    void first_run_survives_upgrade_and_restart() {
+        QTemporaryDir temporary;
+        const auto path = temporary.filePath("profile.db");
+        {
+            Database fresh(path);
+            QVERIFY(fresh.is_first_run());
+            fresh.save_application(record());
+            foradeck::sqlite_execute(fresh.get_connection(), "DROP TABLE profile_state; PRAGMA user_version=11;");
+        }
+        {
+            Database upgraded(path);
+            QCOMPARE(upgraded.read().applications.size(), 1);
+            QVERIFY(upgraded.is_first_run());
+            upgraded.complete_first_run();
+        }
+        QVERIFY(!Database(path).is_first_run());
+    }
     void workspace_schema_upgrade() {
         QTemporaryDir temporary;
         const auto path = temporary.filePath("v9.db");
         {
             Database previous(path);
             foradeck::sqlite_execute(previous.get_connection(), R"(
+                DROP TABLE profile_state;
                 DROP TABLE IF EXISTS workspace_browser_set;
                 DROP TABLE IF EXISTS workspace_window;
                 DROP TABLE IF EXISTS workspace_item;
@@ -251,7 +269,10 @@ private slots:
         QCOMPARE(current.schema_version(), foradeck::profile_schema_version);
         QCOMPARE(current.read().scenarios.size(), 1);
         QCOMPARE(current.read().applications.size(), 1);
-        const auto backups = QDir(temporary.path()).entryList({"v9.db.before-schema-v11.*.bak"}, QDir::Files);
+        const auto backups =
+            QDir(temporary.path())
+                .entryList({QString("v9.db.before-schema-v%1.*.bak").arg(foradeck::profile_schema_version)},
+                           QDir::Files);
         QCOMPARE(backups.size(), 1);
         sqlite3 *raw = nullptr;
         QCOMPARE(sqlite3_open_v2(temporary.filePath(backups.front()).toUtf8().constData(), &raw, SQLITE_OPEN_READONLY,
@@ -270,6 +291,7 @@ private slots:
             application_id = previous.save_application(record());
             scenario_id = previous.save_scenario({0, "Existing scenario", {{application_id, 0, true, {}}}});
             foradeck::sqlite_execute(previous.get_connection(), R"(
+                DROP TABLE profile_state;
                 DROP TABLE workspace_browser_set;
                 DROP TABLE workspace_window;
                 DROP TABLE workspace_item;
@@ -286,7 +308,10 @@ private slots:
             error = QString::fromUtf8(failure.what());
         }
         QVERIFY2(error.contains("table workspace_item already exists"), qPrintable(error));
-        const auto backups = QDir(temporary.path()).entryList({"v9.db.before-schema-v11.*.bak"}, QDir::Files);
+        const auto backups =
+            QDir(temporary.path())
+                .entryList({QString("v9.db.before-schema-v%1.*.bak").arg(foradeck::profile_schema_version)},
+                           QDir::Files);
         QCOMPARE(backups.size(), 1);
         for (const auto &preserved : {path, temporary.filePath(backups.front())}) {
             sqlite3 *raw = nullptr;
@@ -415,6 +440,7 @@ private slots:
             Database previous(path);
             previous.save_workspace({0, "Existing links", {link}});
             foradeck::sqlite_execute(previous.get_connection(), R"(
+                DROP TABLE profile_state;
                 DROP TABLE workspace_browser_set;
                 PRAGMA user_version=10;
             )");

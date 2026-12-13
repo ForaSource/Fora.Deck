@@ -124,7 +124,8 @@ public:
         }
         const int size = option.fontMetrics.height() + 4;
         const auto color = selected ? palette.highlightedText().color() : palette.text().color();
-        appearance::icon(index.data(Qt::UserRole + 1).toString(), color)
+        const auto state = selected ? appearance::icon_state::item_selected : appearance::icon_state::normal;
+        appearance::icon(index.data(Qt::UserRole + 1).toString(), color, state)
             .paint(painter, QRect(bounds.left() + 12, bounds.center().y() - size / 2, size, size));
         auto text = bounds.adjusted(size + 22, 0, -8, 0);
         text.setHeight(bounds.height() / 2);
@@ -962,7 +963,6 @@ void PluginManager::edit_permissions(const plugin_package &package, QWidget *par
     QDialog dialog(parent);
     dialog.setObjectName("plugin_permissions");
     dialog.setWindowTitle(message("Plugin permissions"));
-    dialog.setProperty("foradeckPluginProtected", true);
     auto *layout = new QVBoxLayout(&dialog);
     auto *title = plain_label(package.display_name(interface_language));
     title->setProperty("subheading", true);
@@ -1061,6 +1061,7 @@ void PluginManager::edit_permissions(const plugin_package &package, QWidget *par
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    presentation.apply_palette(&dialog);
     const auto available = dialog.screen()->availableGeometry().size() - QSize(32, 64);
     dialog.resize(QSize(appearance::scaled(service.settings, 540), appearance::scaled(service.settings, 300))
                       .boundedTo(available));

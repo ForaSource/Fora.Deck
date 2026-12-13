@@ -65,6 +65,12 @@ provide hierarchy without introducing large decorative cards. Scenario state
 belongs next to the step it describes; confirmations and detailed reports use
 dialogs.
 
+Settings opens at 980 × 700 logical pixels before text scaling and screen limits, and remembers the last window size.
+The category list reserves space for the longest label and switches to icons with tooltips on narrow windows.
+Fields can move below their labels and action rows wrap. Each section scrolls independently while Save and Cancel
+stay visible. The Update section puts the installed version and update actions first. During a download, the
+transferred size, percentage and cancellation control appear above a thin progress bar.
+
 The empty library search field shows the configured focus shortcut when there is room.
 The **Add** dialog, application editor and document draft share a drop surface that highlights local file drags.
 The application editor uses a turning chevron for its additional options, and the quick-search

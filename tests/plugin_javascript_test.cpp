@@ -168,23 +168,48 @@ private slots:
         DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
         MainWindow window(service);
         auto *page = window.findChild<QWidget *>("plugins_page");
-        QVERIFY(page);
+        auto *presentation = service.findChild<PluginPresentation *>();
+        QVERIFY(page && presentation);
         QVERIFY(!page->findChild<QCheckBox *>("catalog.applications.remove"));
+        const QJsonObject palette{{"background", "#15111d"},
+                                  {"surface", "#231a2e"},
+                                  {"text", "#f3ecfa"},
+                                  {"accent", "#bc94eb"},
+                                  {"accentText", "#251535"}};
+        auto popup_palette = palette;
+        popup_palette["background"] = "#181c24";
+        popup_palette["accent"] = "#a0d0ff";
+        service.settings.setValue("appearance/plugin_theme", "test.theme");
         for (const bool save : {false, true}) {
+            QJsonObject theme{{"palette", palette}};
+            if (save)
+                theme["surfaces"] = QJsonObject{{"popups", QJsonObject{{"palette", popup_palette}}}};
+            QVERIFY(presentation->publish("test.theme", "ui.themes.publish", {{"theme", theme}}).contains("result"));
+            emit service.appearance_changed();
+            const auto &expected = save ? popup_palette : palette;
             auto *edit = page->findChild<QPushButton *>("edit_plugin_permissions");
             QVERIFY(edit);
             QTimer::singleShot(0, page, [&] {
                 auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-                if (!dialog)
-                    return;
+                QVERIFY(dialog);
                 auto reject = qScopeGuard([dialog] { dialog->reject(); });
                 QCOMPARE(dialog->objectName(), QStringLiteral("plugin_permissions"));
-                QVERIFY(dialog->property("foradeckPluginProtected").toBool());
                 auto *preset = dialog->findChild<QComboBox *>("permission_preset");
                 auto *tabs = dialog->findChild<QTabBar *>();
                 auto *remove = dialog->findChild<QCheckBox *>("catalog.applications.remove");
                 auto *read = dialog->findChild<QCheckBox *>("catalog.applications.read");
-                QVERIFY(preset && tabs && remove && read);
+                const auto *buttons = dialog->findChild<QDialogButtonBox *>();
+                QVERIFY(preset && tabs && remove && read && buttons);
+                auto *save_button = buttons->button(QDialogButtonBox::Save);
+                const auto pixel = [](QWidget &widget, const QPoint &point) {
+                    const auto image = widget.grab().toImage();
+                    return image.pixelColor((QPointF(point) * image.devicePixelRatio()).toPoint());
+                };
+                QCOMPARE(pixel(*dialog, {3, 3}), QColor(expected.value("background").toString()));
+                QCOMPARE(pixel(*save_button, {save_button->width() / 2, 5}),
+                         QColor(expected.value("accent").toString()));
+                QCOMPARE(pixel(*tabs, {tabs->tabRect(0).center().x(), tabs->tabRect(0).top() + 4}),
+                         QColor(expected.value("accent").toString()));
                 QCOMPARE(preset->currentIndex(), 0);
                 preset->setCurrentIndex(1);
                 emit preset->activated(1);

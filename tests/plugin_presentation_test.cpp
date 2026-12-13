@@ -53,6 +53,7 @@ private slots:
     void red_palette_themes_hover_and_dialog_contents();
     void theme_colors_navigation_marker_and_favorite_stars();
     void theme_colors_icons_and_replaces_branding();
+    void selected_plugin_row_keeps_contrast_and_rounded_focus();
     void theme_colors_drop_zone_and_prompt_in_both_add_dialogs();
     void theme_separates_windows_menus_and_tooltips();
     void palette_themes_native_control_states();
@@ -478,6 +479,26 @@ void PluginPresentationTest::red_palette_themes_hover_and_dialog_contents() {
     QCOMPARE(button_border(*save_token), QColor("#732424"));
     QCOMPARE(token->displayText().size(), token->text().size());
     QVERIFY(token->displayText() != token->text());
+    emit service.updates.download_progress(50, 100);
+    auto *progress = pages->currentWidget()->findChild<QProgressBar *>("update_progress");
+    QVERIFY(progress && progress->isVisible());
+    QCOMPARE(sample(*progress, *progress, {progress->width() / 4, progress->height() / 2}), QColor("#ffffff"));
+    QVERIFY(sample(*progress, *progress, {progress->width() * 3 / 4, progress->height() / 2}) != QColor("#ffffff"));
+    auto *help = settings->findChild<QAbstractButton *>("settings_help_category");
+    QVERIFY(help);
+    help->click();
+    auto *tour_button = pages->currentWidget()->findChild<QPushButton *>();
+    QVERIFY(tour_button);
+    tour_button->click();
+    auto *tour = settings->findChild<QDialog *>("tutorial");
+    QVERIFY(tour);
+    auto *tour_surface = tour->findChild<QFrame *>("tutorial_surface");
+    auto *tour_progress = tour->findChild<QProgressBar *>("tutorial_progress");
+    QVERIFY(tour_surface && tour_progress);
+    QTRY_COMPARE(sample(*tour, *tour_surface, {0, 0}), QColor("#ff3434"));
+    QCOMPARE(sample(*tour, *tour_surface, {12, 12}), QColor("#ff5050"));
+    QCOMPARE(sample(*tour, *tour_progress, {10, 4}), QColor("#ffffff"));
+    tour->reject();
     settings->close();
 
     service.navigate("workspaces");
@@ -620,6 +641,40 @@ void PluginPresentationTest::theme_colors_navigation_marker_and_favorite_stars()
     presentation->remove("custom");
     QCOMPARE(marker_color(), original_marker);
     QCOMPARE(icon_color(), original_star);
+}
+
+void PluginPresentationTest::selected_plugin_row_keeps_contrast_and_rounded_focus() {
+    QTemporaryDir profile;
+    DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+    MainWindow window(service);
+    auto *list = window.findChild<QListWidget *>("plugin_list");
+    QVERIFY(list);
+    auto *item = new QListWidgetItem(list);
+    appearance::set_icon_theme({{"colors", QJsonObject{{"plugin", "#005500"}}}});
+    const auto restore = qScopeGuard([] { appearance::set_icon_theme({}); });
+    QStyleOptionViewItem option;
+    option.initFrom(list);
+    option.state |= QStyle::State_Selected | QStyle::State_HasFocus;
+    option.rect = QRect(0, 0, 240, 64);
+    option.palette.setColor(QPalette::Highlight, QColor("#005500"));
+    option.palette.setColor(QPalette::HighlightedText, Qt::white);
+    option.palette.setColor(QPalette::Link, Qt::white);
+    for (const auto *name : {"plugin", "palette"}) {
+        item->setData(Qt::UserRole + 1, name);
+        QImage image(option.rect.size(), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::black);
+        QPainter painter(&image);
+        list->itemDelegate()->paint(&painter, option, list->model()->index(0, 0));
+        painter.end();
+        int brightest = 0;
+        for (int y = 8; y < 56; ++y)
+            for (int x = 14; x < 14 + option.fontMetrics.height() + 4; ++x)
+                brightest = qMax(brightest, image.pixelColor(x, y).red());
+        QVERIFY(brightest > 200);
+        // The outer arc should contain only the focus color over the black background.
+        const auto corner = image.pixelColor(4, 4);
+        QCOMPARE(corner.green(), corner.red());
+    }
 }
 
 void PluginPresentationTest::theme_colors_icons_and_replaces_branding() {
@@ -934,9 +989,22 @@ void PluginPresentationTest::palette_themes_native_control_states() {
     const QList<QColor> expected{QColor("#bc94eb"), QColor("#a984d4"), QColor("#231a2e"),
                                  QColor("#bc94eb"), QColor("#231a2e"), QColor("#231a2e")};
     QCOMPARE(actual, expected);
+
+    const QJsonObject button{{"type", "button"}, {"id", "refresh"}, {"text", "Refresh"}};
+    const QJsonObject description{{"title", "Example panel"}, {"elements", QJsonArray{button}}};
+    QVERIFY(presentation.publish("example", "ui.panels.publish", {{"panel", description}}).contains("result"));
+    auto *panel = presentation.create_panel("example", &root);
+    QVERIFY(panel);
+    layout.addWidget(panel);
+    panel->show();
+    auto *panel_button = panel->findChild<QPushButton *>();
+    QVERIFY(panel_button);
+    const auto panel_fill = [&] { return pixel(*panel_button, {14, panel_button->height() / 2}); };
+    QCOMPARE(panel_fill(), QColor("#231a2e"));
     primary.setEnabled(true);
     presentation.choose_theme({});
     QCOMPARE(button_fill(), original);
+    QVERIFY(panel_fill() != QColor("#231a2e"));
 }
 
 void PluginPresentationTest::rejected_panel_keeps_working_description() {

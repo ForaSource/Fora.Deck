@@ -207,6 +207,11 @@ void validate_columns(sqlite3 *const connection, const int version) {
             require_reference(connection, "workspace_browser_set", "item_id", "workspace_item", "CASCADE");
         foradeck::read_workspaces(connection, version >= 11);
     }
+    if (version >= 12) {
+        SqliteStatement state(connection, "SELECT id=1 AND first_run IN (0,1) FROM profile_state;");
+        if (!state.next() || !state.number(0) || state.next())
+            throw std::runtime_error("Profile contains invalid first-run state");
+    }
     check_integrity(connection);
 }
 
@@ -484,6 +489,15 @@ void foradeck::migrate_profile(sqlite3 *const connection, const std::filesystem:
                         private_window INTEGER NOT NULL CHECK(private_window IN (0,1)),
                         urls TEXT NOT NULL CHECK(length(urls) BETWEEN 4 AND 32768)
                     ) STRICT;
+                )");
+                break;
+            case 11:
+                sqlite_execute(connection, R"(
+                    CREATE TABLE profile_state(
+                        id INTEGER PRIMARY KEY CHECK(id=1),
+                        first_run INTEGER NOT NULL DEFAULT 1 CHECK(first_run IN (0,1))
+                    ) STRICT;
+                    INSERT INTO profile_state(id) VALUES(1);
                 )");
                 break;
             default:

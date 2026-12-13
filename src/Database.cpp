@@ -148,6 +148,15 @@ int Database::schema_version() const {
     return foradeck::read_schema_version(get_connection());
 }
 
+bool Database::is_first_run() const {
+    foradeck::SqliteStatement state(get_connection(), "SELECT first_run FROM profile_state WHERE id=1;");
+    return state.next() && state.number(0) != 0;
+}
+
+void Database::complete_first_run() {
+    foradeck::sqlite_execute(get_connection(), "UPDATE profile_state SET first_run=0 WHERE id=1;");
+}
+
 void Database::backup_database(const QString &destination) const {
     foradeck::backup_database(get_connection(), filesystem_path(destination));
 }

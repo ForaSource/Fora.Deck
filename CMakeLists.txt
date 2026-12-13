@@ -173,6 +173,10 @@ else()
 endif()
 target_include_directories(foradeck_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set_target_properties(foradeck_core PROPERTIES AUTOMOC ON)
+qt_add_resources(foradeck_core plugin_registry
+        PREFIX "/"
+        FILES assets/plugin_market.json
+)
 target_link_libraries(foradeck_core PUBLIC
         Qt6::Core Qt6::Gui Qt6::Concurrent
         sqlite3

@@ -12,6 +12,9 @@ Windows or `plugin.so` on Linux for C++.
 Open **Plugins → Plugin market** to browse the [Fora.Deck.Plugins registry](https://github.com/ForaSource/Fora.Deck.Plugins/tree/main/plugins).
 Search by name, ID or author, filter by type, and use **GitHub** to inspect the source and permissions.
 **Refresh** reloads the catalog. Browsing uses public GitHub requests without the update checker's token.
+If the GitHub API request fails, Fora.Deck uses the file list and hashes bundled with the app.
+It still fetches files from the registry and checks their hashes. New or changed plugins may be missing
+until the API is available again. An internet connection is still required.
 
 Choose **Install** to download a package to the active profile and select it under **My plugins**.
 Fora.Deck checks the files against the Git tree, validates the package and moves it into
@@ -169,8 +172,10 @@ An empty entry, such as `menus: {}`, opts into styling that surface with the top
 
 Themes without `surfaces` use the shared palette and font on registered areas. System dialogs, plugin trust and catalog proposal
 confirmations, and protected controls retain their built-in or system appearance.
-The Plugins page and the Profile, Local Data, and Update pages use the theme colors with host-controlled
-typography and layout. The GitHub token field uses the theme colors and continues to mask typed characters.
+The Plugins page, including plugin panels, and the Profile, Local Data, and Update pages use theme colors
+with host-controlled typography and layout. The plugin permissions editor uses `surfaces.popups.palette`
+when supplied and falls back to the shared palette. The GitHub token field uses the theme colors and
+continues to mask typed characters.
 Profile-restore confirmations retain their built-in appearance.
 The [Midnight Tide JavaScript example](../examples/plugins/javascript-red-theme) uses deep blue-green
 surfaces, pale text, mint accents, a dark green selection stripe, and amber favorite stars. It uses lighter

@@ -271,26 +271,23 @@ QWidget *profile_view(const ui_context &context, QWidget *const parent) {
     using namespace ui_helpers;
     auto *service = static_cast<DesktopService *>(context.service);
     auto *widget = new QWidget(parent);
-    auto *layout = new QVBoxLayout(widget);
-    layout->setContentsMargins(24, 20, 24, 24);
-    layout->setSpacing(12);
-    layout->addWidget(label(QCoreApplication::translate("Fora.Deck", "Profile and diagnostics"), "subheading"));
+    auto *layout = settings_layout(widget, QCoreApplication::translate("Fora.Deck", "Profile and diagnostics"));
     auto *diagnostics = new QPlainTextEdit;
     diagnostics->setProperty("rounded_surface", true);
     diagnostics->setReadOnly(true);
-    diagnostics->setMinimumHeight(220);
+    diagnostics->setFixedHeight(appearance::scaled(*context.settings, 148));
     diagnostics->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Current profile diagnostics"));
     layout->addWidget(diagnostics);
     auto *export_button =
         button(QCoreApplication::translate("Fora.Deck", "Export safe diagnostics…"), nullptr, "export");
-    layout->addWidget(export_button);
+    layout->addWidget(export_button, 0, Qt::AlignLeft);
     layout->addWidget(
         label(QCoreApplication::translate(
                   "Fora.Deck",
                   "The diagnostic export contains service versions, mode, and error codes. It excludes the application "
                   "catalog, arguments, settings contents, and tokens."),
               "muted"));
-    layout->addWidget(label(QCoreApplication::translate("Fora.Deck", "Complete profile backup"), "subheading"));
+    settings_section(layout, QCoreApplication::translate("Fora.Deck", "Complete profile backup"));
     layout->addWidget(
         label(QCoreApplication::translate(
                   "Fora.Deck",
@@ -299,9 +296,8 @@ QWidget *profile_view(const ui_context &context, QWidget *const parent) {
               "muted"));
     auto *backup = button(QCoreApplication::translate("Fora.Deck", "Back up profile…"), nullptr, "export");
     auto *restore = button(QCoreApplication::translate("Fora.Deck", "Restore profile…"), nullptr, "import");
-    layout->addWidget(backup);
-    layout->addWidget(restore);
-    layout->addWidget(label(QCoreApplication::translate("Fora.Deck", "Recover application paths"), "subheading"));
+    settings_actions(layout, {backup, restore});
+    settings_section(layout, QCoreApplication::translate("Fora.Deck", "Recover application paths"));
     layout->addWidget(
         label(QCoreApplication::translate(
                   "Fora.Deck",
@@ -309,7 +305,7 @@ QWidget *profile_view(const ui_context &context, QWidget *const parent) {
                   "select its missing application in the library."),
               "muted"));
     auto *recover = button(QCoreApplication::translate("Fora.Deck", "Recover moved folder…"));
-    layout->addWidget(recover);
+    layout->addWidget(recover, 0, Qt::AlignLeft);
     auto *restart_hint =
         label(QCoreApplication::translate(
                   "Fora.Deck",
@@ -317,7 +313,7 @@ QWidget *profile_view(const ui_context &context, QWidget *const parent) {
               "muted");
     layout->addWidget(restart_hint);
     auto *restart = button(QCoreApplication::translate("Fora.Deck", "Restart Fora.Deck"), "primary");
-    layout->addWidget(restart);
+    layout->addWidget(restart, 0, Qt::AlignLeft);
     layout->addStretch();
     const auto update = [=] {
         const auto text = service->diagnostics_text();

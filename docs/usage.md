@@ -4,8 +4,13 @@
 
 ## First launch
 
-Choose discovery, manual entry, or complete profile restoration on the welcome screen. A short tour introduces the interface.
-Reopen the welcome screen in **Settings → General** and the tour in **Settings → Quick help**.
+The quick tour opens the first time you open the library, including for existing profiles that have no tour record yet.
+If you start in the tray or quick search, the tour waits until you open the library.
+Close the window, press **Esc** at any step, or choose **Finish** to dismiss it for this profile.
+You can take the tour again from **Settings → Quick help**.
+
+To find installed applications, add one manually, or restore a complete profile backup, open the welcome screen
+from **Settings → General**.
 
 Choose the interface language in **Settings → General**, then restart. The system language is used by default when supported,
 with English as the fallback. Appearance settings control the theme, text size, and interface animations.
