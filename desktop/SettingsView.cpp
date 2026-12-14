@@ -1230,13 +1230,21 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         error->setVisible(!text.isEmpty());
     };
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
-    buttons->button(QDialogButtonBox::Save)->setText(QCoreApplication::translate("Fora.Deck", "Save"));
-    buttons->button(QDialogButtonBox::Save)->setProperty("primary", true);
+    auto *save = buttons->button(QDialogButtonBox::Save);
+    save->setText(QCoreApplication::translate("Fora.Deck", "Save"));
+    save->setProperty("primary", true);
+    auto *restart = button(QCoreApplication::translate("Fora.Deck", "Restart Fora.Deck"), "primary");
+    restart->setObjectName("restart_profile");
+    buttons->addButton(restart, QDialogButtonBox::ActionRole);
+    QObject::connect(restart, &QPushButton::clicked, service, &DesktopService::restart_application);
     buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("Fora.Deck", "Cancel"));
     buttons->setObjectName("settings_buttons");
     root->addWidget(buttons);
     const auto update_save = [=] {
-        buttons->button(QDialogButtonBox::Save)->setEnabled(!service->profile_busy() && !service->restart_required());
+        save->setVisible(!service->restart_required());
+        save->setEnabled(!service->profile_busy() && !service->restart_required());
+        restart->setVisible(service->restart_required());
+        restart->setEnabled(!service->profile_busy());
     };
     QObject::connect(service, &DesktopService::profile_state_changed, dialog, update_save);
     update_save();

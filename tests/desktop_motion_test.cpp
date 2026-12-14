@@ -53,6 +53,7 @@
 #include "MainWindow.h"
 #include "PathHelpers.h"
 #include "PlatformIntegration.h"
+#include "ProfileBackup.h"
 #include "SearchResults.h"
 #include "WorkspacesView.h"
 
@@ -1652,6 +1653,39 @@ private slots:
         QCOMPARE(preset->currentData().toInt(), 0);
         QCOMPARE(manual->value(), 2);
         dialog->reject();
+    }
+
+    void profile_restore_keeps_restart_in_view() {
+        const auto old_version = QCoreApplication::applicationVersion();
+        const auto restore_version = qScopeGuard([&] { QCoreApplication::setApplicationVersion(old_version); });
+        QCoreApplication::setApplicationVersion("1.2.3");
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.trigger("settings");
+        auto *dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        auto *profile = dialog->findChild<QPushButton *>("settings_profile_category");
+        auto *buttons = dialog->findChild<QDialogButtonBox *>("settings_buttons");
+        QVERIFY(profile && buttons);
+        profile->click();
+        QTemporaryDir destination;
+        QVERIFY(destination.isValid());
+        const auto path = destination.filePath("backup.foradeckprofile");
+        QVERIFY(desktop.service->backup_profile(path));
+        QTRY_VERIFY(!desktop.service->profile_busy() && QFile::exists(path));
+        QVERIFY(desktop.service->restore_profile(path, ProfileBackup::inspect(path).fingerprint));
+        QTRY_VERIFY(desktop.service->restart_required() && !desktop.service->profile_busy());
+        auto *restart = dialog->findChild<QPushButton *>("restart_profile");
+        QVERIFY(restart && restart->isEnabled() && restart->isVisible());
+        QVERIFY(!buttons->button(QDialogButtonBox::Save)->isVisible());
+        for (const auto size : {dialog->size(), dialog->minimumSize()}) {
+            dialog->resize(size);
+            QCoreApplication::processEvents();
+            QVERIFY(dialog->rect().contains(QRect(restart->mapTo(dialog, QPoint()), restart->size())));
+            QCOMPARE(restart->visibleRegion().boundingRect(), restart->rect());
+            QVERIFY(restart->width() >= restart->minimumSizeHint().width());
+            capture_widget(dialog, "restore-" + QString::number(size.width()) + ".png");
+        }
     }
 
     void settings_pages_fit() {

@@ -312,8 +312,6 @@ QWidget *profile_view(const ui_context &context, QWidget *const parent) {
                   "The profile was restored. Restart Fora.Deck to apply its settings before making further changes."),
               "muted");
     layout->addWidget(restart_hint);
-    auto *restart = button(QCoreApplication::translate("Fora.Deck", "Restart Fora.Deck"), "primary");
-    layout->addWidget(restart, 0, Qt::AlignLeft);
     layout->addStretch();
     const auto update = [=] {
         const auto text = service->diagnostics_text();
@@ -326,8 +324,6 @@ QWidget *profile_view(const ui_context &context, QWidget *const parent) {
         restore->setEnabled(replace_allowed);
         recover->setEnabled(replace_allowed && service->is_ready());
         restart_hint->setVisible(service->restart_required());
-        restart->setVisible(service->restart_required());
-        restart->setEnabled(!service->profile_busy());
     };
     QObject::connect(service, &DesktopService::profile_state_changed, widget, update);
     QObject::connect(service, &DesktopService::catalog_changed, widget, update);
@@ -353,7 +349,6 @@ QWidget *profile_view(const ui_context &context, QWidget *const parent) {
         if (!path.isEmpty())
             service->export_diagnostics(path);
     });
-    QObject::connect(restart, &QPushButton::clicked, service, &DesktopService::restart_application);
     update();
     return widget;
 }
