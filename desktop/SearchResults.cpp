@@ -666,11 +666,11 @@ void SearchResults::read_path() {
                     read_path();
                 return;
             }
-            path_watcher.setFuture(QtConcurrent::run(search_results::directory_entries, active_path, generation,
-                                                     active_generation, service.catalog().file_usage, QSet<QString>{},
-                                                     true, service.files->metadata_values(),
-                                                     compact ? QStringList{} : service.tags(),
-                                                     !compact && service.section() == "favorites", dates, sort_mode));
+            path_watcher.setFuture(
+                QtConcurrent::run(search_results::directory_entries, active_path, generation, active_generation,
+                                  service.catalog().file_usage, service.files->saved_path_keys(), true,
+                                  service.files->metadata_values(), compact ? QStringList{} : service.tags(),
+                                  !compact && service.section() == "favorites", dates, sort_mode));
         });
 }
 

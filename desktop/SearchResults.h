@@ -54,7 +54,7 @@ inline constexpr int scan_limit = 20000;
 
 inline QVector<search_entry> directory_entries(
     const QString &request, const std::shared_ptr<std::atomic<quint64>> &generation, const quint64 expected,
-    const QHash<QString, usage_record> &usage = {}, const QSet<QString> &favorites = {},
+    const QHash<QString, usage_record> &usage = {}, const QSet<QString> &saved_paths = {},
     const bool working_files_only = false, const QVariantMap &metadata = {}, const QStringList &required_tags = {},
     const bool favorites_only = false, const QHash<QString, qint64> &added_dates = {}, const int sort_mode = 0) {
     const auto cancelled = [&] { return generation->load() != expected; };
@@ -152,7 +152,7 @@ inline QVector<search_entry> directory_entries(
                                            [&](const auto &tag) { return has_tag(entry.tags, tag); })))
             continue;
         const auto history = usage.value(key);
-        entry.saved = favorites.contains(key);
+        entry.saved = saved_paths.contains(key);
         entry.use_count = history.count;
         entry.last_used = history.last_used;
         entry.rank = pattern || prefix.isEmpty() || name.compare(prefix, Qt::CaseInsensitive) == 0 ? 0 : 1;

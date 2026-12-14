@@ -6,6 +6,7 @@
 #include <memory>
 #include <QCache>
 #include <QObject>
+#include <QSet>
 #include <QStringList>
 #include <QThreadPool>
 #include <QTimer>
@@ -65,6 +66,7 @@ class FileManager : public QObject {
     file_search_mode mode = file_search_mode::off;
     QString scope;
     QVariantMap metadata;
+    QSet<QString> saved_keys;
     QThreadPool scan_pool;
     QThreadPool query_pool;
     // Accessed only by the single query worker; duplicate filenames share prepared search data.
@@ -104,6 +106,7 @@ public:
     void rescan();
     void shutdown();
     QStringList persisted_saved_paths() const;
+    const QSet<QString> &saved_path_keys() const { return saved_keys; }
     void search(const QString &text, quint64 request, QObject *receiver,
                 std::function<void(quint64, QVector<file_match>)> completed,
                 std::shared_ptr<std::atomic<quint64>> field_generation, const QHash<QString, usage_record> &usage = {},

@@ -113,6 +113,15 @@ public:
         window->show();
     }
 
+    void enable_file_search() {
+        QStringList exclusions;
+        for (const auto location :
+             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
+            exclusions.append(QStandardPaths::writableLocation(location));
+        service->files->configure(file_search_mode::basic, {}, exclusions);
+        service->set_searching_files(true);
+    }
+
     QString file(const QString &name, const QByteArray &data) {
         QFile fixture(profile.filePath(name));
         if (!fixture.open(QIODevice::WriteOnly) || fixture.write(data) != data.size())
@@ -1903,6 +1912,40 @@ private slots:
         QTRY_COMPARE(motion->currentValue().toRect(), applications->geometry());
         desktop.service->files->configure(file_search_mode::off);
         QVERIFY(group->isHidden());
+    }
+
+    void path_search_recognizes_saved_files_data() {
+        QTest::addColumn<bool>("compact");
+        QTest::newRow("library") << false;
+        QTest::newRow("quick-search") << true;
+    }
+
+    void path_search_recognizes_saved_files() {
+        QFETCH(bool, compact);
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.enable_file_search();
+        const auto path = desktop.file("note.txt", "notes");
+        QVERIFY(!path.isEmpty());
+        service.files->set_saved(path, true);
+        QTRY_VERIFY(!service.profile_busy());
+        QLineEdit input;
+        SearchResults view(service, input, compact, nullptr, !compact);
+        view.show();
+        input.setText(QDir::toNativeSeparators(path));
+        QTRY_COMPARE(view.model()->index(0, 0).data().toString(), QString("note.txt"));
+        view.setCurrentIndex(view.model()->index(0, 0));
+        view.show_actions();
+        auto *menu = view.findChild<QMenu *>();
+        QVERIFY(menu && !menu->actions().isEmpty());
+        auto *action = menu->actions().last();
+        QCOMPARE(action->text(), QString("Remove from My files"));
+        action->trigger();
+        menu->close();
+        QTRY_VERIFY(!service.profile_busy());
+        QVERIFY(service.files->persisted_saved_paths().isEmpty());
+        QVERIFY(QFile::exists(path));
     }
 
     void file_limit_applies_on_save_and_results_survive_a_tab_switch() {

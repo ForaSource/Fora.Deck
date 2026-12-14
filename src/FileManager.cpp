@@ -276,8 +276,10 @@ FileManager::FileManager(const QString &directory, const QStringList &saved_path
             if (!QFileInfo(path).isAbsolute())
                 continue;
             foradeck::SqliteStatement insert(db.get(), "INSERT OR IGNORE INTO saved VALUES(?)");
-            insert.bind(1, identity(path));
+            const auto key = identity(path);
+            insert.bind(1, key);
             insert.next();
+            saved_keys.insert(key);
         }
         foradeck::sqlite_execute(db.get(), "COMMIT");
     } catch (const std::exception &e) {
@@ -1332,9 +1334,10 @@ void FileManager::update_saved_files(QStringList paths, const bool saved, QObjec
             [this, watcher, receiver = QPointer<QObject>(receiver), completed = std::move(completed)] {
                 auto [outcome, paths] = watcher->result();
                 watcher->deleteLater();
-                if (outcome.error.isEmpty() && (completed || outcome.rejected.isEmpty()))
+                if (outcome.error.isEmpty() && (completed || outcome.rejected.isEmpty())) {
+                    saved_keys = QSet<QString>(paths.cbegin(), paths.cend());
                     emit saved_paths_changed(paths);
-                else if (!completed && !outcome.error.isEmpty())
+                } else if (!completed && !outcome.error.isEmpty())
                     emit error(outcome.error);
                 else if (!completed && !outcome.rejected.isEmpty())
                     emit error(outcome.rejected.cbegin().value());
