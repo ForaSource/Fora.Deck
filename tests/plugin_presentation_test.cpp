@@ -526,6 +526,8 @@ void PluginPresentationTest::red_palette_themes_hover_and_dialog_contents() {
     QCOMPARE(sample(window, *plugin_details, plugin_details->rect().center()), QColor("#ff0000"));
     QCOMPARE(sample(window, *plugin_list, {0, 0}), QColor("#ff4949"));
     QCOMPARE(sample(window, *plugin_details, {0, 0}), QColor("#ff4949"));
+    QCOMPARE(sample(window, *plugin_list, {plugin_list->width() / 2, 0}), QColor("#b33333"));
+    QCOMPARE(sample(window, *plugin_details, {plugin_details->width() / 2, 0}), QColor("#b33333"));
 
     service.navigate("library");
     QTRY_COMPARE(list->model()->rowCount(), 1);

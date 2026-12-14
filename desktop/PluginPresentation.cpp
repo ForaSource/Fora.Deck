@@ -312,7 +312,7 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "QScrollArea%1 > QWidget%1, QScrollArea%1 > QWidget%1 > QWidget%1, QScrollArea%1#settings_navigation "
                 "{ background-color: transparent; }\n"
                 "QPlainTextEdit%1[rounded_surface=\"true\"] { background-color: %6; border: 1px solid %2; }\n"
-                "QListWidget%1#plugin_list, QScrollArea%1#plugin_details { background-color: %6; }\n"
+                "QListWidget%1#plugin_list, QScrollArea%1#plugin_details { background-color: %6; border-color: %9; }\n"
                 "QWidget#plugins_page QLabel%1#plugin_icon, QWidget#plugins_page QLabel%1#plugin_trust { "
                 "background-color: %6; color: %2; }\n"
                 "QWidget#plugins_page QLabel%1#plugin_trust[official=\"true\"] { border-color: %4; color: %5; "
