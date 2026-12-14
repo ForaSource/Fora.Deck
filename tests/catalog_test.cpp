@@ -836,6 +836,61 @@ private slots:
         QCOMPARE(recovered.scenarios.front().steps.front().application_id, editor_id);
     }
 
+#ifdef Q_OS_LINUX
+    void moved_desktop_entry_requires_a_valid_replacement_data() {
+        QTest::addColumn<bool>("change_after_preview");
+        QTest::addColumn<bool>("missing_directory");
+        QTest::newRow("invalid-at-preview") << false << false;
+        QTest::newRow("invalidated-after-preview") << true << false;
+        QTest::newRow("missing-default-directory") << false << true;
+        QTest::newRow("removed-default-directory") << true << true;
+    }
+
+    void moved_desktop_entry_requires_a_valid_replacement() {
+        QFETCH(bool, change_after_preview);
+        QFETCH(bool, missing_directory);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto old_root = directory.filePath("old");
+        const auto new_root = directory.filePath("moved");
+        QVERIFY(QDir().mkpath(new_root));
+        Database db(directory.filePath("profile.db"));
+        app_record app;
+        app.name = "Editor";
+        app.path = QDir(old_root).filePath("org.example.Editor.desktop");
+        const auto id = db.save_application(app);
+
+        const auto replacement = QDir(new_root).filePath("org.example.Editor.desktop");
+        const QByteArray header = "[Desktop Entry]\nType=Application\nName=Editor\n";
+        // An entry that activates over D-Bus does not require an Exec fallback.
+        const auto valid_entry = header + "DBusActivatable=true\n";
+        const auto missing = QFile::encodeName(directory.filePath("removed"));
+        const auto broken_entry = missing_directory ? header + "Exec=\"" +
+                                                          QFile::encodeName(QCoreApplication::applicationFilePath()) +
+                                                          "\"\nPath=" + missing + "\n"
+                                                    : header + "Exec=\"" + missing + "\"\n";
+        QVERIFY(write_file(replacement, change_after_preview ? valid_entry : broken_entry));
+        const auto preview = db.preview_relocation(old_root, new_root);
+        QCOMPARE(preview.size(), 1);
+        QCOMPARE(preview.front().application_id, id);
+        if (change_after_preview) {
+            QVERIFY2(preview.front().issue.isEmpty(), qPrintable(preview.front().issue));
+            QVERIFY(write_file(replacement, broken_entry));
+            QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.apply_relocation(preview));
+        } else {
+            QVERIFY2(!preview.front().issue.isEmpty(), "An unavailable replacement was offered.");
+        }
+        QCOMPARE(db.read().applications.front().path, app.path);
+
+        QVERIFY(write_file(replacement, valid_entry));
+        const auto valid_preview = db.preview_relocation(old_root, new_root);
+        QCOMPARE(valid_preview.size(), 1);
+        QVERIFY2(valid_preview.front().issue.isEmpty(), qPrintable(valid_preview.front().issue));
+        db.apply_relocation(valid_preview);
+        QCOMPARE(db.read().applications.front().path, replacement);
+    }
+#endif
+
     void undo_conflicts_preserve_intervening_changes_data() {
         QTest::addColumn<bool>("edit_scenario");
         QTest::newRow("linked-scenario-edited") << true;
