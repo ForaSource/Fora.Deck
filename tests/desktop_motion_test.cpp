@@ -13,6 +13,7 @@
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -2432,6 +2433,70 @@ private slots:
             QVERIFY(restart->width() >= restart->minimumSizeHint().width());
             capture_widget(dialog, "restore-" + QString::number(size.width()) + ".png");
         }
+    }
+
+    void editors_report_record_saved_when_shortcut_fails_data() {
+        QTest::addColumn<bool>("scenario");
+        QTest::newRow("application") << false;
+        QTest::newRow("scenario") << true;
+    }
+
+    void editors_report_record_saved_when_shortcut_fails() {
+#if !defined(Q_OS_LINUX)
+        QSKIP("The fixture depends on Linux rejecting X11 hotkeys without a display.");
+#else
+        if (QGuiApplication::platformName() != "offscreen" || qEnvironmentVariableIsSet("DISPLAY") ||
+            qEnvironmentVariableIsSet("WAYLAND_DISPLAY") || qEnvironmentVariableIsSet("WAYLAND_SOCKET") ||
+            qEnvironmentVariable("XDG_SESSION_TYPE") == "wayland")
+            QSKIP("This fixture must not register shortcuts on a desktop session.");
+        QFETCH(bool, scenario);
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        app_record record;
+        record.name = "Program";
+        record.path = desktop.application_file("shortcut-test");
+        QVERIFY(!record.path.isEmpty());
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        const auto id = service.catalog().applications.front().id;
+        service.select(id);
+        desktop.trigger(scenario ? "add_scenario" : "edit_application");
+        auto *dialog = desktop.window->findChild<QDialog *>(scenario ? "scenario_editor" : "application_editor");
+        QVERIFY(dialog);
+        if (scenario) {
+            const auto buttons = dialog->findChildren<QPushButton *>();
+            const auto add = std::ranges::find(buttons, QString("+ Add application"), &QPushButton::text);
+            QVERIFY(add != buttons.end());
+            (*add)->click();
+        }
+        auto *name = scenario ? dialog->findChild<QLineEdit *>() : dialog->findChild<QLineEdit *>("application_name");
+        QVERIFY(name);
+        name->setText("Saved despite shortcut failure");
+        auto *shortcut = dialog->findChild<QKeySequenceEdit *>(scenario ? "scenario_hotkey" : "application_hotkey");
+        QVERIFY(shortcut);
+        shortcut->setKeySequence(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_F7));
+        auto *save = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
+        QVERIFY(save && save->isEnabled());
+        save->click();
+        QTRY_VERIFY(save->isEnabled());
+        QVERIFY(dialog->isVisible());
+        if (scenario) {
+            QCOMPARE(service.catalog().scenarios.size(), 1);
+            QCOMPARE(service.catalog().scenarios.front().name, QString("Saved despite shortcut failure"));
+        } else {
+            QCOMPARE(service.model.find(id)->name, QString("Saved despite shortcut failure"));
+        }
+        QVERIFY(service.catalog().target_shortcuts.isEmpty());
+        const auto labels = dialog->findChildren<QLabel *>();
+        const auto error = std::ranges::find_if(labels, [](const auto *label) {
+            return label->isVisible() &&
+                   (label->text().contains("Could not connect to the X11 server for the global shortcut.") ||
+                    label->text().contains("The global shortcut requires an X11-enabled build."));
+        });
+        QVERIFY(error != labels.end());
+        QVERIFY((*error)->text().contains(scenario ? "Scenario saved." : "Application saved."));
+#endif
     }
 
     void settings_pages_fit() {

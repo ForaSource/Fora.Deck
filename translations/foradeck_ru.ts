@@ -1278,6 +1278,14 @@ Applications: %1</source>
         <translation>Сочетание содержит неподдерживаемый модификатор.</translation>
     </message>
     <message>
+        <source>Application saved. Could not change the shortcut: %1</source>
+        <translation>Приложение сохранено. Не удалось изменить горячую клавишу: %1</translation>
+    </message>
+    <message>
+        <source>Scenario saved. Could not change the shortcut: %1</source>
+        <translation>Сценарий сохранён. Не удалось изменить горячую клавишу: %1</translation>
+    </message>
+    <message>
         <source>Could not connect to the X11 server for the global shortcut.</source>
         <translation>Не удалось подключиться к серверу X11 для глобального сочетания.</translation>
     </message>

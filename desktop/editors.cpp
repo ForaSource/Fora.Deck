@@ -848,6 +848,10 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
         error->setVisible(!message.isEmpty());
         request_fit();
     };
+    const auto set_shortcut_error = [=](const QString &details) {
+        set_error(QCoreApplication::translate("Fora.Deck", "Application saved. Could not change the shortcut: %1")
+                      .arg(details));
+    };
     error->hide();
     form_layout->addStretch();
     auto *body = scroll(form);
@@ -1132,7 +1136,7 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
                 else {
                     form->setEnabled(true);
                     update_save();
-                    set_error(result.error.user_message);
+                    set_shortcut_error(result.error.user_message);
                 }
             }
             return;
@@ -1169,7 +1173,7 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
                     dialog->setProperty("waiting_shortcut", false);
                     form->setEnabled(true);
                     update_save();
-                    set_error(shortcut_error);
+                    set_shortcut_error(shortcut_error);
                 }
             } else {
                 form->setEnabled(true);
@@ -1389,6 +1393,10 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
     QObject::connect(up, &QPushButton::clicked, dialog, [=] { move_step(-1); });
     QObject::connect(down, &QPushButton::clicked, dialog, [=] { move_step(1); });
     auto *error = label("", "error");
+    const auto set_shortcut_error = [=](const QString &details) {
+        error->setText(
+            QCoreApplication::translate("Fora.Deck", "Scenario saved. Could not change the shortcut: %1").arg(details));
+    };
     root->addWidget(error);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Save)->setText(QCoreApplication::translate("Fora.Deck", "Save"));
@@ -1442,7 +1450,7 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
                 } else {
                     buttons->button(QDialogButtonBox::Save)->setEnabled(true);
                     save_and_run->setEnabled(true);
-                    error->setText(result.error.user_message);
+                    set_shortcut_error(result.error.user_message);
                 }
             }
             return;
@@ -1465,7 +1473,7 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
                     dialog->setProperty("waiting_shortcut", false);
                     buttons->button(QDialogButtonBox::Save)->setEnabled(true);
                     save_and_run->setEnabled(true);
-                    error->setText(shortcut_error);
+                    set_shortcut_error(shortcut_error);
                 }
             } else {
                 buttons->button(QDialogButtonBox::Save)->setEnabled(true);
