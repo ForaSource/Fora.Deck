@@ -472,6 +472,13 @@ QWidget *library_settings(const ui_context &context, QWidget *) {
     auto *clear_exclusions = button(QCoreApplication::translate("Fora.Deck", "Reset discovery exclusions"));
     settings_actions(layout, {action_button(context.actions.value("discover")), clear_exclusions});
     QObject::connect(clear_exclusions, &QPushButton::clicked, service, &DesktopService::clear_discovery_exclusions);
+    const auto refresh_exclusions = [=] {
+        clear_exclusions->setEnabled(!service->profile_busy() && !service->restart_required() &&
+                                     !service->is_discovering());
+    };
+    QObject::connect(service, &DesktopService::profile_state_changed, clear_exclusions, refresh_exclusions);
+    QObject::connect(service, &DesktopService::discovery_changed, clear_exclusions, refresh_exclusions);
+    refresh_exclusions();
     widget->layout()->addWidget(context.registry->create("discovery_progress", context, widget));
     settings_section(layout, QCoreApplication::translate("Fora.Deck", "Library import and export"));
     widget->layout()->addWidget(

@@ -1135,10 +1135,20 @@ void DesktopService::keep_missing_applications() {
 void DesktopService::clear_discovery_exclusions() {
     if (profile_busy() || restart_pending || is_discovering())
         return;
-    settings.remove("sources/excluded_configurations");
-    settings.remove("sources/dismissed_targets");
-    last_removal_exclusions.clear();
+    QVariantMap previous;
+    for (const auto *key : {"sources/excluded_configurations", "sources/dismissed_targets"}) {
+        if (settings.contains(key))
+            previous.insert(key, settings.value(key));
+        settings.remove(key);
+    }
     settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        for (auto it = previous.cbegin(); it != previous.cend(); ++it)
+            settings.setValue(it.key(), it.value());
+        notify(QCoreApplication::translate("Fora.Deck", "Could not save discovery exclusions."));
+        return;
+    }
+    last_removal_exclusions.clear();
     notify(QCoreApplication::translate("Fora.Deck", "Discovery exclusions cleared."));
 }
 

@@ -2311,6 +2311,56 @@ private slots:
         QCOMPARE(desktop.service->files->persisted_saved_paths(), QStringList{FileManager::saved_path_identity(saved)});
     }
 
+    void reset_discovery_exclusions_waits_for_profile() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.trigger("settings");
+        auto *dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        auto *category = dialog->findChild<QPushButton *>("settings_library_category");
+        QVERIFY(category);
+        category->click();
+        const auto controls = dialog->findChildren<QPushButton *>();
+        const auto reset = std::ranges::find(controls, QString("Reset discovery exclusions"), &QPushButton::text);
+        QVERIFY(reset != controls.end());
+        QVERIFY((*reset)->isEnabled());
+
+        const auto file = desktop.file("busy.txt", "test file");
+        QVERIFY(!file.isEmpty());
+        service.files->set_saved(file, true);
+        QVERIFY(service.profile_busy());
+        QVERIFY(!(*reset)->isEnabled());
+        QTRY_VERIFY(!service.profile_busy());
+        QVERIFY((*reset)->isEnabled());
+    }
+
+    void reset_discovery_exclusions_reports_save_failure() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        const auto key = QStringLiteral("sources/dismissed_targets");
+        const QStringList previous{"previously dismissed application"};
+        service.settings.setValue(key, previous);
+        service.settings.sync();
+        QCOMPARE(service.settings.status(), QSettings::NoError);
+        const auto path = service.settings.fileName();
+        const auto backup = path + ".fixture";
+        QVERIFY(QFile::rename(path, backup));
+        const auto restore_file = qScopeGuard([&] {
+            QDir().rmdir(path);
+            QFile::rename(backup, path);
+        });
+        QVERIFY(QDir().mkdir(path));
+
+        QSignalSpy messages(&service, &DesktopService::message);
+        service.clear_discovery_exclusions();
+        QVERIFY(service.settings.status() != QSettings::NoError);
+        QCOMPARE(messages.size(), 1);
+        QCOMPARE(messages.first().first().toString(), QString("Could not save discovery exclusions."));
+        QCOMPARE(service.settings.value(key).toStringList(), previous);
+    }
+
     void profile_restore_keeps_restart_in_view() {
         const auto old_version = QCoreApplication::applicationVersion();
         const auto restore_version = qScopeGuard([&] { QCoreApplication::setApplicationVersion(old_version); });
