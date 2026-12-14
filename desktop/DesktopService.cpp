@@ -360,6 +360,7 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
 }
 
 DesktopService::~DesktopService() {
+    worker_thread.requestInterruption();
     ++*catalog_profile_revision;
     files->shutdown();
     if (!restart_pending) {
@@ -380,8 +381,8 @@ DesktopService::~DesktopService() {
     discovery_pool.waitForDone();
     launch_profile_queue.clear();
     launch_profile_pool.waitForDone();
-    // Let a queued dismissal reach SQLite even when the user immediately exits.
-    if (first_run_save_pending)
+    // The event loop may already have stopped. Drain queued edits before stopping the catalog thread.
+    if (saving_catalog())
         QMetaObject::invokeMethod(worker, [] { QThread::currentThread()->quit(); }, Qt::QueuedConnection);
     else
         worker_thread.quit();
@@ -520,6 +521,8 @@ void DesktopService::publish_result(const operation_result &result) {
             launching.remove(id);
         workspaces->launch_finished(result);
     }
+    if (result.state != operation_state::loading && catalog_writes.remove(result.id))
+        emit catalog_write_finished(result.state != operation_state::error);
     emit operation_changed(result);
     // Ошибку запуска уже показывает отдельный результат launch; сценарий сохраняет её для своих подписчиков.
     if (result.state == operation_state::error && result.operation != "run_scenario" &&
@@ -531,6 +534,8 @@ void DesktopService::publish_result(const operation_result &result) {
 quint64 DesktopService::enqueue(const QString &operation, std::function<void(Manager &)> task,
                                 const operation_error_source source, const quint64 request_id) {
     const auto id = request_id ? request_id : begin_operation(operation);
+    if (source == operation_error_source::sqlite)
+        catalog_writes.insert(id);
     if ((profile_busy() || restart_pending) && !operation.startsWith("profile_") && operation != "folder" &&
         operation != "diagnostics") {
         QTimer::singleShot(0, this, [this, id, operation] {
@@ -546,6 +551,9 @@ quint64 DesktopService::enqueue(const QString &operation, std::function<void(Man
     const auto queued = QMetaObject::invokeMethod(
         worker,
         [worker = worker, id, operation, source, task = std::move(task)] {
+            // Draining database edits must not start a queued launch or other platform action on exit.
+            if (source == operation_error_source::platform && QThread::currentThread()->isInterruptionRequested())
+                return;
             worker->execute(id, operation, task, source);
         },
         Qt::QueuedConnection);

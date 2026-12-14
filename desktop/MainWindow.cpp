@@ -214,6 +214,19 @@ MainWindow::MainWindow(DesktopService &service)
     connect(&service, &DesktopService::file_selection_changed, this, &MainWindow::refresh_actions);
     connect(&service, &DesktopService::catalog_changed, this, &MainWindow::refresh_actions);
     connect(&service, &DesktopService::profile_state_changed, this, &MainWindow::refresh_actions);
+    connect(&service, &DesktopService::catalog_write_finished, this, [this](bool success) {
+        if (!quitting)
+            return;
+        if (!success) {
+            quitting = false;
+            if (!isVisible() || isMinimized())
+                showNormal();
+            raise();
+            activateWindow();
+        } else if (!this->service.saving_catalog()) {
+            close();
+        }
+    });
     connect(&service, &DesktopService::catalog_changed, this, &MainWindow::offer_tutorial);
     connect(&service, &DesktopService::profile_state_changed, this, &MainWindow::offer_tutorial);
     connect(&service, &DesktopService::discovery_changed, this, &MainWindow::refresh_actions);
@@ -375,7 +388,6 @@ void MainWindow::create_actions() {
     add("quit", QCoreApplication::translate("Fora.Deck", "Quit"), "x", [this] {
         quitting = true;
         close();
-        qApp->quit();
     });
     auto *escape = new QAction(this);
     escape->setShortcut(QKeySequence(Qt::Key_Escape));
@@ -874,6 +886,11 @@ void MainWindow::closeEvent(QCloseEvent *const event) {
         return;
     }
     quitting = true;
+    if (service.saving_catalog()) {
+        // Keep processing results so a failed save can leave the window open and show its error.
+        event->ignore();
+        return;
+    }
     event->accept();
     qApp->quit();
 }

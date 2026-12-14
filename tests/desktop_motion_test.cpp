@@ -186,6 +186,36 @@ private slots:
         qApp->setAttribute(Qt::AA_DontUseNativeDialogs);
     }
 
+    void quit_shows_pending_catalog_errors() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        QSignalSpy messages(desktop.service.get(), &DesktopService::message);
+        desktop.service->save_tag({}, "invalid tag");
+        QVERIFY(desktop.service->saving_catalog());
+        desktop.trigger("quit");
+        QVERIFY(desktop.window->isVisible());
+        QTRY_VERIFY(!desktop.service->saving_catalog());
+        QVERIFY(!messages.isEmpty());
+        QVERIFY(desktop.window->isVisible());
+        QVERIFY(desktop.service->catalog().tags.isEmpty());
+    }
+
+    void closing_drains_queued_catalog_edits() {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        const auto database = profile.filePath("library.sqlite");
+        constexpr int count = 32;
+        {
+            DesktopService service(nullptr, profile.path(), database);
+            QTRY_VERIFY(service.is_ready());
+            for (int i = 0; i < count; ++i)
+                service.save_tag({}, QString("Tag%1").arg(i));
+        }
+        DesktopService reopened(nullptr, profile.path(), database);
+        QTRY_VERIFY(reopened.is_ready());
+        QCOMPARE(reopened.catalog().tags.size(), count);
+    }
+
     void tutorial_dismissal_waits_for_profile_data() {
         QTest::addColumn<bool>("opening");
         QTest::newRow("opening") << true;

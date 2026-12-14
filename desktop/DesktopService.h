@@ -4,6 +4,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <QSet>
 #include <QSettings>
 #include <QThread>
 #include <QThreadPool>
@@ -109,6 +110,7 @@ private:
     int current_schema_version = 0;
     bool first_run = false;
     bool first_run_save_pending = false;
+    QSet<quint64> catalog_writes;
     bool restart_pending = false;
     QString library_file;
     qint64 selected_id = 0;
@@ -147,6 +149,7 @@ public:
     QString library_path() const { return library_file; }
     int schema_version() const { return current_schema_version; }
     bool is_first_run() const { return first_run && !first_run_save_pending; }
+    bool saving_catalog() const { return !catalog_writes.isEmpty(); }
     void complete_onboarding();
     void complete_first_run();
     bool profile_busy() const { return profile_status == operation_state::loading || (files && files->is_saving()); }
@@ -263,6 +266,7 @@ signals:
     void library_open_requested(quint64 request_id);
     void library_restore_requested(quint64 request_id, const QString &path);
     void catalog_changed();
+    void catalog_write_finished(bool success);
     void target_shortcuts_changed();
     void launch_profiles_changed(const QString &path);
     void selection_changed();
