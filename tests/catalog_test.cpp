@@ -837,6 +837,35 @@ private slots:
     }
 
 #ifdef Q_OS_LINUX
+    void moved_activation_only_entry_checks_launch_overrides() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto old_root = directory.filePath("old");
+        const auto new_root = directory.filePath("moved");
+        QVERIFY(QDir().mkpath(new_root));
+        Database db(directory.filePath("profile.db"));
+        app_record app;
+        app.name = "Editor";
+        app.path = QDir(old_root).filePath("org.example.Editor.desktop");
+        app.arguments = "--custom";
+        db.save_application(app);
+        const auto replacement = QDir(new_root).filePath("org.example.Editor.desktop");
+        const QByteArray header = "[Desktop Entry]\nType=Application\nName=Editor\nDBusActivatable=true\n";
+        QVERIFY(write_file(replacement, header));
+        auto preview = db.preview_relocation(old_root, new_root);
+        QCOMPARE(preview.size(), 1);
+        QVERIFY(!preview.front().issue.isEmpty());
+
+        QVERIFY(write_file(replacement,
+                           header + "Exec=\"" + QFile::encodeName(QCoreApplication::applicationFilePath()) + "\"\n"));
+        preview = db.preview_relocation(old_root, new_root);
+        QCOMPARE(preview.size(), 1);
+        QVERIFY2(preview.front().issue.isEmpty(), qPrintable(preview.front().issue));
+        QVERIFY(write_file(replacement, header));
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.apply_relocation(preview));
+        QCOMPARE(db.read().applications.front().path, app.path);
+    }
+
     void moved_desktop_entry_requires_a_valid_replacement_data() {
         QTest::addColumn<bool>("change_after_preview");
         QTest::addColumn<bool>("missing_directory");

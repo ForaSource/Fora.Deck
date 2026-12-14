@@ -513,6 +513,33 @@ private slots:
     }
 
 #ifdef Q_OS_LINUX
+    void scenario_preflight_checks_activation_only_overrides() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QFile file(directory.filePath("org.example.Editor.desktop"));
+        const QByteArray header = "[Desktop Entry]\nType=Application\nName=Editor\nDBusActivatable=true\n";
+        const auto write_entry = [&](const QByteArray &body) {
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                return false;
+            const auto written = file.write(body);
+            file.close();
+            return written == body.size();
+        };
+        QVERIFY(write_entry(header));
+        auto app = Application::resolve_application(file.fileName());
+        app.id = 1;
+        scenario_record scenario;
+        scenario.steps = {{ app.id, 0, true, {} }};
+        QVERIFY(Manager::scenario_issues(scenario, {app}).isEmpty());
+        app.arguments = "--custom";
+        QCOMPARE(Manager::scenario_issues(scenario, {app}).size(), 1);
+        app.arguments.clear();
+        app.working_directory = directory.path();
+        QCOMPARE(Manager::scenario_issues(scenario, {app}).size(), 1);
+        QVERIFY(write_entry(header + "Exec=\"" + QFile::encodeName(QCoreApplication::applicationFilePath()) + "\"\n"));
+        QVERIFY(Manager::scenario_issues(scenario, {app}).isEmpty());
+    }
+
     void scenario_preflight_checks_terminal_availability() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());

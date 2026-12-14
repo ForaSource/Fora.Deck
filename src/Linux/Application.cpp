@@ -347,6 +347,18 @@ QString dbus_service(const desktop_entry &entry) {
     return service;
 }
 
+bool can_activate_dbus(const app_record &record) {
+    return record.arguments.isEmpty() && record.working_directory.isEmpty() &&
+           !Application::requires_fresh_launch(record);
+}
+
+void validate_entry_command(const desktop_entry &entry) {
+    const auto command = entry_command(entry);
+    if (executable_path(command.front()).isEmpty())
+        throw std::invalid_argument(
+            QCoreApplication::translate("Fora.Deck", "The executable specified by Exec is unavailable.").toStdString());
+}
+
 void validate_entry(const desktop_entry &entry) {
     if (entry.values.value("Type") != "Application" || entry.flag("Hidden"))
         throw std::invalid_argument(
@@ -367,13 +379,8 @@ void validate_entry(const desktop_entry &entry) {
         if (dbus_service(entry).isEmpty())
             throw std::invalid_argument(
                 QCoreApplication::translate("Fora.Deck", "Invalid D-Bus service name in .desktop.").toStdString());
-    } else {
-        const auto command = entry_command(entry);
-        if (executable_path(command.front()).isEmpty())
-            throw std::invalid_argument(
-                QCoreApplication::translate("Fora.Deck", "The executable specified by Exec is unavailable.")
-                    .toStdString());
-    }
+    } else
+        validate_entry_command(entry);
 }
 
 bool activate_dbus(const desktop_entry &entry) {
@@ -784,17 +791,18 @@ void Heartbeat::terminate_application(const app_record &application) {
         throw std::runtime_error(errors.join('\n').toStdString());
 }
 
-void Application::validate_terminal_requirement(const app_record &record) {
+void Application::validate_desktop_launch(const app_record &record) {
     if (QFileInfo(record.path).suffix() != "desktop")
         return;
     const auto entry = read_entry(record.path);
-    if (!entry.flag("Terminal"))
-        return;
-    // A standard D-Bus activation can bypass the terminal and Exec entirely.
-    if (!dbus_service(entry).isEmpty() && !requires_fresh_launch(record) && record.arguments.isEmpty() &&
-        record.working_directory.isEmpty())
-        return;
-    (void)terminal_command({});
+    if (!dbus_service(entry).isEmpty()) {
+        if (can_activate_dbus(record))
+            return;
+        // Launch overrides require Exec even when the desktop entry normally uses D-Bus.
+        validate_entry_command(entry);
+    }
+    if (entry.flag("Terminal"))
+        (void)terminal_command({});
 }
 
 QString Application::new_instance_error(const app_record &record) {
@@ -849,8 +857,7 @@ qint64 Application::launch_application(const app_record &record, const launch_mo
     if (QFileInfo(record.path).suffix() == "desktop") {
         const auto entry = read_entry(record.path);
         validate_entry(entry);
-        if (mode != launch_mode::new_instance && !requires_fresh_launch(record) && record.arguments.isEmpty() &&
-            record.working_directory.isEmpty() && activate_dbus(entry))
+        if (mode != launch_mode::new_instance && can_activate_dbus(record) && activate_dbus(entry))
             return 0;
         command = entry_command(entry);
         command.append(user_arguments(record.arguments));

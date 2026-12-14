@@ -1239,16 +1239,21 @@ catalog_import_result Database::import_records(const QVector<app_record> &record
 
 namespace {
 #ifdef Q_OS_LINUX
-QString relocation_launch_issue(const QString &path, const QString &directory) {
+QString relocation_launch_issue(const app_record &record, const path_relocation &change) {
+    const auto &path = change.new_path;
+    const auto &directory = change.new_directory;
     if (QFileInfo(path).suffix() != "desktop")
         return QFileInfo(path).isExecutable()
                    ? QString{}
                    : QCoreApplication::translate("Fora.Deck", "The replacement file is not executable.");
     try {
-        const auto resolved = Application::resolve_application(path);
+        auto resolved = Application::resolve_application(path);
         if (directory.isEmpty() && !resolved.working_directory.isEmpty() &&
             !QFileInfo(resolved.working_directory).isDir())
             return QCoreApplication::translate("Fora.Deck", "The replacement working directory was not found.");
+        resolved.arguments = record.arguments;
+        resolved.working_directory = directory;
+        Application::validate_desktop_launch(resolved);
         return {};
     } catch (const std::exception &error) {
         return QString::fromUtf8(error.what());
@@ -1294,7 +1299,7 @@ QVector<path_relocation> Database::preview_relocation(const QString &old_root, c
             change.issue = QCoreApplication::translate("Fora.Deck", "The replacement file was not found.");
 #ifdef Q_OS_LINUX
         else
-            change.issue = relocation_launch_issue(replacement, change.new_directory);
+            change.issue = relocation_launch_issue(record, change);
 #endif
         if (change.issue.isEmpty() && !change.new_directory.isEmpty() && !QFileInfo(change.new_directory).isDir())
             change.issue = QCoreApplication::translate("Fora.Deck", "The replacement working directory was not found.");
@@ -1330,7 +1335,7 @@ void Database::apply_relocation(const QVector<path_relocation> &changes) {
                 QCoreApplication::translate("Fora.Deck", "A replacement application file is unavailable.")
                     .toStdString());
 #ifdef Q_OS_LINUX
-        if (const auto issue = relocation_launch_issue(change.new_path, change.new_directory); !issue.isEmpty())
+        if (const auto issue = relocation_launch_issue(*record, change); !issue.isEmpty())
             throw std::invalid_argument(issue.toStdString());
 #endif
         auto updated = *record;
