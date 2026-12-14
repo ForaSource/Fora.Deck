@@ -25,6 +25,7 @@ private:
     QJsonObject branding;
     bool quitting = false;
     bool tutorial_pending = false;
+    bool tutorial_dismissed = false;
     void offer_tutorial();
     void show_welcome();
     void show_tutorial();

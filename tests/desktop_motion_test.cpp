@@ -186,6 +186,35 @@ private slots:
         qApp->setAttribute(Qt::AA_DontUseNativeDialogs);
     }
 
+    void tutorial_dismissal_waits_for_profile_data() {
+        QTest::addColumn<bool>("opening");
+        QTest::newRow("opening") << true;
+        QTest::newRow("saving-file") << false;
+    }
+
+    void tutorial_dismissal_waits_for_profile() {
+        QFETCH(bool, opening);
+        TestDesktop desktop;
+        if (!opening)
+            QTRY_VERIFY(desktop.service->is_ready());
+        desktop.trigger("tutorial");
+        auto *dialog = desktop.window->findChild<QDialog *>("tutorial");
+        QVERIFY(dialog);
+        if (opening) {
+            QVERIFY(!desktop.service->is_ready());
+        } else {
+            desktop.service->files->set_saved(desktop.file("notes.txt", "notes"), true);
+            QVERIFY(desktop.service->profile_busy());
+        }
+        dialog->reject();
+        QTRY_VERIFY(desktop.service->is_ready() && !desktop.service->profile_busy());
+        QVERIFY(!desktop.service->is_first_run());
+        QVERIFY(desktop.service->settings.value("onboarding/completed").toBool());
+        desktop.reopen();
+        QTRY_VERIFY(desktop.service->is_ready());
+        QVERIFY(!desktop.service->is_first_run());
+    }
+
     void first_run_tutorial_data() {
         QTest::addColumn<QString>("dismissal");
         QTest::newRow("close") << QString("close");

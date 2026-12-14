@@ -577,8 +577,14 @@ void MainWindow::show_library() {
 }
 
 void MainWindow::offer_tutorial() {
-    if (!tutorial_pending || !isVisible() || !service.is_ready() || service.profile_busy() ||
-        service.restart_required())
+    if (!service.is_ready() || service.profile_busy() || service.restart_required())
+        return;
+    if (tutorial_dismissed) {
+        tutorial_dismissed = false;
+        service.complete_first_run();
+        service.complete_onboarding();
+    }
+    if (!tutorial_pending || !isVisible())
         return;
     tutorial_pending = false;
     if (service.is_first_run())
@@ -703,8 +709,8 @@ void MainWindow::show_tutorial() {
     dialog->setObjectName("tutorial");
     connect(dialog, &QDialog::finished, this, [this] {
         tutorial_pending = false;
-        service.complete_first_run();
-        service.complete_onboarding();
+        tutorial_dismissed = true;
+        offer_tutorial();
     });
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "A quick tour of Fora.Deck"));
