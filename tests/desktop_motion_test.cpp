@@ -263,6 +263,43 @@ private slots:
         QVERIFY(!desktop.service->is_first_run());
     }
 
+    void large_text_keeps_navigation_and_plugin_actions_separate() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.service->settings.setValue("appearance/text_scale", 200);
+        desktop.service->settings.setValue("appearance/theme", "light");
+        emit desktop.service->appearance_changed();
+        desktop.service->navigate("plugins");
+        auto *navigation = desktop.window->findChild<QScrollArea *>("navigation");
+        auto *page = desktop.window->findChild<QWidget *>("plugins_page");
+        QVERIFY(navigation && page);
+        auto *brand = navigation->findChild<QLabel *>("brand_wordmark");
+        auto *tabs = page->findChild<QTabBar *>("application_options_tabs");
+        auto *reload = page->findChild<QPushButton *>("refresh_plugins");
+        auto *add = page->findChild<QPushButton *>("add_plugin_manifest");
+        QVERIFY(brand && tabs && reload && add);
+        for (const auto size : {QSize(960, 640), QSize(1280, 720)}) {
+            desktop.window->resize(size);
+            desktop.service->notify("Plugin notification");
+            QCoreApplication::processEvents();
+            capture_widget(desktop.window.get(), "plugins-" + QString::number(size.width()) + ".png");
+            QVERIFY(brand->height() >= brand->minimumSizeHint().height());
+            QCOMPARE(navigation->horizontalScrollBar()->maximum(), 0);
+            QVERIFY(navigation->verticalScrollBar()->maximum() > 0);
+            int bottom = brand->geometry().bottom();
+            for (auto *button :
+                 navigation->widget()->findChildren<QPushButton *>(QString{}, Qt::FindDirectChildrenOnly)) {
+                if (!button->property("navigation_section").isValid())
+                    continue;
+                QVERIFY(button->y() > bottom);
+                bottom = button->geometry().bottom();
+            }
+            QVERIFY(navigation->findChild<QLineEdit *>()->y() > bottom);
+            QVERIFY(!reload->geometry().intersects(add->geometry()));
+            QVERIFY(tabs->y() > qMax(reload->geometry().bottom(), add->geometry().bottom()));
+        }
+    }
+
     void sidebar_tag_style_survives_rename_and_restart() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());

@@ -151,6 +151,8 @@ public:
     PluginPage(const QSettings &settings, QWidget *parent)
         : QWidget(parent), comparison_width(appearance::scaled(settings, 580)) {
         setObjectName("plugins_page");
+        // Let the viewport width drive reflow even while the header is laid out in one row.
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         const int gap = appearance::scaled(settings, 12);
         content->setSpacing(gap);
         header->setSpacing(gap);

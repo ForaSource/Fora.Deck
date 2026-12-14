@@ -53,7 +53,7 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
     pages->addWidget(context.registry->create("workspaces", context, pages));
     auto *plugin_manager = context.window->findChild<PluginManager *>(QString{}, Qt::FindDirectChildrenOnly);
     if (plugin_manager)
-        pages->addWidget(plugin_manager->create_page(pages));
+        pages->addWidget(scroll(plugin_manager->create_page(pages)));
     auto *transition = new PageTransition(pages);
     body->addWidget(transition, 1);
     auto *notice = new NotificationBanner(*context.settings, 20);

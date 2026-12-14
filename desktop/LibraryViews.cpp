@@ -618,6 +618,7 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         item->setIcon(appearance::icon(link[2]));
         item->setProperty("appearance_icon", link[2]);
         item->setProperty("navigation_section", link[0]);
+        item->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         item->setChecked(link[0] == "library");
         if (link[0] == "library") {
             const auto update_mode = [=] {
@@ -802,7 +803,12 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
     layout->addWidget(action_button(context.actions.value("tutorial"), true));
     rebuild();
     apply_plugin_region(service, "navigation", widget, region_items);
-    return widget;
+    auto *area = scroll(widget);
+    QObject::connect(service, &DesktopService::navigation_changed, area, [=] {
+        if (auto *current = group->checkedButton())
+            area->ensureWidgetVisible(current, 0, 4);
+    });
+    return area;
 }
 
 QWidget *my_files(const ui_context &context, QWidget *const parent) {
