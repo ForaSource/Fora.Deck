@@ -800,8 +800,12 @@ void Application::validate_terminal_requirement(const app_record &record) {
 QString Application::new_instance_error(const app_record &record) {
     if (!file_target(record))
         return QCoreApplication::translate("Fora.Deck", "This target supports activation only.");
-    if (QFileInfo(record.path).suffix() != "desktop")
+    if (QFileInfo(record.path).suffix() != "desktop") {
+        if (executable_path(record.path).isEmpty())
+            return QCoreApplication::translate("Fora.Deck",
+                                               "The application executable is unavailable or is not executable.");
         return {};
+    }
     try {
         const auto entry = read_entry(record.path);
         validate_entry(entry);

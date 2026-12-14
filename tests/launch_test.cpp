@@ -362,6 +362,31 @@ private slots:
         QCOMPARE(windows.front().profile_id, "profile:.");
     }
 
+#ifdef Q_OS_LINUX
+    void new_instance_requires_executable_permission() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QFile script(directory.filePath("script"));
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        QVERIFY(script.write("#!/bin/sh\nexit 0\n") > 0);
+        script.close();
+        constexpr auto executable = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner;
+        QVERIFY(script.setPermissions(executable));
+        const auto app = Application::resolve_application(script.fileName());
+        QVERIFY(Application::new_instance_error(app).isEmpty());
+
+        QVERIFY(script.setPermissions(executable & ~QFileDevice::ExeOwner));
+        QVERIFY(QFileInfo(script).isFile());
+        QVERIFY(!QFileInfo(script).isExecutable());
+        // Losing execute permission must not make discovery treat the file as missing.
+        QVERIFY(Application::target_available(app));
+        QVERIFY(!Application::new_instance_error(app).isEmpty());
+
+        QVERIFY(script.setPermissions(executable));
+        QVERIFY(Application::new_instance_error(app).isEmpty());
+    }
+#endif
+
     void reads_firefox_session_tabs() {
         QTemporaryDir profile;
         QVERIFY(profile.isValid());
