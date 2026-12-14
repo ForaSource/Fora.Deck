@@ -784,6 +784,19 @@ void Heartbeat::terminate_application(const app_record &application) {
         throw std::runtime_error(errors.join('\n').toStdString());
 }
 
+void Application::validate_terminal_requirement(const app_record &record) {
+    if (QFileInfo(record.path).suffix() != "desktop")
+        return;
+    const auto entry = read_entry(record.path);
+    if (!entry.flag("Terminal"))
+        return;
+    // A standard D-Bus activation can bypass the terminal and Exec entirely.
+    if (!dbus_service(entry).isEmpty() && !requires_fresh_launch(record) && record.arguments.isEmpty() &&
+        record.working_directory.isEmpty())
+        return;
+    (void)terminal_command({});
+}
+
 QString Application::new_instance_error(const app_record &record) {
     if (!file_target(record))
         return QCoreApplication::translate("Fora.Deck", "This target supports activation only.");

@@ -605,6 +605,7 @@ QStringList Manager::scenario_issues(const scenario_record &record, const QVecto
 #ifdef Q_OS_LINUX
             if (Application::file_target(app)) {
                 const auto resolved = Application::resolve_application(app.path);
+                Application::validate_terminal_requirement(app);
                 if (app.working_directory.isEmpty() && !resolved.working_directory.isEmpty() &&
                     !QFileInfo(resolved.working_directory).isDir())
                     throw std::invalid_argument(

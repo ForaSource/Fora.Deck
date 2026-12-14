@@ -487,6 +487,51 @@ private slots:
         QVERIFY(!Manager::scenario_issues(scenario, {app}).isEmpty());
     }
 
+#ifdef Q_OS_LINUX
+    void scenario_preflight_checks_terminal_availability() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto old_path = qgetenv("PATH");
+        const auto old_terminal = qgetenv("TERMINAL");
+        const auto restore_env = qScopeGuard([&] {
+            if (old_path.isNull())
+                qunsetenv("PATH");
+            else
+                qputenv("PATH", old_path);
+            if (old_terminal.isNull())
+                qunsetenv("TERMINAL");
+            else
+                qputenv("TERMINAL", old_terminal);
+        });
+        QVERIFY(qputenv("PATH", QFile::encodeName(directory.path())));
+        QVERIFY(qunsetenv("TERMINAL"));
+        const auto executable = QCoreApplication::applicationFilePath();
+        QVERIFY(!executable.contains('"'));
+        const auto fixture = [&](const QString &name, const bool terminal) {
+            QFile file(directory.filePath(name + ".desktop"));
+            if (!file.open(QIODevice::WriteOnly))
+                return QString{};
+            const auto body = QString("[Desktop Entry]\nType=Application\nName=Fixture\nExec=\"%1\"\nTerminal=%2\n")
+                                  .arg(executable, terminal ? "true" : "false")
+                                  .toUtf8();
+            return file.write(body) == body.size() ? file.fileName() : QString{};
+        };
+        auto app = Application::resolve_application(fixture("terminal", true));
+        app.id = 1;
+        scenario_record scenario;
+        scenario.steps = {{ app.id, 0, true, {} }};
+        const auto issues = Manager::scenario_issues(scenario, {app});
+        QCOMPARE(issues.size(), 1);
+        QVERIFY(issues.front().contains("requires a terminal"));
+        QVERIFY(qputenv("TERMINAL", QFile::encodeName(executable)));
+        QVERIFY(Manager::scenario_issues(scenario, {app}).isEmpty());
+        QVERIFY(qunsetenv("TERMINAL"));
+        app.path = fixture("windowed", false);
+        QVERIFY(!app.path.isEmpty());
+        QVERIFY(Manager::scenario_issues(scenario, {app}).isEmpty());
+    }
+#endif
+
     void monitoring_switches_keep_running_detection() {
         Manager manager({}, std::make_shared<std::atomic<quint64>>(0));
         app_record app;
