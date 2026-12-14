@@ -2275,6 +2275,14 @@ QWidget *application_menu(const ui_context &context, QWidget *const parent) {
         menu->addAction(context.actions.value(id));
     auto *service = static_cast<DesktopService *>(context.service);
     const auto ids = service->selections();
+    const auto selected = service->selection();
+    const auto close_if_selection_changed = [menu, service, ids, selected] {
+        // Shared actions use the current selection, not the row that opened this menu.
+        if (service->selection() != selected || service->selections() != ids)
+            menu->close();
+    };
+    QObject::connect(service, &DesktopService::selection_changed, menu, close_if_selection_changed);
+    QObject::connect(service, &DesktopService::selections_changed, menu, close_if_selection_changed);
     if (ids.size() > 1) {
         auto *favorites =
             menu->addMenu(appearance::icon("favorite"), QCoreApplication::translate("Fora.Deck", "Favorites"));

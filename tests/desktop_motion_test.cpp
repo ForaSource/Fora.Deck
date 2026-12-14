@@ -931,6 +931,40 @@ private slots:
         QVERIFY(prompt.contains("Alpha"));
     }
 
+    void application_menu_closes_when_its_selection_changes() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        for (const auto &name : {QString("Alpha"), QString("Beta")}) {
+            app_record record;
+            record.name = name;
+            record.path = desktop.application_file(name);
+            QVERIFY(!record.path.isEmpty());
+            QVERIFY(service.save_application(record));
+        }
+        QTRY_COMPARE(service.catalog().applications.size(), 2);
+        const auto beta = service.catalog().applications.back().id;
+        auto *view = desktop.window->findChild<QTreeView *>("application_list");
+        QVERIFY(view && view->isVisible());
+        const auto position = view->visualRect(view->model()->index(0, 0)).center();
+        QVERIFY(view->viewport()->rect().contains(position));
+        bool menu_opened = false;
+        bool remained_open = true;
+        QTimer::singleShot(0, view, [&] {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (!menu)
+                return;
+            menu_opened = true;
+            service.filter.set_query("Beta");
+            remained_open = menu->isVisible();
+            menu->close();
+        });
+        emit view->customContextMenuRequested(position);
+        QVERIFY(menu_opened);
+        QCOMPARE(service.selection(), beta);
+        QVERIFY(!remained_open);
+    }
+
     void scenarios_recheck_after_removing_a_saved_file() {
         TestDesktop desktop;
         auto &service = *desktop.service;
