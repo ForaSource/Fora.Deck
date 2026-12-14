@@ -801,15 +801,17 @@ private slots:
     }
 
     void scenario_check_survives_file_writes_data() {
-        QTest::addColumn<bool>("before_check");
+        QTest::addColumn<QString>("phase");
         QTest::addColumn<bool>("cancel");
-        QTest::newRow("write before check is queued") << true << false;
-        QTest::newRow("write while check result is delivered") << false << false;
-        QTest::newRow("stop during write") << false << true;
+        QTest::newRow("write before check is queued") << QString("before") << false;
+        QTest::newRow("write while check result is delivered") << QString("result") << false;
+        QTest::newRow("stop during write") << QString("result") << true;
+        QTest::newRow("step due during write") << QString("step") << false;
+        QTest::newRow("stop while step waits for write") << QString("step") << true;
     }
 
     void scenario_check_survives_file_writes() {
-        QFETCH(bool, before_check);
+        QFETCH(QString, phase);
         QFETCH(bool, cancel);
         TestDesktop desktop;
         auto &service = *desktop.service;
@@ -832,13 +834,20 @@ private slots:
             if (started_write || !service.is_scenario_active())
                 return;
             started_write = true;
+            if (cancel && phase == "step")
+                QTimer::singleShot(0, &service, &DesktopService::cancel_scenario);
             service.files->set_saved(local_file, true);
             QVERIFY(service.profile_busy());
-            if (cancel)
+            if (cancel && phase != "step")
                 service.cancel_scenario();
         };
-        if (before_check)
+        if (phase == "before")
             connect(&service, &DesktopService::scenario_changed, this, write_file);
+        else if (phase == "step")
+            connect(&service, &DesktopService::scenario_steps_changed, this, [&] {
+                if (service.scenario_step_status(0) == "Launching")
+                    write_file();
+            });
         else
             connect(&service, &DesktopService::scenario_check_changed, this, [&](const qint64 checked) {
                 if (checked == scenario_id)
@@ -851,7 +860,10 @@ private slots:
         QVERIFY(service.files->persisted_saved_paths().contains(local_file));
         if (cancel) {
             QCOMPARE(service.model.find(app_id)->launch_count, 0);
-            QVERIFY(service.scenario_run_steps().isEmpty());
+            if (phase == "step")
+                QCOMPARE(service.scenario_step_status(0), QString("Skipped"));
+            else
+                QVERIFY(service.scenario_run_steps().isEmpty());
         } else {
             QTRY_COMPARE_WITH_TIMEOUT(service.model.find(app_id)->launch_count, 1, 1500);
         }

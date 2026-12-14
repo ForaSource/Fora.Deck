@@ -50,8 +50,12 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
     connect(files, &FileManager::error, this, &DesktopService::notify);
     connect(files, &FileManager::busy_changed, this, [this] {
         emit profile_state_changed();
-        if (pending_scenario_id && !profile_busy() && !scenario_check_requests.contains(pending_scenario_id))
+        if (profile_busy())
+            return;
+        if (pending_scenario_id && !scenario_check_requests.contains(pending_scenario_id))
             check_scenario(pending_scenario_id, true);
+        else if (scenario_status == operation_state::loading && step_states.value(step_index) == "waiting_files")
+            scenario_timer.start(0);
     });
     connect(files, &FileManager::configuration_changed, this, [this] {
         if (!files->is_enabled())
@@ -343,10 +347,20 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
         }
     });
     connect(&scenario_timer, &QTimer::timeout, this, [this] {
-        if (is_scenario_active() && step_index < pending_steps.size()) {
+        if (scenario_status == operation_state::loading && step_index < pending_steps.size()) {
+            if (!files->is_saving()) {
+                step_states[step_index] = "launching";
+                emit scenario_steps_changed();
+                if (scenario_status != operation_state::loading)
+                    return;
+            }
+            // A write may also start in a direct slot above. Resume this step without repeating its delay.
+            if (files->is_saving()) {
+                step_states[step_index] = "waiting_files";
+                emit scenario_steps_changed();
+                return;
+            }
             const auto &step = pending_steps[step_index];
-            step_states[step_index] = "launching";
-            emit scenario_steps_changed();
             quint64 request = 0;
             if (step.launch_profile.isEmpty())
                 request = request_launch(step.application_id, false, true);
@@ -356,6 +370,8 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
             if (!request && is_scenario_active()) {
                 step_states[step_index] = "error";
                 finish_scenario(operation_state::error);
+                emit scenario_changed(QCoreApplication::translate(
+                    "Fora.Deck", "The scenario stopped because an application could not be launched."));
             }
         }
     });
@@ -973,7 +989,7 @@ void DesktopService::finish_scenario(const operation_state state, const operatio
     scenario_status = state;
     scenario_timer.stop();
     for (auto &step_state : step_states)
-        if (step_state == "waiting" || step_state == "delaying")
+        if (step_state == "waiting" || step_state == "waiting_files" || step_state == "delaying")
             step_state = "skipped";
     clear_stale_scenario_run();
     emit scenario_steps_changed();
@@ -1003,7 +1019,7 @@ QString DesktopService::scenario_step_status(const qsizetype index) const {
         return {};
     const auto &state = step_states[index];
     QString text;
-    if (state == "waiting")
+    if (state == "waiting" || state == "waiting_files")
         text = QCoreApplication::translate("Fora.Deck", "Waiting");
     else if (state == "delaying")
         text = QCoreApplication::translate("Fora.Deck", "Delay");
