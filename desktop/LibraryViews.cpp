@@ -2512,7 +2512,8 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
     detail_layout->addWidget(issues);
     const auto check_selected = [=] {
         const auto id = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toLongLong() : 0;
-        const bool can_check = id && !service->is_scenario_active() && service->section() == "scenarios";
+        const bool can_check = id && !service->is_scenario_active() && !service->profile_busy() &&
+                               !service->restart_required() && service->section() == "scenarios";
         if (can_check)
             service->check_scenario(id);
         const bool checked = service->scenario_checked(id);
@@ -2528,6 +2529,7 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
     };
     QObject::connect(list, &QListWidget::currentRowChanged, widget, [=] { check_selected(); });
     QObject::connect(service, &DesktopService::navigation_changed, widget, check_selected);
+    QObject::connect(service, &DesktopService::profile_state_changed, widget, check_selected);
     QObject::connect(service, &DesktopService::scenario_check_changed, widget, [=](const qint64 id) {
         if (!id || (list->currentItem() && list->currentItem()->data(Qt::UserRole).toLongLong() == id))
             check_selected();

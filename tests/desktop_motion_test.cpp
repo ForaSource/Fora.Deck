@@ -869,6 +869,53 @@ private slots:
         }
     }
 
+    void scenarios_recheck_after_removing_a_saved_file() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        app_record program;
+        program.name = "Scenario test";
+        program.path = desktop.application_file("scenario-navigation");
+        QVERIFY(!program.path.isEmpty());
+        QVERIFY(service.save_application(program));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        const auto app_id = service.catalog().applications.front().id;
+        QVERIFY(service.save_scenario({0, "Test scenario", {{app_id, 0, true, {}}}}));
+        QTRY_COMPARE(service.catalog().scenarios.size(), 1);
+        const auto id = service.catalog().scenarios.front().id;
+        const auto path = desktop.file("notes.txt", "test file");
+        QVERIFY(!path.isEmpty());
+        service.files->set_saved(path, true);
+        QTRY_VERIFY(!service.profile_busy());
+        service.navigate("files");
+        auto *files = desktop.window->findChild<QTreeWidget *>("my_files_list");
+        QVERIFY(files);
+        QTRY_COMPARE(files->topLevelItemCount(), 1);
+        files->setCurrentItem(files->topLevelItem(0));
+        const auto buttons = desktop.window->findChildren<QPushButton *>();
+        const auto remove = std::ranges::find(buttons, QString("Remove from My files"), &QPushButton::text);
+        const auto scenarios = std::ranges::find_if(buttons, [](const auto *button) {
+            return button->property("navigation_section").toString() == "scenarios";
+        });
+        const auto run = std::ranges::find(buttons, QString("Run scenario"), &QPushButton::text);
+        QVERIFY(remove != buttons.end() && scenarios != buttons.end() && run != buttons.end());
+
+        (*remove)->click();
+        QVERIFY(service.profile_busy());
+        (*scenarios)->click();
+        QCOMPARE(service.section(), QString("scenarios"));
+        QTRY_VERIFY(!service.profile_busy());
+        QTRY_VERIFY_WITH_TIMEOUT(service.scenario_checked(id), 1500);
+        QVERIFY((*run)->isEnabled());
+
+        service.files->set_saved(path, true);
+        QVERIFY(service.profile_busy());
+        QVERIFY(!(*run)->isEnabled());
+        QTRY_VERIFY(!service.profile_busy());
+        QTRY_VERIFY((*run)->isEnabled());
+        QCOMPARE(service.model.find(app_id)->launch_count, 0);
+    }
+
     void scenario_launch_profile_fits_heading_and_selection() {
         QTranslator translator;
         if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
