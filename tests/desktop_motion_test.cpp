@@ -211,6 +211,44 @@ private slots:
         QVERIFY(desktop.service->catalog().tags.isEmpty());
     }
 
+    void quit_shows_pending_export_errors_data() {
+        QTest::addColumn<QString>("operation");
+        QTest::newRow("profile-backup") << QString("profile_backup");
+        QTest::newRow("catalog-export") << QString("export");
+        QTest::newRow("diagnostic-report") << QString("diagnostics");
+    }
+
+    void quit_shows_pending_export_errors() {
+        QFETCH(QString, operation);
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("missing/output");
+        QSignalSpy operations(&service, &DesktopService::operation_changed);
+        QSignalSpy messages(&service, &DesktopService::message);
+        if (operation == "profile_backup")
+            QVERIFY(service.backup_profile(path));
+        else if (operation == "export")
+            service.export_catalog(path);
+        else
+            QVERIFY(service.export_diagnostics(path));
+
+        desktop.trigger("quit");
+        QVERIFY(desktop.window->isVisible());
+        const auto export_failed = [&] {
+            return std::ranges::any_of(operations, [&](const auto &event) {
+                const auto result = event.front().template value<operation_result>();
+                return result.operation == operation && result.state == operation_state::error;
+            });
+        };
+        QTRY_VERIFY(export_failed());
+        QVERIFY(!messages.isEmpty());
+        QVERIFY(desktop.window->isVisible());
+        QVERIFY(!QFile::exists(path));
+    }
+
     void closing_drains_queued_catalog_edits() {
         QTemporaryDir profile;
         QVERIFY(profile.isValid());
