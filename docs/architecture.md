@@ -91,7 +91,7 @@ The [plugin SDK](../sdk/foradeck/plugin_v1.h) exposes catalog collections and a
 declarative UI. JavaScript runs in a separate platform sandbox. Fora.Deck owns
 catalog validation, permissions, confirmation dialogs, persistence and widget creation.
 Plugin permissions and approved package digests belong to the local profile.
-[PluginMarket](../src/plugin_market.cpp) reads the GitHub registry on demand. It checks Git blob IDs and stages
+[PluginMarket](../src/PluginMarket.cpp) reads the GitHub registry on demand. It checks Git blob IDs and stages
 downloads outside the discovery directory. [PluginManager](../desktop/PluginManager.cpp) records market provenance
 separately from execution approval and refreshes the normal package list after installation or removal.
 [PluginPresentation](../desktop/PluginPresentation.cpp) validates theme descriptors and applies them to hosted Qt

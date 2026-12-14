@@ -6,7 +6,7 @@
 #include <QPointer>
 #include <utility>
 
-#include "plugin_protocol.h"
+#include "PluginProtocol.h"
 #include "PluginRunner.h"
 
 #ifdef Q_OS_WIN

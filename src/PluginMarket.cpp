@@ -11,7 +11,7 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 
-#include "plugin_market.h"
+#include "PluginMarket.h"
 
 namespace foradeck {
 namespace {

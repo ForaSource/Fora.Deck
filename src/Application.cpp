@@ -857,7 +857,7 @@ QVector<app_record> Application::discover_steam(const QStringList &roots, QVecto
 #include <QStandardPaths>
 #include <QUrl>
 
-#include "browser_session.h"
+#include "BrowserSession.h"
 #include "WorkspaceTypes.h"
 
 QString Application::browser_family(const app_record &record) {

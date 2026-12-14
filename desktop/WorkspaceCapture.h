@@ -1,6 +1,6 @@
 #pragma once
 
-#include "browser_session.h"
+#include "BrowserSession.h"
 #include "CatalogTypes.h"
 #include "WorkspaceWindowBackend.h"
 

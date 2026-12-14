@@ -5,8 +5,8 @@
 #include <memory>
 #include <QSettings>
 
-#include "plugin_market.h"
 #include "PluginCatalog.h"
+#include "PluginMarket.h"
 #include "PluginPackage.h"
 #include "PluginPresentation.h"
 

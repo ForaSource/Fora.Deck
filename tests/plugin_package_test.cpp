@@ -4,7 +4,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
-#include "plugin_market.h"
+#include "PluginMarket.h"
 #include "PluginPackage.h"
 
 namespace {

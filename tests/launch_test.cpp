@@ -9,8 +9,8 @@
 #include <QtTest>
 #include <QUuid>
 
-#include "browser_session.h"
 #include "browser_session_fixture.h"
+#include "BrowserSession.h"
 #include "LaunchArguments.h"
 #include "Manager.h"
 

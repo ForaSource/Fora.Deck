@@ -29,8 +29,8 @@
 #include "Database.h"
 #include "DesktopService.h"
 #include "MainWindow.h"
-#include "plugin_market.h"
 #include "PluginManager.h"
+#include "PluginMarket.h"
 #include "PluginPackage.h"
 #include "PluginPresentation.h"
 

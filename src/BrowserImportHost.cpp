@@ -19,7 +19,7 @@
 #include <unistd.h>
 #endif
 
-#include "browser_import_protocol.h"
+#include "BrowserImportProtocol.h"
 
 namespace {
 int reply(const QByteArray &message) {

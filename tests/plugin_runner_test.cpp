@@ -5,7 +5,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
-#include "plugin_protocol.h"
+#include "PluginProtocol.h"
 #include "PluginRunner.h"
 
 namespace {

@@ -49,8 +49,8 @@
 
 #include "appearance.h"
 #include "browser_import.h"
-#include "browser_import_protocol.h"
 #include "browser_session_fixture.h"
+#include "BrowserImportProtocol.h"
 #include "DesktopService.h"
 #include "MainWindow.h"
 #include "PathHelpers.h"

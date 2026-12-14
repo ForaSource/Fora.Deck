@@ -11,8 +11,8 @@
 #include <QtEndian>
 #include <tuple>
 
-#include "browser_import_protocol.h"
-#include "browser_session.h"
+#include "BrowserImportProtocol.h"
+#include "BrowserSession.h"
 #include "SqliteHelpers.h"
 #include "WorkspaceTypes.h"
 
