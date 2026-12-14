@@ -1174,8 +1174,8 @@ Applications: %1</source>
         <translation>Удалить сценарий</translation>
     </message>
     <message>
-        <source>Remove the selected scenario?</source>
-        <translation>Удалить выбранный сценарий?</translation>
+        <source>Remove scenario “%1”?</source>
+        <translation>Удалить сценарий «%1»?</translation>
     </message>
     <message>
         <source>Application details</source>

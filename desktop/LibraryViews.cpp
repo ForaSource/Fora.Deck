@@ -2591,7 +2591,6 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
         const bool has = list->count() > 0;
         run->setEnabled(has && !service->is_scenario_active());
         edit->setEnabled(has);
-        remove->setEnabled(has);
         empty->setVisible(!has);
         detail->setVisible(has);
         stop->setEnabled(service->is_scenario_active());
@@ -2616,10 +2615,21 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
                 break;
             }
     });
+    QObject::connect(service, &DesktopService::operation_changed, remove, [remove](const operation_result &result) {
+        if (result.operation == "remove_scenario")
+            remove->setDisabled(result.state == operation_state::loading);
+    });
     QObject::connect(remove, &QPushButton::clicked, widget, [=] {
-        if (list->currentItem() && confirm(widget, QCoreApplication::translate("Fora.Deck", "Remove scenario"),
-                                           QCoreApplication::translate("Fora.Deck", "Remove the selected scenario?")))
-            service->remove_scenario(list->currentItem()->data(Qt::UserRole).toLongLong());
+        const auto id = list->currentIndex().data(Qt::UserRole).toLongLong();
+        const auto name = list->currentIndex().data(Qt::UserRole + 1).toString();
+        if (!id || !confirm(widget, QCoreApplication::translate("Fora.Deck", "Remove scenario"),
+                            QCoreApplication::translate("Fora.Deck", "Remove scenario “%1”?").arg(name)))
+            return;
+        // The confirmation dialog can process a catalog refresh and select a different row.
+        const auto current = list->currentIndex();
+        if (remove->isEnabled() && current.data(Qt::UserRole).toLongLong() == id &&
+            current.data(Qt::UserRole + 1).toString() == name)
+            service->remove_scenario(id);
     });
     QObject::connect(stop, &QPushButton::clicked, service, &DesktopService::cancel_scenario);
     QObject::connect(service, &DesktopService::catalog_changed, widget, rebuild);

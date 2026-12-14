@@ -19,6 +19,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QNetworkProxy>
 #include <QPlainTextEdit>
@@ -868,6 +869,57 @@ private slots:
         } else {
             QTRY_COMPARE_WITH_TIMEOUT(service.model.find(app_id)->launch_count, 1, 1500);
         }
+    }
+
+    void scenario_removal_keeps_its_target_data() {
+        QTest::addColumn<bool>("refresh");
+        QTest::newRow("removal pending") << false;
+        QTest::newRow("target removed during confirmation") << true;
+    }
+
+    void scenario_removal_keeps_its_target() {
+        QFETCH(bool, refresh);
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        app_record program;
+        program.name = "Scenario test";
+        program.path = desktop.application_file("scenario-removal");
+        QVERIFY(!program.path.isEmpty());
+        QVERIFY(service.save_application(program));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        const auto app_id = service.catalog().applications.front().id;
+        QVERIFY(service.save_scenario({0, "Alpha", {{app_id, 0, true, {}}}}));
+        QVERIFY(service.save_scenario({0, "Beta", {{app_id, 0, true, {}}}}));
+        QTRY_COMPARE(service.catalog().scenarios.size(), 2);
+        QTRY_VERIFY(!service.saving_catalog());
+        const auto alpha = service.catalog().scenarios.front().id;
+        service.navigate("scenarios");
+        const auto buttons = desktop.window->findChildren<QPushButton *>();
+        const auto remove = std::ranges::find_if(
+            buttons, [](const auto *button) { return button->isVisible() && button->text() == "Remove"; });
+        QVERIFY(remove != buttons.end());
+        QSignalSpy writes(&service, &DesktopService::catalog_write_finished);
+        QString prompt;
+        QTimer::singleShot(0, *remove, [&] {
+            auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            prompt = dialog->text();
+            const auto answer = qScopeGuard([dialog] { dialog->button(QMessageBox::Yes)->click(); });
+            if (refresh) {
+                service.remove_scenario(alpha);
+                QTRY_VERIFY(!service.saving_catalog());
+            }
+        });
+        (*remove)->click();
+        if (!refresh)
+            QVERIFY(!(*remove)->isEnabled());
+        QTRY_VERIFY(!service.saving_catalog());
+        QCOMPARE(service.catalog().scenarios.size(), 1);
+        QCOMPARE(service.catalog().scenarios.front().name, QString("Beta"));
+        QCOMPARE(writes.count(), 1);
+        QVERIFY((*remove)->isEnabled());
+        QVERIFY(prompt.contains("Alpha"));
     }
 
     void scenarios_recheck_after_removing_a_saved_file() {
