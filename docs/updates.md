@@ -13,6 +13,10 @@
 4. For a portable ZIP, keep `data/` beside the new executable. If the AppImage filename changes, rename
    its adjacent directory to match, including the `.data` suffix. Check the [active profile](profile.md#storage-modes)
    after restarting.
+5. If you use **Start at login** on Linux, keep the AppImage at the same path when possible.
+   Moving or renaming it leaves the login entry pointing to the old path. All copies share one entry
+   per user. To start this copy at login, open **Settings → General**, turn **Start at login** off and
+   save. Reopen settings, turn it on and save again.
 
 ## Checking and choosing a channel
 
