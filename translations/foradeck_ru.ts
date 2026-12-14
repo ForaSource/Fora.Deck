@@ -2168,6 +2168,10 @@ Technical reason: %3</source>
         <translation>Не удалось сохранить настройки перед восстановлением профиля.</translation>
     </message>
     <message>
+        <source>The profile backup changed after preview; inspect it again</source>
+        <translation>Резервная копия изменилась после предварительного просмотра. Откройте её для просмотра ещё раз.</translation>
+    </message>
+    <message>
         <source>The profile was restored but could not be opened. Restart Fora.Deck.</source>
         <translation>Профиль восстановлен, но открыть его не удалось. Перезапустите Fora.Deck.</translation>
     </message>

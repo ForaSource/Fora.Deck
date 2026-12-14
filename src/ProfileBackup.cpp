@@ -663,7 +663,7 @@ QString ProfileBackup::restore(const QString &path, const QString &database_path
     const auto staged_settings = settings_staging.filePath("settings.ini");
     auto prepared = prepare_backup(absolute_path(path), staged_database);
     if (prepared.manifest.fingerprint != expected_fingerprint || fingerprint(path) != expected_fingerprint)
-        fail("The profile backup changed after preview; inspect it again");
+        fail(QCoreApplication::translate("Fora.Deck", "The profile backup changed after preview; inspect it again"));
     bool local_token = false;
     QString previous_token_profile;
     bool local_settings_valid = true;
