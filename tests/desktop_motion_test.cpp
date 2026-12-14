@@ -2059,6 +2059,32 @@ private slots:
         }
     }
 
+    void file_search_tracks_usage_history() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.enable_file_search();
+        const auto first = desktop.file("report-A.txt", "first");
+        const auto second = desktop.file("report-B.txt", "second");
+        QVERIFY(!first.isEmpty() && !second.isEmpty());
+        service.files->save_files({first, second}, &service,
+                                  [](const auto &result) { QCOMPARE(result.added.size(), 2); });
+        QTRY_VERIFY(!service.profile_busy());
+        for (const bool compact : {false, true}) {
+            QLineEdit input;
+            SearchResults view(service, input, compact, nullptr, !compact);
+            view.set_sort_mode(2);
+            input.setText("report-?.txt");
+            const auto top = [&] { return view.model()->index(0, 0).data().toString(); };
+            QTRY_COMPARE(view.result_count(), 2);
+            QCOMPARE(top(), QString("report-A.txt"));
+            service.record_file_use(second);
+            QTRY_COMPARE(top(), QString("report-B.txt"));
+            service.clear_history();
+            QTRY_COMPARE(top(), QString("report-A.txt"));
+        }
+    }
+
     void file_limit_applies_on_save_and_results_survive_a_tab_switch() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());

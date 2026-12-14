@@ -320,6 +320,10 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
             update_applications();
         update_entries();
     });
+    connect(&service, &DesktopService::operation_changed, this, [this](const operation_result &result) {
+        if (files_enabled && result.operation == "history" && result.state == operation_state::completed)
+            update_query();
+    });
     connect(&service, &DesktopService::profile_state_changed, this,
             [this] { setEnabled(!this->service.profile_busy() && !this->service.restart_required()); });
     connect(&service, &DesktopService::appearance_changed, this, [this] { update_query(); });
