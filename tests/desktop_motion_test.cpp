@@ -36,6 +36,7 @@
 #include <QStandardPaths>
 #include <QTabBar>
 #include <QTableWidget>
+#include <QTabWidget>
 #include <QTcpServer>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -1000,6 +1001,35 @@ private slots:
         QTRY_COMPARE(status->text(), QString("Workspace failed"));
         QCOMPARE(bar->accessibleDescription(), status->text());
         capture_widget(desktop.window.get(), "workspace-launch-report.png");
+
+        auto *tabs = desktop.window->findChild<QTabWidget *>("workspaces_tabs");
+        QVERIFY(tabs && tabs->currentWidget());
+        auto *report = tabs->currentWidget()->findChild<QTreeWidget *>();
+        QVERIFY(report && report->isVisible());
+        auto *header = report->header();
+        QCOMPARE(header->count(), 3);
+        for (const int width : {960, 2048}) {
+            desktop.window->resize(width, 800);
+            QCoreApplication::processEvents();
+            QTRY_COMPARE(header->length(), report->viewport()->width());
+            QVERIFY(header->sectionSize(0) < header->sectionSize(1));
+            QVERIFY(header->sectionSize(1) < header->sectionSize(2));
+        }
+        auto *handle = header->viewport();
+        for (const int column : {2, 0, 1}) {
+            const int before = header->sectionSize(column);
+            const QPoint edge(header->sectionViewportPosition(column) + before - 1, handle->height() / 2);
+            const QPoint target = edge - QPoint(24, 0);
+            QTest::mousePress(handle, Qt::LeftButton, Qt::NoModifier, edge);
+            QTest::mouseMove(handle, target);
+            QTest::mouseRelease(handle, Qt::LeftButton, Qt::NoModifier, target);
+            QTRY_VERIFY(header->sectionSize(column) < before);
+        }
+        const int manual_width = header->length();
+        capture_widget(report, "workspace-launch-resized.png");
+        desktop.window->resize(1280, 800);
+        QCoreApplication::processEvents();
+        QCOMPARE(header->length(), manual_width);
     }
 
 #ifdef FORADECK_ENABLE_BROWSER_EXTENSION

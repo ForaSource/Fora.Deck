@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <QCheckBox>
 #include <QComboBox>
@@ -17,6 +18,7 @@
 #include <QMimeData>
 #include <QPlainTextEdit>
 #include <QProgressBar>
+#include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStackedWidget>
@@ -115,6 +117,48 @@ QTreeWidget *table(const QStringList &headers, const QString &name) {
     setup_table(list, headers, name);
     return list;
 }
+
+class RunReport final : public QTreeWidget {
+    std::array<bool, 3> manual_width{};
+    bool fitting = false;
+
+    void fit_columns() {
+        QScopedValueRollback guard(fitting, true);
+        const int available = viewport()->width();
+        const int line = fontMetrics().height();
+        if (!manual_width[0])
+            setColumnWidth(0, qMin(available / 5, 14 * line));
+        if (!manual_width[1])
+            setColumnWidth(1, qMin(available * 3 / 8, 20 * line));
+        if (!manual_width[2])
+            setColumnWidth(2, qMax(header()->minimumSectionSize(), available - columnWidth(0) - columnWidth(1)));
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QTreeWidget::resizeEvent(event);
+        fit_columns();
+    }
+
+public:
+    RunReport() {
+        setup_table(this,
+                    {QCoreApplication::translate("Workspaces", "Resource"),
+                     QCoreApplication::translate("Workspaces", "Status"),
+                     QCoreApplication::translate("Workspaces", "Details")},
+                    QCoreApplication::translate("Workspaces", "Workspace run report"));
+        setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+        header()->setObjectName("workspace_report_header");
+        header()->setSectionResizeMode(QHeaderView::Interactive);
+        header()->setMinimumSectionSize(5 * fontMetrics().height());
+        connect(header(), &QHeaderView::sectionResized, this, [this](const int column) {
+            if (fitting)
+                return;
+            manual_width[column] = true;
+            fit_columns();
+        });
+    }
+};
 
 class ResourceOrder : public QTreeWidget {
 public:
@@ -1479,11 +1523,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     progress_status->setWordWrap(true);
     progress_layout->addWidget(progress_status);
     run_layout->addWidget(progress_panel);
-    auto *report = table({QCoreApplication::translate("Workspaces", "Resource"),
-                          QCoreApplication::translate("Workspaces", "Status"),
-                          QCoreApplication::translate("Workspaces", "Details")},
-                         QCoreApplication::translate("Workspaces", "Workspace run report"));
-    report->header()->setSectionResizeMode(2, QHeaderView::Stretch);
+    auto *report = new RunReport;
     run_layout->addWidget(report, 3);
     auto *cancel = button(QCoreApplication::translate("Workspaces", "Cancel run"), nullptr, "stop");
     auto *export_report =

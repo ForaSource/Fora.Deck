@@ -559,6 +559,7 @@ void appearance::apply(const QSettings &settings) {
         QTreeWidget#workspace_capture_tree::indicator:disabled { background: %3; border-color: %6; }
         QHeaderView::section { background: %2; color: %4; border: none; border-bottom: 1px solid %6; padding: 8px 12px; text-align: left; }
         QHeaderView::section:hover { color: %1; background: %3; }
+        QHeaderView#workspace_report_header::section { border-right: 1px solid %6; }
         QScrollArea { border: none; background: transparent; }
         QListWidget#plugin_list, QScrollArea#plugin_details { background: @inspector@; border: 1px solid %6; }
         QScrollArea#plugin_details > QWidget, QScrollArea#plugin_details > QWidget > QWidget { background: transparent; }

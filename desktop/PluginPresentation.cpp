@@ -303,6 +303,7 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "QWidget%1, QLabel%1[muted=\"true\"], QLabel%1[caption=\"true\"] { color: %2; }\n"
                 "QHeaderView%1::section, QHeaderView%1::section:hover "
                 "{ background: %3; color: %2; border: none; border-bottom: 1px solid %2; }\n"
+                "QHeaderView%1#workspace_report_header::section { border-right: 1px solid %9; }\n"
                 "QAbstractItemView%1, QLineEdit%1, QKeySequenceEdit%1, QTextEdit%1, QPlainTextEdit%1 "
                 "{ placeholder-text-color: %2; }\n"
                 "QAbstractItemView%1 { alternate-background-color: %6; }\n"

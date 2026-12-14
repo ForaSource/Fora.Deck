@@ -266,6 +266,7 @@ target, an accepted open request, a reused window or verified positioning. The r
 different workspace. Progress counts the steps that Fora.Deck has processed. When the system accepts an open request
 for a file, folder or link, the actual opening remains unconfirmed. Check the per-resource status for failures and
 for any windows that Fora.Deck could verify.
+Drag the right edge of **Resource**, **Status** or **Details** to resize that column in the report.
 For a regular browser set, **Checking tabs** waits in the background for a fresh local session snapshot.
 **Tabs: 2/2** means both requested addresses were found in one new window. **Position not verified** concerns the
 saved window position only, not the tabs. If a browser does not produce a readable snapshot before the deadline,
