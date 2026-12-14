@@ -622,7 +622,7 @@ void MainWindow::start() {
         desktop_platform::update_shortcut_icon({});
 #endif
     if (service.safe_mode() && !startup_check)
-        QTimer::singleShot(0, &service, [this] {
+        QTimer::singleShot(0, this, [this] {
             service.notify(
                 QCoreApplication::translate("Fora.Deck", "Safe mode: user plugins are disabled for this session."));
         });
