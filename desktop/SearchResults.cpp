@@ -382,7 +382,10 @@ void SearchResults::sync_file_selection(const QModelIndex &index) {
 
 void SearchResults::replace_entries(QVector<search_entry> entries) {
     if (entries.isEmpty() && (special || files_enabled || (compact && !input.text().trimmed().isEmpty()))) {
-        const auto hint = special ? QString{} : SearchQuery(input.text()).tag_hint(service.catalog().tags);
+        QString hint;
+        if (!special && input.text().contains('#'))
+            hint =
+                SearchQuery(input.text()).tag_hint(files_enabled ? service.files->tag_names() : service.catalog().tags);
         entries.append({search_entry::kind::message,
                         hint.isEmpty() ? QCoreApplication::translate("Fora.Deck", "No results") : hint,
                         {},

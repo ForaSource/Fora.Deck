@@ -2037,6 +2037,28 @@ private slots:
         QVERIFY(enabled("launch") && enabled("remove_application"));
     }
 
+    void file_search_hints_use_file_tags() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.enable_file_search();
+        const auto path = desktop.file("tagged.txt", "notes");
+        QVERIFY(!path.isEmpty());
+        service.files->update_metadata(path, {"homework"}, false);
+        QVERIFY(!service.catalog().tags.contains("homework"));
+        for (const bool compact : {false, true}) {
+            QLineEdit input;
+            SearchResults view(service, input, compact, nullptr, !compact);
+            const auto hint = [&] { return view.model()->index(0, 0).data().toString(); };
+            input.setText("missing-note #unknown");
+            QTRY_COMPARE(hint(), QString("Unknown tags: unknown"));
+            input.setText("missing-note #homework");
+            QTRY_COMPARE(hint(), QString("No results"));
+            input.setText("missing-note -#homework #unknown");
+            QTRY_COMPARE(hint(), QString("Unknown tags: unknown"));
+        }
+    }
+
     void file_limit_applies_on_save_and_results_survive_a_tab_switch() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());
