@@ -770,7 +770,10 @@ quint64 DesktopService::export_workspace_diagnostics(const QString &path) {
                                                   {"steps", steps}})
                             .toJson();
     return enqueue(
-        "diagnostics", [path, report](Manager &manager) { manager.export_diagnostics(path, report); },
+        "diagnostics",
+        [path, report, settings_path = settings.fileName()](Manager &manager) {
+            manager.export_diagnostics(path, report, settings_path);
+        },
         operation_error_source::filesystem);
 }
 
@@ -1333,7 +1336,10 @@ void DesktopService::cancel_discovery() {
 }
 
 void DesktopService::export_catalog(const QString &path) {
-    enqueue("export", [path](Manager &worker) { worker.export_catalog(path); }, operation_error_source::filesystem);
+    enqueue(
+        "export",
+        [path, settings_path = settings.fileName()](Manager &worker) { worker.export_catalog(path, settings_path); },
+        operation_error_source::filesystem);
 }
 
 void DesktopService::import_catalog(const QString &path) {
@@ -1461,7 +1467,10 @@ quint64 DesktopService::export_diagnostics(const QString &path) {
                                   {"has_error", last_failure.source != operation_error_source::none}})
             .toJson();
     return enqueue(
-        "diagnostics", [path, report](Manager &worker) { worker.export_diagnostics(path, report); },
+        "diagnostics",
+        [path, report, settings_path = settings.fileName()](Manager &worker) {
+            worker.export_diagnostics(path, report, settings_path);
+        },
         operation_error_source::filesystem);
 }
 

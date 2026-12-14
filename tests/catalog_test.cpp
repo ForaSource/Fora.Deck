@@ -443,6 +443,43 @@ private slots:
         QCOMPARE(apps.front().name, QString("Existing"));
     }
 
+    void exports_preserve_active_profile_files_data() {
+        QTest::addColumn<QString>("destination");
+        QTest::addColumn<bool>("diagnostics");
+        QTest::newRow("library") << QString("profile.db") << false;
+        QTest::newRow("settings") << QString("settings.ini") << true;
+        QTest::newRow("file-index") << QString("file-index.sqlite") << false;
+        QTest::newRow("index-journal") << QString("file-index.sqlite-wal") << true;
+        QTest::newRow("plugin-approvals") << QString("plugin-authorizations.ini") << false;
+        QTest::newRow("restore-journal") << QString("profile.db.profile-restore.json") << true;
+    }
+
+    void exports_preserve_active_profile_files() {
+        QFETCH(QString, destination);
+        QFETCH(bool, diagnostics);
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto database = temporary.filePath("profile.db");
+        const auto path = temporary.filePath(destination);
+        Manager manager;
+        manager.store = std::make_unique<Database>(database);
+        manager.store->save_application(steam_card("Kept", "10"));
+        if (path != database)
+            QVERIFY(write_file(path, "keep"));
+        if (diagnostics)
+            QVERIFY_THROWS_EXCEPTION(std::exception, manager.export_diagnostics(path, "{}"));
+        else
+            QVERIFY_THROWS_EXCEPTION(std::exception, manager.export_catalog(path));
+        if (path != database) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QCOMPARE(file.readAll(), QByteArray("keep"));
+        }
+        manager.store.reset();
+        Database reopened(database);
+        QCOMPARE(reopened.read().applications.size(), 1);
+    }
+
     void export_and_preview_card_metadata() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());

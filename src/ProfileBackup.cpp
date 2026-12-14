@@ -164,15 +164,6 @@ void validate_destinations(const QString &database_path, const QString &settings
     }
 }
 
-void ensure_distinct_backup(const QString &backup_path, const QString &database_path, const QString &settings_path) {
-    if (same_path(backup_path, database_path) || same_path(backup_path, settings_path))
-        fail("Choose a profile backup outside the active database and settings files");
-    for (const auto *suffix : {"-wal", "-shm", "-journal", ".profile-restore.json", ".profile-restore.lock"}) {
-        if (same_path(backup_path, database_path + QLatin1String(suffix)))
-            fail("A profile backup cannot replace a database journal");
-    }
-}
-
 void copy_file(const QString &source, const QString &destination) {
     QFile input(source);
     if (!input.open(QIODevice::ReadOnly))
@@ -570,8 +561,29 @@ void ProfileBackup::migrate_storage(const QString &database_path, const bool por
     }
 }
 
+void ProfileBackup::validate_output_path(const QString &path, const QString &database_path,
+                                         const QString &settings_path) {
+    const auto settings =
+        settings_path.isEmpty() ? QFileInfo(database_path).dir().filePath("settings.ini") : settings_path;
+    const auto profile = QFileInfo(settings).dir();
+    const auto protect = [&](const QString &active) {
+        if (same_path(path, active))
+            fail(QCoreApplication::translate("Fora.Deck",
+                                             "This file is part of the active profile. Choose another file."));
+    };
+    for (const auto &database : {database_path, profile.filePath("file-index.sqlite")}) {
+        protect(database);
+        for (const auto *suffix : {"-wal", "-shm", "-journal"})
+            protect(database + QLatin1String(suffix));
+    }
+    protect(database_path + ".profile-restore.json");
+    protect(database_path + ".profile-restore.lock");
+    protect(settings);
+    protect(profile.filePath("plugin-authorizations.ini"));
+}
+
 void ProfileBackup::create(const QString &backup_path, const QString &database_path, const QString &settings_path) {
-    ensure_distinct_backup(backup_path, database_path, settings_path);
+    validate_output_path(backup_path, database_path, settings_path);
     if (!QFileInfo(backup_path).dir().exists())
         fail("The profile backup directory does not exist");
     QTemporaryDir staging(QFileInfo(backup_path).absolutePath() + "/.foradeck-backup-XXXXXX");
@@ -649,7 +661,7 @@ QString ProfileBackup::restore(const QString &path, const QString &database_path
     const auto database = absolute_path(database_path);
     const auto settings = absolute_path(settings_path);
     validate_destinations(database, settings);
-    ensure_distinct_backup(path, database, settings);
+    validate_output_path(path, database, settings);
     if (expected_fingerprint.size() != 32)
         fail("Inspect the profile backup before restoring it");
     QLockFile lock(database + ".profile-restore.lock");

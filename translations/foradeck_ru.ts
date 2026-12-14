@@ -644,6 +644,10 @@
         <translation>Не удалось открыть файл экспорта.</translation>
     </message>
     <message>
+        <source>This file is part of the active profile. Choose another file.</source>
+        <translation>Этот файл используется текущим профилем. Выберите другой файл.</translation>
+    </message>
+    <message>
         <source>Could not save the export.</source>
         <translation>Не удалось сохранить экспорт.</translation>
     </message>

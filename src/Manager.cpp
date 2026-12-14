@@ -378,7 +378,8 @@ void Manager::remove_scenario(const qint64 id, const catalog_write_check &check)
     this->refresh();
 }
 
-void Manager::export_catalog(const QString &path) {
+void Manager::export_catalog(const QString &path, const QString &settings_path) {
+    ProfileBackup::validate_output_path(path, store ? store->path() : database_path, settings_path);
     const auto too_large = [] {
         return std::invalid_argument(
             QCoreApplication::translate("Fora.Deck",
@@ -957,7 +958,8 @@ void Manager::restore_profile(const QString &path, const QString &database_path,
     }
 }
 
-void Manager::export_diagnostics(const QString &path, const QByteArray &report) {
+void Manager::export_diagnostics(const QString &path, const QByteArray &report, const QString &settings_path) {
+    ProfileBackup::validate_output_path(path, store ? store->path() : database_path, settings_path);
     QSaveFile output(path);
     if (!output.open(QIODevice::WriteOnly) || output.write(report) != report.size() || !output.commit())
         throw std::runtime_error(
