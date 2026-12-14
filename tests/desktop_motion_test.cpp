@@ -1948,6 +1948,32 @@ private slots:
         QVERIFY(QFile::exists(path));
     }
 
+    void hidden_application_actions_follow_page_changes() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        app_record record;
+        record.name = "Visible";
+        record.path = desktop.application_file("visible");
+        QVERIFY(!record.path.isEmpty());
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        service.select(service.catalog().applications.front().id);
+        const auto enabled = [&](const QString &name) {
+            const auto *action = desktop.window->findChild<QAction *>(name);
+            return action && action->isEnabled();
+        };
+        QVERIFY(enabled("launch") && enabled("remove_application"));
+        for (const auto *page : {"plugins", "scenarios", "workspaces"}) {
+            service.navigate(page);
+            for (const auto *name : {"launch", "new_instance", "edit_application", "remove_application", "favorite",
+                                     "open_folder", "copy_path", "bulk_edit"})
+                QVERIFY2(!enabled(name), name);
+        }
+        service.navigate("library");
+        QVERIFY(enabled("launch") && enabled("remove_application"));
+    }
+
     void file_limit_applies_on_save_and_results_survive_a_tab_switch() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());

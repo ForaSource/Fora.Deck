@@ -400,18 +400,17 @@ void MainWindow::create_actions() {
 
 void MainWindow::refresh_actions() {
     const auto *record = service.selected();
+    const auto section = service.section();
+    const bool applications_visible =
+        !service.file_search_active() && (section == "library" || section == "favorites" || section == "running");
     const bool profile_available = !service.profile_busy() && !service.restart_required();
     for (const auto &id : {"launch", "new_instance", "terminate", "edit_application", "remove_application", "favorite",
                            "open_folder", "copy_path", "copy_arguments", "details"})
-        context.actions.value(id)->setEnabled(profile_available && record != nullptr &&
-                                              (service.section() != "scenarios" && service.section() != "workspaces") &&
-                                              service.section() != "files" && !service.file_search_active());
+        context.actions.value(id)->setEnabled(profile_available && applications_visible && record != nullptr);
     if (service.file_search_active() || service.section() == "files")
         context.actions.value("details")->setEnabled(profile_available && !service.selected_file().isEmpty());
     auto *terminate = context.actions.value("terminate");
-    terminate->setVisible(record && record->running &&
-                          (service.section() != "scenarios" && service.section() != "workspaces") &&
-                          service.section() != "files" && !service.file_search_active());
+    terminate->setVisible(applications_visible && record && record->running);
     terminate->setEnabled(terminate->isEnabled() && record && record->running);
     const bool folder_supported =
         record && (Application::file_target(*record) || !record->installation_directory.isEmpty());
@@ -427,8 +426,7 @@ void MainWindow::refresh_actions() {
                                                 record->available);
     auto *new_instance = context.actions.value("new_instance");
     const bool can_start = profile_available && record && record->available && record->new_instance_error.isEmpty();
-    new_instance->setEnabled(can_start && (service.section() != "scenarios" && service.section() != "workspaces") &&
-                             service.section() != "files" && !service.file_search_active());
+    new_instance->setEnabled(can_start && applications_visible);
     new_instance->setText(QCoreApplication::translate("Fora.Deck", "Request new instance"));
     new_instance->setToolTip(
         record && !record->new_instance_error.isEmpty()
@@ -439,7 +437,7 @@ void MainWindow::refresh_actions() {
     context.actions.value("add_items")->setEnabled(can_add_items());
     context.actions.value("refresh_availability")->setEnabled(profile_available && service.is_ready());
     context.actions.value("bulk_edit")
-        ->setEnabled(profile_available && service.is_ready() && !service.file_search_active() &&
+        ->setEnabled(profile_available && service.is_ready() && applications_visible &&
                      !service.selections().isEmpty());
     context.actions.value("undo_removal")
         ->setEnabled(profile_available && service.can_undo_removal() && !service.is_scenario_active());
