@@ -294,7 +294,8 @@ workspace_outcome WorkspaceCoordinator::completed_outcome() const {
     const auto accepted = std::ranges::any_of(steps, [](const auto &step) { return step.opened || step.reused; });
     const auto incomplete = std::ranges::any_of(steps, [](const auto &step) {
         return step.state == workspace_step_state::failed || step.state == workspace_step_state::skipped ||
-               step.state == workspace_step_state::unverified || (step.placement_requested && !step.placement_verified);
+               step.state == workspace_step_state::unverified || step.browser_tabs_unconfirmed ||
+               (step.placement_requested && !step.placement_verified);
     });
     return !accepted    ? workspace_outcome::failed
            : incomplete ? workspace_outcome::partial
@@ -705,6 +706,8 @@ void WorkspaceCoordinator::check_browser_tabs(BrowserCheck check) {
                     return;
                 }
                 step.detail = (tabs + ' ' + check.placement).trimmed();
+                if (final_outcome == workspace_outcome::partial)
+                    final_outcome = completed_outcome();
             }
             emit changed();
         });

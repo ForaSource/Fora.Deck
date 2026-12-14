@@ -1632,7 +1632,6 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
             }
             int processed = 0;
             bool checking_tabs = false;
-            bool tabs_unconfirmed = false;
             for (int index = 0; index < steps.size(); ++index) {
                 const auto &step = steps[index];
                 auto *item = report->topLevelItem(index);
@@ -1649,7 +1648,6 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
                     if (step.placement_requested && !step.placement_verified)
                         status += " · " + QCoreApplication::translate("Workspaces", "Position not verified");
                 } else if (step.browser_tabs_unconfirmed) {
-                    tabs_unconfirmed = true;
                     status = QCoreApplication::translate("Workspaces", "Tabs not verified");
                 }
                 const QStringList texts{step.label, status, detail};
@@ -1666,12 +1664,9 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
             progress->setValue(processed);
             progress_count->setText(
                 QCoreApplication::translate("Workspaces", "%1 / %2 steps processed").arg(processed).arg(steps.size()));
-            const auto outcome = runs->outcome() == workspace_outcome::completed && tabs_unconfirmed
-                                     ? workspace_outcome::partial
-                                     : runs->outcome();
             const auto status = checking_tabs    ? QCoreApplication::translate("Workspaces", "Checking tabs")
                                 : runs->active() ? QCoreApplication::translate("Workspaces", "Opening workspace…")
-                                                 : workspace_outcome_text(outcome);
+                                                 : workspace_outcome_text(runs->outcome());
             progress_status->setText(status);
             progress_status->setVisible(!status.isEmpty());
             progress->setAccessibleDescription(status);

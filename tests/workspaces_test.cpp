@@ -142,6 +142,7 @@ template <typename Save> void check_browser_sets(const app_record &browser, cons
         return;
     }
     QTRY_VERIFY(!runs.active());
+    QCOMPARE(runs.outcome(), workspace_outcome::partial);
     for (const auto &step : runs.report()) {
         QVERIFY(step.checking_tabs);
         QVERIFY(!step.placement_attempted);
@@ -552,6 +553,8 @@ private slots:
         QCOMPARE(runs.report().front().state, workspace_step_state::opened);
         QCOMPARE(runs.report().front().confirmed_tabs, 0);
         QCOMPARE(runs.report().front().checking_tabs, mode != "unknown" && mode != "private");
+        if (!placement)
+            QCOMPARE(runs.outcome(), mode == "private" ? workspace_outcome::completed : workspace_outcome::partial);
         const auto now = QDateTime::currentMSecsSinceEpoch();
         if (mode == "changed" || mode == "moved") {
             if (mode == "changed")
