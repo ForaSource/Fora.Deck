@@ -1027,6 +1027,36 @@ QVector<launch_profile> Application::launch_profiles(const app_record &record) {
     return profiles;
 }
 
+QString foradeck::firefox_workspace_profile(const app_record &browser, const QString &profile) {
+    if (Application::browser_family(browser) != "firefox")
+        return {};
+    QSet<QString> candidates;
+    for (const auto &option : Application::launch_profiles(browser)) {
+        if (!option.id.startsWith("profile:") || (!profile.isEmpty() && profile != option.id))
+            continue;
+        const auto path = QFileInfo(option.id.mid(8)).canonicalFilePath();
+        if (!path.isEmpty())
+            candidates.insert(path);
+    }
+    if (!profile.isEmpty() || candidates.size() < 2)
+        return candidates.size() == 1 ? *candidates.cbegin() : QString{};
+
+    // Do not guess which installation's default profile receives a forwarded request.
+    const QDir root(browser_data_root("firefox"));
+    QSettings settings(root.filePath("profiles.ini"), QSettings::IniFormat);
+    QString selected;
+    for (const auto &group : settings.childGroups()) {
+        if (!group.startsWith("Install"))
+            continue;
+        const auto path = settings.value(group + "/Default").toString();
+        const auto directory = QFileInfo(root.filePath(path)).canonicalFilePath();
+        if (path.isEmpty() || !candidates.contains(directory) || (!selected.isEmpty() && selected != directory))
+            return {};
+        selected = directory;
+    }
+    return selected;
+}
+
 QVector<browser_capture_window> foradeck::saved_browser_windows(const app_record &browser, const QString &profile) {
     const auto family = Application::browser_family(browser);
     const auto root = browser_data_root(family);

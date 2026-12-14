@@ -307,6 +307,110 @@ QVector<browser_capture_window> chromium_windows(const QByteArrayView bytes, con
     }
     return result;
 }
+
+QUrl tab_url(const QString &address) {
+    QUrl url(address, QUrl::StrictMode);
+    if (url.path().isEmpty())
+        url.setPath("/");
+    if ((url.scheme() == "https" && url.port() == 443) || (url.scheme() == "http" && url.port() == 80))
+        url.setPort(-1);
+    return url;
+}
+
+// Firefox has no stable session window ID. Use current tab identities to account for every old window.
+bool read_firefox_windows(firefox_tab_check &snapshot, const QStringList &urls, const qint64 launched,
+                          QSet<qsizetype> &complete) {
+    const auto state = QJsonDocument::fromJson(firefox_json(read_session_file(snapshot.recovery))).object();
+    const auto session = state.value("session").toObject();
+    snapshot.session_start = session.value("startTime").toInteger();
+    snapshot.updated = session.value("lastUpdate").toInteger();
+    const auto windows = state.value("windows").toArray();
+    if (snapshot.session_start <= 0 || snapshot.updated < snapshot.session_start || windows.isEmpty() ||
+        windows.size() > browser_import::window_limit)
+        return false;
+    QHash<QUrl, int> needed;
+    for (const auto &url : urls)
+        ++needed[tab_url(url)];
+    QSet<QUuid> seen;
+    for (const auto &value : windows) {
+        const auto window = value.toObject();
+        if (window.value("isPrivate").toBool() || window.value("isPopup").toBool())
+            continue;
+        const auto tabs = window.value("tabs").toArray();
+        if (tabs.size() > browser_import::result_limit)
+            return false;
+        QSet<QUuid> ids;
+        auto remaining = needed;
+        for (const auto &tab_data : tabs) {
+            const auto tab = tab_data.toObject();
+            const auto entries = tab.value("entries").toArray();
+            const auto current = tab.value("index").toInt();
+            if (current <= 0 || current > entries.size())
+                continue;
+            const auto entry = entries.at(current - 1).toObject();
+            const QUuid id(entry.value("docshellUUID").toString());
+            if (id.isNull() || seen.contains(id))
+                return false;
+            seen.insert(id);
+            ids.insert(id);
+            const auto accessed = tab.value("lastAccessed").toInteger();
+            if (remaining.isEmpty() || accessed < launched || accessed > snapshot.updated)
+                continue;
+            const auto address = entry.value("url").toString();
+            if (!foradeck::valid_workspace_url(address))
+                continue;
+            auto hit = remaining.find(tab_url(address));
+            if (hit != remaining.end() && --hit.value() == 0)
+                remaining.erase(hit);
+        }
+        if (ids.isEmpty())
+            return false;
+        if (remaining.isEmpty())
+            complete.insert(snapshot.windows.size());
+        snapshot.windows.append(std::move(ids));
+    }
+    return true;
+}
+}
+
+std::optional<firefox_tab_check> foradeck::begin_firefox_tab_check(const QString &directory) {
+    if (directory.isEmpty())
+        return std::nullopt;
+    firefox_tab_check snapshot;
+    snapshot.recovery = QDir(directory).filePath("sessionstore-backups/recovery.jsonlz4");
+    QSet<qsizetype> ignored;
+    if (QFileInfo::exists(snapshot.recovery) && !read_firefox_windows(snapshot, {}, 0, ignored))
+        return std::nullopt;
+    return snapshot;
+}
+
+bool foradeck::firefox_tabs_found(const firefox_tab_check &before, const QStringList &urls, const qint64 launched) {
+    firefox_tab_check after;
+    after.recovery = before.recovery;
+    QSet<qsizetype> complete;
+    if (urls.isEmpty() || !read_firefox_windows(after, urls, launched, complete) || after.updated < launched ||
+        after.updated <= before.updated || after.updated > QDateTime::currentMSecsSinceEpoch() ||
+        after.windows.size() != before.windows.size() + 1)
+        return false;
+    if (before.session_start ? after.session_start != before.session_start : after.session_start < launched)
+        return false;
+
+    QSet<qsizetype> retained;
+    for (const auto &previous : before.windows) {
+        qsizetype match = -1;
+        for (qsizetype i = 0; i < after.windows.size(); ++i) {
+            if (!previous.intersects(after.windows[i]))
+                continue;
+            if (match >= 0 || retained.contains(i))
+                return false;
+            match = i;
+        }
+        if (match < 0)
+            return false;
+        retained.insert(match);
+    }
+    complete.subtract(retained);
+    return complete.size() == 1;
 }
 
 bool foradeck::newer_browser_window(const browser_capture_window &left, const browser_capture_window &right) {

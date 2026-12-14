@@ -4706,6 +4706,26 @@ Qt: %4
         <translation>Браузерный набор</translation>
     </message>
     <message>
+        <source>Checking tabs</source>
+        <translation>Проверка вкладок</translation>
+    </message>
+    <message>
+        <source>Launch accepted. Waiting for a Firefox snapshot.</source>
+        <translation>Запрос принят. Ожидается свежий снимок Firefox.</translation>
+    </message>
+    <message>
+        <source>Tabs: %1/%1</source>
+        <translation>Вкладки: %1/%1</translation>
+    </message>
+    <message>
+        <source>All requested tabs were found in one new window in the latest Firefox snapshot.</source>
+        <translation>В свежем снимке Firefox все запрошенные вкладки найдены в одном новом окне.</translation>
+    </message>
+    <message>
+        <source>Could not identify the browser window for positioning.</source>
+        <translation>Не удалось определить окно браузера для размещения.</translation>
+    </message>
+    <message>
         <source>Browser launch request accepted. Opening the links remains unconfirmed.</source>
         <translation>Запрос на запуск браузера принят. Открытие ссылок не подтверждено.</translation>
     </message>

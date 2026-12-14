@@ -1580,7 +1580,15 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
                 auto status = workspace_step_text(step.state);
                 if (step.reused && step.state == workspace_step_state::positioned)
                     status = workspace_step_text(workspace_step_state::reused) + " · " + status;
-                const QStringList texts{step.label, status, step.detail};
+                auto detail = step.detail;
+                if (step.checking_tabs) {
+                    status = QCoreApplication::translate("Workspaces", "Checking tabs");
+                    detail =
+                        QCoreApplication::translate("Workspaces", "Launch accepted. Waiting for a Firefox snapshot.");
+                } else if (step.confirmed_tabs) {
+                    status = QCoreApplication::translate("Workspaces", "Tabs: %1/%1").arg(step.confirmed_tabs);
+                }
+                const QStringList texts{step.label, status, detail};
                 for (int column = 0; column < texts.size(); ++column) {
                     item->setText(column, texts[column]);
                     item->setToolTip(column, texts[column].toHtmlEscaped());

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QObject>
 #include <QThreadPool>
@@ -38,6 +39,8 @@ struct workspace_step_report {
     bool placement_requested = false;
     bool placement_attempted = false;
     bool placement_verified = false;
+    bool checking_tabs = false;
+    qsizetype confirmed_tabs = 0;
     qint64 duration_ms = 0;
 };
 
@@ -84,8 +87,24 @@ private:
         QString executable;
         QString issue;
         bool can_reuse = false;
+        bool check_firefox = false;
         bool ambiguous_configuration = false;
     };
+
+    struct FirefoxCheck {
+        quint64 id;
+        qsizetype step;
+        firefox_tab_check before;
+        QVector<workspace_window> previous;
+        qint64 launched;
+        QString placement;
+        QDeadlineTimer deadline{30000};
+        qint64 modified = 0;
+        bool found = false;
+    };
+    std::optional<firefox_tab_check> firefox;
+    qint64 browser_launch_time = 0;
+    void check_firefox_tabs(FirefoxCheck check);
 
     std::shared_ptr<WorkspaceWindowBackend> backend;
     app_launcher launch_app;

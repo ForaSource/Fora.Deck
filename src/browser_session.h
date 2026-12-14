@@ -1,8 +1,11 @@
 #pragma once
 
+#include <optional>
 #include <QByteArray>
+#include <QSet>
 #include <QString>
 #include <QUrl>
+#include <QUuid>
 #include <QVector>
 #include <stop_token>
 
@@ -31,7 +34,18 @@ struct browser_capture_window {
     qint64 window_id = -1; // Source-local; this is not an operating system window handle.
 };
 
+// Short-lived launch evidence. Never persist URLs, history entries or window titles here.
+struct firefox_tab_check {
+    QString recovery;
+    qint64 session_start = 0;
+    qint64 updated = 0;
+    QVector<QSet<QUuid>> windows;
+};
+
 namespace foradeck {
+QString firefox_workspace_profile(const app_record &browser, const QString &profile);
+std::optional<firefox_tab_check> begin_firefox_tab_check(const QString &directory);
+bool firefox_tabs_found(const firefox_tab_check &before, const QStringList &urls, qint64 launched);
 bool newer_browser_window(const browser_capture_window &left, const browser_capture_window &right);
 QUrl browser_favicon_url(const QString &source, const QString &page);
 void load_browser_favicons(const QString &profile_directory, const QString &family,

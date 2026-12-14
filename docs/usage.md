@@ -289,6 +289,10 @@ The preview opens the newest available browser window from that source. Select t
 and save the workspace. **Run workspace** opens those links through
 the browser's normal launch command without an extension. This workflow also works on Wayland.
 
+For a regular Firefox set, **Last run** can change from **Checking tabs** to **Tabs: 2/2** after Firefox saves a fresh snapshot with both
+requested links in one new window. Other resources do not wait for the snapshot. Positioning is reported separately.
+See [Firefox launch verification](workspaces.md#firefox-launch-verification) for the limits of this check.
+
 Private tabs and non-web addresses are excluded from browser import. You can select a launch profile
 separately when saving the set.
 

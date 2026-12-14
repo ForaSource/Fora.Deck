@@ -74,6 +74,23 @@ capture dialog. Titles and links are used for that preview, and only selected li
 Run the saved set after disabling the extension. Check that the report distinguishes an accepted browser
 launch from verified window readiness. See [setup and usage](usage.md#browser-sets).
 
+## Firefox launch verification
+
+For a regular Firefox set, Fora.Deck checks for a new native window and a fresh local recovery snapshot of
+the selected or unambiguous default profile. It looks for all requested addresses in one new window, including
+duplicate counts, queries and fragments. The check compares current tab identities against the pre-launch snapshot.
+It does not activate the import extension, open a debugging port or write session data. Private sets skip this check.
+
+The check runs in the background for up to 30 seconds after the launch step and updates **Last run** if it finds
+all the tabs. Starting a new run supersedes it. A missing or delayed snapshot, ambiguous profile, changed URL,
+missing tab identity, or other window changes such as minimizing an existing window can leave the links unconfirmed.
+Finding URLs in a snapshot does not prove that the websites finished loading.
+
+Positioning is separate. If Firefox forwards the request to an existing process, the new window can have a different
+process ID. Fora.Deck does not move that window based on a snapshot. The launch report can confirm the requested
+tabs and still report that positioning was not verified. For a cold start with a saved position the usual window
+timeout applies.
+
 ## Capture and execution
 
 Windows and X11 backends enumerate eligible foreign windows asynchronously.

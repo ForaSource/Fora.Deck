@@ -3,6 +3,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "browser_session_fixture.h"
 #include "WorkspaceCoordinator.h"
 
 namespace {
@@ -36,6 +37,24 @@ public:
         return false;
     }
 };
+
+QJsonObject session_tab(const int number, const QString &url, const qint64 accessed) {
+    const auto uuid = QString("12345678-0000-4000-8000-%1").arg(number, 12, 10, QChar('0'));
+    const QJsonObject entry{{"docshellUUID", uuid}, {"url", url}};
+    return {{"index", 1}, {"lastAccessed", accessed}, {"entries", QJsonArray{entry}}};
+}
+
+QJsonObject session_window(const QJsonArray &tabs) {
+    return {{"tabs", tabs}};
+}
+
+bool save_session(const QString &profile, const qint64 updated, const QJsonArray &windows) {
+    const QJsonObject session{{"lastUpdate", updated}, {"startTime", 1}};
+    const QJsonDocument data(QJsonObject{{"session", session}, {"windows", windows}});
+    const auto bytes = firefox_session_fixture(data.toJson(QJsonDocument::Compact));
+    QFile file(profile + "/sessionstore-backups/recovery.jsonlz4");
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+}
 
 app_record application() {
     app_record record;
@@ -289,6 +308,176 @@ private slots:
         QCOMPARE(runs.outcome(), workspace_outcome::partial);
         QVERIFY(runs.report().front().opened);
         QVERIFY(!runs.report().front().placement_attempted);
+    }
+
+    void firefox_checks_all_tabs_in_a_new_window_data() {
+        QTest::addColumn<bool>("placement");
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("forwarded-request") << true << QString("forwarded");
+        QTest::newRow("no-placement") << false << QString("forwarded");
+        QTest::newRow("slow-cold-window") << true << QString("cold");
+        QTest::newRow("private") << false << QString("private");
+        QTest::newRow("unknown-profile") << false << QString("unknown");
+        QTest::newRow("two-new-windows") << true << QString("ambiguous");
+        QTest::newRow("next-run") << false << QString("superseded");
+    }
+
+    void firefox_checks_all_tabs_in_a_new_window() {
+        QFETCH(bool, placement);
+        QFETCH(QString, mode);
+        const bool cold = mode == "cold";
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        auto browser = application();
+#ifdef Q_OS_WIN
+        const char *variable = "APPDATA";
+        const auto root = directory.filePath("Mozilla/Firefox");
+        browser.path = directory.filePath("firefox.exe");
+#else
+        const char *variable = "HOME";
+        const auto root = directory.filePath(".mozilla/firefox");
+        browser.path = directory.filePath("firefox");
+#endif
+        const auto original = qgetenv(variable);
+        const auto restore = qScopeGuard([&] {
+            if (original.isNull())
+                qunsetenv(variable);
+            else
+                qputenv(variable, original);
+        });
+        QVERIFY(qputenv(variable, QFile::encodeName(directory.path())));
+        QVERIFY(QFile::copy(application().path, browser.path));
+        const auto profile = root + "/main";
+        QVERIFY(QDir().mkpath(profile + "/sessionstore-backups"));
+        QFile config(root + "/profiles.ini");
+        QVERIFY(config.open(QIODevice::WriteOnly));
+        QVERIFY(config.write("[Profile0]\nName=main\nPath=main\n") > 0);
+        if (mode == "unknown") {
+            QVERIFY(QDir().mkpath(root + "/other"));
+            QVERIFY(config.write("[Profile1]\nName=other\nPath=other\n") > 0);
+        }
+        config.close();
+        if (mode == "unknown") {
+            QVERIFY(foradeck::firefox_workspace_profile(browser, {}).isEmpty());
+            QCOMPARE(foradeck::firefox_workspace_profile(browser, "profile:" + profile),
+                     QFileInfo(profile).canonicalFilePath());
+        }
+        const auto first = QStringLiteral("https://example.org/a?q=1");
+        const auto second = QStringLiteral("https://example.org/b#top");
+        const auto old_window = session_window({session_tab(1, first, 10)});
+        if (!cold)
+            QVERIFY(save_session(profile, 100, {old_window}));
+        auto existing = window();
+        existing.executable = browser.path;
+        auto backend = std::make_unique<FakeBackend>(cold ? desktop_with_windows() : desktop_with_windows({existing}));
+        auto *controlled = backend.get();
+        bool launched = false;
+        int other = 0;
+        WorkspaceCoordinator runs(
+            std::move(backend),
+            [&](const auto &, const auto &, bool, quint64, const auto &, const auto &) {
+                launched = true;
+                return 16;
+            },
+            [&](const auto &) {
+                ++other;
+                return true;
+            });
+        auto item = app_item();
+        item.reuse_existing = false;
+        item.browser_set =
+            mode == "private" ? workspace_browser_set{true, {first}} : workspace_browser_set{false, {first, second}};
+        if (placement)
+            item.placement = workspace_placement{"primary", {0.5, 0, 0.5, 1}};
+        workspace_item next;
+        next.kind = workspace_item_kind::url;
+        next.target = "https://example.org/next";
+        const auto id = runs.prepare({1, "123", {item, next}}, {browser});
+        QTRY_VERIFY(runs.awaiting_confirmation());
+        QVERIFY(runs.start(id));
+        QTRY_VERIFY(launched);
+        auto forwarded = existing;
+        forwarded.handle = 2;
+        if (cold) {
+            runs.launch_finished({16, "workspace_launch", operation_state::completed, {}}, forwarded.pid);
+            QTest::qWait(1600);
+            controlled->windows({forwarded});
+            QTRY_COMPARE(other, 1);
+            QVERIFY(runs.report().front().placement_verified);
+            QCOMPARE(runs.report().front().state, workspace_step_state::positioned);
+            return;
+        }
+        auto extra = forwarded;
+        extra.handle = 3;
+        controlled->windows(mode == "ambiguous" ? QVector{existing, forwarded, extra} : QVector{existing, forwarded});
+        runs.launch_finished({16, "workspace_launch", operation_state::completed, {}}, existing.pid + 1);
+        QTRY_COMPARE_WITH_TIMEOUT(other, 1, 1500);
+        QVERIFY(!runs.active());
+        QVERIFY(!runs.report().front().placement_attempted);
+        QCOMPARE(runs.report().front().state, workspace_step_state::opened);
+        QCOMPARE(runs.report().front().confirmed_tabs, 0);
+        QCOMPARE(runs.report().front().checking_tabs, mode != "unknown" && mode != "private");
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        QVERIFY(save_session(profile, now,
+                             {old_window, session_window({session_tab(2, second, now), session_tab(3, first, now)})}));
+        if (mode == "superseded") {
+            QVERIFY(runs.prepare({2, "Later", {next}}, {}));
+            QTRY_VERIFY(runs.awaiting_confirmation());
+            runs.cancel();
+        }
+        if (mode == "forwarded") {
+            QTRY_COMPARE_WITH_TIMEOUT(runs.report().front().confirmed_tabs, 2, 4000);
+            QVERIFY(!runs.report().front().checking_tabs);
+        } else {
+            QTest::qWait(900);
+            QCOMPARE(runs.report().front().confirmed_tabs, 0);
+        }
+        QCOMPARE(controlled->snapshot().windows.back().frame, forwarded.frame);
+        QVERIFY(!runs.report().front().detail.contains(first));
+    }
+
+    void firefox_requires_fresh_complete_unambiguous_evidence() {
+        QTemporaryDir directory;
+        QVERIFY(QDir().mkpath(directory.filePath("sessionstore-backups")));
+        const QString a = "https://example.org/a?q=1";
+        const QString b = "https://example.org/b#top";
+        const auto cold = foradeck::begin_firefox_tab_check(directory.path());
+        QVERIFY(cold.has_value());
+        const auto old_window = session_window({session_tab(1, a, 10)});
+        QVERIFY(save_session(directory.path(), 100, {old_window}));
+        const auto before = foradeck::begin_firefox_tab_check(directory.path());
+        QVERIFY(before.has_value());
+        const auto first = session_tab(2, a, 202);
+        const auto second = session_tab(3, b, 203);
+        auto both = session_window({first, second});
+        const auto found = [&](const QStringList &urls) { return foradeck::firefox_tabs_found(*before, urls, 200); };
+        QVERIFY(save_session(directory.path(), 205, {both}));
+        QVERIFY(foradeck::firefox_tabs_found(*cold, {a, b}, 1));
+        QVERIFY(!foradeck::firefox_tabs_found(*cold, {a, b}, 200));
+        QVERIFY(save_session(directory.path(), 205, {old_window, both}));
+        QVERIFY(found({a, b}));
+        QVERIFY(!found({a, a}));
+        QVERIFY(!found({a, "https://example.org/b"}));
+        QVERIFY(!found({"https://example.org/a?q=2", b}));
+        QVERIFY(save_session(directory.path(), 205, {old_window, session_window({first, session_tab(4, a, 202)})}));
+        QVERIFY(found({a, a}));
+        QVERIFY(save_session(directory.path(), 205, {old_window, session_window({second})}));
+        QVERIFY(!found({a, b}));
+        QVERIFY(save_session(directory.path(), 205, {session_window({first, second})}));
+        QVERIFY(!found({a, b}));
+        QVERIFY(save_session(directory.path(), 205, {old_window, both, session_window({session_tab(4, b, 201)})}));
+        QVERIFY(!found({a, b}));
+        QVERIFY(save_session(directory.path(), 205, {old_window, session_window({session_tab(2, a, 20), second})}));
+        QVERIFY(!found({a, b}));
+        QVERIFY(save_session(directory.path(), 199, {old_window, both}));
+        QVERIFY(!found({a, b}));
+        auto tab_without_id = first;
+        tab_without_id.insert("entries", QJsonArray{QJsonObject{{"url", a}}});
+        QVERIFY(save_session(directory.path(), 205, {old_window, session_window({tab_without_id, second})}));
+        QVERIFY(!found({a, b}));
+        both.insert("isPrivate", true);
+        QVERIFY(save_session(directory.path(), 205, {old_window, both}));
+        QVERIFY(!found({a, b}));
     }
 
     void typed_resource_open() {
