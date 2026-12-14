@@ -291,7 +291,8 @@ void setup_market(PluginPage *page, PluginMarket &market, QListWidget *list, con
     search->setPlaceholderText(message("Search by name or author"));
     search->setAccessibleName(search->placeholderText());
     search->setClearButtonEnabled(true);
-    search->addAction(appearance::icon("search"), QLineEdit::LeadingPosition);
+    auto *search_icon = search->addAction(appearance::icon("search"), QLineEdit::LeadingPosition);
+    search_icon->setProperty("appearance_icon", "search");
     auto *kind = new QComboBox;
     kind->setAccessibleName(message("Plugin type"));
     kind->addItems({message("All types"), "JavaScript", "C++"});

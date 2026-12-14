@@ -53,6 +53,7 @@ private slots:
     void red_palette_themes_hover_and_dialog_contents();
     void theme_colors_navigation_marker_and_favorite_stars();
     void theme_colors_icons_and_replaces_branding();
+    void plugin_search_icon_tracks_theme_changes();
     void selected_plugin_row_keeps_contrast_and_rounded_focus();
     void theme_colors_drop_zone_and_prompt_in_both_add_dialogs();
     void theme_separates_windows_menus_and_tooltips();
@@ -643,6 +644,25 @@ void PluginPresentationTest::theme_colors_navigation_marker_and_favorite_stars()
     presentation->remove("custom");
     QCOMPARE(marker_color(), original_marker);
     QCOMPARE(icon_color(), original_star);
+}
+
+void PluginPresentationTest::plugin_search_icon_tracks_theme_changes() {
+    QTemporaryDir profile;
+    QVERIFY(profile.isValid());
+    DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+    service.settings.setValue("appearance/theme", "dark");
+    MainWindow window(service);
+    auto *search = window.findChild<QLineEdit *>("plugin_search");
+    QVERIFY(search && !search->actions().isEmpty());
+    const auto icon = [search] { return search->actions().first()->icon().pixmap(20, 20).toImage(); };
+    const auto dark = icon();
+    service.settings.setValue("appearance/theme", "light");
+    emit service.appearance_changed();
+    QVERIFY(icon() != dark);
+    QCOMPARE(icon(), appearance::icon("search").pixmap(20, 20).toImage());
+    service.settings.setValue("appearance/theme", "dark");
+    emit service.appearance_changed();
+    QCOMPARE(icon(), dark);
 }
 
 void PluginPresentationTest::selected_plugin_row_keeps_contrast_and_rounded_focus() {
