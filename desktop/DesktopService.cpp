@@ -650,6 +650,28 @@ quint64 DesktopService::save_application(app_record record) {
     return enqueue("application", [record = std::move(record)](Manager &worker) { worker.save_application(record); });
 }
 
+quint64 DesktopService::change_application(const qint64 id, std::function<void(app_record &)> change) {
+    return enqueue("application", [id, change = std::move(change)](Manager &manager) {
+        const auto current = std::ranges::find(std::as_const(manager.catalog.applications), id, &app_record::id);
+        if (current == manager.catalog.applications.cend())
+            throw std::invalid_argument(
+                QCoreApplication::translate("Fora.Deck", "The application was not found in the library.")
+                    .toStdString());
+        // Apply only the requested field to the worker's latest record.
+        auto updated = *current;
+        change(updated);
+        manager.save_application(updated);
+    });
+}
+
+quint64 DesktopService::set_application_favorite(const qint64 id, const bool favorite) {
+    return change_application(id, [favorite](app_record &record) { record.favorite = favorite; });
+}
+
+quint64 DesktopService::set_application_default_profile(const qint64 id, const QString &profile) {
+    return change_application(id, [profile](app_record &record) { record.default_launch_profile = profile; });
+}
+
 quint64 DesktopService::resolve_application(const QString &path) {
     return enqueue(
         "resolve", [path](Manager &worker) { worker.resolve_application(path); }, operation_error_source::platform);

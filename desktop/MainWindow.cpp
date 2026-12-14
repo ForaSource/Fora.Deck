@@ -346,12 +346,9 @@ void MainWindow::create_actions() {
     add("favorite", QCoreApplication::translate("Fora.Deck", "Add to favorites"), "favorite", [this] {
         auto *action = context.actions.value("favorite");
         action->setProperty("favorite_request_id", {});
-        if (const auto *record = service.selected()) {
-            auto updated = *record;
-            updated.favorite = !updated.favorite;
+        if (const auto *record = service.selected())
             action->setProperty("favorite_request_id",
-                                QVariant::fromValue(service.save_application(std::move(updated))));
-        }
+                                QVariant::fromValue(service.set_application_favorite(record->id, !record->favorite)));
     });
     add("open_folder", QCoreApplication::translate("Fora.Deck", "Open folder"), "folder",
         [this] { service.open_folder(service.selection()); });

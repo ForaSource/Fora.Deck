@@ -1114,6 +1114,46 @@ private slots:
         }
     }
 
+    void favorite_and_default_profile_changes_do_not_overwrite_each_other() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        app_record record;
+        record.name = "Firefox";
+        record.path = desktop.application_file("firefox");
+        QVERIFY(!record.path.isEmpty());
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        const auto id = service.catalog().applications.front().id;
+        service.select(id);
+        auto *favorite = desktop.window->findChild<QPushButton *>("inspector_favorite");
+        QVERIFY(favorite && favorite->isEnabled());
+        const auto combos = desktop.window->findChildren<QComboBox *>();
+        const auto profiles = std::ranges::find_if(
+            combos, [](const auto *combo) { return combo->accessibleName() == "Browser launch profile"; });
+        QVERIFY(profiles != combos.end());
+        QTRY_VERIFY((*profiles)->findData("private") >= 0);
+        const auto buttons = desktop.window->findChildren<QPushButton *>();
+        const auto make_default = std::ranges::find(buttons, QString("Set as default"), &QPushButton::text);
+        QVERIFY(make_default != buttons.end());
+        (*profiles)->setCurrentIndex((*profiles)->findData("private"));
+        QVERIFY((*make_default)->isEnabled());
+
+        favorite->click();
+        (*make_default)->click();
+        QTRY_VERIFY(!service.saving_catalog());
+        QCOMPARE(service.model.find(id)->default_launch_profile, QString("private"));
+        QVERIFY(service.model.find(id)->favorite);
+
+        (*profiles)->setCurrentIndex((*profiles)->findData("normal"));
+        QVERIFY((*make_default)->isEnabled());
+        (*make_default)->click();
+        favorite->click();
+        QTRY_VERIFY(!service.saving_catalog());
+        QCOMPARE(service.model.find(id)->default_launch_profile, QString("normal"));
+        QVERIFY(!service.model.find(id)->favorite);
+    }
+
     void quick_search_runs_selected_workspace() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());

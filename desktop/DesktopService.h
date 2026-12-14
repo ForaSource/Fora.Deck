@@ -125,6 +125,7 @@ private:
     void publish_result(const operation_result &result);
     quint64 enqueue(const QString &operation, std::function<void(Manager &)> task,
                     operation_error_source source = operation_error_source::sqlite, quint64 request_id = 0);
+    quint64 change_application(qint64 id, std::function<void(app_record &)> change);
     void finish_scenario(operation_state state, const operation_error &error = {});
     void next_scenario_step();
     bool begin_catalog_preview(const QString &operation, bool at_startup = false);
@@ -224,6 +225,8 @@ public:
     Q_INVOKABLE void select(qint64 id);
     Q_INVOKABLE void navigate(const QString &section, const QString &tag = {});
     Q_INVOKABLE quint64 save_application(app_record record);
+    quint64 set_application_favorite(qint64 id, bool favorite);
+    quint64 set_application_default_profile(qint64 id, const QString &profile);
     Q_INVOKABLE quint64 resolve_application(const QString &path);
     Q_INVOKABLE void remove_application(qint64 id);
     Q_INVOKABLE quint64 save_tag(const QString &old_name, const QString &new_name);

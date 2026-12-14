@@ -1954,11 +1954,8 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
                                                             : profiles->currentData().toString());
     });
     QObject::connect(default_profile, &QPushButton::clicked, contents, [=] {
-        if (const auto *record = service->selected()) {
-            auto updated = *record;
-            updated.default_launch_profile = profiles->currentData().toString();
-            service->save_application(std::move(updated));
-        }
+        if (const auto *record = service->selected())
+            service->set_application_default_profile(record->id, profiles->currentData().toString());
     });
     root->addWidget(label(QCoreApplication::translate("Fora.Deck", "Quick actions"), "subheading"));
     const auto quick_action = [=](QAction *action, const QString &title = QString{}) {
@@ -2307,13 +2304,8 @@ QWidget *application_menu(const ui_context &context, QWidget *const parent) {
                 defaults->addAction(QCoreApplication::translate("Fora.Deck", "Configured launch arguments"));
             configured->setCheckable(true);
             configured->setChecked(record->default_launch_profile.isEmpty());
-            QObject::connect(configured, &QAction::triggered, menu, [=] {
-                if (const auto *current = service->model.find(application_id)) {
-                    auto updated = *current;
-                    updated.default_launch_profile.clear();
-                    service->save_application(std::move(updated));
-                }
-            });
+            QObject::connect(configured, &QAction::triggered, menu,
+                             [=] { service->set_application_default_profile(application_id, {}); });
             for (const auto &profile : profiles) {
                 const auto icon = profile.icon_path.isEmpty()
                                       ? appearance::icon(profile.kind == "private" ? "lock" : "app")
@@ -2325,13 +2317,8 @@ QWidget *application_menu(const ui_context &context, QWidget *const parent) {
                 auto *set_default = defaults->addAction(icon, profile.name);
                 set_default->setCheckable(true);
                 set_default->setChecked(record->default_launch_profile == profile.id);
-                QObject::connect(set_default, &QAction::triggered, menu, [=] {
-                    if (const auto *current = service->model.find(application_id)) {
-                        auto updated = *current;
-                        updated.default_launch_profile = profile.id;
-                        service->save_application(std::move(updated));
-                    }
-                });
+                QObject::connect(set_default, &QAction::triggered, menu,
+                                 [=] { service->set_application_default_profile(application_id, profile.id); });
             }
             defaults->setEnabled(!service->profile_busy() && !service->restart_required());
         }
