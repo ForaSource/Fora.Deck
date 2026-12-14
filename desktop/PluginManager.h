@@ -29,6 +29,9 @@ private:
     void refresh();
     bool can_install() const;
     void install(const foradeck::market_plugin &plugin, const QByteArray &entry, const QByteArray &license);
+    bool can_restore(const foradeck::plugin_package &package) const;
+    bool restore_entry(const foradeck::plugin_package &package, const foradeck::market_plugin &plugin,
+                       const QByteArray &entry, const QByteArray &license);
     void uninstall(const foradeck::plugin_package &package);
     void add_external_manifest(const QString &path);
     bool save_external_manifests(const QStringList &paths);

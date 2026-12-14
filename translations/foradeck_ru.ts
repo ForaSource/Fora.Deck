@@ -4070,6 +4070,30 @@ Qt: %4
         <translation>Плагин «%1» установлен. Теперь его можно включить.</translation>
     </message>
     <message>
+        <source>Restore</source>
+        <translation>Восстановить</translation>
+    </message>
+    <message>
+        <source>Restore plugin</source>
+        <translation>Восстановление плагина</translation>
+    </message>
+    <message>
+        <source>Restore the missing main.js for %1? Only the original version can be restored. The plugin will be disabled and its permissions reset.</source>
+        <translation>Восстановить отсутствующий main.js для «%1»? Восстановить можно только исходную версию. Плагин будет отключён, а его разрешения сброшены.</translation>
+    </message>
+    <message>
+        <source>Could not restore the plugin. Check that the original version is available and the other files are unchanged.</source>
+        <translation>Не удалось восстановить плагин. Проверьте, что исходная версия доступна, а остальные файлы не изменены.</translation>
+    </message>
+    <message>
+        <source>Plugin restored. Enable it when you are ready.</source>
+        <translation>Плагин восстановлен. Включите его, когда будете готовы.</translation>
+    </message>
+    <message>
+        <source>Find original version in market</source>
+        <translation>Найти исходную версию в маркете</translation>
+    </message>
+    <message>
         <source>Uninstall plugin</source>
         <translation>Удаление плагина</translation>
     </message>

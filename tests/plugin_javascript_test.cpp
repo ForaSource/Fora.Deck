@@ -89,7 +89,14 @@ private slots:
         }
     }
 
+    void installed_market_package_is_selected_without_inheriting_permissions_data() {
+        QTest::addColumn<bool>("missing_entry");
+        QTest::newRow("normal") << false;
+        QTest::newRow("restore") << true;
+    }
+
     void installed_market_package_is_selected_without_inheriting_permissions() {
+        QFETCH(bool, missing_entry);
         QTemporaryDir profile;
         QVERIFY(profile.isValid());
         const auto database_path = profile.filePath("foradeck.db");
@@ -103,12 +110,13 @@ private slots:
         const QByteArray license = "MIT";
         const QMap<QString, QByteArray> files{
             {"manifest.json", json}, {"main.js", script}, {"README.md", readme}, {"LICENSE", license}};
-        for (auto it = files.cbegin(); it != files.cend(); ++it) {
-            const auto &data = it.value();
-            plugin.hashes[it.key()] = QCryptographicHash::hash("blob " + QByteArray::number(data.size()) + '\0' + data,
-                                                               QCryptographicHash::Sha1)
-                                          .toHex();
-        }
+        const auto blob = [](const QByteArray &data) {
+            return QCryptographicHash::hash("blob " + QByteArray::number(data.size()) + '\0' + data,
+                                            QCryptographicHash::Sha1)
+                .toHex();
+        };
+        for (auto it = files.cbegin(); it != files.cend(); ++it)
+            plugin.hashes[it.key()] = blob(it.value());
         QVERIFY(plugin.read_metadata(json, readme));
         {
             QSettings settings(settings_path, QSettings::IniFormat);
@@ -137,13 +145,74 @@ private slots:
         QVERIFY(page);
         const auto *badge = page->findChild<QLabel *>("plugin_trust");
         QVERIFY(badge && badge->property("official").toBool());
+        auto *market = window.findChild<foradeck::PluginMarket *>();
+        auto *reload = page->findChild<QPushButton *>("refresh_plugins");
+        QVERIFY(market && reload && page->findChild<QPushButton *>("uninstall_plugin"));
+        const auto answer = [page](QMessageBox::StandardButton choice) {
+            QTimer::singleShot(0, page, [choice] {
+                auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                dialog->button(choice)->click();
+            });
+        };
+        if (missing_entry) {
+            const auto entry = profile.filePath("addons/sample.theme/main.js");
+            QVERIFY(QFile::remove(entry));
+            reload->click();
+            QTRY_VERIFY(page->findChild<QPushButton *>("restore_plugin"));
+            QVERIFY(!page->findChild<QPushButton *>("uninstall_plugin"));
+            const auto repair = [&](QMessageBox::StandardButton choice, const QByteArray &bytes) {
+                answer(choice);
+                emit market->downloaded(plugin, bytes, license);
+                QCoreApplication::processEvents();
+            };
+            repair(QMessageBox::Cancel, script);
+            QVERIFY(!QFile::exists(entry));
+            repair(QMessageBox::Yes, "different");
+            QVERIFY(!QFile::exists(entry));
+            auto &hash = plugin.hashes["main.js"];
+            const auto original = hash;
+            hash = blob("different");
+            repair(QMessageBox::Yes, "different");
+            QVERIFY(!QFile::exists(entry));
+            hash = original;
+            QFile local(profile.filePath("addons/sample.theme/README.md"));
+            QVERIFY(local.open(QIODevice::Append));
+            QCOMPARE(local.write("note"), 4);
+            local.close();
+            repair(QMessageBox::Yes, script);
+            QVERIFY(!QFile::exists(entry));
+            QVERIFY(local.open(QIODevice::ReadOnly));
+            QCOMPARE(local.readAll(), readme + "note");
+            local.close();
+            QVERIFY(local.resize(readme.size()));
+            QSettings settings(settings_path, QSettings::IniFormat);
+            const auto digest = settings.value(prefix + "market_digest");
+            settings.remove(prefix + "market_digest");
+            settings.sync();
+            reload->click();
+            QTRY_VERIFY(!page->findChild<QPushButton *>("restore_plugin"));
+            settings.setValue(prefix + "market_digest", digest);
+            settings.setValue(prefix + "grants", QStringList{"catalog.tags.read"});
+            settings.sync();
+            QFile extra(profile.filePath("addons/sample.theme/notes.txt"));
+            QVERIFY(extra.open(QIODevice::WriteOnly));
+            extra.close();
+            reload->click();
+            QCoreApplication::processEvents();
+            QVERIFY(!page->findChild<QPushButton *>("restore_plugin"));
+            QVERIFY(extra.remove());
+            reload->click();
+            QTRY_VERIFY(page->findChild<QPushButton *>("restore_plugin"));
+            repair(QMessageBox::Yes, script);
+            QTRY_VERIFY(page->findChild<QPushButton *>("uninstall_plugin"));
+            QCOMPARE(foradeck::verified_plugin_entry(foradeck::scan_plugin_packages(profile.path()).first()), script);
+            settings.sync();
+            QVERIFY(!settings.contains(prefix + "grants"));
+            QVERIFY(!settings.contains(prefix + "enabled"));
+        }
         auto *remove = page->findChild<QPushButton *>("uninstall_plugin");
-        QVERIFY(remove);
-        QTimer::singleShot(0, page, [] {
-            auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-            QVERIFY(dialog);
-            dialog->button(QMessageBox::Yes)->click();
-        });
+        answer(QMessageBox::Yes);
         remove->click();
         QTRY_COMPARE(page->findChild<QListWidget *>("plugin_list")->count(), 0);
         QVERIFY(foradeck::scan_plugin_packages(profile.path()).isEmpty());

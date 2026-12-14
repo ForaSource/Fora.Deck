@@ -6,6 +6,7 @@
 #include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QFrame>
@@ -26,6 +27,7 @@
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
 #include <QTabBar>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -197,6 +199,7 @@ public:
     bool requested = false;
     QString selection;
     std::function<void()> render_market;
+    std::function<void(const QString &)> find_in_market;
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
@@ -306,6 +309,11 @@ void setup_market(PluginPage *page, PluginMarket &market, QListWidget *list, con
     area->setObjectName("plugin_market");
     area->setWidgetResizable(true);
     layout->addWidget(area, 1);
+    page->find_in_market = [=](const QString &id) {
+        kind->setCurrentIndex(0);
+        search->setText(id);
+        page->tabs->setCurrentIndex(1);
+    };
     page->render_market = [=, &market] {
         page->reload->setEnabled(page->tabs->currentIndex() == 0 || !market.busy());
         if (page->tabs->currentIndex() != 1)
@@ -364,7 +372,8 @@ void setup_market(PluginPage *page, PluginMarket &market, QListWidget *list, con
             int row = 0;
             while (row < list->count() && list->item(row)->data(Qt::UserRole + 3).toString() != package.id)
                 ++row;
-            if (row < list->count()) {
+            const bool restore = row < list->count() && list->item(row)->data(Qt::UserRole + 4).toBool();
+            if (row < list->count() && !restore) {
                 auto *open = ui_helpers::button(message("View installed"), nullptr, "chevron_right");
                 QObject::connect(open, &QPushButton::clicked, page, [page, list, row] {
                     page->tabs->setCurrentIndex(0);
@@ -372,9 +381,10 @@ void setup_market(PluginPage *page, PluginMarket &market, QListWidget *list, con
                 });
                 actions->addWidget(open);
             } else if (!plugin.source_only()) {
-                auto *install =
-                    ui_helpers::button(market.active_id() == package.id ? message("Installing…") : message("Install"),
-                                       "primary", "download");
+                auto *install = ui_helpers::button(market.active_id() == package.id ? message("Installing…")
+                                                   : restore                        ? message("Restore")
+                                                                                    : message("Install"),
+                                                   "primary", "download");
                 install->setObjectName("install_plugin");
                 install->setEnabled(!market.busy() && page->add->isEnabled());
                 QObject::connect(install, &QPushButton::clicked, page,
@@ -636,6 +646,26 @@ void PluginManager::install(const foradeck::market_plugin &plugin, const QByteAr
         service.notify(message("The profile is busy. Try installing the plugin again later."));
         return;
     }
+    const auto current = std::ranges::find(packages, plugin.package.id, &plugin_package::id);
+    if (current != packages.end() && can_restore(*current)) {
+        const auto package = *current;
+        if (!ui_helpers::confirm(&window, message("Restore plugin"),
+                                 message("Restore the missing main.js for %1? Only the original version can be "
+                                         "restored. The plugin will be disabled and its permissions reset.")
+                                     .arg(package.display_name(interface_language)),
+                                 message("Restore")))
+            return;
+        if (!can_install() || !can_restore(package) || !restore_entry(package, plugin, entry, license)) {
+            service.notify(message("Could not restore the plugin. Check that the original version is available and the "
+                                   "other files are unchanged."));
+            return;
+        }
+        errors.remove(package.id);
+        refresh();
+        emit installed(package.manifest_path);
+        service.notify(message("Plugin restored. Enable it when you are ready."));
+        return;
+    }
     const auto package = foradeck::install_market_plugin(plugin, entry, license, profile_directory,
                                                          approvals.value(external_manifests_key).toStringList());
     if (!package.error.isEmpty()) {
@@ -657,6 +687,52 @@ void PluginManager::install(const foradeck::market_plugin &plugin, const QByteAr
     emit installed(package.manifest_path);
     service.notify(
         message("%1 installed. Enable it when you are ready.").arg(package.display_name(interface_language)));
+}
+
+bool PluginManager::can_restore(const plugin_package &package) const {
+    if (package.error.isEmpty() || !package.digest.isEmpty() || package.kind != plugin_kind::javascript ||
+        !foradeck::valid_plugin_id(package.id) || sessions.contains(package.id) ||
+        approvals.value(setting_key(package, "market_digest")).toByteArray().size() != 64 ||
+        approvals.value(external_manifests_key).toStringList().contains(package.manifest_path) ||
+        std::ranges::count(packages, package.id, &plugin_package::id) != 1)
+        return false;
+    const auto root = QFileInfo(profile_directory).canonicalFilePath();
+    const QDir folder(QDir(root).filePath("addons/" + package.id));
+    if (root.isEmpty() || folder.canonicalPath() != folder.absolutePath() ||
+        folder.filePath("manifest.json") != package.manifest_path)
+        return false;
+    const auto files = folder.entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+    const QStringList expected{"manifest.json", "README.md", "LICENSE"};
+    return files.size() == expected.size() && std::ranges::all_of(files, [&](const QFileInfo &file) {
+               return file.isFile() && !file.isSymLink() && expected.contains(file.fileName()) &&
+                      file.canonicalFilePath() == file.absoluteFilePath();
+           });
+}
+
+bool PluginManager::restore_entry(const plugin_package &package, const foradeck::market_plugin &plugin,
+                                  const QByteArray &entry, const QByteArray &license) {
+    // Use the regular installer outside addons. Neither a newer build nor a changed manifest may restore code.
+    QTemporaryDir stage(QDir(profile_directory).filePath(".plugin-XXXXXX"));
+    if (!stage.isValid())
+        return false;
+    const auto verified = foradeck::install_market_plugin(plugin, entry, license, stage.path(), {});
+    if (!verified.error.isEmpty() || verified.kind != plugin_kind::javascript || verified.id != package.id ||
+        verified.digest.toHex() != approvals.value(setting_key(package, "market_digest")).toByteArray())
+        return false;
+    const auto folder = QFileInfo(package.manifest_path).dir();
+    const auto unchanged = [&](const QString &name, const QByteArray &bytes) {
+        QFile file(folder.filePath(name));
+        return file.open(QIODevice::ReadOnly) && file.read(bytes.size() + 1) == bytes && file.error() == QFile::NoError;
+    };
+    if (!unchanged("manifest.json", plugin.manifest) || !unchanged("README.md", plugin.readme) ||
+        !unchanged("LICENSE", license))
+        return false;
+    // Clear grants before the entry becomes discoverable. Rename never overwrites an existing file.
+    for (const auto *key : {"enabled", "digest", "grants"})
+        approvals.remove(setting_key(package, key));
+    approvals.sync();
+    return approvals.status() == QSettings::NoError && can_restore(package) &&
+           QFile::rename(QFileInfo(verified.manifest_path).dir().filePath("main.js"), folder.filePath("main.js"));
 }
 
 void PluginManager::uninstall(const plugin_package &package) {
@@ -1238,7 +1314,9 @@ QWidget *PluginManager::create_page(QWidget *parent) {
                     content->addWidget(panel);
                 content->addSpacing(4);
                 content->addWidget(divider());
-                content->addWidget(label(managed ? message("Plugin market") : message("Local manifest"), "subheading"));
+                const bool missing_entry = selected->data(Qt::UserRole + 4).toBool();
+                content->addWidget(label(
+                    managed || missing_entry ? message("Plugin market") : message("Local manifest"), "subheading"));
                 auto *location = plain_label(QDir::toNativeSeparators(path));
                 location->setProperty("caption", true);
                 location->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
@@ -1249,6 +1327,12 @@ QWidget *PluginManager::create_page(QWidget *parent) {
                     remove->setEnabled(can_install());
                     connect(remove, &QPushButton::clicked, page, [this, package] { uninstall(package); });
                     content->addWidget(remove, 0, Qt::AlignLeft);
+                } else if (missing_entry) {
+                    auto *restore = ui_helpers::button(message("Find original version in market"), "quiet", "refresh");
+                    restore->setObjectName("restore_plugin");
+                    restore->setEnabled(can_install());
+                    connect(restore, &QPushButton::clicked, page, [page, id] { page->find_in_market(id); });
+                    content->addWidget(restore, 0, Qt::AlignLeft);
                 } else if (approvals.value(external_manifests_key).toStringList().contains(path)) {
                     auto *remove = ui_helpers::button(message("Remove manifest from list"), "quiet", "trash");
                     remove->setObjectName("remove_plugin_manifest");
@@ -1321,6 +1405,7 @@ QWidget *PluginManager::create_page(QWidget *parent) {
                           (entry.kind == plugin_kind::javascript ? QStringLiteral("JS") : QStringLiteral("C++")) +
                               "  ·  " + state);
             item->setData(Qt::UserRole + 3, entry.id);
+            item->setData(Qt::UserRole + 4, can_restore(entry));
             item->setData(Qt::AccessibleDescriptionRole, state);
             if (entry.manifest_path == selected)
                 selected_row = list->count() - 1;
