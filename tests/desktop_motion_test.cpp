@@ -34,6 +34,7 @@
 #include <QSignalSpy>
 #include <QSlider>
 #include <QSpinBox>
+#include <QSplitter>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTabBar>
@@ -2497,6 +2498,53 @@ private slots:
         QVERIFY(error != labels.end());
         QVERIFY((*error)->text().contains(scenario ? "Scenario saved." : "Application saved."));
 #endif
+    }
+
+    void default_navigation_fits_localized_labels() {
+        class RussianNavigation final : public QTranslator {
+        public:
+            bool isEmpty() const override { return false; }
+            QString translate(const char *context, const char *source, const char *, int) const override {
+                if (qstrcmp(context, "Workspaces") == 0 && qstrcmp(source, "Workspaces") == 0)
+                    return QStringLiteral("Рабочие пространства");
+                if (qstrcmp(context, "Fora.Deck") == 0 && qstrcmp(source, "Take a quick tour") == 0)
+                    return QStringLiteral("Пройти короткое обучение");
+                return {};
+            }
+        } translator;
+        qApp->installTranslator(&translator);
+        const auto restore_translation = qScopeGuard([&] { qApp->removeTranslator(&translator); });
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.service->settings.setValue("appearance/text_scale", 100);
+        desktop.service->settings.remove("window/navigation_width");
+        emit desktop.service->appearance_changed();
+        desktop.window->resize(1430, 850);
+        auto *splitter = desktop.window->findChild<QSplitter *>("library_splitter");
+        QVERIFY(splitter);
+        auto *navigation = qobject_cast<QScrollArea *>(splitter->widget(0));
+        QVERIFY(navigation);
+        const auto buttons = navigation->widget()->findChildren<QPushButton *>();
+        const auto workspaces = std::ranges::find_if(buttons, [](const auto *button) {
+            return button->property("navigation_section").toString() == "workspaces";
+        });
+        QVERIFY(workspaces != buttons.end());
+        const auto tutorial = std::ranges::find(buttons, QString("Пройти короткое обучение"), &QPushButton::text);
+        QVERIFY(tutorial != buttons.end());
+        QCOMPARE((*workspaces)->text(), QString("Рабочие пространства"));
+        QTRY_COMPARE(navigation->horizontalScrollBar()->maximum(), 0);
+        QTRY_COMPARE(navigation->verticalScrollBar()->maximum(), 0);
+        for (auto *button : {*workspaces, *tutorial}) {
+            QVERIFY(button->width() >= button->sizeHint().width());
+            QVERIFY(navigation->viewport()->rect().contains(
+                QRect(button->mapTo(navigation->viewport(), QPoint{}), button->size())));
+        }
+
+        desktop.service->settings.setValue("window/navigation_width", 270);
+        emit desktop.service->appearance_changed();
+        QTRY_COMPARE(navigation->width(), 270);
+        desktop.window->resize(1010, 690);
+        QCOMPARE(desktop.service->settings.value("window/navigation_width").toInt(), 270);
     }
 
     void settings_pages_fit() {

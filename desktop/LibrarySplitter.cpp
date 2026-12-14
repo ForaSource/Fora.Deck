@@ -149,14 +149,23 @@ void LibrarySplitter::update_layout(const bool show_details) {
         details_requested && width() >= qMax(appearance::scaled(settings, 1180),
                                              navigation_min + center_min + details_min + handleWidth() * 2);
     widget(2)->setVisible(visible);
-    const auto navigation_width =
-        qMax(navigation_min,
-             appearance::scaled(settings, qBound(176, settings.value("window/navigation_width", 208).toInt(), 420)));
     const auto details_width =
         visible
             ? qMax(details_min,
                    appearance::scaled(settings, qBound(264, settings.value("window/details_width", 320).toInt(), 640)))
             : 0;
+    auto navigation_width =
+        qMax(navigation_min,
+             appearance::scaled(settings, qBound(176, settings.value("window/navigation_width", 208).toInt(), 420)));
+    if (!settings.contains("window/navigation_width") && width() >= appearance::scaled(settings, 1180))
+        if (const auto *navigation = qobject_cast<QScrollArea *>(widget(0)); navigation && navigation->widget()) {
+            // The scroll area's minimum only fits its scrollbars, not the translated controls inside it.
+            const auto content_size = navigation->widget()->minimumSizeHint();
+            const auto frame = navigation->frameWidth() * 2;
+            const auto preferred = content_size.width() + frame + navigation->verticalScrollBar()->sizeHint().width();
+            const auto available = width() - center_min - details_width - handleWidth() * 2;
+            navigation_width = qMax(navigation_width, qMin(preferred, qMin(available, widget(0)->maximumWidth())));
+        }
     setSizes({navigation_width, qMax(center_min, width() - navigation_width - details_width - handleWidth() * 2),
               details_width});
     applying_layout = false;

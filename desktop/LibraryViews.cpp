@@ -643,7 +643,10 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
     }
     layout->addSpacing(20);
     auto *tag_heading = new QHBoxLayout;
-    tag_heading->addWidget(label(QCoreApplication::translate("Fora.Deck", "My tags"), "muted"), 1);
+    auto *tag_title = label(QCoreApplication::translate("Fora.Deck", "My tags"), "muted");
+    // A wrapping label makes the scroll area use the tag list's preferred height instead of its minimum.
+    tag_title->setWordWrap(false);
+    tag_heading->addWidget(tag_title, 1);
     tag_heading->addWidget(action_button(context.actions.value("add_tag"), true, ""));
     layout->addLayout(tag_heading);
     auto *tag_search = new QLineEdit;
