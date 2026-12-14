@@ -3,6 +3,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGridLayout>
@@ -15,7 +16,6 @@
 #include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QSignalBlocker>
-#include <QSpinBox>
 #include <QStylePainter>
 #include <QTabBar>
 #include <QTableWidget>
@@ -1297,9 +1297,10 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
                                 QString::number(row + 1));
         apps->setCurrentIndex(qMax(0, apps->findData(step.application_id)));
         table->setCellWidget(row, 1, apps);
-        auto *delay = new QSpinBox;
+        auto *delay = new QDoubleSpinBox;
+        delay->setDecimals(step.delay_ms % 1000 == 0 ? 0 : 3);
         delay->setRange(0, 3600);
-        delay->setValue(step.delay_ms / 1000);
+        delay->setValue(step.delay_ms / 1000.0);
         delay->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Delay before step ") +
                                  QString::number(row + 1) + QCoreApplication::translate("Fora.Deck", ", seconds"));
         table->setCellWidget(row, 2, delay);
@@ -1357,9 +1358,9 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
         QVector<scenario_step> steps;
         for (int row = 0; row < table->rowCount(); ++row) {
             auto *apps = qobject_cast<QComboBox *>(table->cellWidget(row, 1));
-            auto *delay = qobject_cast<QSpinBox *>(table->cellWidget(row, 2));
+            auto *delay = qobject_cast<QDoubleSpinBox *>(table->cellWidget(row, 2));
             auto *profiles = qobject_cast<QComboBox *>(table->cellWidget(row, 3));
-            steps.append({apps->currentData().toLongLong(), delay->value() * 1000,
+            steps.append({apps->currentData().toLongLong(), qRound(delay->value() * 1000),
                           table->item(row, 0)->checkState() == Qt::Checked, profiles->currentData().toString()});
         }
         return steps;

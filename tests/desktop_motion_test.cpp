@@ -965,6 +965,35 @@ private slots:
         QVERIFY(!remained_open);
     }
 
+    void editing_scenario_preserves_subsecond_delay() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        app_record record;
+        record.name = "Program";
+        record.path = desktop.application_file("delay-test");
+        QVERIFY(!record.path.isEmpty());
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        const auto app_id = service.catalog().applications.front().id;
+        QVERIFY(service.save_scenario({0, "Original", {{app_id, 1250, true, {}}}}));
+        QTRY_COMPARE(service.catalog().scenarios.size(), 1);
+        service.navigate("scenarios");
+        const auto buttons = desktop.window->findChildren<QPushButton *>();
+        const auto edit = std::ranges::find_if(
+            buttons, [](const auto *button) { return button->isVisible() && button->text() == "Edit"; });
+        QVERIFY(edit != buttons.end());
+        (*edit)->click();
+        auto *dialog = desktop.window->findChild<QDialog *>("scenario_editor");
+        QVERIFY(dialog);
+        auto *name = dialog->findChild<QLineEdit *>();
+        QVERIFY(name);
+        name->setText("Renamed");
+        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+        QTRY_COMPARE(service.catalog().scenarios.front().name, QString("Renamed"));
+        QCOMPARE(service.catalog().scenarios.front().steps.front().delay_ms, 1250);
+    }
+
     void scenarios_recheck_after_removing_a_saved_file() {
         TestDesktop desktop;
         auto &service = *desktop.service;
