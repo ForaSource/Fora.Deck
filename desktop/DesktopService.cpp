@@ -383,7 +383,8 @@ DesktopService::~DesktopService() {
     worker_thread.requestInterruption();
     ++*catalog_profile_revision;
     files->shutdown();
-    if (!restart_pending) {
+    // Only undelivered saves need flushing. The index may still belong to a profile just replaced on disk.
+    if (!restart_pending && files->is_saving()) {
         try {
             settings.setValue("files/saved", files->persisted_saved_paths());
             settings.sync();
@@ -554,7 +555,7 @@ void DesktopService::publish_result(const operation_result &result) {
 quint64 DesktopService::enqueue(const QString &operation, std::function<void(Manager &)> task,
                                 const operation_error_source source, const quint64 request_id) {
     const auto id = request_id ? request_id : begin_operation(operation);
-    if (source == operation_error_source::sqlite)
+    if (source == operation_error_source::sqlite || operation == "profile_restore")
         catalog_writes.insert(id);
     if ((profile_busy() || restart_pending) && !operation.startsWith("profile_") && operation != "folder" &&
         operation != "diagnostics") {

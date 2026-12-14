@@ -1975,6 +1975,35 @@ private slots:
         dialog->reject();
     }
 
+    void quit_waits_for_profile_restore() {
+        const auto old_version = QCoreApplication::applicationVersion();
+        const auto restore_version = qScopeGuard([&] { QCoreApplication::setApplicationVersion(old_version); });
+        QCoreApplication::setApplicationVersion("1.2.3");
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        const auto saved = desktop.file("note.txt", "notes");
+        QVERIFY(!saved.isEmpty());
+        service.files->set_saved(saved, true);
+        QTRY_VERIFY(!service.profile_busy());
+        QTemporaryDir directory;
+        const auto path = directory.filePath("backup.foradeckprofile");
+        QVERIFY(service.backup_profile(path));
+        QTRY_VERIFY(!service.profile_busy() && QFile::exists(path));
+        service.files->set_saved(saved, false);
+        QTRY_VERIFY(!service.profile_busy());
+        QVERIFY(service.files->persisted_saved_paths().isEmpty());
+
+        QVERIFY(service.restore_profile(path, ProfileBackup::inspect(path).fingerprint));
+        desktop.trigger("quit");
+        QVERIFY(desktop.window->isVisible());
+        QTRY_VERIFY(!desktop.window->isVisible());
+        QVERIFY(service.restart_required());
+        desktop.reopen();
+        QTRY_VERIFY(desktop.service->is_ready());
+        QCOMPARE(desktop.service->files->persisted_saved_paths(), QStringList{FileManager::saved_path_identity(saved)});
+    }
+
     void profile_restore_keeps_restart_in_view() {
         const auto old_version = QCoreApplication::applicationVersion();
         const auto restore_version = qScopeGuard([&] { QCoreApplication::setApplicationVersion(old_version); });
