@@ -164,12 +164,8 @@ MainWindow::MainWindow(DesktopService &service)
     register_editors(registry);
     setAcceptDrops(true);
     connect(&service, &DesktopService::catalog_preview_ready, this, [this] {
-        auto *tour = findChild<QDialog *>("tutorial");
-        if (tour && tour->isVisible()) {
-            connect(tour, &QDialog::finished, this, [this] { show_catalog_review(context); }, Qt::QueuedConnection);
-            return;
-        }
-        show_catalog_review(context);
+        catalog_review_pending = true;
+        offer_catalog_review();
     });
     register_library_views(registry);
     register_settings_views(registry);
@@ -573,7 +569,19 @@ void MainWindow::show_library() {
     if (!application_paths::startup_check()) {
         tutorial_pending = true;
         QTimer::singleShot(0, this, &MainWindow::offer_tutorial);
+        QTimer::singleShot(0, this, &MainWindow::offer_catalog_review);
     }
+}
+
+void MainWindow::offer_catalog_review() {
+    if (!catalog_review_pending)
+        return;
+    if (service.is_startup_scan() && (!isVisible() || isMinimized() || overlay->isVisible()))
+        return;
+    if (auto *tour = findChild<QDialog *>("tutorial"); tour && tour->isVisible())
+        return;
+    catalog_review_pending = false;
+    show_catalog_review(context);
 }
 
 void MainWindow::offer_tutorial() {
@@ -707,6 +715,7 @@ void MainWindow::show_tutorial() {
     auto *parent = QApplication::activeModalWidget();
     auto *dialog = new QDialog(parent ? parent : this);
     dialog->setObjectName("tutorial");
+    connect(dialog, &QDialog::finished, this, &MainWindow::offer_catalog_review, Qt::QueuedConnection);
     connect(dialog, &QDialog::finished, this, [this] {
         tutorial_pending = false;
         tutorial_dismissed = true;
@@ -846,6 +855,12 @@ void MainWindow::show_tutorial() {
     update();
     dialog->setWindowModality(Qt::WindowModal);
     dialog->open();
+}
+
+void MainWindow::changeEvent(QEvent *const event) {
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::ActivationChange && isActiveWindow() && catalog_review_pending)
+        QTimer::singleShot(0, this, &MainWindow::offer_catalog_review);
 }
 
 void MainWindow::closeEvent(QCloseEvent *const event) {

@@ -481,12 +481,16 @@ private slots:
 #ifdef Q_OS_LINUX
     void discovery_selection_survives_restart_data() {
         QTest::addColumn<bool>("remember_unchecked");
-        QTest::newRow("offer again") << false;
-        QTest::newRow("remember exclusions") << true;
+        QTest::addColumn<QString>("startup");
+        QTest::newRow("offer again") << false << QString("library");
+        QTest::newRow("overlay") << false << QString("overlay");
+        QTest::newRow("tray") << false << QString("tray");
+        QTest::newRow("remember exclusions") << true << QString("library");
     }
 
     void discovery_selection_survives_restart() {
         QFETCH(bool, remember_unchecked);
+        QFETCH(QString, startup);
         QTemporaryDir discovery_home;
         QVERIFY(discovery_home.isValid());
         const auto previous_home = qgetenv("HOME");
@@ -548,7 +552,17 @@ private slots:
 
         desktop.service->settings.setValue("onboarding/completed", true);
         desktop.service->settings.sync();
+        desktop.service->complete_first_run();
         desktop.reopen();
+        if (startup != "library") {
+            if (startup == "tray")
+                desktop.window->hide();
+            else
+                desktop.window->show_overlay();
+            QTRY_VERIFY(desktop.service->is_reviewing());
+            QVERIFY(!review());
+            desktop.window->show_library();
+        }
         if (remember_unchecked) {
             QTRY_VERIFY(!desktop.service->is_discovering() && !desktop.service->discovery_report().isEmpty());
             QVERIFY(!review());

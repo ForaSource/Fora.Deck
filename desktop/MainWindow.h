@@ -26,6 +26,8 @@ private:
     bool quitting = false;
     bool tutorial_pending = false;
     bool tutorial_dismissed = false;
+    bool catalog_review_pending = false;
+    void offer_catalog_review();
     void offer_tutorial();
     void show_welcome();
     void show_tutorial();
@@ -41,6 +43,7 @@ private:
     void review_add_applications(const QStringList &paths);
 
 protected:
+    void changeEvent(QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
