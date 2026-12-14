@@ -800,6 +800,63 @@ private slots:
         capture_widget(favorite->window(), "application-details.png");
     }
 
+    void scenario_check_survives_file_writes_data() {
+        QTest::addColumn<bool>("before_check");
+        QTest::addColumn<bool>("cancel");
+        QTest::newRow("write before check is queued") << true << false;
+        QTest::newRow("write while check result is delivered") << false << false;
+        QTest::newRow("stop during write") << false << true;
+    }
+
+    void scenario_check_survives_file_writes() {
+        QFETCH(bool, before_check);
+        QFETCH(bool, cancel);
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        const auto local_file = desktop.file("notes.txt", "test file");
+        app_record program;
+        program.name = "Scenario test";
+        program.path = desktop.application_file("scenario-check");
+        QVERIFY(!local_file.isEmpty() && !program.path.isEmpty());
+        QVERIFY(service.save_application(program));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        const auto app_id = service.catalog().applications.front().id;
+        QVERIFY(service.save_scenario({0, "Test scenario", {{app_id, 0, true, {}}}}));
+        QTRY_COMPARE(service.catalog().scenarios.size(), 1);
+        const auto scenario_id = service.catalog().scenarios.front().id;
+        QTRY_VERIFY(!service.saving_catalog());
+
+        bool started_write = false;
+        const auto write_file = [&] {
+            if (started_write || !service.is_scenario_active())
+                return;
+            started_write = true;
+            service.files->set_saved(local_file, true);
+            QVERIFY(service.profile_busy());
+            if (cancel)
+                service.cancel_scenario();
+        };
+        if (before_check)
+            connect(&service, &DesktopService::scenario_changed, this, write_file);
+        else
+            connect(&service, &DesktopService::scenario_check_changed, this, [&](const qint64 checked) {
+                if (checked == scenario_id)
+                    write_file();
+            });
+
+        service.run_scenario(scenario_id);
+        QTRY_VERIFY(started_write && !service.profile_busy());
+        QTRY_VERIFY_WITH_TIMEOUT(!service.is_scenario_active(), 1500);
+        QVERIFY(service.files->persisted_saved_paths().contains(local_file));
+        if (cancel) {
+            QCOMPARE(service.model.find(app_id)->launch_count, 0);
+            QVERIFY(service.scenario_run_steps().isEmpty());
+        } else {
+            QTRY_COMPARE_WITH_TIMEOUT(service.model.find(app_id)->launch_count, 1, 1500);
+        }
+    }
+
     void scenario_launch_profile_fits_heading_and_selection() {
         QTranslator translator;
         if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {

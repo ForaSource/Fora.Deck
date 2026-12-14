@@ -48,7 +48,11 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
             notify(QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
     });
     connect(files, &FileManager::error, this, &DesktopService::notify);
-    connect(files, &FileManager::busy_changed, this, &DesktopService::profile_state_changed);
+    connect(files, &FileManager::busy_changed, this, [this] {
+        emit profile_state_changed();
+        if (pending_scenario_id && !profile_busy() && !scenario_check_requests.contains(pending_scenario_id))
+            check_scenario(pending_scenario_id, true);
+    });
     connect(files, &FileManager::configuration_changed, this, [this] {
         if (!files->is_enabled())
             set_searching_files(false);
@@ -915,7 +919,9 @@ void DesktopService::check_scenario(const qint64 id, const bool force) {
         }
         scenario_check_results.insert(id, issues);
         emit scenario_check_changed(id);
-        if (pending_scenario_id != id)
+        // Keep an accepted run pending until the profile write finishes and the current catalog is checked again.
+        if (pending_scenario_id != id || profile_busy() || scenario_check_requests.contains(id) ||
+            !scenario_check_results.contains(id))
             return;
         pending_scenario_id = 0;
         if (!issues.isEmpty()) {
