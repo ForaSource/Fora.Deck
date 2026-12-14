@@ -95,6 +95,16 @@ private:
     struct BrowserEvidence {
         browser_tab_check before;
         QVector<workspace_window> previous;
+        std::optional<workspace_window> forwarded{};
+    };
+    struct PlacementCheck {
+        quint64 id;
+        qsizetype step;
+        workspace_window window;
+        QRect frame;
+        QString monitor;
+        bool forwarded;
+        QDeadlineTimer deadline{2000};
     };
     struct BrowserCheck {
         quint64 id;
@@ -107,6 +117,8 @@ private:
         qint64 modified = 0;
         qint64 size = -1;
         bool found = false;
+        bool attempted = false;
+        std::optional<PlacementCheck> readback{};
     };
     std::optional<BrowserEvidence> browser_evidence;
     qint64 browser_launch_time = 0;
@@ -138,7 +150,6 @@ private:
     workspace_window target_window;
     QString placement_monitor;
     QString placement_note;
-    qint64 placement_started = 0;
     qint64 readiness_started = 0;
     launch_token run_token;
     launch_token request_token;
@@ -151,7 +162,8 @@ private:
     void resolve_app(workspace_desktop desktop);
     void wait_for_window();
     void use_window(const workspace_window &window, const workspace_desktop &desktop, bool reuse);
-    void verify_placement();
+    void verify_placement(PlacementCheck check);
+    workspace_outcome completed_outcome() const;
     void complete_step(workspace_step_state state, const QString &detail);
     void finish(workspace_outcome outcome);
     void update_step(workspace_step_state state, const QString &detail);

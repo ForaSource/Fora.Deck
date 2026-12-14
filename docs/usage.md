@@ -294,9 +294,11 @@ The preview opens the newest available browser window from that source. Select t
 and save the workspace. **Run workspace** opens those links through
 the browser's normal launch command without an extension. This workflow also works on Wayland.
 
-For a regular Firefox set, **Last run** can change from **Checking tabs** to **Tabs: 2/2** after Firefox saves a fresh snapshot with both
-requested links in one new window. Other resources do not wait for the snapshot. Positioning is reported separately.
-See [Firefox launch verification](workspaces.md#firefox-launch-verification) for the limits of this check.
+For a regular browser set, **Last run** can change from **Checking tabs** to **Tabs: 2/2** after the browser
+saves a fresh snapshot with both requested links in one new window. If two windows were already open, the
+new one need not be active or last in the list. Other resources do not wait for the snapshot. When a running
+browser opens the new window, Fora.Deck may apply the saved position after it verifies the tabs and window.
+See [browser launch verification](workspaces.md#browser-launch-verification) for the limits of this check.
 
 Private tabs and non-web addresses are excluded from browser import. You can select a launch profile
 separately when saving the set.

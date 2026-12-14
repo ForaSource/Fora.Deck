@@ -90,10 +90,14 @@ before saving it, the links remain unconfirmed. This does not mean they failed t
 remote debugging, use the import extension in the background, decrypt sessions, or write browser files.
 Finding URLs in a snapshot does not prove that the websites finished loading.
 
-Positioning is separate. If the browser forwards the request to an existing process, the new window can have a
-different process ID. Fora.Deck does not move that window based on a snapshot. The launch report can confirm the
-requested tabs and still report that positioning was not verified. For a cold start with a saved position the
-usual window timeout applies.
+Fora.Deck checks all regular windows, irrespective of focus or order. It polls for session changes every
+100 ms while waiting, but the browser controls when its session is saved. If the browser forwards the request
+to an existing process, placement waits for both the requested tabs and a unique new desktop window. The
+initial session and desktop window counts must agree. All old windows must remain identifiable. The new
+window must belong to a previously observed browser process with the expected executable, process ID and
+creation time. Fora.Deck checks the window identity and geometry again before moving it and verifies the
+result with the window manager. If the user moved the window, the evidence is ambiguous or placement fails,
+the report can confirm the tabs without claiming the saved position. A cold start uses the usual window timeout.
 
 ## Capture and execution
 
@@ -114,9 +118,8 @@ reuse is enabled. Opting out of reuse requests a fresh launch and permits
 placement only on a newly identified window. Profiles and custom arguments
 restrict reuse where window identity cannot prove the selected configuration.
 Cancellation invalidates pending work using its run ID and leaves opened
-applications running. Each restart begins a fresh run session. After a fresh
-launch, placement requires both the executable identity and the process ID
-returned by the launch pipeline.
+applications running. Each restart begins a fresh run session. New window placement requires the executable
+identity and the launched process ID, except for [verified browser handoffs](#browser-launch-verification).
 
 ## Platform capabilities
 
