@@ -22,10 +22,12 @@ struct market_plugin {
     QMap<QString, QByteArray> hashes;
     QByteArray manifest;
     QByteArray readme;
+    QString revision = QStringLiteral("main");
 
     bool source_only() const { return hashes.contains("manifest.json.in"); }
     bool read_metadata(const QByteArray &json, const QByteArray &documentation);
     QUrl github_url() const;
+    QUrl raw_url(const QString &file) const;
 };
 
 QVector<market_plugin> market_index(const QByteArray &data, QString &error);

@@ -22,10 +22,6 @@ QString message(const char *text) {
     return QCoreApplication::translate("Fora.Deck", text);
 }
 
-QUrl raw_url(const QString &id, const QString &file) {
-    return QUrl("https://raw.githubusercontent.com/" + repository + "/main/plugins/" + id + "/" + file);
-}
-
 // Git hashes the object header together with its bytes. Reject mixed revisions if main moves during a download.
 bool matches(const QByteArray &bytes, const QByteArray &expected) {
     if (bytes.isEmpty() || expected.size() != 40)
@@ -66,7 +62,12 @@ market_trust plugin_trust(const QString &author, plugin_kind kind) {
 }
 
 QUrl market_plugin::github_url() const {
-    return QUrl("https://github.com/" + repository + "/tree/main/plugins/" + package.id);
+    return QUrl("https://github.com/" + repository + "/tree/" + revision + "/plugins/" + package.id);
+}
+
+QUrl market_plugin::raw_url(const QString &file) const {
+    return QUrl("https://raw.githubusercontent.com/" + repository + "/" + revision + "/plugins/" + package.id + "/" +
+                file);
 }
 
 QVector<market_plugin> market_index(const QByteArray &data, QString &error) {
@@ -93,6 +94,8 @@ QVector<market_plugin> market_index(const QByteArray &data, QString &error) {
             blob.value("type") != "blob" || blob.value("mode") != "100644")
             continue;
         auto &plugin = folders[parts[1]];
+        if (bundled)
+            plugin.revision = root.value("revision").toString();
         plugin.package.id = parts[1];
         plugin.hashes.insert(parts[2], blob.value("sha").toString().toLatin1());
     }
@@ -245,10 +248,9 @@ void PluginMarket::load_next() {
     while (in_flight < 4 && !pending.isEmpty()) {
         auto plugin = pending.takeFirst();
         ++in_flight;
-        const auto id = plugin.package.id;
-        get(raw_url(id, plugin.source_only() ? "manifest.json.in" : "manifest.json"), 64 * 1024,
-            [this, plugin, id](const QByteArray &json) {
-                get(raw_url(id, "README.md"), mib, [this, plugin, json](const QByteArray &readme) mutable {
+        get(plugin.raw_url(plugin.source_only() ? "manifest.json.in" : "manifest.json"), 64 * 1024,
+            [this, plugin](const QByteArray &json) {
+                get(plugin.raw_url("README.md"), mib, [this, plugin, json](const QByteArray &readme) mutable {
                     if (plugin.read_metadata(json, readme))
                         available.append(plugin);
                     else
@@ -276,9 +278,9 @@ void PluginMarket::download(const QString &id) {
     const auto plugin = *it;
     downloading = id;
     emit changed();
-    get(raw_url(id, plugin_entry_name(plugin.package.kind)),
+    get(plugin.raw_url(plugin_entry_name(plugin.package.kind)),
         plugin.package.kind == plugin_kind::javascript ? mib : 32 * mib, [this, plugin](const QByteArray &entry) {
-            get(raw_url(plugin.package.id, "LICENSE"), mib, [this, plugin, entry](const QByteArray &license) {
+            get(plugin.raw_url("LICENSE"), mib, [this, plugin, entry](const QByteArray &license) {
                 emit downloaded(plugin, entry, license);
                 downloading.clear();
                 emit changed();

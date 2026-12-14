@@ -27,9 +27,17 @@ private slots:
         const auto plugins = foradeck::market_index({}, error);
         QVERIFY(!plugins.isEmpty());
         QVERIFY(!error.isEmpty());
+        QFile snapshot(":/assets/plugin_market.json");
+        QVERIFY(snapshot.open(QIODevice::ReadOnly));
+        const auto revision = QJsonDocument::fromJson(snapshot.readAll()).object().value("revision").toString();
+        QCOMPARE(revision.size(), 40);
         for (const auto &plugin : plugins) {
-            for (const auto *name : {"manifest.json", "README.md", "main.js", "LICENSE"})
+            QVERIFY(plugin.github_url().path().contains("/tree/" + revision + "/plugins/"));
+            for (const auto *name : {"manifest.json", "README.md", "main.js", "LICENSE"}) {
                 QCOMPARE(plugin.hashes.value(name).size(), 40);
+                QCOMPARE(plugin.raw_url(name).path(),
+                         "/ForaSource/Fora.Deck.Plugins/" + revision + "/plugins/" + plugin.package.id + "/" + name);
+            }
         }
         QVERIFY(foradeck::market_index(R"({"truncated":false,"tree":[]})", error).isEmpty());
         QVERIFY(error.isEmpty());
@@ -52,6 +60,7 @@ private slots:
         QCOMPARE(plugins.size(), 1);
         auto source = plugins.first();
         QCOMPARE(source.package.id, QStringLiteral("vendor.plugin"));
+        QVERIFY(source.raw_url("manifest.json.in").path().endsWith("/main/plugins/vendor.plugin/manifest.json.in"));
         QVERIFY(source.source_only());
         const QByteArray json =
             R"({"id":"vendor.plugin","name":"Native","version":"2","api_version":1,"kind":"cpp","abi":"@foradeck_plugin_abi@","author":"Someone"})";
