@@ -940,6 +940,19 @@ private slots:
         QTRY_COMPARE(desktop.service->workspace_runs().name(), QString("Fora.Deck"));
         QCOMPARE(desktop.service->section(), QString("workspaces"));
         QTRY_VERIFY(!overlay->isVisible());
+        auto *bar = desktop.window->findChild<QProgressBar *>("workspace_progress");
+        auto *count = desktop.window->findChild<QLabel *>("workspace_progress_count");
+        auto *status = desktop.window->findChild<QLabel *>("workspace_progress_status");
+        QVERIFY(bar && count && status);
+        QTRY_VERIFY(bar->isVisible());
+        QCOMPARE(bar->height(), 8);
+        QVERIFY(!bar->isTextVisible());
+        QTRY_COMPARE(bar->value(), 1);
+        QCOMPARE(bar->maximum(), 1);
+        QCOMPARE(count->text(), QString("1 / 1 steps processed"));
+        QTRY_COMPARE(status->text(), QString("Workspace failed"));
+        QCOMPARE(bar->accessibleDescription(), status->text());
+        capture_widget(desktop.window.get(), "workspace-launch-report.png");
     }
 
 #ifdef FORADECK_ENABLE_BROWSER_EXTENSION

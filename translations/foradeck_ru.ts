@@ -4710,8 +4710,20 @@ Qt: %4
         <translation>Проверка вкладок</translation>
     </message>
     <message>
-        <source>Launch accepted. Waiting for a Firefox snapshot.</source>
-        <translation>Запрос принят. Ожидается свежий снимок Firefox.</translation>
+        <source>Opening workspace…</source>
+        <translation>Открытие пространства…</translation>
+    </message>
+    <message>
+        <source>Tabs not verified</source>
+        <translation>Вкладки не подтверждены</translation>
+    </message>
+    <message>
+        <source>Position not verified</source>
+        <translation>Позиция не подтверждена</translation>
+    </message>
+    <message>
+        <source>Launch accepted. Checking the requested tabs…</source>
+        <translation>Запрос принят. Проверяем нужные вкладки…</translation>
     </message>
     <message>
         <source>Tabs: %1/%1</source>
@@ -5466,8 +5478,8 @@ Qt: %4
         <translation>Обработанные шаги запуска</translation>
     </message>
     <message>
-        <source>%v / %m steps processed</source>
-        <translation>Обработано шагов: %v из %m</translation>
+        <source>%1 / %2 steps processed</source>
+        <translation>Обработано шагов: %1 из %2</translation>
     </message>
     <message>
         <source>Details</source>

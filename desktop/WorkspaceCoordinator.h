@@ -103,7 +103,7 @@ private:
         qint64 launched;
         QString placement;
         QDeadlineTimer deadline{30000};
-        QString file;
+        QString file{};
         qint64 modified = 0;
         qint64 size = -1;
         bool found = false;

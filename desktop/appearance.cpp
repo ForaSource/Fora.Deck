@@ -615,6 +615,8 @@ void appearance::apply(const QSettings &settings) {
         QToolButton#notification_dismiss:hover { background: %7; }
         QToolButton#notification_dismiss:pressed { background: %3; }
         QToolButton#notification_dismiss[keyboard_focus="true"]:focus { border-color: %16; }
+        QProgressBar#workspace_progress { background: %5; border: none; border-radius: 4px; }
+        QProgressBar#workspace_progress::chunk { background: #F16647; border-radius: 4px; }
         QProgressBar#notification_progress { background: %3; border: none; border-radius: 2px; }
         QProgressBar#notification_progress::chunk { background: #F16647; border-radius: 2px; }
         QFrame#discovery_panel { background: %3; border: 1px solid %6; border-radius: 12px; }

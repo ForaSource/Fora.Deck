@@ -1454,12 +1454,31 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     auto *run_layout = new QVBoxLayout(last_run);
     const auto run_tab =
         tabs->addTab(last_run, QCoreApplication::translate("Workspaces", "Last run across workspaces"));
+    auto *progress_panel = new QWidget;
+    auto *progress_layout = new QVBoxLayout(progress_panel);
+    progress_layout->setContentsMargins(0, 0, 0, 6);
+    progress_layout->setSpacing(6);
+    auto *progress_header = new QHBoxLayout;
     auto *progress_title = label({}, "heading");
-    run_layout->addWidget(progress_title);
+    progress_title->setTextFormat(Qt::PlainText);
+    progress_title->setWordWrap(true);
+    progress_header->addWidget(progress_title, 1);
+    auto *progress_count = label({}, "muted");
+    progress_count->setObjectName("workspace_progress_count");
+    progress_count->setAlignment(Qt::AlignTrailing | Qt::AlignVCenter);
+    progress_header->addWidget(progress_count);
+    progress_layout->addLayout(progress_header);
     auto *progress = new QProgressBar;
+    progress->setObjectName("workspace_progress");
     progress->setAccessibleName(QCoreApplication::translate("Workspaces", "Workspace steps processed"));
-    progress->setFormat(QCoreApplication::translate("Workspaces", "%v / %m steps processed"));
-    run_layout->addWidget(progress);
+    progress->setTextVisible(false);
+    progress->setFixedHeight(8);
+    progress_layout->addWidget(progress);
+    auto *progress_status = label({}, "muted");
+    progress_status->setObjectName("workspace_progress_status");
+    progress_status->setWordWrap(true);
+    progress_layout->addWidget(progress_status);
+    run_layout->addWidget(progress_panel);
     auto *report = table({QCoreApplication::translate("Workspaces", "Resource"),
                           QCoreApplication::translate("Workspaces", "Status"),
                           QCoreApplication::translate("Workspaces", "Details")},
@@ -1557,8 +1576,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     const auto render_run = [=] {
         const auto &steps = runs->report();
         report->setVisible(!steps.isEmpty());
-        progress_title->setVisible(!steps.isEmpty());
-        progress->setVisible(!steps.isEmpty());
+        progress_panel->setVisible(!steps.isEmpty());
         tabs->setTabEnabled(run_tab, !steps.isEmpty());
         sync_panels();
         if (!steps.isEmpty()) {
@@ -1566,14 +1584,15 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
                 last_run->setProperty("run_id", runs->run_id());
                 tabs->setCurrentIndex(run_tab);
             }
-            const auto outcome = workspace_outcome_text(runs->outcome());
-            progress_title->setText(outcome.isEmpty() ? runs->name() : runs->name() + " · " + outcome);
+            progress_title->setText(runs->name());
             if (report->topLevelItemCount() != steps.size()) {
                 report->clear();
                 for (qsizetype index = 0; index < steps.size(); ++index)
                     row(report, {});
             }
             int processed = 0;
+            bool checking_tabs = false;
+            bool tabs_unconfirmed = false;
             for (int index = 0; index < steps.size(); ++index) {
                 const auto &step = steps[index];
                 auto *item = report->topLevelItem(index);
@@ -1582,23 +1601,40 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
                     status = workspace_step_text(workspace_step_state::reused) + " · " + status;
                 auto detail = step.detail;
                 if (step.checking_tabs) {
+                    checking_tabs = true;
                     status = QCoreApplication::translate("Workspaces", "Checking tabs");
-                    detail =
-                        QCoreApplication::translate("Workspaces", "Launch accepted. Waiting for a Firefox snapshot.");
+                    detail = QCoreApplication::translate("Workspaces", "Launch accepted. Checking the requested tabs…");
                 } else if (step.confirmed_tabs) {
                     status = QCoreApplication::translate("Workspaces", "Tabs: %1/%1").arg(step.confirmed_tabs);
+                    if (step.placement_requested && !step.placement_verified)
+                        status += " · " + QCoreApplication::translate("Workspaces", "Position not verified");
+                } else if (step.browser_tabs_unconfirmed) {
+                    tabs_unconfirmed = true;
+                    status = QCoreApplication::translate("Workspaces", "Tabs not verified");
                 }
                 const QStringList texts{step.label, status, detail};
                 for (int column = 0; column < texts.size(); ++column) {
                     item->setText(column, texts[column]);
                     item->setToolTip(column, texts[column].toHtmlEscaped());
                 }
-                if (step.state == workspace_step_state::disabled ||
-                    (step.state >= workspace_step_state::opened && step.state != workspace_step_state::cancelled))
+                if (!step.checking_tabs &&
+                    (step.state == workspace_step_state::disabled ||
+                     (step.state >= workspace_step_state::opened && step.state != workspace_step_state::cancelled)))
                     ++processed;
             }
             progress->setRange(0, static_cast<int>(steps.size()));
             progress->setValue(processed);
+            progress_count->setText(
+                QCoreApplication::translate("Workspaces", "%1 / %2 steps processed").arg(processed).arg(steps.size()));
+            const auto outcome = runs->outcome() == workspace_outcome::completed && tabs_unconfirmed
+                                     ? workspace_outcome::partial
+                                     : runs->outcome();
+            const auto status = checking_tabs    ? QCoreApplication::translate("Workspaces", "Checking tabs")
+                                : runs->active() ? QCoreApplication::translate("Workspaces", "Opening workspace…")
+                                                 : workspace_outcome_text(outcome);
+            progress_status->setText(status);
+            progress_status->setVisible(!status.isEmpty());
+            progress->setAccessibleDescription(status);
         }
         sync_controls();
     };

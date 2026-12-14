@@ -401,6 +401,8 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "QProgressBar%1 { background-color: %3; color: %2; border: 1px solid %2; "
                 "border-radius: 4px; text-align: center; }\n"
                 "QProgressBar%1::chunk { border-radius: 3px; }\n"
+                "QProgressBar%1#workspace_progress { background-color: %9; border: none; border-radius: 4px; }\n"
+                "QProgressBar%1#workspace_progress::chunk { background-color: %4; border-radius: 4px; }\n"
                 "QProgressBar%1#discovery_bar { border: none; }\n"
                 "QProgressBar%1#update_progress, QProgressBar%1#tutorial_progress { background-color: %9; border: "
                 "none; }\n"
