@@ -214,6 +214,16 @@ private slots:
                 preset->setCurrentIndex(1);
                 emit preset->activated(1);
                 tabs->setCurrentIndex(1);
+                auto *scroll = dialog->findChild<QScrollArea *>();
+                QVERIFY(scroll);
+                auto *bar = scroll->verticalScrollBar();
+                QTRY_VERIFY(bar->maximum() > 0);
+                bar->setValue(bar->maximum());
+                tabs->setCurrentIndex(0);
+                QCOMPARE(bar->value(), 0);
+                QVERIFY(
+                    scroll->viewport()->rect().contains(preset->mapTo(scroll->viewport(), preset->rect().center())));
+                tabs->setCurrentIndex(1);
                 QVERIFY(read->isChecked());
                 QVERIFY(!remove->isChecked());
                 remove->setChecked(true);

@@ -21,6 +21,7 @@
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
@@ -982,6 +983,8 @@ void PluginManager::edit_permissions(const plugin_package &package, QWidget *par
     pages_scroll->setFrameShape(QFrame::NoFrame);
     layout->addWidget(pages_scroll, 1);
     connect(tabs, &QTabBar::currentChanged, pages, &QStackedWidget::setCurrentIndex);
+    connect(tabs, &QTabBar::currentChanged, pages_scroll,
+            [pages_scroll] { pages_scroll->verticalScrollBar()->setValue(0); });
 
     auto *presets = new QWidget;
     auto *preset_layout = new QVBoxLayout(presets);
