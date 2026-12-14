@@ -2085,6 +2085,33 @@ private slots:
         }
     }
 
+    void quick_search_distinguishes_files_by_folder() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.enable_file_search();
+        const auto folder = QFileInfo(service.settings.fileName()).dir();
+        QVERIFY(folder.mkdir("first") && folder.mkdir("second"));
+        const auto first = desktop.file("first/report.txt", "first");
+        const auto second = desktop.file("second/report.txt", "second");
+        QVERIFY(!first.isEmpty() && !second.isEmpty());
+        service.files->save_files({first, second}, &service,
+                                  [](const auto &result) { QCOMPARE(result.added.size(), 2); });
+        QTRY_VERIFY(!service.profile_busy());
+        QLineEdit input;
+        SearchResults view(service, input, true, nullptr);
+        input.setText("report.txt");
+        QTRY_COMPARE(view.result_count(), 2);
+        QSet<QString> folders;
+        for (int row = 0; row < 2; ++row) {
+            const auto item = view.model()->index(row, 0);
+            QCOMPARE(item.data().toString(), QString("report.txt"));
+            folders.insert(QDir::fromNativeSeparators(item.data(Qt::AccessibleDescriptionRole).toString()));
+        }
+        QCOMPARE(folders, (QSet<QString>{FileManager::saved_path_identity(folder.filePath("first")),
+                                         FileManager::saved_path_identity(folder.filePath("second"))}));
+    }
+
     void file_limit_applies_on_save_and_results_survive_a_tab_switch() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());

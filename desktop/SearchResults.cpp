@@ -71,6 +71,9 @@ public:
                        ? entry.title
                        : entry.title + " · " + QCoreApplication::translate("Fora.Deck", "Source or file unavailable");
         }
+        if (role == Qt::AccessibleDescriptionRole &&
+            (entry.type == search_entry::kind::file || entry.type == search_entry::kind::working_file))
+            return QDir::toNativeSeparators(QFileInfo(entry.path).absolutePath());
         if (role == LibraryModel::tags_role)
             return entry.tags;
         if (role == LibraryModel::favorite_role)
@@ -215,9 +218,10 @@ public:
             painter->setFont(option.font);
             painter->setPen(title_color);
         }
-        const auto detail =
-            entry.type == search_entry::kind::workspace ? entry.path : QDir::toNativeSeparators(entry.path);
-        if ((!compact || entry.type == search_entry::kind::workspace) && !detail.isEmpty() && detail != entry.title) {
+        const auto detail = entry.type == search_entry::kind::workspace ? entry.path
+                            : compact ? index.data(Qt::AccessibleDescriptionRole).toString()
+                                      : QDir::toNativeSeparators(entry.path);
+        if (!detail.isEmpty() && detail != entry.title) {
             const auto title_rect = text_rect.adjusted(0, 0, 0, -text_rect.height() / 2);
             painter->drawText(
                 title_rect, Qt::AlignBottom | Qt::AlignLeft,
