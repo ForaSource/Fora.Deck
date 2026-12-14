@@ -32,6 +32,7 @@
 #include <QVBoxLayout>
 
 #include "../sdk/foradeck/plugin_v1.h"
+#include "ApplicationPaths.h"
 #include "DesktopService.h"
 #include "NativePluginImage.h"
 #include "PluginManager.h"
@@ -505,7 +506,7 @@ struct PluginManager::Session {
     bool native_stop_pending = false;
 };
 
-PluginManager::PluginManager(DesktopService &service, QWidget &window)
+PluginManager::PluginManager(DesktopService &service, QWidget &window, const bool startup_theme)
     : QObject(&window), service(service), window(window), approvals(approval_path(service), QSettings::IniFormat),
       profile_directory(QFileInfo(service.settings.fileName()).absolutePath()),
       interface_language(Localization::language(service.settings.value("interface/language", "system").toString())),
@@ -577,8 +578,15 @@ PluginManager::PluginManager(DesktopService &service, QWidget &window)
             send_event(session->second, "ui.panels.interaction", data);
         }
     });
+    prioritize_startup_theme = startup_theme && !application_paths::startup_check();
     update_presentation();
     refresh();
+    // A selected sandboxed theme without data grants can publish before the catalog opens.
+    if (prioritize_startup_theme && waiting_for_startup_theme() && !service.profile_busy()) {
+        const auto package = std::ranges::find(packages, selected_theme(), &plugin_package::id);
+        if (!sessions.contains(package->id) && grants(*package).isEmpty())
+            start(*package);
+    }
 }
 
 PluginManager::~PluginManager() {
@@ -602,6 +610,31 @@ bool PluginManager::has_selected_theme() const {
     const auto package = std::ranges::find(packages, id, &plugin_package::id);
     return package != packages.end() && approved(*package) && !errors.contains(id) &&
            approvals.value(setting_key(*package, "enabled")).toBool();
+}
+
+bool PluginManager::waiting_for_startup_theme() const {
+    if (!has_selected_theme() || (!service.is_ready() && !service.is_opening()))
+        return false;
+    const auto package = std::ranges::find(packages, selected_theme(), &plugin_package::id);
+    // Native startup runs on the GUI thread and cannot be waited on with a deadline.
+    return package->kind == plugin_kind::javascript;
+}
+
+bool PluginManager::startup_theme_ready() const {
+    return has_selected_theme() && presentation.themes().contains(selected_theme());
+}
+
+void PluginManager::finish_startup_theme(const bool use_preferred) {
+    if (!use_preferred) {
+        suppressed_startup_theme = selected_theme();
+        update_presentation();
+    }
+    prioritize_startup_theme = false;
+    QMetaObject::invokeMethod(this, &PluginManager::synchronize, Qt::QueuedConnection);
+}
+
+void PluginManager::allow_theme_selection() {
+    suppressed_startup_theme.clear();
 }
 
 QString PluginManager::selected_theme() const {
@@ -811,7 +844,10 @@ void PluginManager::synchronize() {
     if (!service.is_ready() || service.profile_busy() || profile_invalidated || profile_suspended ||
         service.safe_mode())
         return;
+    const bool waiting_for_theme = prioritize_startup_theme && waiting_for_startup_theme();
     for (const auto &package : std::as_const(packages)) {
+        if (waiting_for_theme && (package.kind != plugin_kind::javascript || package.id != selected_theme()))
+            continue;
         if (approved(package) && approvals.value(setting_key(package, "enabled")).toBool() &&
             !errors.contains(package.id) && !sessions.contains(package.id) && !attempted_native.contains(package.id))
             start(package);
@@ -1183,7 +1219,10 @@ void PluginManager::set_grants(const plugin_package &package, const QSet<QString
 }
 
 void PluginManager::update_presentation() {
-    presentation.choose_theme(selected_theme());
+    const auto selection = selected_theme();
+    if (selection != suppressed_startup_theme)
+        suppressed_startup_theme.clear();
+    presentation.choose_theme(suppressed_startup_theme.isEmpty() ? selection : QString{});
     for (const auto &region : presentation.regions())
         presentation.choose_region(region, approvals.value("appearance/regions/" + region).toString());
 }

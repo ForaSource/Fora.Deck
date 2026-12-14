@@ -48,6 +48,117 @@ class PluginJavaScriptTest : public QObject {
     }
 
 private slots:
+    void startup_theme_first_frame_data() {
+        QTest::addColumn<QString>("mode");
+        for (const auto *mode : {"built-in", "published", "expired", "disabled", "missing", "worker-failure", "violet"})
+            QTest::newRow(mode) << QString::fromLatin1(mode);
+    }
+
+    void startup_theme_first_frame() {
+        QFETCH(QString, mode);
+        if (mode == "violet" && !can_run_javascript())
+            QSKIP("The platform sandbox is not available in this test environment.");
+
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        const QDir root(profile.path());
+        QVERIFY(root.mkpath("addons/sample"));
+        const QDir target(root.filePath("addons/sample"));
+        const QDir source(mode == "violet"
+                              ? QDir(QString::fromUtf8(SAMPLE_JS_DIR)).absoluteFilePath("../javascript-violet-theme")
+                              : QString::fromUtf8(SAMPLE_JS_DIR));
+        for (const auto *name : {"manifest.json", "main.js"})
+            QVERIFY(QFile::copy(source.filePath(name), target.filePath(name)));
+        if (mode == "worker-failure") {
+            QFile entry(target.filePath("main.js"));
+            QVERIFY(entry.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QVERIFY(entry.write("throw new Error('test startup failure');") > 0);
+        }
+        const auto package = foradeck::read_plugin_package(target.filePath("manifest.json"));
+        QVERIFY2(package.error.isEmpty(), qPrintable(package.error));
+        QSettings approvals(profile.filePath("plugin-authorizations.ini"), QSettings::IniFormat);
+        const auto prefix = "packages/" + package.id + "/";
+        approvals.setValue(prefix + "digest", package.digest.toHex());
+        approvals.setValue(prefix + "enabled", mode != "disabled");
+        approvals.sync();
+        QSettings settings(profile.filePath("settings.ini"), QSettings::IniFormat);
+        settings.setValue("appearance/theme", "light");
+        if (mode != "built-in")
+            settings.setValue("appearance/plugin_theme", mode == "missing" ? "missing.theme" : package.id);
+        settings.setValue("onboarding/completed", true);
+        settings.sync();
+
+        QElapsedTimer elapsed;
+        elapsed.start();
+        const QDeadlineTimer deadline(mode == "expired" ? 0 : 2000, Qt::PreciseTimer);
+        DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+        class FirstFrame final : public MainWindow {
+        public:
+            using MainWindow::MainWindow;
+            PluginPresentation *presentation = nullptr;
+            QColor favorite;
+            QColor background;
+            qint64 first_show = -1;
+            const QElapsedTimer *elapsed = nullptr;
+
+        protected:
+            void showEvent(QShowEvent *event) override {
+                if (first_show < 0) {
+                    first_show = elapsed->elapsed();
+                    favorite = presentation->favorite_color();
+                    background = QApplication::palette().color(QPalette::Window);
+                }
+                MainWindow::showEvent(event);
+            }
+        };
+        FirstFrame window(service);
+        auto *presentation = service.findChild<PluginPresentation *>();
+        QVERIFY(presentation);
+        window.presentation = presentation;
+        window.elapsed = &elapsed;
+        const auto before_start = elapsed.elapsed();
+        window.start({}, deadline);
+        const auto fixture_palette = [=] {
+            // Exercise the real renderer and window independently of process isolation in CI.
+            const QJsonObject palette{{"background", "#222244"}, {"surface", "#333355"},    {"text", "#ffffff"},
+                                      {"accent", "#aabbff"},     {"accentText", "#222244"}, {"favorite", "#fed123"}};
+            QVERIFY(
+                presentation->publish(package.id, "ui.themes.publish", {{"theme", QJsonObject{{"palette", palette}}}})
+                    .contains("result"));
+        };
+        if (mode == "published") {
+            QVERIFY(!window.isVisible());
+            fixture_palette();
+        } else if (mode != "violet" && mode != "worker-failure") {
+            // Built-in, unknown, disabled and expired selections do not wait for a worker.
+            QVERIFY(window.isVisible());
+        }
+        QTRY_VERIFY(window.isVisible());
+        qInfo().nospace() << "First show: " << window.first_show << " ms; window.start at " << before_start << " ms";
+        if (mode == "published" || mode == "violet") {
+            QCOMPARE(window.favorite, QColor(mode == "violet" ? "#f0c48b" : "#fed123"));
+            const auto directory = qEnvironmentVariable("FORADECK_TEST_CAPTURES");
+            if (!directory.isEmpty())
+                QVERIFY(window.grab().save(QDir(directory).filePath("startup-" + mode + ".png")));
+        } else {
+            QVERIFY(!window.favorite.isValid());
+            QVERIFY(window.background.lightness() > 128);
+        }
+        if (mode == "expired") {
+            fixture_palette();
+            QCoreApplication::processEvents();
+            emit service.appearance_changed();
+            QVERIFY(!presentation->favorite_color().isValid());
+            QCOMPARE(service.settings.value("appearance/plugin_theme").toString(), package.id);
+
+            auto *manager = window.findChild<PluginManager *>();
+            QVERIFY(manager);
+            manager->allow_theme_selection();
+            emit service.appearance_changed();
+            QCOMPARE(presentation->favorite_color(), QColor("#fed123"));
+        }
+    }
+
     void empty_plugin_cards_fit_wrapped_text() {
         QTemporaryDir profile;
         QVERIFY(profile.isValid());

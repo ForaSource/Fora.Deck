@@ -10,6 +10,7 @@
 #include <QProgressBar>
 #include <QStackedWidget>
 #include <QStyleHints>
+#include <utility>
 
 #include "appearance.h"
 #include "ApplicationPaths.h"
@@ -171,7 +172,7 @@ MainWindow::MainWindow(DesktopService &service)
     register_settings_views(registry);
     registry.add_default("shell", shell);
     create_actions();
-    plugin_manager = std::make_unique<PluginManager>(service, *this);
+    plugin_manager = std::make_unique<PluginManager>(service, *this, true);
     connect(service.findChild<PluginPresentation *>(), &PluginPresentation::changed, this, [this] {
         apply_theme_images();
         refresh_actions();
@@ -199,7 +200,12 @@ MainWindow::MainWindow(DesktopService &service)
     connect(&hotkey, &GlobalHotkey::registration_failed, &service, &DesktopService::notify);
     connect(&overlay_hotkey, &GlobalHotkey::registration_failed, &service, &DesktopService::notify);
     connect(&hotkey, &GlobalHotkey::activated, this, &MainWindow::show_library);
-    connect(&overlay_hotkey, &GlobalHotkey::activated, overlay.get(), &SearchOverlay::toggle);
+    connect(&overlay_hotkey, &GlobalHotkey::activated, this, [this] {
+        if (startup_theme_pending)
+            show_requested(true);
+        else
+            overlay->toggle();
+    });
     connect(overlay.get(), &SearchOverlay::open_library, this, [this](const QString &query) {
         show_library();
         this->service.navigate("library");
@@ -568,6 +574,10 @@ void MainWindow::update_layout() {
 }
 
 void MainWindow::show_library() {
+    if (startup_theme_pending) {
+        show_requested(false);
+        return;
+    }
     overlay->hide();
     if (isMinimized())
         showNormal();
@@ -613,7 +623,43 @@ void MainWindow::show_overlay() {
     overlay->show_search();
 }
 
-void MainWindow::start() {
+void MainWindow::show_requested(const bool quick_search, const QByteArray &activation_token) {
+    if (startup_theme_pending) {
+        startup_view = StartupView{quick_search, activation_token};
+        check_startup_theme();
+        return;
+    }
+#ifdef Q_OS_LINUX
+    if (QGuiApplication::platformName().startsWith("wayland") && !activation_token.isEmpty() &&
+        activation_token.size() <= 4096 && !activation_token.contains('\0'))
+        qputenv("XDG_ACTIVATION_TOKEN", activation_token);
+#endif
+    if (quick_search)
+        show_overlay();
+    else
+        show_library();
+#ifdef Q_OS_LINUX
+    // An activation token belongs to this show request, not the next process or request.
+    qunsetenv("XDG_ACTIVATION_TOKEN");
+#endif
+}
+
+void MainWindow::check_startup_theme() {
+    if (!startup_theme_pending)
+        return;
+    const bool expired = startup_deadline.hasExpired();
+    const bool ready = plugin_manager->startup_theme_ready();
+    if (!expired && !ready && plugin_manager->waiting_for_startup_theme())
+        return;
+    startup_theme_pending = false;
+    plugin_manager->finish_startup_theme(!expired && ready);
+    if (startup_view) {
+        const auto view = std::exchange(startup_view, std::nullopt);
+        show_requested(view->quick_search, view->activation_token);
+    }
+}
+
+void MainWindow::start(const QByteArray &activation_token, const QDeadlineTimer deadline) {
     const bool startup_check = application_paths::startup_check();
 #ifdef Q_OS_WIN
     if (!startup_check && !plugin_manager->has_selected_theme())
@@ -626,10 +672,23 @@ void MainWindow::start() {
         });
     const bool background = QCoreApplication::arguments().contains("--background") ||
                             service.settings.value("behavior/startup", "show").toString() == "tray";
+    startup_deadline = deadline;
+    startup_theme_pending = !startup_check && plugin_manager->waiting_for_startup_theme();
+    if (startup_theme_pending) {
+        connect(plugin_manager.get(), &PluginManager::status_changed, this, &MainWindow::check_startup_theme,
+                Qt::QueuedConnection);
+        const auto remaining_ns = startup_deadline.remainingTimeNSecs();
+        const auto delay_ms = static_cast<int>((remaining_ns + 999'999) / 1'000'000);
+        QTimer::singleShot(delay_ms, Qt::PreciseTimer, this, &MainWindow::check_startup_theme);
+    } else {
+        plugin_manager->finish_startup_theme(plugin_manager->startup_theme_ready());
+    }
     if (!startup_check && QCoreApplication::arguments().contains("--overlay"))
-        show_overlay();
+        show_requested(true, activation_token);
     else if (startup_check || service.safe_mode() || !background || !tray.isVisible())
-        show_library();
+        show_requested(false, activation_token);
+    else
+        check_startup_theme();
     if (!startup_check) {
         QTimer::singleShot(0, this, [this] {
             if (service.updates.is_busy())

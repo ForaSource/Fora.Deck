@@ -211,6 +211,8 @@ QWidget *appearance_page(const ui_context &context, QWidget *) {
                            {QCoreApplication::translate("Fora.Deck", "System"), "system"}},
                           "dark");
     theme->setObjectName("appearance_theme");
+    QObject::connect(theme, &QComboBox::activated, theme,
+                     [theme] { theme->setProperty("explicit_theme_selection", true); });
     theme->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     theme->setMinimumContentsLength(12);
     if (auto *manager = context.window->findChild<PluginManager *>(QString{}, Qt::FindDirectChildrenOnly)) {
@@ -1382,6 +1384,10 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             service->files->configure(FileManager::mode_from_setting(values.value("files/mode").toString()),
                                       values.value("files/roots").toStringList(),
                                       values.value("files/exclusions").toStringList());
+        if (const auto *theme = dialog->findChild<QComboBox *>("appearance_theme");
+            theme && theme->property("explicit_theme_selection").toBool())
+            if (auto *manager = context.window->findChild<PluginManager *>(QString{}, Qt::FindDirectChildrenOnly))
+                manager->allow_theme_selection();
         emit service->appearance_changed();
         dialog->accept();
     });
