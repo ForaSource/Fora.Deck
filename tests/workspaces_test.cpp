@@ -82,6 +82,96 @@ workspace_item app_item() {
 workspace_desktop desktop_with_windows(QVector<workspace_window> windows = {}) {
     return {true, true, {}, {{"primary", {0, 0, 1000, 800}, true}}, std::move(windows)};
 }
+
+template <typename Save> void check_browser_sets(const app_record &browser, const QString &mode, Save save) {
+    auto existing = window();
+    existing.executable = browser.path;
+    auto left = existing, right = existing;
+    left.handle = 2;
+    right.handle = 3;
+    auto backend = std::make_unique<FakeBackend>(desktop_with_windows({existing}));
+    auto *controlled = backend.get();
+    QVector<QStringList> launches;
+    WorkspaceCoordinator runs(
+        std::move(backend),
+        [&](const auto &, const auto &, bool, quint64, const auto &, const auto &set) {
+            launches.append(set ? set->urls : QStringList{});
+            return launches.size();
+        },
+        [](const auto &) { return false; });
+    auto first = app_item();
+    first.reuse_existing = false;
+    first.browser_set = workspace_browser_set{false, {"https://example.org/a", "https://example.org/b"}};
+    first.placement = workspace_placement{"primary", {0, 0, 0.5, 1}};
+    auto second = first;
+    second.browser_set->urls = {"https://example.org/c", "https://example.org/d"};
+    second.placement->geometry.moveLeft(0.5);
+    if (mode == "batch-no-placement") {
+        first.placement.reset();
+        second.placement.reset();
+    }
+    QVector<workspace_item> items{first, second};
+    if (mode == "batch-cancel") {
+        auto pending = app_item();
+        pending.reuse_existing = false;
+        items.append(pending);
+    }
+    const auto id = runs.prepare({1, "Browser sets", items}, {browser});
+    QTRY_VERIFY(runs.awaiting_confirmation());
+    QVERIFY(runs.start(id));
+    QTRY_COMPARE(launches.size(), 1);
+    if (mode != "batch-no-placement")
+        controlled->windows({left, existing});
+    runs.launch_finished({1, "workspace_launch", operation_state::completed, {}}, existing.pid + 1);
+    QTRY_COMPARE_WITH_TIMEOUT(launches.size(), 2, 1500);
+    QCOMPARE(launches.front(), first.browser_set->urls);
+    QCOMPARE(launches.back(), second.browser_set->urls);
+    controlled->windows({right, existing, left});
+    runs.launch_finished({2, "workspace_launch", operation_state::completed, {}}, existing.pid + 2);
+    if (mode == "batch-cancel") {
+        QTRY_COMPARE(launches.size(), 3);
+        runs.cancel();
+        QVERIFY(save(launches.front(), launches[1]));
+        QTest::qWait(300);
+        QCOMPARE(runs.outcome(), workspace_outcome::cancelled);
+        for (const auto &step : runs.report()) {
+            QVERIFY(!step.checking_tabs);
+            QCOMPARE(step.confirmed_tabs, 0);
+            QVERIFY(!step.placement_attempted);
+        }
+        return;
+    }
+    QTRY_VERIFY(!runs.active());
+    for (const auto &step : runs.report()) {
+        QVERIFY(step.checking_tabs);
+        QVERIFY(!step.placement_attempted);
+    }
+
+    // One session flush, in a different order than either native snapshot.
+    if (mode == "batch-replaced")
+        left.handle = 4;
+    controlled->windows({existing, right, left});
+    QVERIFY(save(launches.front(), launches.back()));
+    if (mode == "batch-old" || mode == "batch-ambiguous") {
+        QTest::qWait(750);
+        for (const auto &step : runs.report()) {
+            QCOMPARE(step.confirmed_tabs, 0);
+            QVERIFY(!step.placement_attempted);
+        }
+        return;
+    }
+    for (const auto &step : runs.report()) {
+        QTRY_VERIFY_WITH_TIMEOUT(!step.checking_tabs, 3000);
+        QCOMPARE(step.confirmed_tabs, 2);
+        QCOMPARE(step.placement_verified, mode == "batch");
+    }
+    const auto windows = controlled->snapshot().windows;
+    QCOMPARE(windows[0].frame, existing.frame);
+    QCOMPARE(windows[1].frame, mode == "batch" ? QRect(500, 0, 500, 800) : existing.frame);
+    QCOMPARE(windows[2].frame, mode == "batch" ? QRect(0, 0, 500, 800) : existing.frame);
+    QCOMPARE(runs.outcome(), mode == "batch-replaced" ? workspace_outcome::partial : workspace_outcome::completed);
+}
+
 }
 
 class WorkspacesTest : public QObject {
@@ -317,6 +407,12 @@ private slots:
     void firefox_checks_all_tabs_in_a_new_window_data() {
         QTest::addColumn<bool>("placement");
         QTest::addColumn<QString>("mode");
+        QTest::newRow("two-sets-one-flush") << true << QString("batch");
+        QTest::newRow("two-sets-no-placement") << false << QString("batch-no-placement");
+        QTest::newRow("two-sets-cancelled") << true << QString("batch-cancel");
+        QTest::newRow("two-sets-replaced-window") << true << QString("batch-replaced");
+        QTest::newRow("two-sets-old-tabs") << true << QString("batch-old");
+        QTest::newRow("two-sets-ambiguous-tabs") << true << QString("batch-ambiguous");
         QTest::newRow("forwarded-request") << true << QString("forwarded");
         QTest::newRow("third-window-order-independent") << true << QString("third");
         QTest::newRow("old-urls-only") << true << QString("old");
@@ -372,6 +468,25 @@ private slots:
             QVERIFY(foradeck::firefox_workspace_profile(browser, {}).isEmpty());
             QCOMPARE(foradeck::firefox_workspace_profile(browser, "profile:" + profile),
                      QFileInfo(profile).canonicalFilePath());
+        }
+        if (mode.startsWith("batch")) {
+            const auto prior = session_window({session_tab(1, "https://example.org/old", 10)});
+            QVERIFY(save_session(profile, 100, {prior}));
+            check_browser_sets(browser, mode, [&](const QStringList &left, const QStringList &right) {
+                const auto now = QDateTime::currentMSecsSinceEpoch();
+                const auto a = session_window({session_tab(2, left[0], now), session_tab(3, left[1], now)});
+                auto b = session_window({session_tab(4, right[0], now), session_tab(5, right[1], now)});
+                auto old = prior;
+                if (mode == "batch-old") {
+                    old = session_window({session_tab(1, right[0], now), session_tab(6, right[1], now)});
+                    b = session_window({session_tab(4, right[0], now)});
+                } else if (mode == "batch-ambiguous") {
+                    b = session_window({session_tab(4, right[0], now), session_tab(5, right[1], now),
+                                        session_tab(6, left[0], now), session_tab(7, left[1], now)});
+                }
+                return save_session(profile, now, {a, b, old});
+            });
+            return;
         }
         const auto first = QStringLiteral("https://example.org/a?q=1");
         const auto second = QStringLiteral("https://example.org/b#top");
@@ -486,6 +601,8 @@ private slots:
     void chromium_checks_tabs_in_one_new_window_data() {
         QTest::addColumn<QString>("family");
         QTest::addColumn<QString>("mode");
+        QTest::newRow("chrome-two-sets-one-flush") << QString("chrome") << QString("batch");
+        QTest::newRow("chrome-two-sets-moved-tabs") << QString("chrome") << QString("batch-old");
         QTest::newRow("chrome-forwarded") << QString("chrome") << QString("forwarded");
         QTest::newRow("edge-forwarded") << QString("edge") << QString("forwarded");
         QTest::newRow("brave-forwarded") << QString("brave") << QString("forwarded");
@@ -561,6 +678,15 @@ private slots:
         const QByteArray a = "https://example.org/a?q=1", b = "https://example.org/b#top";
         const auto old_window = chromium_window_fixture(1, 10, {a});
         QVERIFY(save("Session_100", old_window));
+        if (mode.startsWith("batch")) {
+            check_browser_sets(browser, mode, [&](const QStringList &left, const QStringList &right) {
+                const auto first = chromium_window_fixture(2, 20, {left[0].toUtf8(), left[1].toUtf8()});
+                const auto second =
+                    chromium_window_fixture(3, mode == "batch-old" ? 10 : 30, {right[0].toUtf8(), right[1].toUtf8()});
+                return save("Session_100", old_window + first.mid(8) + second.mid(8));
+            });
+            return;
+        }
         auto existing = window();
         existing.executable = browser.path;
         const auto cold = mode == "cold";

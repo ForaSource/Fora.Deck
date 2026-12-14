@@ -41,6 +41,7 @@ struct firefox_tab_check {
     qint64 session_start = 0;
     qint64 updated = 0;
     QVector<QSet<QUuid>> windows;
+    bool operator==(const firefox_tab_check &) const = default;
 };
 
 struct chromium_tab_check {
@@ -51,6 +52,12 @@ struct chromium_tab_check {
     QSet<qint32> windows;
     QSet<qint32> tabs;
     bool cold = false;
+    bool operator==(const chromium_tab_check &) const = default;
+};
+
+struct browser_tab_request {
+    QStringList urls;
+    qint64 launched;
 };
 
 using browser_tab_check = std::variant<firefox_tab_check, chromium_tab_check>;
@@ -59,7 +66,8 @@ namespace foradeck {
 QString workspace_browser_profile(const app_record &browser, const QString &profile);
 std::optional<browser_tab_check> begin_browser_tab_check(const QString &directory, const QString &family, bool cold);
 QString browser_tab_check_file(const browser_tab_check &before);
-bool browser_tabs_found(const browser_tab_check &before, const QString &path, const QStringList &urls, qint64 launched);
+bool browser_tabs_found(const browser_tab_check &before, const QString &path,
+                        const QVector<browser_tab_request> &requests);
 QString firefox_workspace_profile(const app_record &browser, const QString &profile);
 std::optional<firefox_tab_check> begin_firefox_tab_check(const QString &directory);
 bool firefox_tabs_found(const firefox_tab_check &before, const QStringList &urls, qint64 launched);

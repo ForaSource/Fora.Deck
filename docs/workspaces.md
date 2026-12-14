@@ -83,6 +83,10 @@ is compared using current tab identities. Chromium-based browsers use the normal
 their local cleartext session log. An existing window, reused tabs, a partial log, or an older file left by a
 previous run cannot confirm a launch. Private sets skip this check.
 
+If the same profile saves several launches in one update, each set must match a different new window
+unambiguously. Fora.Deck only positions forwarded windows if it observed each one appear separately during
+its launch step. It never uses the order of the saved windows to assign desktop positions.
+
 The check runs in the background without holding up subsequent resources and updates **Last run** as soon as the
 browser writes usable evidence, at most 30 seconds after the launch step. Starting a new run supersedes it.
 If the file is absent, delayed, encrypted, locked, the profile is ambiguous, or the browser redirects an address

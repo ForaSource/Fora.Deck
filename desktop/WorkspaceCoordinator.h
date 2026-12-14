@@ -106,22 +106,31 @@ private:
         bool forwarded;
         QDeadlineTimer deadline{2000};
     };
+    struct BrowserBatch {
+        browser_tab_check before;
+        QVector<workspace_window> previous;
+        QVector<workspace_window> forwarded;
+        QVector<browser_tab_request> requests;
+    };
     struct BrowserCheck {
         quint64 id;
         qsizetype step;
-        BrowserEvidence evidence;
-        qint64 launched;
+        std::shared_ptr<BrowserBatch> batch;
+        qsizetype position;
         QString placement;
         QDeadlineTimer deadline{30000};
         QString file{};
         qint64 modified = 0;
         qint64 size = -1;
+        qsizetype checked_count = 0;
         bool found = false;
         bool attempted = false;
         std::optional<PlacementCheck> readback{};
     };
     std::optional<BrowserEvidence> browser_evidence;
     qint64 browser_launch_time = 0;
+    QVector<std::shared_ptr<BrowserBatch>> browser_batches;
+    std::shared_ptr<BrowserBatch> record_browser_launch(BrowserEvidence evidence);
     void check_browser_tabs(BrowserCheck check);
 
     std::shared_ptr<WorkspaceWindowBackend> backend;

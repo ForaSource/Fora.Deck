@@ -49,20 +49,16 @@ QVector<workspace_window> browser_windows(const workspace_desktop &desktop, cons
     return result;
 }
 
-// Native enumeration order changes with focus. Only a single addition with every old window
-// accounted for can be paired with the new window in the browser's own session.
-std::optional<workspace_window> new_browser_window(QVector<workspace_window> windows,
-                                                   const QVector<workspace_window> &previous) {
-    if (windows.size() != previous.size() + 1)
-        return {};
+// Native enumeration order changes with focus. Every old window must still be identifiable.
+bool subtract_windows(QVector<workspace_window> &windows, const QVector<workspace_window> &previous) {
     for (const auto &old : previous) {
         const auto match =
             std::ranges::find_if(windows, [&](const auto &now) { return same_workspace_window(now, old); });
         if (match == windows.end())
-            return {};
+            return false;
         windows.erase(match);
     }
-    return windows.front();
+    return true;
 }
 
 bool near_frame(const QRect &actual, const QRect &expected) {
@@ -469,18 +465,15 @@ void WorkspaceCoordinator::wait_for_window() {
                    if (!family.isEmpty() && (forwarded || matches.size() > 1 ||
                                              (matches.size() == 1 && matches.front().pid != launched_pid) ||
                                              (matches.isEmpty() && elapsed >= timeout_ms))) {
-                       if (forwarded && matches.size() == 1) {
-                           auto &evidence = *browser_evidence;
-                           const auto added = new_browser_window(std::move(windows), evidence.previous);
-                           const auto session_windows =
-                               std::visit([](const auto &before) { return before.windows.size(); }, evidence.before);
-                           if (added && same_workspace_window(*added, matches.front()) &&
-                               session_windows == evidence.previous.size() &&
-                               std::ranges::any_of(evidence.previous, [&](const auto &old) {
-                                   return old.pid == added->pid && old.process_birth == added->process_birth &&
-                                          old.executable == added->executable;
+                       if (forwarded && matches.size() == 1 && subtract_windows(windows, browser_evidence->previous) &&
+                           windows.size() == 1) {
+                           const auto &added = windows.front();
+                           if (same_workspace_window(added, matches.front()) &&
+                               std::ranges::any_of(browser_evidence->previous, [&](const auto &old) {
+                                   return old.pid == added.pid && old.process_birth == added.process_birth &&
+                                          old.executable == added.executable;
                                }))
-                               evidence.forwarded = *added;
+                               browser_evidence->forwarded = added;
                        }
                        complete_step(workspace_step_state::opened,
                                      QCoreApplication::translate(
@@ -611,46 +604,80 @@ void WorkspaceCoordinator::update_step(const workspace_step_state state, const Q
     emit changed();
 }
 
+std::shared_ptr<WorkspaceCoordinator::BrowserBatch>
+WorkspaceCoordinator::record_browser_launch(BrowserEvidence evidence) {
+    // A session snapshot can lag behind several launches. Only group accepted requests with
+    // the same profile and identical pre-launch evidence, never just the same executable.
+    const auto found =
+        std::ranges::find_if(browser_batches, [&](const auto &batch) { return batch->before == evidence.before; });
+    auto batch = found == browser_batches.end() ? std::make_shared<BrowserBatch>() : *found;
+    if (found == browser_batches.end()) {
+        batch->before = std::move(evidence.before);
+        batch->previous = evidence.previous;
+        browser_batches.append(batch);
+    }
+
+    // Only a sequence of single, independently observed additions establishes native identities.
+    const auto original = std::visit([](const auto &before) { return before.windows.size(); }, batch->before);
+    if (evidence.forwarded && original == batch->previous.size() && batch->forwarded.size() == batch->requests.size() &&
+        subtract_windows(evidence.previous, batch->previous) && subtract_windows(evidence.previous, batch->forwarded) &&
+        evidence.previous.isEmpty())
+        batch->forwarded.append(*evidence.forwarded);
+    batch->requests.append({entries[index].item.browser_set->urls, browser_launch_time});
+    return batch;
+}
+
 void WorkspaceCoordinator::check_browser_tabs(BrowserCheck check) {
     if (check.id != generation || final_outcome == workspace_outcome::cancelled)
         return;
     const auto &entry = entries[check.step];
+    const auto batch = *check.batch;
     background(
-        [backend = backend, family = entry.browser_family, urls = entry.item.browser_set->urls, token = run_token,
-         placement = entry.item.placement, check = std::move(check)]() mutable {
+        [backend = backend, family = entry.browser_family, batch, token = run_token, placement = entry.item.placement,
+         check = std::move(check)]() mutable {
             if (check.deadline.hasExpired() || token->load() != check.id)
                 return std::pair{std::move(check), false};
             // Browsers flush asynchronously. Avoid parsing the same file on every poll.
-            const QFileInfo file(foradeck::browser_tab_check_file(check.evidence.before));
+            const QFileInfo file(foradeck::browser_tab_check_file(batch.before));
             const auto modified = file.lastModified().toMSecsSinceEpoch();
-            if (file.filePath() != check.file || modified != check.modified || file.size() != check.size) {
+            if (file.filePath() != check.file || modified != check.modified || file.size() != check.size ||
+                check.checked_count != batch.requests.size()) {
+                check.checked_count = batch.requests.size();
                 check.file = file.filePath();
                 check.modified = modified;
                 check.size = file.size();
-                check.found = modified > 0 &&
-                              foradeck::browser_tabs_found(check.evidence.before, check.file, urls, check.launched);
+                check.found = modified > 0 && foradeck::browser_tabs_found(batch.before, check.file, batch.requests);
             }
             if (!check.found)
                 return std::pair{std::move(check), false};
 
             const auto desktop = backend->snapshot();
-            const auto added = new_browser_window(browser_windows(desktop, family), check.evidence.previous);
-            const auto &candidate = check.evidence.forwarded;
+            auto windows = browser_windows(desktop, family);
+            if (!subtract_windows(windows, batch.previous) || windows.size() != batch.requests.size())
+                return std::pair{std::move(check), false};
+
+            // A complete session can prove the tabs even when the native pairing is ambiguous.
+            if (!placement || !desktop.can_place || batch.forwarded.size() != windows.size())
+                return std::pair{std::move(check), true};
+            auto others = batch.forwarded;
+            const auto candidate = others.takeAt(check.position);
+            if (!subtract_windows(windows, others))
+                return std::pair{std::move(check), true};
+            const auto &added = windows.front();
             // Do not move a replacement, a window the user has since moved, or a stale run's window.
-            if (added && candidate && placement && desktop.can_place && !added->minimized &&
-                same_workspace_window(*added, *candidate) && added->frame == candidate->frame &&
-                added->maximized == candidate->maximized) {
+            if (same_workspace_window(added, candidate) && !added.minimized && added.frame == candidate.frame &&
+                added.maximized == candidate.maximized) {
                 const auto *monitor = workspace_find_monitor(placement->monitor_id, desktop.monitors);
                 if (monitor && !check.deadline.hasExpired() && token->load() == check.id) {
                     const auto frame = workspace_restore_frame(*placement, monitor->work_area);
                     check.attempted = true;
-                    if (backend->place(*added, frame, placement->maximized))
-                        check.readback = PlacementCheck{check.id, check.step, *added, frame, monitor->id, true};
+                    if (backend->place(added, frame, placement->maximized))
+                        check.readback = PlacementCheck{check.id, check.step, added, frame, monitor->id, true};
                     else
                         check.placement = QCoreApplication::translate("Workspaces", "Window placement was refused.");
                 }
             }
-            return std::pair{std::move(check), added.has_value()};
+            return std::pair{std::move(check), true};
         },
         [this](auto result) {
             auto &check = result.first;
@@ -695,7 +722,8 @@ void WorkspaceCoordinator::complete_step(const workspace_step_state state, const
         message = (accepted + ' ' + detail).trimmed();
         if (browser_evidence) {
             steps[index].checking_tabs = true;
-            BrowserCheck check{id, step, std::move(*browser_evidence), browser_launch_time, detail};
+            const auto batch = record_browser_launch(std::move(*browser_evidence));
+            BrowserCheck check{id, step, batch, batch->requests.size() - 1, detail};
             browser_evidence.reset();
             // Queue the next resource before the initial session read on our serial executor.
             QTimer::singleShot(0, this,
@@ -711,6 +739,7 @@ void WorkspaceCoordinator::complete_step(const workspace_step_state state, const
 
 void WorkspaceCoordinator::finish(const workspace_outcome outcome) {
     browser_evidence.reset();
+    browser_batches.clear();
     launch_timer.stop();
     launch_request = 0;
     if (request_token)
