@@ -4718,8 +4718,8 @@ Qt: %4
         <translation>Вкладки: %1/%1</translation>
     </message>
     <message>
-        <source>All requested tabs were found in one new window in the latest Firefox snapshot.</source>
-        <translation>В свежем снимке Firefox все запрошенные вкладки найдены в одном новом окне.</translation>
+        <source>All requested tabs opened in one new window.</source>
+        <translation>Все запрошенные вкладки открылись в одном новом окне.</translation>
     </message>
     <message>
         <source>Could not identify the browser window for positioning.</source>

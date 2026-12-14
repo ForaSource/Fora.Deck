@@ -40,6 +40,7 @@ struct workspace_step_report {
     bool placement_attempted = false;
     bool placement_verified = false;
     bool checking_tabs = false;
+    bool browser_tabs_unconfirmed = false;
     qsizetype confirmed_tabs = 0;
     qint64 duration_ms = 0;
 };
@@ -87,24 +88,29 @@ private:
         QString executable;
         QString issue;
         bool can_reuse = false;
-        bool check_firefox = false;
+        QString browser_family;
         bool ambiguous_configuration = false;
     };
 
-    struct FirefoxCheck {
+    struct BrowserEvidence {
+        browser_tab_check before;
+        QVector<workspace_window> previous;
+    };
+    struct BrowserCheck {
         quint64 id;
         qsizetype step;
-        firefox_tab_check before;
-        QVector<workspace_window> previous;
+        BrowserEvidence evidence;
         qint64 launched;
         QString placement;
         QDeadlineTimer deadline{30000};
+        QString file;
         qint64 modified = 0;
+        qint64 size = -1;
         bool found = false;
     };
-    std::optional<firefox_tab_check> firefox;
+    std::optional<BrowserEvidence> browser_evidence;
     qint64 browser_launch_time = 0;
-    void check_firefox_tabs(FirefoxCheck check);
+    void check_browser_tabs(BrowserCheck check);
 
     std::shared_ptr<WorkspaceWindowBackend> backend;
     app_launcher launch_app;

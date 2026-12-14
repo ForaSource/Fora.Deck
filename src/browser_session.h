@@ -8,6 +8,7 @@
 #include <QUuid>
 #include <QVector>
 #include <stop_token>
+#include <variant>
 
 struct app_record;
 
@@ -42,7 +43,23 @@ struct firefox_tab_check {
     QVector<QSet<QUuid>> windows;
 };
 
+struct chromium_tab_check {
+    QString directory;
+    QString family;
+    QString session_name;
+    qint64 modified = 0;
+    QSet<qint32> windows;
+    QSet<qint32> tabs;
+    bool cold = false;
+};
+
+using browser_tab_check = std::variant<firefox_tab_check, chromium_tab_check>;
+
 namespace foradeck {
+QString workspace_browser_profile(const app_record &browser, const QString &profile);
+std::optional<browser_tab_check> begin_browser_tab_check(const QString &directory, const QString &family, bool cold);
+QString browser_tab_check_file(const browser_tab_check &before);
+bool browser_tabs_found(const browser_tab_check &before, const QString &path, const QStringList &urls, qint64 launched);
 QString firefox_workspace_profile(const app_record &browser, const QString &profile);
 std::optional<firefox_tab_check> begin_firefox_tab_check(const QString &directory);
 bool firefox_tabs_found(const firefox_tab_check &before, const QStringList &urls, qint64 launched);

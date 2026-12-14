@@ -3,6 +3,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "Application.h"
 #include "browser_session_fixture.h"
 #include "WorkspaceCoordinator.h"
 
@@ -434,6 +435,152 @@ private slots:
         }
         QCOMPARE(controlled->snapshot().windows.back().frame, forwarded.frame);
         QVERIFY(!runs.report().front().detail.contains(first));
+    }
+
+    void chromium_checks_tabs_in_one_new_window_data() {
+        QTest::addColumn<QString>("family");
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("chrome-forwarded") << QString("chrome") << QString("forwarded");
+        QTest::newRow("edge-forwarded") << QString("edge") << QString("forwarded");
+        QTest::newRow("brave-forwarded") << QString("brave") << QString("forwarded");
+        QTest::newRow("opera-forwarded") << QString("opera") << QString("forwarded");
+        QTest::newRow("opera-gx-forwarded") << QString("opera-gx") << QString("forwarded");
+        QTest::newRow("cold-rotated-session") << QString("chrome") << QString("cold");
+        QTest::newRow("old-tabs-moved") << QString("chrome") << QString("moved");
+        QTest::newRow("links-in-two-windows") << QString("chrome") << QString("split");
+        QTest::newRow("incomplete-duplicates") << QString("chrome") << QString("duplicate");
+        QTest::newRow("complete-duplicates") << QString("chrome") << QString("complete-duplicate");
+        QTest::newRow("torn-session") << QString("chrome") << QString("torn");
+        QTest::newRow("ambiguous-profile") << QString("chrome") << QString("ambiguous");
+        QTest::newRow("explicit-profile") << QString("chrome") << QString("explicit");
+        QTest::newRow("popup-not-normal") << QString("chrome") << QString("popup");
+        QTest::newRow("private-no-check") << QString("edge") << QString("private");
+        QTest::newRow("stale-session") << QString("chrome") << QString("stale");
+        QTest::newRow("encrypted-newer-session") << QString("opera") << QString("encrypted");
+    }
+
+    void chromium_checks_tabs_in_one_new_window() {
+        QFETCH(QString, family);
+        QFETCH(QString, mode);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        auto browser = application();
+        QString root;
+#ifdef Q_OS_WIN
+        const char *variable = family.startsWith("opera") ? "APPDATA" : "LOCALAPPDATA";
+        root = directory.filePath(family == "edge"       ? "Microsoft/Edge/User Data"
+                                  : family == "brave"    ? "BraveSoftware/Brave-Browser/User Data"
+                                  : family == "opera"    ? "Opera Software/Opera Stable"
+                                  : family == "opera-gx" ? "Opera Software/Opera GX Stable"
+                                                         : "Google/Chrome/User Data");
+        browser.path = directory.filePath(family == "edge"       ? "msedge.exe"
+                                          : family == "opera-gx" ? "Opera GX/opera.exe"
+                                                                 : family + ".exe");
+#else
+        const char *variable = "XDG_CONFIG_HOME";
+        root = directory.filePath(family == "chrome"  ? "google-chrome"
+                                  : family == "edge"  ? "microsoft-edge"
+                                  : family == "brave" ? "BraveSoftware/Brave-Browser"
+                                                      : family);
+        browser.path = directory.filePath("bin/" + (family == "edge" ? QStringLiteral("msedge") : family));
+#endif
+        const auto restore = qScopeGuard([&, previous = qgetenv(variable)] {
+            if (previous.isNull())
+                qunsetenv(variable);
+            else
+                qputenv(variable, previous);
+        });
+        QVERIFY(qputenv(variable, QFile::encodeName(directory.path())));
+        QVERIFY(QDir().mkpath(QFileInfo(browser.path).absolutePath()));
+        QVERIFY(QFile::copy(application().path, browser.path));
+        QCOMPARE(Application::browser_family(browser), family);
+        const auto legacy = family == "opera-gx";
+        const auto profile = legacy ? root : root + "/Default";
+        QVERIFY(QDir().mkpath(profile + "/Sessions"));
+        if (!legacy) {
+            QFile config(root + "/Local State");
+            QVERIFY(config.open(QIODevice::WriteOnly));
+            auto cache = QJsonObject{{"Default", QJsonObject{}}};
+            if (mode == "ambiguous" || mode == "explicit") {
+                QVERIFY(QDir().mkpath(root + "/Profile 1"));
+                cache["Profile 1"] = QJsonObject{};
+            }
+            QVERIFY(config.write(QJsonDocument(QJsonObject{{"profile", QJsonObject{{"info_cache", cache}}}}).toJson()) >
+                    0);
+        }
+        const auto save = [&](const QString &file, const QByteArray &bytes) {
+            QFile out(profile + "/Sessions/" + file);
+            return out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size();
+        };
+        const QByteArray a = "https://example.org/a?q=1", b = "https://example.org/b#top";
+        const auto old_window = chromium_window_fixture(1, 10, {a});
+        QVERIFY(save("Session_100", old_window));
+        auto existing = window();
+        existing.executable = browser.path;
+        const auto cold = mode == "cold";
+        const auto privacy = mode == "private";
+        auto backend = std::make_unique<FakeBackend>(cold ? desktop_with_windows() : desktop_with_windows({existing}));
+        auto *controlled = backend.get();
+        bool launched = false;
+        int other = 0;
+        WorkspaceCoordinator runs(
+            std::move(backend),
+            [&](const auto &, const auto &, bool, quint64, const auto &, const auto &) {
+                launched = true;
+                return 16;
+            },
+            [&](const auto &) {
+                ++other;
+                return true;
+            },
+            2500);
+        auto item = app_item();
+        item.reuse_existing = false;
+        item.browser_set = workspace_browser_set{
+            privacy, {QString::fromLatin1(a), QString::fromLatin1(mode.endsWith("duplicate") ? a : b)}};
+        if (mode == "explicit")
+            item.launch_profile = "profile:Default";
+        if (!privacy && !cold)
+            item.placement = workspace_placement{"primary", {0.5, 0, 0.5, 1}};
+        workspace_item next;
+        next.kind = workspace_item_kind::url;
+        next.target = "https://example.org/next";
+        const auto id = runs.prepare({1, "123", {item, next}}, {browser});
+        QTRY_VERIFY(runs.awaiting_confirmation());
+        QVERIFY(runs.start(id));
+        QTRY_VERIFY(launched);
+        auto forwarded = existing;
+        forwarded.handle = 2;
+        controlled->windows(cold ? QVector{forwarded} : QVector{existing, forwarded});
+        runs.launch_finished({16, "workspace_launch", operation_state::completed, {}}, existing.pid + 1);
+        QTRY_COMPARE_WITH_TIMEOUT(other, 1, 1200);
+        const auto confirm = mode == "forwarded" || mode == "explicit" || mode == "complete-duplicate" || cold;
+        const auto bytes = chromium_window_fixture(
+            2, mode == "moved" ? 10 : 20,
+            mode == "split" ? QList<QByteArray>{a} : QList<QByteArray>{a, mode == "complete-duplicate" ? a : b},
+            mode == "popup" ? 1 : 0);
+        auto fresh = cold ? bytes : old_window + bytes.mid(8);
+        if (mode == "split")
+            fresh += chromium_window_fixture(3, 30, {b}).mid(8);
+        if (mode == "torn")
+            fresh.append(char{12});
+        if (mode == "encrypted")
+            QVERIFY(save("Session_200", QByteArray::fromHex("534e5353050000000102")));
+        if (mode != "stale")
+            QVERIFY(save(cold ? "Session_200" : "Session_100", fresh));
+        if (confirm) {
+            QVERIFY(runs.report().front().checking_tabs);
+            QTRY_COMPARE_WITH_TIMEOUT(runs.report().front().confirmed_tabs, 2, 4000);
+            QVERIFY(!runs.report().front().browser_tabs_unconfirmed);
+        } else {
+            if (privacy || mode == "ambiguous")
+                QVERIFY(!runs.report().front().checking_tabs);
+            QTest::qWait(750);
+            QCOMPARE(runs.report().front().confirmed_tabs, 0);
+            QCOMPARE(runs.report().front().browser_tabs_unconfirmed, !privacy);
+        }
+        QVERIFY(!runs.report().front().placement_attempted);
+        QVERIFY(!runs.report().front().detail.contains(QString::fromLatin1(a)));
     }
 
     void firefox_requires_fresh_complete_unambiguous_evidence() {

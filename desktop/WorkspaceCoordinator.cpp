@@ -40,6 +40,15 @@ QString resource_issue(const workspace_item &item) {
     return {};
 }
 
+QVector<workspace_window> browser_windows(const workspace_desktop &desktop, const QString &family) {
+    QVector<workspace_window> result;
+    if (desktop.can_capture)
+        for (const auto &window : desktop.windows)
+            if (window.handle && window.pid > 0 && window.process_birth && workspace_browser_family(window) == family)
+                result.append(window);
+    return result;
+}
+
 bool near_frame(const QRect &actual, const QRect &expected) {
     constexpr int tolerance = 24;
     return actual.isValid() && qAbs(actual.x() - expected.x()) <= tolerance &&
@@ -150,8 +159,8 @@ WorkspaceCoordinator::Entry WorkspaceCoordinator::preflight(workspace_item item,
         if (entry.issue.isEmpty() && !entry.item.reuse_existing && Application::file_target(*found))
             entry.issue = Application::new_instance_error(*found);
         entry.app = *found;
-        entry.check_firefox = entry.item.browser_set && !entry.item.browser_set->private_window &&
-                              Application::browser_family(*found) == "firefox";
+        if (entry.item.browser_set && !entry.item.browser_set->private_window)
+            entry.browser_family = Application::browser_family(*found);
         entry.executable = workspace_executable(*found);
         entry.can_reuse = workspace_can_reuse(*found, profile);
     } catch (const std::exception &error) {
@@ -317,16 +326,19 @@ void WorkspaceCoordinator::next() {
     background(
         [backend = backend, entry] {
             auto desktop = backend->snapshot();
-            std::optional<firefox_tab_check> snapshot;
-            if (entry.check_firefox && desktop.can_capture && !entry.executable.isEmpty()) {
-                const auto directory = foradeck::firefox_workspace_profile(*entry.app, entry.item.launch_profile);
-                snapshot = foradeck::begin_firefox_tab_check(directory);
+            std::optional<BrowserEvidence> snapshot;
+            if (!entry.browser_family.isEmpty() && desktop.can_capture) {
+                const auto directory = foradeck::workspace_browser_profile(*entry.app, entry.item.launch_profile);
+                auto previous = browser_windows(desktop, entry.browser_family);
+                auto before = foradeck::begin_browser_tab_check(directory, entry.browser_family, previous.isEmpty());
+                if (before)
+                    snapshot = BrowserEvidence{std::move(*before), std::move(previous)};
             }
             return std::pair{std::move(desktop), std::move(snapshot)};
         },
         [this, id, step](auto result) {
             if (current(id, step)) {
-                firefox = std::move(result.second);
+                browser_evidence = std::move(result.second);
                 resolve_app(std::move(result.first));
             }
         });
@@ -391,7 +403,7 @@ void WorkspaceCoordinator::launch_finished(const operation_result &result, const
     steps[index].opened = true;
     if (entry.item.browser_set && !entry.item.placement) {
         complete_step(workspace_step_state::opened, {});
-    } else if (entry.check_firefox &&
+    } else if (!entry.browser_family.isEmpty() &&
                (!capabilities.can_capture || !capabilities.can_place || entry.executable.isEmpty() || !launched_pid)) {
         complete_step(workspace_step_state::opened,
                       QCoreApplication::translate("Workspaces", "Window placement is unavailable."));
@@ -424,12 +436,17 @@ void WorkspaceCoordinator::wait_for_window() {
                        return std::ranges::any_of(previous_windows,
                                                   [&](const auto &old) { return same_workspace_window(window, old); });
                    });
-                   // Firefox can forward the request to another process. A snapshot can confirm its tabs,
+                   // Browsers can forward the request to another process. A snapshot can confirm the tabs,
                    // but is not a trusted mapping to a native window for placement.
                    const auto elapsed = step_clock.elapsed() - readiness_started;
-                   if (entries[index].check_firefox &&
-                       (matches.size() > 1 || (matches.size() == 1 && matches.front().pid != launched_pid) ||
-                        (matches.isEmpty() && elapsed >= timeout_ms))) {
+                   const auto &family = entries[index].browser_family;
+                   const auto forwarded =
+                       !family.isEmpty() && browser_evidence &&
+                       browser_windows(desktop, family).size() > browser_evidence->previous.size() &&
+                       std::ranges::none_of(matches, [this](const auto &window) { return window.pid == launched_pid; });
+                   if (!family.isEmpty() && (forwarded || matches.size() > 1 ||
+                                             (matches.size() == 1 && matches.front().pid != launched_pid) ||
+                                             (matches.isEmpty() && elapsed >= timeout_ms))) {
                        complete_step(workspace_step_state::opened,
                                      QCoreApplication::translate(
                                          "Workspaces", "Could not identify the browser window for positioning."));
@@ -550,26 +567,30 @@ void WorkspaceCoordinator::update_step(const workspace_step_state state, const Q
     emit changed();
 }
 
-void WorkspaceCoordinator::check_firefox_tabs(FirefoxCheck check) {
+void WorkspaceCoordinator::check_browser_tabs(BrowserCheck check) {
     if (check.id != generation || final_outcome == workspace_outcome::cancelled)
         return;
     const auto &entry = entries[check.step];
     background(
-        [backend = backend, executable = entry.executable, urls = entry.item.browser_set->urls,
+        [backend = backend, family = entry.browser_family, urls = entry.item.browser_set->urls,
          check = std::move(check)]() mutable {
             if (check.deadline.hasExpired())
                 return std::pair{std::move(check), false};
-            // Firefox flushes its recovery file asynchronously. Never parse an unchanged file every tick.
-            const auto modified = QFileInfo(check.before.recovery).lastModified().toMSecsSinceEpoch();
-            if (modified != check.modified) {
+            // Browsers flush asynchronously. Avoid parsing the same file on every poll.
+            const QFileInfo file(foradeck::browser_tab_check_file(check.evidence.before));
+            const auto modified = file.lastModified().toMSecsSinceEpoch();
+            if (file.filePath() != check.file || modified != check.modified || file.size() != check.size) {
+                check.file = file.filePath();
                 check.modified = modified;
-                check.found = modified > 0 && foradeck::firefox_tabs_found(check.before, urls, check.launched);
+                check.size = file.size();
+                check.found = modified > 0 &&
+                              foradeck::browser_tabs_found(check.evidence.before, check.file, urls, check.launched);
             }
             bool confirmed = false;
             if (check.found) {
-                const auto windows = workspace_matching_windows(backend->snapshot(), executable);
-                confirmed = windows.size() == check.previous.size() + 1 &&
-                            std::ranges::all_of(check.previous, [&](const auto &old) {
+                const auto windows = browser_windows(backend->snapshot(), family);
+                confirmed = windows.size() == check.evidence.previous.size() + 1 &&
+                            std::ranges::all_of(check.evidence.previous, [&](const auto &old) {
                                 return std::ranges::any_of(
                                     windows, [&](const auto &now) { return same_workspace_window(now, old); });
                             });
@@ -582,17 +603,18 @@ void WorkspaceCoordinator::check_firefox_tabs(FirefoxCheck check) {
                 return;
             const auto expired = check.deadline.hasExpired();
             if (!result.second && !expired) {
-                const auto delay = static_cast<int>(qMin<qint64>(1000, check.deadline.remainingTime()));
-                QTimer::singleShot(delay, this, [this, check = std::move(check)] { check_firefox_tabs(check); });
+                const auto delay = static_cast<int>(qMin<qint64>(250, check.deadline.remainingTime()));
+                QTimer::singleShot(delay, this, [this, check = std::move(check)] { check_browser_tabs(check); });
                 return;
             }
             auto &step = steps[check.step];
             step.checking_tabs = false;
             if (result.second && !expired) {
                 step.confirmed_tabs = entries[check.step].item.browser_set->urls.size();
-                const auto tabs = QCoreApplication::translate(
-                    "Workspaces", "All requested tabs were found in one new window in the latest Firefox snapshot.");
-                step.detail = (check.placement + ' ' + tabs).trimmed();
+                step.browser_tabs_unconfirmed = false;
+                const auto tabs =
+                    QCoreApplication::translate("Workspaces", "All requested tabs opened in one new window.");
+                step.detail = (tabs + ' ' + check.placement).trimmed();
             }
             emit changed();
         });
@@ -603,16 +625,16 @@ void WorkspaceCoordinator::complete_step(const workspace_step_state state, const
     const auto id = generation;
     const auto step = index;
     auto message = detail;
-    if (entries[index].item.browser_set && steps[index].opened &&
-        (entries[index].check_firefox || !entries[index].item.placement)) {
+    if (entries[index].item.browser_set && steps[index].opened) {
+        steps[index].browser_tabs_unconfirmed = !entries[index].item.browser_set->private_window;
         const auto accepted = QCoreApplication::translate(
             "Workspaces", "Browser launch request accepted. Opening the links remains unconfirmed.");
         message = (accepted + ' ' + detail).trimmed();
-        if (firefox) {
+        if (browser_evidence) {
             steps[index].checking_tabs = true;
-            FirefoxCheck check{id, step, std::move(*firefox), previous_windows, browser_launch_time, detail};
-            firefox.reset();
-            QTimer::singleShot(500, this, [this, check = std::move(check)] { check_firefox_tabs(check); });
+            BrowserCheck check{id, step, std::move(*browser_evidence), browser_launch_time, detail};
+            browser_evidence.reset();
+            QTimer::singleShot(100, this, [this, check = std::move(check)] { check_browser_tabs(check); });
         }
     }
     update_step(state, message);
@@ -623,7 +645,7 @@ void WorkspaceCoordinator::complete_step(const workspace_step_state state, const
 }
 
 void WorkspaceCoordinator::finish(const workspace_outcome outcome) {
-    firefox.reset();
+    browser_evidence.reset();
     launch_timer.stop();
     launch_request = 0;
     if (request_token)

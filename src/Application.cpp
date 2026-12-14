@@ -1057,6 +1057,26 @@ QString foradeck::firefox_workspace_profile(const app_record &browser, const QSt
     return selected;
 }
 
+QString foradeck::workspace_browser_profile(const app_record &browser, const QString &profile) {
+    const auto family = Application::browser_family(browser);
+    const auto requested = profile == "normal" || profile == "configured" ? QString{} : profile;
+    if (family == "firefox")
+        return firefox_workspace_profile(browser, requested);
+    const auto root = browser_data_root(family);
+    if (root.isEmpty())
+        return {};
+    QSet<QString> candidates;
+    for (const auto &option : Application::launch_profiles(browser)) {
+        if (!option.id.startsWith("profile:") || (!requested.isEmpty() && requested != option.id))
+            continue;
+        const auto candidate = QFileInfo(QDir(root).filePath(option.id.mid(8))).canonicalFilePath();
+        if (!candidate.isEmpty())
+            candidates.insert(candidate);
+    }
+    // Chromium can reopen multiple profiles; without an explicit choice, do not infer one from history.
+    return candidates.size() == 1 ? *candidates.cbegin() : QString{};
+}
+
 QVector<browser_capture_window> foradeck::saved_browser_windows(const app_record &browser, const QString &profile) {
     const auto family = Application::browser_family(browser);
     const auto root = browser_data_root(family);

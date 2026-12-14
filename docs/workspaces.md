@@ -74,22 +74,26 @@ capture dialog. Titles and links are used for that preview, and only selected li
 Run the saved set after disabling the extension. Check that the report distinguishes an accepted browser
 launch from verified window readiness. See [setup and usage](usage.md#browser-sets).
 
-## Firefox launch verification
+## Browser launch verification
 
-For a regular Firefox set, Fora.Deck checks for a new native window and a fresh local recovery snapshot of
-the selected or unambiguous default profile. It looks for all requested addresses in one new window, including
-duplicate counts, queries and fragments. The check compares current tab identities against the pre-launch snapshot.
-It does not activate the import extension, open a debugging port or write session data. Private sets skip this check.
+For a regular Firefox, Chrome, Edge, Brave, Opera or Opera GX browser set, Fora.Deck checks for a new native
+window and a fresh local session snapshot of the selected or unambiguous default profile. It looks for all
+requested addresses in one new window, including duplicate counts, queries and fragments. Firefox recovery data
+is compared using current tab identities. Chromium-based browsers use the normal window and tab identifiers in
+their local cleartext session log. An existing window, reused tabs, a partial log, or an older file left by a
+previous run cannot confirm a launch. Private sets skip this check.
 
-The check runs in the background for up to 30 seconds after the launch step and updates **Last run** if it finds
-all the tabs. Starting a new run supersedes it. A missing or delayed snapshot, ambiguous profile, changed URL,
-missing tab identity, or other window changes such as minimizing an existing window can leave the links unconfirmed.
+The check runs in the background without holding up subsequent resources and updates **Last run** as soon as the
+browser writes usable evidence, at most 30 seconds after the launch step. Starting a new run supersedes it.
+If the file is absent, delayed, encrypted, locked, the profile is ambiguous, or the browser redirects an address
+before saving it, the links remain unconfirmed. This does not mean they failed to open. Fora.Deck does not start
+remote debugging, use the import extension in the background, decrypt sessions, or write browser files.
 Finding URLs in a snapshot does not prove that the websites finished loading.
 
-Positioning is separate. If Firefox forwards the request to an existing process, the new window can have a different
-process ID. Fora.Deck does not move that window based on a snapshot. The launch report can confirm the requested
-tabs and still report that positioning was not verified. For a cold start with a saved position the usual window
-timeout applies.
+Positioning is separate. If the browser forwards the request to an existing process, the new window can have a
+different process ID. Fora.Deck does not move that window based on a snapshot. The launch report can confirm the
+requested tabs and still report that positioning was not verified. For a cold start with a saved position the
+usual window timeout applies.
 
 ## Capture and execution
 

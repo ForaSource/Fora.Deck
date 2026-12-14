@@ -266,6 +266,11 @@ target, an accepted open request, a reused window or verified positioning. The r
 different workspace. Progress counts the steps that Fora.Deck has processed. When the system accepts an open request
 for a file, folder or link, the actual opening remains unconfirmed. Check the per-resource status for failures and
 for any windows that Fora.Deck could verify.
+For a regular browser set, **Checking tabs** waits in the background for a fresh local session snapshot.
+**Tabs: 2/2** means both requested addresses were found in one new window. **Position not verified** concerns the
+saved window position only, not the tabs. If a browser does not produce a readable snapshot before the deadline,
+the accepted launch remains unconfirmed. Private tabs are not checked.
+
 When multiple windows match the same launch configuration, Fora.Deck skips the item while reuse is enabled.
 Clear the reuse option to request a fresh launch. Browsers and some application launchers can still forward the
 request to a running process. **Cancel run** stops pending work and leaves opened applications running.
