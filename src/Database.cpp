@@ -750,6 +750,12 @@ void Database::save_tag(const QString &old_name, const QString &new_name, const 
     statement.next();
     update_filter_tags(old_name, new_name);
     transaction.commit();
+    // Undo restores tag names, so keep its snapshot in sync only after the rename has committed.
+    if (!old_name.isEmpty()) {
+        for (auto &record : last_removal.catalog.applications)
+            if (const auto index = record.tags.indexOf(old_name); index >= 0)
+                record.tags[index] = new_name;
+    }
 }
 
 void Database::remove_tag(const QString &name, const catalog_write_check &check) {
@@ -759,6 +765,8 @@ void Database::remove_tag(const QString &name, const catalog_write_check &check)
     statement.next();
     update_filter_tags(name, {});
     transaction.commit();
+    for (auto &record : last_removal.catalog.applications)
+        record.tags.removeAll(name);
 }
 
 qint64 Database::save_scenario(const scenario_record &record, const catalog_write_check &check) {

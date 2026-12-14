@@ -635,6 +635,23 @@ private slots:
         QVERIFY(!snapshot.tags.contains("lost"));
     }
 
+    void undo_keeps_intervening_tag_changes() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        Database db(temporary.filePath("profile.db"));
+        auto removed = steam_card("Removed", "10");
+        removed.tags = {"work", "retired"};
+        const auto id = db.save_application(removed);
+        db.remove_application(id);
+        db.save_tag("work", "renamed");
+        db.remove_tag("retired");
+        db.undo_removal();
+        const auto restored = db.read();
+        QCOMPARE(restored.tags, QStringList{"renamed"});
+        QCOMPARE(restored.applications.size(), 1);
+        QCOMPARE(restored.applications.front().tags, QStringList{"renamed"});
+    }
+
     void undo_restores_metadata_shortcut_and_ordered_scenario_steps() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
