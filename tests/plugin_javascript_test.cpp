@@ -91,12 +91,16 @@ private slots:
 
     void installed_market_package_is_selected_without_inheriting_permissions_data() {
         QTest::addColumn<bool>("missing_entry");
-        QTest::newRow("normal") << false;
-        QTest::newRow("restore") << true;
+        QTest::addColumn<QString>("profile_change");
+        QTest::newRow("normal") << false << QString{};
+        QTest::newRow("restore") << true << QString{};
+        QTest::newRow("reset-settings") << false << QString("reset");
+        QTest::newRow("restore-profile") << true << QString("restore");
     }
 
     void installed_market_package_is_selected_without_inheriting_permissions() {
         QFETCH(bool, missing_entry);
+        QFETCH(QString, profile_change);
         QTemporaryDir profile;
         QVERIFY(profile.isValid());
         const auto database_path = profile.filePath("foradeck.db");
@@ -138,16 +142,40 @@ private slots:
             settings.sync();
             QVERIFY(!settings.contains(prefix + "grants"));
             QVERIFY(!settings.contains(prefix + "enabled"));
+            if (!profile_change.isEmpty()) {
+                QTRY_VERIFY(service.is_ready());
+                const auto version = QCoreApplication::applicationVersion();
+                const auto restore_version = qScopeGuard([&] { QCoreApplication::setApplicationVersion(version); });
+                QCoreApplication::setApplicationVersion("1.2.3");
+                settings.setValue(prefix + "grants", QStringList{"catalog.tags.read"});
+                settings.setValue(prefix + "digest", "old");
+                settings.setValue(prefix + "enabled", true);
+                settings.sync();
+                if (profile_change == "reset") {
+                    QVERIFY(service.reset_settings());
+                } else {
+                    QTemporaryDir backups;
+                    const auto path = backups.filePath("backup.foradeckprofile");
+                    QVERIFY(service.backup_profile(path));
+                    QTRY_VERIFY(!service.profile_busy() && QFile::exists(path));
+                    QVERIFY(service.restore_profile(path, ProfileBackup::inspect(path).fingerprint));
+                    QTRY_VERIFY(!service.profile_busy() && service.restart_required());
+                }
+                settings.sync();
+                QVERIFY(!settings.contains(prefix + "digest"));
+                QVERIFY(!settings.contains(prefix + "grants"));
+                QVERIFY(!settings.contains(prefix + "enabled"));
+            }
         }
         DesktopService service(nullptr, profile.path(), database_path);
         MainWindow window(service);
         auto *page = window.findChild<QWidget *>("plugins_page");
         QVERIFY(page);
-        const auto *badge = page->findChild<QLabel *>("plugin_trust");
-        QVERIFY(badge && badge->property("official").toBool());
         auto *market = window.findChild<foradeck::PluginMarket *>();
         auto *reload = page->findChild<QPushButton *>("refresh_plugins");
         QVERIFY(market && reload && page->findChild<QPushButton *>("uninstall_plugin"));
+        const auto *badge = page->findChild<QLabel *>("plugin_trust");
+        QVERIFY(badge && badge->property("official").toBool());
         const auto answer = [page](QMessageBox::StandardButton choice) {
             QTimer::singleShot(0, page, [choice] {
                 auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
@@ -318,7 +346,14 @@ private slots:
         }
     }
 
+    void remembers_external_manifest_when_reopening_profile_data() {
+        QTest::addColumn<bool>("reset");
+        QTest::newRow("reopen") << false;
+        QTest::newRow("reset-settings") << true;
+    }
+
     void remembers_external_manifest_when_reopening_profile() {
+        QFETCH(bool, reset);
         QTemporaryDir profile;
         QTemporaryDir external;
         QVERIFY(profile.isValid());
@@ -371,6 +406,10 @@ private slots:
             QVERIFY(enabled);
             QVERIFY(enabled->isEnabled());
             QVERIFY(!enabled->isChecked());
+            if (reset) {
+                QTRY_VERIFY(service.is_ready());
+                QVERIFY(service.reset_settings());
+            }
         }
         {
             DesktopService service(nullptr, profile.path(), database_path);

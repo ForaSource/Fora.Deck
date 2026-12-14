@@ -520,7 +520,13 @@ PluginManager::PluginManager(DesktopService &service, QWidget &window)
             profile_invalidated = true;
             while (!sessions.empty())
                 stop(sessions.begin()->first);
-            approvals.clear();
+            // Keep the local installation records, never permissions or activation from the old profile.
+            for (const auto &key : approvals.allKeys()) {
+                const bool market_record = key.startsWith("packages/") && key.count('/') == 2 &&
+                                           (key.endsWith("/market_digest") || key.endsWith("/market_author"));
+                if (key != external_manifests_key && !market_record)
+                    approvals.remove(key);
+            }
             approvals.sync();
             emit status_changed();
         }
