@@ -1273,6 +1273,8 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
                                       QCoreApplication::translate("Fora.Deck", "Delay, s"),
                                       QCoreApplication::translate("Fora.Deck", "Launch profile")});
     table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    table->horizontalHeader()->setMinimumSectionSize(table->horizontalHeader()->sectionSizeHint(1));
+    table->horizontalHeader()->resizeSection(3, table->horizontalHeader()->sectionSizeHint(3));
     table->horizontalHeader()->resizeSection(0, appearance::scaled(*context.settings, 95));
     table->horizontalHeader()->resizeSection(2, appearance::scaled(*context.settings, 140));
     table->verticalHeader()->hide();
@@ -1303,6 +1305,8 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
         table->setCellWidget(row, 2, delay);
         auto *profiles = new QComboBox;
         profiles->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Launch profile"));
+        QObject::connect(profiles, &QComboBox::currentTextChanged, profiles,
+                         [profiles](const QString &text) { profiles->setToolTip(text.toHtmlEscaped()); });
         const auto update_profiles = [=] {
             const auto previous = profiles->count() ? profiles->currentData().toString() : step.launch_profile;
             profiles->clear();
@@ -1329,6 +1333,9 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
         });
         update_profiles();
         table->setCellWidget(row, 3, profiles);
+        // The table delegate also reserves horizontal padding around embedded controls.
+        const int profile_width = qMin(profiles->sizeHint().width(), appearance::scaled(*context.settings, 300));
+        table->setColumnWidth(3, qMax(table->columnWidth(3), profile_width + 20));
         table->setRowHeight(row, qMax(apps->sizeHint().height(), delay->sizeHint().height()) + 8);
     };
     for (const auto &step : record.steps)

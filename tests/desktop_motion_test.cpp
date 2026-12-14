@@ -10,6 +10,7 @@
 #include <QDragEnterEvent>
 #include <QFile>
 #include <QFileDialog>
+#include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
@@ -724,6 +725,41 @@ private slots:
         }
         QCOMPARE(favorite->accessibleName(), QString("Remove from favorites"));
         capture_widget(favorite->window(), "application-details.png");
+    }
+
+    void scenario_launch_profile_fits_heading_and_selection() {
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        app_record record;
+        record.name = "Editor";
+        record.path = desktop.application_file("editor");
+        QVERIFY(!record.path.isEmpty());
+        desktop.service->save_application(record);
+        QTRY_COMPARE(desktop.service->model.rowCount(), 1);
+        desktop.trigger("add_scenario");
+        auto *dialog = desktop.window->findChild<QDialog *>("scenario_editor");
+        QVERIFY(dialog);
+        auto *table = dialog->findChild<QTableWidget *>();
+        QVERIFY(table);
+        for (auto *button : dialog->findChildren<QPushButton *>())
+            if (button->text() == QCoreApplication::translate("Fora.Deck", "+ Add application"))
+                button->click();
+        QCOMPARE(table->rowCount(), 1);
+        auto *profiles = qobject_cast<QComboBox *>(table->cellWidget(0, 3));
+        QVERIFY(profiles);
+        for (const auto size : {dialog->size(), dialog->minimumSize()}) {
+            dialog->resize(size);
+            QCoreApplication::processEvents();
+            capture_widget(dialog, "scenario-" + QString::number(size.width()) + ".png");
+            QVERIFY(table->columnWidth(3) >= table->horizontalHeader()->sectionSizeHint(3));
+            QVERIFY(profiles->width() >= profiles->sizeHint().width());
+            QCOMPARE(profiles->toolTip(), profiles->currentText());
+        }
     }
 
     void quick_search_runs_selected_workspace() {
