@@ -55,6 +55,7 @@ public:
     static bool valid_launch_profile_id(const QString &profile);
     static QVector<launch_profile> launch_modes(const app_record &record);
     static QString browser_family(const app_record &record);
+    static void validate_workspace_browser_arguments(const app_record &record);
     static app_record with_workspace_browser_set(const app_record &record, const QString &profile,
                                                  const workspace_browser_set &set);
     static QVector<launch_profile> launch_profiles(const app_record &record);

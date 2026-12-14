@@ -1159,6 +1159,16 @@ app_record Application::with_launch_profile(const app_record &record, const QStr
     return result;
 }
 
+void Application::validate_workspace_browser_arguments(const app_record &record) {
+    static const QRegularExpression conflicting_option(
+        "(?:^|\\s)[\"']?(?:--(?:guest|app(?:-id)?|no-startup-window)|--?private|--)(?=[=\\s\"']|$)");
+    if (!record.arguments.trimmed().isEmpty() || requires_fresh_launch(record) ||
+        conflicting_option.match(configured_arguments(record)).hasMatch())
+        throw std::invalid_argument(
+            QCoreApplication::translate("BrowserSet", "Choose a browser entry without custom launch arguments.")
+                .toStdString());
+}
+
 app_record Application::with_workspace_browser_set(const app_record &record, const QString &profile,
                                                    const workspace_browser_set &set) {
     if (const auto issue = foradeck::workspace_browser_set_issue(set); !issue.isEmpty())
@@ -1167,13 +1177,7 @@ app_record Application::with_workspace_browser_set(const app_record &record, con
     if (family.isEmpty())
         throw std::invalid_argument(
             QCoreApplication::translate("Workspaces", "Choose a supported browser from the library.").toStdString());
-    static const QRegularExpression conflicting_option(
-        "(?:^|\\s)[\"']?(?:--(?:guest|app(?:-id)?|no-startup-window)|--?private|--)(?=[=\\s\"']|$)");
-    if (!record.arguments.trimmed().isEmpty() || requires_fresh_launch(record) ||
-        conflicting_option.match(configured_arguments(record)).hasMatch())
-        throw std::invalid_argument(
-            QCoreApplication::translate("BrowserSet", "Choose a browser entry without custom launch arguments.")
-                .toStdString());
+    validate_workspace_browser_arguments(record);
     auto result = with_launch_profile(record, profile);
     if (family == "firefox") {
         // Firefox forwards to the selected profile. The removed no-remote flag can consume the first link.

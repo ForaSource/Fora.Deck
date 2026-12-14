@@ -1194,6 +1194,68 @@ private slots:
         QCOMPARE(header->length(), manual_width);
     }
 
+#ifdef Q_OS_LINUX
+    void workspace_browser_editor_rejects_conflicting_desktop_exec_data() {
+        QTest::addColumn<QByteArray>("arguments");
+        QTest::addColumn<bool>("available");
+        QTest::newRow("normal") << QByteArray(" %U") << true;
+        QTest::newRow("private-default") << QByteArray(" --incognito %U") << false;
+    }
+
+    void workspace_browser_editor_rejects_conflicting_desktop_exec() {
+        QFETCH(QByteArray, arguments);
+        QFETCH(bool, available);
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        const auto executable = desktop.application_file("google-chrome");
+        QVERIFY(!executable.isEmpty());
+
+        app_record browser;
+        browser.name = "Chrome with private default";
+        browser.path =
+            desktop.file("google-chrome.desktop", "[Desktop Entry]\nType=Application\nName=Chrome\nExec=\"" +
+                                                      QFile::encodeName(executable) + '"' + arguments + '\n');
+        browser.target_kind = "desktop";
+        QVERIFY(!browser.path.isEmpty());
+        QVERIFY(desktop.service->save_application(browser));
+        QTRY_COMPARE(desktop.service->catalog().applications.size(), 1);
+        const auto &saved = desktop.service->catalog().applications.front();
+        QCOMPARE(Application::browser_family(saved), QString("chrome"));
+        QVERIFY(saved.arguments.isEmpty());
+
+        desktop.service->navigate("workspaces");
+        auto *page = desktop.window->findChild<QWidget *>("workspaces");
+        QVERIFY(page);
+        const auto buttons = page->findChildren<QPushButton *>();
+        const auto create = std::ranges::find(buttons, QString("New workspace"), &QPushButton::text);
+        QVERIFY(create != buttons.end());
+        std::optional<bool> enabled;
+        QTimer::singleShot(0, this, [&] {
+            auto *workspace = desktop.window->findChild<QDialog *>("workspace_editor");
+            QVERIFY(workspace);
+            auto *add_set = workspace->findChild<QPushButton *>("add_browser_set");
+            QVERIFY(add_set);
+            QTimer::singleShot(0, this, [&] {
+                auto *editor = workspace->findChild<QDialog *>("browser_set_editor");
+                QVERIFY(editor);
+                const auto cleanup = qScopeGuard([editor] { editor->reject(); });
+                auto *urls = editor->findChild<QPlainTextEdit *>("browser_set_urls");
+                auto *actions = editor->findChild<QDialogButtonBox *>();
+                QVERIFY(urls && actions);
+                urls->setPlainText("https://example.org/page");
+                for (auto *button : actions->buttons())
+                    if (actions->buttonRole(button) == QDialogButtonBox::AcceptRole)
+                        enabled = button->isEnabled();
+            });
+            add_set->click();
+            workspace->reject();
+        });
+        (*create)->click();
+        QVERIFY(enabled.has_value());
+        QCOMPARE(*enabled, available);
+    }
+#endif
+
 #ifdef FORADECK_ENABLE_BROWSER_EXTENSION
     void capture_tree_saves_checked_browser_tabs() {
         QTemporaryDir profiles;

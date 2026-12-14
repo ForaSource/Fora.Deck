@@ -552,6 +552,18 @@ std::optional<workspace_item> edit_browser_set(DesktopService &service, const ui
         return links;
     };
     const auto selected_browser = [&] { return service.model.find(browser->currentData().toLongLong()); };
+    // Desktop entries can include launch options in Exec. Do not reread them on each keystroke.
+    QString arguments_issue;
+    const auto check_arguments = [&] {
+        arguments_issue.clear();
+        if (const auto *record = selected_browser()) {
+            try {
+                Application::validate_workspace_browser_arguments(*record);
+            } catch (const std::exception &error) {
+                arguments_issue = QString::fromUtf8(error.what());
+            }
+        }
+    };
     const auto refresh_status = [&] {
         const auto *record = selected_browser();
         if (restore_layout)
@@ -570,8 +582,8 @@ std::optional<workspace_item> edit_browser_set(DesktopService &service, const ui
             hint = tr("Firefox can open one link per private browser set.");
         else
             hint = tr("%1 / %2 links · one per line").arg(links.size()).arg(limit);
-        if (is_browser && !record->arguments.trimmed().isEmpty()) {
-            hint = tr("Choose a browser entry without custom launch arguments.");
+        if (is_browser && !arguments_issue.isEmpty()) {
+            hint = arguments_issue;
             save->setEnabled(false);
         } else if (is_browser && !links.isEmpty() && links.size() <= limit) {
             if (const auto issue = foradeck::workspace_browser_set_issue({private_mode, links}); !issue.isEmpty()) {
@@ -595,6 +607,7 @@ std::optional<workspace_item> edit_browser_set(DesktopService &service, const ui
         refresh_status();
     });
     const auto refresh_profiles = [&] {
+        check_arguments();
         const auto *record = selected_browser();
         const auto selected = profiles.value(browser->currentData().toLongLong());
         profile->clear();
@@ -666,6 +679,7 @@ std::optional<workspace_item> edit_browser_set(DesktopService &service, const ui
         urls->moveCursor(QTextCursor::End);
     });
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        check_arguments();
         refresh_status();
         if (save->isEnabled())
             dialog.accept();
