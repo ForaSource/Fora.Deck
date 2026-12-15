@@ -2928,6 +2928,38 @@ private slots:
         QCOMPARE(resets.size(), 2);
     }
 
+    void folder_browsing_keeps_the_file_selected_after_edits_and_sorting() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.enable_file_search();
+        const auto first = desktop.file("invoice-a.txt", "a");
+        const auto second = desktop.file("invoice-b.txt", "b");
+        QVERIFY(!first.isEmpty() && !second.isEmpty());
+        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *view = desktop.window->findChild<SearchResults *>("file_list");
+        QVERIFY(input && view);
+        view->set_sort_mode(1);
+        input->setText(QFileInfo(first).absoluteDir().filePath("invoice-"));
+        QTRY_COMPARE(view->result_count(), 2);
+        auto *model = view->model();
+        view->setCurrentIndex(model->index(1, 0));
+        QCOMPARE(service.selected_file(), second);
+        QSignalSpy resets(model, &QAbstractItemModel::modelReset);
+        view->toggle_favorite();
+        QTRY_VERIFY(model->index(1, 0).data(LibraryModel::favorite_role).toBool());
+        QCOMPARE(service.selected_file(), second);
+        QCOMPARE(resets.size(), 1);
+        view->set_sort_mode(0);
+        QTRY_COMPARE(view->currentIndex().row(), 0);
+        QTRY_COMPARE(view->currentIndex().data().toString(), QString("invoice-b.txt"));
+        QCOMPARE(service.selected_file(), second);
+        QCOMPARE(resets.size(), 2);
+        input->setText(first);
+        QTRY_COMPARE(service.selected_file(), first);
+        QCOMPARE(view->result_count(), 1);
+    }
+
     void file_metadata_edits_keep_the_selected_result() {
         TestDesktop desktop;
         auto &service = *desktop.service;

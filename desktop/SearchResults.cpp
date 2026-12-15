@@ -346,6 +346,8 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
         path_busy = false;
         if (active_generation == generation->load() && special && search_query::is_path(this->input.text())) {
             auto entries = path_watcher.result();
+            if (this->file_workspace)
+                rendered_file_query = current_file_query();
             for (auto &entry : entries) {
                 entry.tags = this->service.files->tags_for(entry.path);
                 entry.favorite = this->service.files->is_favorite(entry.path);
@@ -366,8 +368,11 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
     connect(service.files, &FileManager::changed, this, [this] {
         ++*generation;
         // A favorite, tag or saved-link edit can refresh the same query without losing its selected row.
-        if (this->file_workspace && search_active && files_enabled && !special &&
-            rendered_file_query == current_file_query()) {
+        if (this->file_workspace && search_active && files_enabled && rendered_file_query == current_file_query()) {
+            if (special) {
+                update_query();
+                return;
+            }
             if (action_menu)
                 action_menu->close();
             file_delay.stop();
@@ -598,10 +603,13 @@ void SearchResults::update_query(const bool debounce_files) {
     }
     special = files_enabled && search_query::is_path(text);
     if (special) {
-        rendered_file_query.reset();
         file_matches.clear();
         pending_path = search_query::expanded_path(text);
-        replace_entries({{search_entry::kind::message, QCoreApplication::translate("Fora.Deck", "…"), {}, 0}});
+        // Keep the selected file on a refresh, but never show the previous folder for a new query.
+        if (!file_workspace || rendered_file_query != current_file_query()) {
+            rendered_file_query.reset();
+            replace_entries({{search_entry::kind::message, QCoreApplication::translate("Fora.Deck", "…"), {}, 0}});
+        }
         if (!path_busy)
             read_path();
         return;
