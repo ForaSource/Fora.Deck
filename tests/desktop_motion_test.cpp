@@ -1459,8 +1459,16 @@ private slots:
         QVERIFY(!up->isEnabled() && down->isEnabled());
         down->click();
         QCOMPARE(table->currentRow(), 1);
+        const auto second_application = table->cellWidget(1, 1)->accessibleName();
+        const auto second_delay = table->cellWidget(1, 2)->accessibleName();
         remove->click();
         QCOMPARE(table->rowCount(), 2);
+        QCOMPARE(table->cellWidget(1, 1)->accessibleName(), second_application);
+        QCOMPARE(table->cellWidget(1, 2)->accessibleName(), second_delay);
+        add->click();
+        QCOMPARE(table->rowCount(), 3);
+        QVERIFY(table->cellWidget(2, 1)->accessibleName() != second_application);
+        QVERIFY(table->cellWidget(2, 2)->accessibleName() != second_delay);
     }
 
     void scenario_launch_profile_fits_heading_and_selection() {

@@ -1307,6 +1307,13 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
     table->setSelectionMode(QAbstractItemView::SingleSelection);
     table->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Scenario steps"));
     table->setMinimumHeight(appearance::scaled(*context.settings, 120));
+    const auto label_step = [table](const int row) {
+        const auto number = QString::number(row + 1);
+        table->cellWidget(row, 1)->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Application for step ") +
+                                                     number);
+        table->cellWidget(row, 2)->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Delay before step ") +
+                                                     number + QCoreApplication::translate("Fora.Deck", ", seconds"));
+    };
     auto add_step = [=](const scenario_step &step) {
         const auto row = table->rowCount();
         table->insertRow(row);
@@ -1318,17 +1325,14 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
         apps->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         for (const auto &application : service->model.applications())
             apps->addItem(application.name, application.id);
-        apps->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Application for step ") +
-                                QString::number(row + 1));
         apps->setCurrentIndex(qMax(0, apps->findData(step.application_id)));
         table->setCellWidget(row, 1, apps);
         auto *delay = new QDoubleSpinBox;
         delay->setDecimals(step.delay_ms % 1000 == 0 ? 0 : 3);
         delay->setRange(0, 3600);
         delay->setValue(step.delay_ms / 1000.0);
-        delay->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Delay before step ") +
-                                 QString::number(row + 1) + QCoreApplication::translate("Fora.Deck", ", seconds"));
         table->setCellWidget(row, 2, delay);
+        label_step(row);
         auto *profiles = new QComboBox;
         profiles->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Launch profile"));
         QObject::connect(profiles, &QComboBox::currentTextChanged, profiles,
@@ -1408,6 +1412,8 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
     QObject::connect(remove, &QPushButton::clicked, dialog, [=] {
         if (const auto row = selected_row(); row >= 0) {
             table->removeRow(row);
+            for (int next = row; next < table->rowCount(); ++next)
+                label_step(next);
             update_step_actions();
         }
     });
