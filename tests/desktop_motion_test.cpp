@@ -10,6 +10,7 @@
 #include <QDragEnterEvent>
 #include <QFile>
 #include <QFileDialog>
+#include <QHash>
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -440,6 +441,40 @@ private slots:
         QTRY_COMPARE(service.filter.rowCount(), 0);
         if (!suggestions->isEnabled() && !suggestions->isVisible())
             QCOMPARE(inserts.size(), 0);
+    }
+
+    void application_editor_counts_tag_assignments_per_application() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        app_record record;
+        record.name = "Editor";
+        record.path = desktop.application_file("editor");
+        record.tags = {"Work", "Paper"};
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        const auto id = service.catalog().applications.first().id;
+        record.name = "Viewer";
+        record.path = desktop.application_file("viewer");
+        record.tags = {"work"};
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.catalog().applications.size(), 2);
+        QVERIFY(service.save_tag({}, "Unused"));
+        QTRY_COMPARE(service.catalog().tags.size(), 3);
+        service.select(id);
+        desktop.trigger("edit_application");
+        auto *tags = desktop.window->findChild<QListWidget *>("application_editor_tags");
+        QVERIFY(tags);
+        QCOMPARE(tags->count(), 3);
+        const QHash<QString, int> counts{{"work", 2}, {"paper", 1}, {"unused", 0}};
+        for (int i = 0; i < tags->count(); ++i) {
+            const auto *item = tags->item(i);
+            const auto name = item->data(Qt::UserRole).toString();
+            const auto count = counts.value(tag_name_key(name), -1);
+            QVERIFY(count >= 0);
+            QCOMPARE(item->text(), QString("#%1 (%2)").arg(name).arg(count));
+            QCOMPARE(item->checkState(), count ? Qt::Checked : Qt::Unchecked);
+        }
     }
 
     void navigation_reuses_tag_rows_until_their_source_changes() {

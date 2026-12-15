@@ -7,6 +7,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGridLayout>
+#include <QHash>
 #include <QHeaderView>
 #include <QKeySequenceEdit>
 #include <QLineEdit>
@@ -15,6 +16,7 @@
 #include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QScrollBar>
+#include <QSet>
 #include <QSignalBlocker>
 #include <QStylePainter>
 #include <QTabBar>
@@ -23,6 +25,7 @@
 #include <QTimer>
 #include <QTreeWidget>
 #include <QWindow>
+#include <utility>
 
 #include "Application.h"
 #include "DesktopService.h"
@@ -791,10 +794,16 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
     auto *tag_list = new QListWidget;
     tag_list->setObjectName("application_editor_tags");
     tag_list->setProperty("tag_selector", true);
+    QHash<QString, qsizetype> usages;
+    for (const auto &application : service->catalog().applications) {
+        QSet<QString> counted;
+        for (const auto &name : application.tags)
+            counted.insert(tag_name_key(name));
+        for (const auto &key : std::as_const(counted))
+            ++usages[key];
+    }
     for (const auto &tag : service->catalog().tags) {
-        qsizetype usage = 0;
-        for (const auto &application : service->catalog().applications)
-            usage += has_tag(application.tags, tag);
+        const auto usage = usages.value(tag_name_key(tag));
         auto *item = new QListWidgetItem(QString("#%1 (%2)").arg(tag, QString::number(usage)), tag_list);
         item->setData(Qt::UserRole, tag);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
