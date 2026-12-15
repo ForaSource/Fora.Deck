@@ -11,6 +11,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QHash>
 #include <QHeaderView>
 #include <QKeyEvent>
 #include <QLayoutItem>
@@ -29,6 +30,7 @@
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollBar>
+#include <QSet>
 #include <QSignalBlocker>
 #include <QStackedLayout>
 #include <QStyle>
@@ -680,27 +682,39 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         const auto current = service->tags();
         tags->clear();
         auto tag_names = service->catalog().tags;
-        if (service->searching_files())
-            for (const auto &tag : service->files->tag_names())
-                if (!has_tag(tag_names, tag))
-                    tag_names.append(tag);
+        QHash<QString, qsizetype> usages;
+        for (const auto &tag : std::as_const(tag_names))
+            usages.insert(tag_name_key(tag), 0);
+        const auto count_tags = [&](const QStringList &names) {
+            // Equivalent spellings in old profiles still represent one assignment per item.
+            QSet<QString> counted;
+            for (const auto &name : names) {
+                const auto key = tag_name_key(name);
+                if (counted.contains(key))
+                    continue;
+                counted.insert(key);
+                if (!usages.contains(key))
+                    tag_names.append(name);
+                ++usages[key];
+            }
+        };
+        if (service->searching_files()) {
+            for (const auto &value : service->files->metadata_values())
+                count_tags(value.toMap().value("tags").toStringList());
+        } else {
+            for (const auto &record : service->catalog().applications)
+                count_tags(record.tags);
+        }
         tag_names.sort(Qt::CaseInsensitive);
         const auto styles = service->settings.value("appearance/tags").toMap();
         const auto choices = hues.keys();
         qsizetype next_color = 0;
         for (const auto &tag : tag_names) {
-            qsizetype usage = 0;
-            if (service->searching_files()) {
-                for (const auto &value : service->files->metadata_values())
-                    usage += has_tag(value.toMap().value("tags").toStringList(), tag);
-            } else {
-                for (const auto &record : service->catalog().applications)
-                    usage += has_tag(record.tags, tag);
-            }
+            const auto key = tag_name_key(tag);
+            const auto usage = usages.value(key);
             auto *item = new QListWidgetItem(QString("#%1 (%2)").arg(tag, QString::number(usage)), tags);
             item->setData(Qt::UserRole, tag);
             item->setData(Qt::UserRole + 1, QString::number(usage));
-            const auto key = tag_name_key(tag);
             const auto style = styles.value(key).toMap();
             const auto symbol = style.value("icon").toString();
             const auto hue = style.value("hue", -1).toInt();
@@ -719,8 +733,18 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
                 !tags->item(row)->data(Qt::UserRole).toString().contains(text.trimmed(), Qt::CaseInsensitive));
     });
     QObject::connect(service, &DesktopService::catalog_changed, widget, rebuild);
-    QObject::connect(service->files, &FileManager::metadata_changed, widget, rebuild);
-    QObject::connect(service, &DesktopService::navigation_changed, widget, rebuild);
+    QObject::connect(service, &DesktopService::appearance_changed, widget, rebuild);
+    QObject::connect(service->files, &FileManager::metadata_changed, widget, [=] {
+        if (service->searching_files())
+            rebuild();
+    });
+    QObject::connect(service, &DesktopService::navigation_changed, widget,
+                     [=, files = service->searching_files()]() mutable {
+                         if (files != service->searching_files()) {
+                             files = service->searching_files();
+                             rebuild();
+                         }
+                     });
     QObject::connect(service, &DesktopService::navigation_changed, widget, [=] {
         group->setExclusive(false);
         for (auto *item : group->buttons())

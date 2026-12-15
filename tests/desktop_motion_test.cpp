@@ -412,6 +412,43 @@ private slots:
         }
     }
 
+    void navigation_reuses_tag_rows_until_their_source_changes() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        app_record record;
+        record.name = "Editor";
+        record.path = desktop.application_file("editor");
+        record.tags = {"Work"};
+        QVERIFY(service.save_application(record));
+        auto *tags = desktop.window->findChild<QListWidget *>("tag_list");
+        QVERIFY(tags);
+        QTRY_COMPARE(tags->count(), 1);
+        const auto count = [tags] { return tags->item(0)->data(Qt::UserRole + 1).toInt(); };
+        QCOMPARE(count(), 1);
+        QPersistentModelIndex row = tags->model()->index(0, 0);
+        service.navigate("plugins");
+        service.navigate("workspaces");
+        service.navigate("favorites");
+        service.navigate("library", "Work");
+        QVERIFY(row.isValid());
+        QVERIFY(tags->item(0)->isSelected());
+
+        const auto path = desktop.file("note.txt", "notes");
+        service.files->update_metadata(path, {"Work", "work"}, false);
+        service.files->update_metadata(desktop.file("other.txt", "other"), {"WORK"}, false);
+        desktop.enable_file_search();
+        QCOMPARE(tags->count(), 1);
+        QCOMPARE(count(), 2);
+        service.files->update_metadata(path, {}, false);
+        QCOMPARE(count(), 1);
+        service.files->update_metadata(path, {"work"}, false);
+        QCOMPARE(count(), 2);
+        service.navigate("scenarios");
+        QCOMPARE(count(), 1);
+        QVERIFY(tags->selectedItems().isEmpty());
+    }
+
     void sidebar_tag_style_survives_rename_and_restart() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());
