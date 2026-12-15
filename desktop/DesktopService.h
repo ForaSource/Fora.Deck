@@ -4,6 +4,8 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <QDateTime>
+#include <QFuture>
 #include <QSet>
 #include <QSettings>
 #include <QThread>
@@ -192,6 +194,13 @@ public:
     const app_record *selected() const { return model.find(selected_id); }
     const QString &selected_file() const { return selected_file_path; }
     void select_file(const QString &path, const QString &volume_root = {}, const QString &volume_device = {});
+    struct file_details {
+        QString type;
+        QDateTime modified;
+        qint64 size = -1;
+        bool available = false;
+    };
+    QFuture<file_details> inspect_selected_file() const;
     bool selected_file_available() const {
         return FileManager::can_open(selected_file_path, selected_file_volume_root, selected_file_volume_device);
     }

@@ -22,6 +22,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QMimeDatabase>
 #include <QNetworkProxy>
 #include <QPlainTextEdit>
 #include <QProcess>
@@ -2507,6 +2508,44 @@ private slots:
         QCOMPARE(view->currentIndex(), QModelIndex(row));
         QTRY_VERIFY(!view->currentIndex().data(LibraryModel::available_role).toBool());
         QCOMPARE(service.selected_file(), selected);
+    }
+
+    void file_inspector_loads_the_latest_type_without_blocking_selection() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        service.navigate("files");
+        const auto text = desktop.file("note.txt", "hello");
+        const auto table = desktop.file("sheet.csv", "a,b");
+        QVERIFY(!text.isEmpty() && !table.isEmpty());
+        auto *panel = desktop.window->findChild<QWidget *>("file_details");
+        QVERIFY(panel);
+        QLabel *type = nullptr;
+        for (auto *label : panel->findChildren<QLabel *>())
+            if (label->accessibleName() == QCoreApplication::translate("Fora.Deck", "File type"))
+                type = label;
+        QVERIFY(type);
+
+        QPushButton *open = nullptr;
+        for (auto *button : panel->findChildren<QPushButton *>())
+            if (button->property("primary").toBool())
+                open = button;
+        QVERIFY(open);
+        service.select_file(text);
+        QVERIFY(type->text().isEmpty());
+        service.select_file(table);
+        service.select_file({});
+        service.select_file(table);
+        const auto mime = QMimeDatabase{}.mimeTypeForFile(table, QMimeDatabase::MatchExtension);
+        QTRY_COMPARE(type->text(), mime.comment().isEmpty() ? mime.name() : mime.comment());
+        QCOMPARE(service.selected_file(), table);
+        QVERIFY(open->isEnabled());
+        QVERIFY(QFile::remove(table));
+        QVERIFY(!service.selected_file_available());
+        service.select_file({});
+        service.select_file(table);
+        QTRY_VERIFY(!type->text().isEmpty());
+        QVERIFY(!open->isEnabled());
     }
 
     void file_limit_applies_on_save_and_results_survive_a_tab_switch() {

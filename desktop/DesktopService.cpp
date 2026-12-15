@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMimeDatabase>
 #include <QProcess>
 #include <QSaveFile>
 #include <QStorageInfo>
@@ -608,6 +609,19 @@ void DesktopService::select_file(const QString &path, const QString &volume_root
     selected_file_volume_root = volume_root;
     selected_file_volume_device = volume_device;
     emit file_selection_changed();
+}
+
+QFuture<DesktopService::file_details> DesktopService::inspect_selected_file() const {
+    // Capture only the selection. Disk access and MIME detection must not delay the first paint.
+    return QtConcurrent::run(
+        [path = selected_file_path, root = selected_file_volume_root, device = selected_file_volume_device] {
+            const QFileInfo info(path);
+            const auto mime = QMimeDatabase{}.mimeTypeForFile(info, QMimeDatabase::MatchExtension);
+            const auto type = mime.comment();
+            const bool available = FileManager::can_open(path, root, device);
+            return file_details{type.isEmpty() ? mime.name() : type, available ? info.lastModified() : QDateTime{},
+                                available ? info.size() : -1, available};
+        });
 }
 
 void DesktopService::navigate(const QString &section, const QString &tag) {

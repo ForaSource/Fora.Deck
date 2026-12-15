@@ -22,7 +22,6 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
-#include <QMimeDatabase>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -2089,6 +2088,12 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
         text->setMinimumWidth(0);
     }
     pages->addWidget(file_contents);
+    struct FileInspection : QFutureWatcher<DesktopService::file_details> {
+        using QFutureWatcher::QFutureWatcher;
+        bool current = false;
+        bool pending = false;
+    };
+    auto *inspection = new FileInspection(file_contents);
     auto *association = new QFutureWatcher<desktop_platform::file_association>(file_contents);
     const auto show_association = [=](const desktop_platform::file_association &result) {
         handler_name->setText(result.name.isEmpty()
@@ -2164,15 +2169,21 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
         load_association();
         if (!selected_path.isEmpty()) {
             const QFileInfo info(selected_path);
-            const bool available = service->selected_file_available();
-            const auto mime = QMimeDatabase{}.mimeTypeForFile(info, QMimeDatabase::MatchExtension);
+            // Coalesce rapid selection changes, and never wait for a worker or show a previous file's data.
+            if (!inspection->pending && !inspection->current) {
+                inspection->current = true;
+                inspection->pending = true;
+                inspection->setFuture(service->inspect_selected_file());
+            }
+            const bool ready = inspection->current && !inspection->pending;
+            const auto details = ready ? inspection->result() : DesktopService::file_details{};
             file_name->setText(info.fileName());
-            file_status->setText(available ? info.suffix().toUpper()
-                                           : QCoreApplication::translate("Fora.Deck", "Unavailable"));
-            file_type->setText(mime.comment().isEmpty() ? mime.name() : mime.comment());
-            file_size->setText(available ? QLocale{}.formattedDataSize(info.size()) : QString::fromUtf8("—"));
-            file_modified->setText(available ? QLocale{}.toString(info.lastModified(), QLocale::ShortFormat)
-                                             : QString::fromUtf8("—"));
+            file_status->setText(!ready || details.available ? info.suffix().toUpper()
+                                                             : QCoreApplication::translate("Fora.Deck", "Unavailable"));
+            file_type->setText(details.type);
+            file_size->setText(details.available ? QLocale{}.formattedDataSize(details.size) : QString::fromUtf8("—"));
+            file_modified->setText(details.available ? QLocale{}.toString(details.modified, QLocale::ShortFormat)
+                                                     : QString::fromUtf8("—"));
             const auto selected_tags = service->files->tags_for(selected_path);
             file_tags->setText(selected_tags.isEmpty() ? QCoreApplication::translate("Fora.Deck", "No tags")
                                                        : '#' + selected_tags.join("   #"));
@@ -2180,12 +2191,13 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
             file_path->setToolTip(file_path->text());
             const auto size = appearance::scaled(service->settings, 56);
             file_icon->setFixedSize(size, size);
-            file_icon->setPixmap(
-                service->model
-                    .file_icon(selected_path, info.lastModified().toMSecsSinceEpoch(), available ? info.size() : -1)
-                    .pixmap(size, size));
+            const auto image =
+                details.available
+                    ? service->model.file_icon(selected_path, details.modified.toMSecsSinceEpoch(), details.size)
+                    : appearance::icon("file");
+            file_icon->setPixmap(image.pixmap(size, size));
             const bool enabled = !service->profile_busy() && !service->restart_required();
-            file_open->setEnabled(enabled && available);
+            file_open->setEnabled(enabled && details.available);
             file_copy->setEnabled(enabled);
             file_folder->setEnabled(enabled);
         }
@@ -2275,7 +2287,16 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
             update();
     });
     QObject::connect(service, &DesktopService::selection_changed, contents, update);
-    QObject::connect(service, &DesktopService::file_selection_changed, contents, update);
+    const auto refresh_file = [=] {
+        inspection->current = false;
+        update();
+    };
+    QObject::connect(inspection, &FileInspection::finished, file_contents, [=] {
+        inspection->pending = false;
+        update();
+    });
+    QObject::connect(service, &DesktopService::file_selection_changed, contents, refresh_file);
+    QObject::connect(service->files, &FileManager::index_refreshed, contents, refresh_file);
     QObject::connect(service->files, &FileManager::metadata_changed, contents, update);
     QObject::connect(&service->model, &LibraryModel::icon_ready, contents, update);
     QObject::connect(service, &DesktopService::appearance_changed, contents, update, Qt::QueuedConnection);
