@@ -1208,6 +1208,19 @@ private slots:
         const auto remove = std::ranges::find_if(
             buttons, [](const auto *button) { return button->isVisible() && button->text() == "Remove"; });
         QVERIFY(remove != buttons.end());
+        auto *page = desktop.window->findChild<QWidget *>("scenarios");
+        QVERIFY(page);
+        auto *list = page->findChild<QListWidget *>();
+        auto *steps = page->findChild<QTreeWidget *>();
+        QVERIFY(list && steps && list->currentItem());
+        const auto first = list->visualItemRect(list->currentItem()).center();
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::ControlModifier, first);
+        QVERIFY(list->selectedItems().isEmpty());
+        QVERIFY(!(*remove)->isEnabled());
+        QCOMPARE(steps->topLevelItemCount(), 0);
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, first);
+        QVERIFY((*remove)->isEnabled());
+        QCOMPARE(steps->topLevelItemCount(), 1);
         QSignalSpy writes(&service, &DesktopService::catalog_write_finished);
         QString prompt;
         QTimer::singleShot(0, *remove, [&] {

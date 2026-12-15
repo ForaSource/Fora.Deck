@@ -2479,6 +2479,7 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
     public:
         QBoxLayout *columns = nullptr;
         int stack_width = 0;
+        bool removing = false;
         using QWidget::QWidget;
 
     protected:
@@ -2560,14 +2561,17 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
     steps->setItemDelegate(new StepDelegate(steps));
     steps->setMinimumHeight(appearance::scaled(*context.settings, 150));
     detail_layout->addWidget(steps, 1);
+    const auto selection = [list] { return list->selectionModel()->selectedIndexes().value(0); };
     const auto rebuild_steps = [=] {
         steps->clear();
-        if (!list->currentItem()) {
+        const auto selected = selection();
+        if (!selected.isValid()) {
             title->setText(QCoreApplication::translate("Fora.Deck", "Select a scenario"));
+            status->hide();
             return;
         }
-        const auto id = list->currentItem()->data(Qt::UserRole).toLongLong();
-        title->setText(list->currentItem()->data(Qt::UserRole + 1).toString());
+        const auto id = selected.data(Qt::UserRole).toLongLong();
+        title->setText(selected.data(Qt::UserRole + 1).toString());
         QVector<scenario_step> records;
         const bool has_run = id == service->scenario_run_id();
         status->setVisible(has_run && !status->text().isEmpty());
@@ -2626,7 +2630,7 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
     };
     QObject::connect(service, &DesktopService::scenario_steps_changed, widget, rebuild_steps);
     QObject::connect(service, &DesktopService::catalog_changed, widget, rebuild_steps);
-    QObject::connect(list, &QListWidget::currentRowChanged, widget, [=] { rebuild_steps(); });
+    QObject::connect(list, &QListWidget::itemSelectionChanged, widget, rebuild_steps);
     auto *tools = new QHBoxLayout;
     auto *run = button(QCoreApplication::translate("Fora.Deck", "Run scenario"), "primary", "play");
     auto *edit = button(QCoreApplication::translate("Fora.Deck", "Edit"), nullptr, "edit");
@@ -2643,7 +2647,9 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
     auto *recheck = button(QCoreApplication::translate("Fora.Deck", "Check again"), nullptr, "refresh");
     detail_layout->addWidget(issues);
     const auto check_selected = [=] {
-        const auto id = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toLongLong() : 0;
+        const auto id = selection().data(Qt::UserRole).toLongLong();
+        edit->setEnabled(id != 0);
+        remove->setEnabled(id && !widget->removing);
         const bool can_check = id && !service->is_scenario_active() && !service->profile_busy() &&
                                !service->restart_required() && service->section() == "scenarios";
         if (can_check)
@@ -2659,16 +2665,16 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
         run->setEnabled(can_check && checked && problems.isEmpty());
         recheck->setEnabled(can_check && checked);
     };
-    QObject::connect(list, &QListWidget::currentRowChanged, widget, [=] { check_selected(); });
+    QObject::connect(list, &QListWidget::itemSelectionChanged, widget, check_selected);
     QObject::connect(service, &DesktopService::navigation_changed, widget, check_selected);
     QObject::connect(service, &DesktopService::profile_state_changed, widget, check_selected);
     QObject::connect(service, &DesktopService::scenario_check_changed, widget, [=](const qint64 id) {
-        if (!id || (list->currentItem() && list->currentItem()->data(Qt::UserRole).toLongLong() == id))
+        if (!id || selection().data(Qt::UserRole).toLongLong() == id)
             check_selected();
     });
     QObject::connect(recheck, &QPushButton::clicked, widget, [=] {
-        if (list->currentItem())
-            service->check_scenario(list->currentItem()->data(Qt::UserRole).toLongLong(), true);
+        if (const auto id = selection().data(Qt::UserRole).toLongLong())
+            service->check_scenario(id, true);
         check_selected();
     });
     tools->addWidget(run);
@@ -2685,7 +2691,7 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
         widget->stack_width = appearance::scaled(service->settings, 720);
         columns->setDirection(widget->width() < widget->stack_width ? QBoxLayout::TopToBottom
                                                                     : QBoxLayout::LeftToRight);
-        const auto selected = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toLongLong() : 0;
+        const auto selected = selection().data(Qt::UserRole).toLongLong();
         list->clear();
         for (const auto &record : service->catalog().scenarios) {
             const int preview_size = appearance::scaled(service->settings, 20);
@@ -2721,8 +2727,6 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
         if (!list->currentItem() && list->count())
             list->setCurrentRow(0);
         const bool has = list->count() > 0;
-        run->setEnabled(has && !service->is_scenario_active());
-        edit->setEnabled(has);
         empty->setVisible(!has);
         detail->setVisible(has);
         stop->setEnabled(service->is_scenario_active());
@@ -2730,15 +2734,15 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
         rebuild_steps();
     };
     auto run_selected = [=] {
-        if (list->currentItem())
-            service->run_scenario(list->currentItem()->data(Qt::UserRole).toLongLong());
+        if (const auto id = selection().data(Qt::UserRole).toLongLong())
+            service->run_scenario(id);
     };
     QObject::connect(run, &QPushButton::clicked, widget, run_selected);
     QObject::connect(list, &QListWidget::itemDoubleClicked, widget, [=] { run_selected(); });
     QObject::connect(edit, &QPushButton::clicked, widget, [=] {
-        if (!list->currentItem())
+        const auto id = selection().data(Qt::UserRole).toLongLong();
+        if (!id)
             return;
-        const auto id = list->currentItem()->data(Qt::UserRole).toLongLong();
         for (const auto &record : service->catalog().scenarios)
             if (record.id == id) {
                 auto edit_context = context;
@@ -2747,18 +2751,21 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
                 break;
             }
     });
-    QObject::connect(service, &DesktopService::operation_changed, remove, [remove](const operation_result &result) {
-        if (result.operation == "remove_scenario")
-            remove->setDisabled(result.state == operation_state::loading);
+    QObject::connect(service, &DesktopService::operation_changed, remove, [=](const operation_result &result) {
+        if (result.operation == "remove_scenario") {
+            widget->removing = result.state == operation_state::loading;
+            remove->setEnabled(!widget->removing && selection().isValid());
+        }
     });
     QObject::connect(remove, &QPushButton::clicked, widget, [=] {
-        const auto id = list->currentIndex().data(Qt::UserRole).toLongLong();
-        const auto name = list->currentIndex().data(Qt::UserRole + 1).toString();
+        const auto selected = selection();
+        const auto id = selected.data(Qt::UserRole).toLongLong();
+        const auto name = selected.data(Qt::UserRole + 1).toString();
         if (!id || !confirm(widget, QCoreApplication::translate("Fora.Deck", "Remove scenario"),
                             QCoreApplication::translate("Fora.Deck", "Remove scenario “%1”?").arg(name)))
             return;
         // The confirmation dialog can process a catalog refresh and select a different row.
-        const auto current = list->currentIndex();
+        const auto current = selection();
         if (remove->isEnabled() && current.data(Qt::UserRole).toLongLong() == id &&
             current.data(Qt::UserRole + 1).toString() == name)
             service->remove_scenario(id);
@@ -2768,9 +2775,8 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
     QObject::connect(service, &DesktopService::appearance_changed, widget, rebuild, Qt::QueuedConnection);
     QObject::connect(service, &DesktopService::scenario_changed, widget, [=](const QString &text) {
         status->setText(text);
-        status->setVisible(list->currentItem() &&
-                           list->currentItem()->data(Qt::UserRole).toLongLong() == service->scenario_run_id());
-        run->setEnabled(list->count() > 0 && !service->is_scenario_active());
+        const auto id = selection().data(Qt::UserRole).toLongLong();
+        status->setVisible(id && id == service->scenario_run_id());
         stop->setEnabled(service->is_scenario_active());
         check_selected();
     });
