@@ -1553,7 +1553,8 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     run_layout->addLayout(run_actions);
 
     const auto selection = [=]() -> qint64 {
-        return list->currentItem() ? list->currentItem()->data(0, Qt::UserRole).toLongLong() : 0;
+        const auto *selected = list->selectedItems().value(0);
+        return selected ? selected->data(0, Qt::UserRole).toLongLong() : 0;
     };
     const auto selected = [=]() -> const workspace_record * {
         const auto &workspaces = service->catalog().workspaces;

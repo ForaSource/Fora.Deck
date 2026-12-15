@@ -1650,6 +1650,25 @@ private slots:
         edit->click();
         QVERIFY(opened);
         QCOMPARE(service.catalog().workspaces.front().items.size(), 3);
+        auto *page = desktop.window->findChild<QWidget *>("workspaces");
+        QVERIFY(page);
+        QTreeWidget *list = nullptr;
+        for (auto *tree : page->findChildren<QTreeWidget *>())
+            if (tree->isVisible() && tree->topLevelItemCount() == 1 && tree->topLevelItem(0)->text(0) == "Notes")
+                list = tree;
+        QVERIFY(list);
+        auto *duplicate = control(page, "Duplicate");
+        auto *remove = control(page, "Delete");
+        auto *run = control(page, "Run workspace");
+        QVERIFY(duplicate && remove && run);
+        auto *first = list->topLevelItem(0);
+        QTRY_VERIFY(first->isSelected() && edit->isEnabled());
+        const auto position = list->visualItemRect(first).center();
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::ControlModifier, position);
+        QVERIFY(list->selectedItems().isEmpty());
+        QVERIFY(!edit->isEnabled() && !duplicate->isEnabled() && !remove->isEnabled() && !run->isEnabled());
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, position);
+        QVERIFY(edit->isEnabled() && duplicate->isEnabled() && remove->isEnabled() && run->isEnabled());
     }
 
     void workspace_launch_survives_file_writes() {
