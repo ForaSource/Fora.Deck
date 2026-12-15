@@ -362,8 +362,18 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
             update_files();
         }
     });
+    connect(service.files, &FileManager::configuration_changed, this, [this] { rendered_file_query.reset(); });
     connect(service.files, &FileManager::changed, this, [this] {
         ++*generation;
+        // A favorite, tag or saved-link edit can refresh the same query without losing its selected row.
+        if (this->file_workspace && search_active && files_enabled && !special &&
+            rendered_file_query == current_file_query()) {
+            if (action_menu)
+                action_menu->close();
+            file_delay.stop();
+            update_files();
+            return;
+        }
         file_matches.clear();
         rendered_file_query.reset();
         QTimer::singleShot(0, this, [this] { update_query(); });
@@ -412,6 +422,11 @@ void SearchResults::replace_entries(QVector<search_entry> entries) {
     const bool preserve_position =
         property("rendered_query").isValid() && property("rendered_query").toString() == input.text();
     auto *visible_view = active_view();
+    const auto selected_visible = [this, visible_view] {
+        return currentIndex().isValid() &&
+               visible_view->viewport()->rect().intersects(visible_view->visualRect(currentIndex()));
+    };
+    const bool follow_selection = file_workspace && preserve_position && selected_visible();
     const auto top_index = visible_view->indexAt(QPoint(0, 0));
     const auto top_entry = top_index.isValid() ? results->entries[top_index.row()] : search_entry{};
     const auto top_offset = top_index.isValid() ? visible_view->visualRect(top_index).top() : 0;
@@ -455,6 +470,9 @@ void SearchResults::replace_entries(QVector<search_entry> entries) {
                                                                 top_offset);
                     break;
                 }
+        if (follow_selection && currentIndex().isValid() && !selected_visible() &&
+            same_entry(previous, results->entries[selected]))
+            visible_view->scrollTo(currentIndex());
     }
     setProperty("rendered_query", input.text());
     emit height_changed();
