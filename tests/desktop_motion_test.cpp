@@ -596,6 +596,29 @@ private slots:
         QVERIFY(locate->isEnabled());
     }
 
+    void library_health_buttons_fit_at_large_text_sizes() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        service.settings.setValue("appearance/text_scale", 200);
+        emit service.appearance_changed();
+        desktop.trigger("library_health");
+        auto *dialog = desktop.window->findChild<QDialog *>("library_health");
+        QVERIFY(dialog);
+        dialog->resize(dialog->minimumSize());
+        QCoreApplication::processEvents();
+        auto *table = dialog->findChild<QTableWidget *>("library_health_applications");
+        QVERIFY(table && table->viewport()->height() >= table->fontMetrics().height());
+        int actions = 0;
+        for (auto *button : dialog->findChildren<QPushButton *>()) {
+            if (!button->isVisible())
+                continue;
+            ++actions;
+            QVERIFY2(button->width() >= button->minimumSizeHint().width(), qPrintable(button->text()));
+        }
+        QVERIFY(actions >= 5);
+    }
+
     void sidebar_tag_style_survives_rename_and_restart() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());

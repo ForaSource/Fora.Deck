@@ -1,4 +1,5 @@
 #include <memory>
+#include <QApplication>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDialogButtonBox>
@@ -367,7 +368,10 @@ void show_library_health(const ui_context &context) {
     dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "Library health"));
     dialog->setObjectName("library_health");
     prepare_dialog(dialog, context, {920, 640}, {640, 420});
-    auto *layout = new QVBoxLayout(dialog);
+    auto *root = new QVBoxLayout(dialog);
+    auto *contents = new QWidget;
+    auto *layout = new QVBoxLayout(contents);
+    layout->setContentsMargins(0, 0, 0, 0);
     auto *summary = label({});
     auto *last_error = label({}, "muted");
     layout->addWidget(summary);
@@ -375,6 +379,7 @@ void show_library_health(const ui_context &context) {
     auto *tabs = new QTabWidget;
     auto *table = new QTableWidget(0, 3);
     table->setObjectName("library_health_applications");
+    table->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     table->setHorizontalHeaderLabels({QCoreApplication::translate("Fora.Deck", "Name"),
                                       QCoreApplication::translate("Fora.Deck", "Problem"),
                                       QCoreApplication::translate("Fora.Deck", "Target")});
@@ -391,8 +396,9 @@ void show_library_health(const ui_context &context) {
     tabs->addTab(table, QCoreApplication::translate("Fora.Deck", "Applications"));
     tabs->addTab(files, QCoreApplication::translate("Fora.Deck", "File index diagnostics"));
     tabs->addTab(report, QCoreApplication::translate("Fora.Deck", "Scan report"));
+    tabs->setMinimumHeight(appearance::scaled(service->settings, 170));
     layout->addWidget(tabs, 1);
-    auto *actions = new QHBoxLayout;
+    auto *actions = new AdaptiveToolbar;
     auto *availability = action_button(context.actions.value("refresh_availability"));
     auto *locate = button(QCoreApplication::translate("Fora.Deck", "Locate application…"));
     auto *recover = button(QCoreApplication::translate("Fora.Deck", "Recover moved folder…"));
@@ -402,8 +408,17 @@ void show_library_health(const ui_context &context) {
     actions->addWidget(recover);
     actions->addWidget(refresh_files);
     layout->addLayout(actions);
+    auto *area = scroll(contents);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setFocusPolicy(Qt::NoFocus);
+    contents->setAutoFillBackground(false);
+    QObject::connect(qApp, &QApplication::focusChanged, area, [=](QWidget *, QWidget *now) {
+        if (now && now->parentWidget() == contents)
+            area->ensureWidgetVisible(now, 0, 4);
+    });
+    root->addWidget(area, 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
-    layout->addWidget(buttons);
+    root->addWidget(buttons);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     const auto selected_record = [=]() -> const app_record * {
         const auto selected = table->selectionModel()->selectedRows().value(0);
