@@ -421,6 +421,9 @@ QString approval_path(const DesktopService &service) {
 // QSettings remembers the first error for the object's lifetime. Use a fresh writer
 // for each attempt; same-process readers share the INI cache even when sync fails.
 bool save_approvals(const QSettings &approvals, const QVariantMap &changes) {
+    QVariantMap previous;
+    for (auto it = changes.cbegin(); it != changes.cend(); ++it)
+        previous.insert(it.key(), approvals.value(it.key()));
     QSettings writer(approvals.fileName(), QSettings::IniFormat);
     writer.setFallbacksEnabled(false);
     const auto apply = [&](const QVariantMap &values) {
@@ -431,9 +434,6 @@ bool save_approvals(const QSettings &approvals, const QVariantMap &changes) {
                 writer.remove(it.key());
         }
     };
-    QVariantMap previous;
-    for (auto it = changes.cbegin(); it != changes.cend(); ++it)
-        previous.insert(it.key(), approvals.value(it.key()));
     apply(changes);
     writer.sync();
     if (writer.status() == QSettings::NoError)
@@ -1060,6 +1060,8 @@ void PluginManager::set_enabled(const QString &id, const bool enabled) {
     if (index == packages.end() || !index->error.isEmpty() || profile_invalidated || profile_suspended)
         return;
     const auto package = *index;
+    const auto enabled_key = setting_key(package, "enabled");
+    QVariantMap changes{{enabled_key, enabled}};
     if (enabled && !approved(package)) {
         if (package.kind == plugin_kind::native) {
             QMessageBox consent(QMessageBox::Warning, message("Trust native plugin"),
@@ -1076,15 +1078,18 @@ void PluginManager::set_enabled(const QString &id, const bool enabled) {
                 return;
             }
         }
-        approvals.remove(setting_key(package, "grants"));
-        approvals.setValue(setting_key(package, "digest"), package.digest.toHex());
+        changes.insert(setting_key(package, "grants"), QVariant{});
+        changes.insert(setting_key(package, "digest"), package.digest.toHex());
     }
-    approvals.setValue(setting_key(package, "enabled"), enabled);
     if (package.kind == plugin_kind::javascript && !enabled)
         stop(id);
-    approvals.sync();
-    if (approvals.status() != QSettings::NoError) {
-        errors.insert(id, message("Could not save plugin settings. Check the settings again after restarting."));
+    if (!save_approvals(approvals, changes)) {
+        // A failed write must not grant a new approval or restart a stopped script.
+        if (!enabled)
+            approvals.setValue(enabled_key, false);
+        const auto failure = message("Could not save plugin settings. Check the settings again after restarting.");
+        errors.insert(id, failure);
+        service.notify(failure);
         emit status_changed();
         return;
     }

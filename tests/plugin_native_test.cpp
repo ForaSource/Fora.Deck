@@ -7,6 +7,7 @@
 #include <QMessageBox>
 #include <QPluginLoader>
 #include <QScopeGuard>
+#include <QScrollArea>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -58,6 +59,69 @@ private slots:
         QCOMPARE(error, "Could not prepare the verified native plugin.");
     }
 #endif
+
+    void activation_can_be_retried_after_a_write_error() {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        const QDir root(profile.path());
+        QVERIFY(root.mkpath("addons/sample"));
+        const QDir target(root.filePath("addons/sample"));
+        const QFileInfo sample(QString::fromUtf8(SAMPLE_PLUGIN));
+        QVERIFY(QFile::copy(sample.absoluteFilePath(), target.filePath(sample.fileName())));
+        QVERIFY(QFile::copy(sample.dir().filePath("manifest.json"), target.filePath("manifest.json")));
+        const auto package = foradeck::read_plugin_package(target.filePath("manifest.json"));
+        QVERIFY2(package.error.isEmpty(), qPrintable(package.error));
+        const auto prefix = "packages/" + package.id + "/";
+        const auto path = profile.filePath("plugin-authorizations.ini");
+        const auto previous = profile.filePath("previous.ini");
+        QSettings settings(path, QSettings::IniFormat);
+        settings.setValue(prefix + "digest", "previous");
+        settings.setValue(prefix + "grants", QStringList{"catalog.tags.read"});
+        settings.sync();
+        DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+        MainWindow window(service);
+        QTRY_VERIFY(service.is_ready());
+        auto *area = window.findChild<QScrollArea *>("plugin_details");
+        QVERIFY(area);
+        const auto toggle = [area] { return area->widget()->findChild<QCheckBox *>(); };
+        QVERIFY(toggle() && !toggle()->isChecked());
+        int confirmations = 0;
+        const auto enable = [&] {
+            QTimer::singleShot(0, &window, [&] {
+                if (auto *dialog = window.findChild<QMessageBox *>()) {
+                    ++confirmations;
+                    dialog->button(QMessageBox::Yes)->click();
+                }
+            });
+            toggle()->click();
+        };
+        QSignalSpy messages(&service, &DesktopService::message);
+        QVERIFY(QFile::rename(path, previous));
+        QVERIFY(QDir().mkdir(path));
+        enable();
+        QTRY_VERIFY(!toggle()->isChecked());
+        QCOMPARE(confirmations, 1);
+        QVERIFY(!messages.isEmpty());
+        QVERIFY(!settings.contains(prefix + "enabled"));
+        QCOMPARE(settings.value(prefix + "digest").toString(), "previous");
+        QCOMPARE(settings.value(prefix + "grants").toStringList(), QStringList{"catalog.tags.read"});
+
+        QVERIFY(QDir().rmdir(path));
+        QVERIFY(QFile::rename(previous, path));
+        enable();
+        QCOMPARE(confirmations, 2);
+        QTRY_VERIFY(toggle()->isChecked());
+        QCOMPARE(settings.value(prefix + "digest").toByteArray(), package.digest.toHex());
+        QVERIFY(settings.value(prefix + "enabled").toBool());
+        QVERIFY(!settings.contains(prefix + "grants"));
+        messages.clear();
+        QVERIFY(QFile::rename(path, previous));
+        QVERIFY(QDir().mkdir(path));
+        toggle()->click();
+        QTRY_VERIFY(!toggle()->isChecked());
+        QVERIFY(!messages.isEmpty());
+        QVERIFY(!settings.value(prefix + "enabled").toBool());
+    }
 
     void loads_approved_sample_and_opens_sidebar_page_data() {
         QTest::addColumn<QString>("mode");
