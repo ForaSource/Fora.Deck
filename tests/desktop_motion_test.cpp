@@ -12,6 +12,7 @@
 #include <QFileDialog>
 #include <QHash>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QKeySequenceEdit>
@@ -625,6 +626,55 @@ private slots:
             QVERIFY2(button->width() >= button->minimumSizeHint().width(), qPrintable(button->text()));
         }
         QVERIFY(actions >= 5);
+    }
+
+    void path_recovery_preview_keeps_column_titles_readable() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        service.settings.setValue("appearance/text_scale", 200);
+        emit service.appearance_changed();
+        desktop.trigger("library_health");
+        auto *health = desktop.window->findChild<QDialog *>("library_health");
+        QVERIFY(health);
+        QPushButton *recover = nullptr;
+        for (auto *button : health->findChildren<QPushButton *>())
+            if (button->text() == QCoreApplication::translate("Fora.Deck", "Recover moved folder…"))
+                recover = button;
+        QVERIFY(recover && recover->isEnabled());
+        QTemporaryDir source;
+        QTemporaryDir destination;
+        QVERIFY(source.isValid() && destination.isValid());
+        int attempts = 0;
+        QTimer pick;
+        connect(&pick, &QTimer::timeout, &pick, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog || dialog == health)
+                return;
+            if (++attempts > 60) {
+                dialog->reject();
+                return;
+            }
+            if (auto *input = qobject_cast<QInputDialog *>(dialog)) {
+                input->setTextValue(source.path());
+                input->accept();
+            } else if (auto *chooser = qobject_cast<QFileDialog *>(dialog)) {
+                chooser->setDirectory(destination.path());
+                dialog->accept();
+            }
+        });
+        pick.start(35);
+        recover->click();
+        pick.stop();
+        auto *preview = health->findChild<QDialog *>(QString{}, Qt::FindDirectChildrenOnly);
+        QVERIFY(preview && preview->isVisible());
+        auto *table = preview->findChild<QTableWidget *>();
+        QVERIFY(table && table->columnCount() == 6);
+        for (int col = 0; col < table->columnCount(); ++col) {
+            const auto title = table->horizontalHeaderItem(col)->text();
+            QVERIFY2(table->columnWidth(col) >= table->horizontalHeader()->fontMetrics().horizontalAdvance(title),
+                     qPrintable(title));
+        }
     }
 
     void sidebar_tag_style_survives_rename_and_restart() {

@@ -98,8 +98,14 @@ void select_root_recovery(const ui_context &context, QWidget *const parent) {
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setWordWrap(false);
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-    table->horizontalHeader()->setStretchLastSection(true);
+    table->setTextElideMode(Qt::ElideMiddle);
+    table->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    auto *header = table->horizontalHeader();
+    header->setSectionResizeMode(QHeaderView::Interactive);
+    const int base_width = appearance::scaled(service->settings, 160);
+    for (int column = 0; column < table->columnCount(); ++column)
+        header->resizeSection(column, qMax(base_width, header->sectionSizeHint(column)));
+    header->setStretchLastSection(true);
     table->verticalHeader()->hide();
     layout->addWidget(table, 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
