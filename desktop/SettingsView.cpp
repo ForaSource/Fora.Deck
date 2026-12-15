@@ -1162,7 +1162,16 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         {QCoreApplication::translate("Fora.Deck", "Update"), "settings_update"},
         {QCoreApplication::translate("Fora.Deck", "Quick help"), "settings_help"},
         {QCoreApplication::translate("Fora.Deck", "About"), "settings_about"}};
-    QList<QWidget *> palette_pages;
+    const auto load_page = [=](const int index) {
+        auto *page = static_cast<QScrollArea *>(pages->widget(index));
+        if (page->widget())
+            return;
+        const auto &id = sections.at(index).second;
+        page->setWidget(context.registry->create(id, context, pages));
+        if (id == "settings_update" || id == "settings_profile" || id == "settings_storage")
+            if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
+                presentation->apply_palette(page);
+    };
     const auto icon_size = appearance::scaled(*context.settings, 20);
     for (const auto &section : sections) {
         const auto index = pages->count();
@@ -1182,14 +1191,12 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             qMax(body_widget->expanded_width, item->fontMetrics().horizontalAdvance(section.first) + icon_size + 48);
         categories->addButton(item, index);
         navigation_layout->addWidget(item);
-        auto *contents = context.registry->create(section.second, context, pages);
-        auto *page = scroll(contents);
+        auto *page = new QScrollArea;
+        page->setWidgetResizable(true);
         page->setProperty("rounded_surface", true);
-        if (section.second == "settings_update" || section.second == "settings_profile" ||
-            section.second == "settings_storage")
-            palette_pages.append(page);
         pages->addWidget(page);
     }
+    load_page(0);
     navigation_layout->addStretch();
     auto *navigation_scroll = scroll(navigation);
     navigation_scroll->setObjectName("settings_navigation");
@@ -1213,8 +1220,6 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                                    {{"categories", body->itemAt(body->indexOf(navigation_scroll))},
                                     {"pages", body->itemAt(body->indexOf(surface))}},
                                    body);
-        for (auto *page : palette_pages)
-            presentation->apply_palette(page);
     }
     // A section can be selected before the dialog has its final viewport size.
     QObject::connect(
@@ -1223,6 +1228,7 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
     QObject::connect(categories, &QButtonGroup::idClicked, pages, [=](const int index) {
         if (pages->currentIndex() == index)
             return;
+        load_page(index);
         pages->setCurrentIndex(index);
         transition->start();
     });
@@ -1333,10 +1339,11 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         };
         QString failure;
         const bool hotkeys_changed =
-            previous_global !=
-                QKeySequence::fromString(values.value("shortcuts/global").toString(), QKeySequence::PortableText) ||
-            previous_overlay !=
-                QKeySequence::fromString(values.value("shortcuts/overlay").toString(), QKeySequence::PortableText);
+            values.contains("shortcuts/global") &&
+            (previous_global !=
+                 QKeySequence::fromString(values.value("shortcuts/global").toString(), QKeySequence::PortableText) ||
+             previous_overlay !=
+                 QKeySequence::fromString(values.value("shortcuts/overlay").toString(), QKeySequence::PortableText));
         if (hotkeys_changed) {
             // Release the pair together so the user can exchange their assignments.
             if (hotkey)

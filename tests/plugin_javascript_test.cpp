@@ -748,6 +748,9 @@ foradeck.ui.themes.publish({icons: {color: "#303070"}, palette: {
             settings_action->trigger();
             auto *settings = window.findChild<QDialog *>("settings");
             QVERIFY(settings);
+            auto *appearance = settings->findChild<QPushButton *>("settings_appearance_category");
+            QVERIFY(appearance);
+            appearance->click();
             auto *theme = settings->findChild<QComboBox *>("appearance_theme");
             auto *buttons = settings->findChild<QDialogButtonBox *>(QString{}, Qt::FindDirectChildrenOnly);
             QVERIFY(theme && buttons);

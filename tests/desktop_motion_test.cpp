@@ -2459,6 +2459,9 @@ private slots:
         desktop.trigger("settings");
         auto *dialog = desktop.window->findChild<QDialog *>("settings");
         QVERIFY(dialog);
+        auto *files_category = dialog->findChild<QAbstractButton *>("settings_files_category");
+        QVERIFY(files_category);
+        files_category->click();
         auto *preset = dialog->findChild<QComboBox *>("file_result_limit_preset");
         auto *manual = dialog->findChild<QSpinBox *>("file_result_limit");
         QVERIFY(preset && manual);
@@ -2690,6 +2693,43 @@ private slots:
         QCOMPARE(desktop.service->settings.value("window/navigation_width").toInt(), 270);
     }
 
+    void settings_build_each_page_on_demand_and_preserve_unvisited_values() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        service.settings.setValue("shortcuts/search", "Ctrl+Shift+K");
+        service.settings.setValue("files/result_limit", 123);
+        desktop.trigger("settings");
+        auto *dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        QVERIFY(dialog->findChild<QWidget *>("settings_general"));
+        QVERIFY(!dialog->findChild<QWidget *>("settings_hotkeys"));
+        QVERIFY(!dialog->findChild<QWidget *>("settings_files"));
+        auto *appearance = dialog->findChild<QAbstractButton *>("settings_appearance_category");
+        auto *general = dialog->findChild<QAbstractButton *>("settings_general_category");
+        QVERIFY(appearance && general);
+        appearance->click();
+        auto *slider = dialog->findChild<QSlider *>("overlay_rows");
+        QVERIFY(slider);
+        slider->setValue(8);
+        general->click();
+        appearance->click();
+        QCOMPARE(dialog->findChild<QSlider *>("overlay_rows"), slider);
+        QCOMPARE(slider->value(), 8);
+        dialog->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
+        QCOMPARE(service.settings.value("search/overlay_rows").toInt(), 8);
+        QCOMPARE(service.settings.value("shortcuts/search").toString(), "Ctrl+Shift+K");
+        QCOMPARE(service.settings.value("files/result_limit").toInt(), 123);
+
+        desktop.trigger("update_settings");
+        dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        auto *update = dialog->findChild<QWidget *>("settings_update");
+        QVERIFY(update && update->isVisible());
+        dialog->reject();
+    }
+
     void settings_pages_fit() {
         const auto old_version = QCoreApplication::applicationVersion();
         const auto restore_version = qScopeGuard([&] { QCoreApplication::setApplicationVersion(old_version); });
@@ -2806,7 +2846,12 @@ private slots:
         desktop.trigger("settings");
         auto *dialog = desktop.window->findChild<QDialog *>("settings");
         QVERIFY(dialog);
-        QCOMPARE(dialog->findChild<QSlider *>("overlay_rows")->value(), 10);
+        auto *appearance = dialog->findChild<QAbstractButton *>("settings_appearance_category");
+        QVERIFY(appearance);
+        appearance->click();
+        auto *slider = dialog->findChild<QSlider *>("overlay_rows");
+        QVERIFY(slider);
+        QCOMPARE(slider->value(), 10);
         dialog->reject();
         QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
         for (int index = 0; index < 11; ++index) {
