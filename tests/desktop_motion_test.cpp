@@ -1085,6 +1085,37 @@ private slots:
         QVERIFY(prompt.contains("Alpha"));
     }
 
+    void favorites_first_restores_the_prior_sort_data() {
+        QTest::addColumn<bool>("restart");
+        QTest::newRow("sort menu") << false;
+        QTest::newRow("restart with star on") << true;
+    }
+
+    void favorites_first_restores_the_prior_sort() {
+        QFETCH(bool, restart);
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        const auto sort = [&] { return desktop.window->findChild<QComboBox *>("library_sort"); };
+        const auto star = [&] { return desktop.window->findChild<QPushButton *>("favorites_first"); };
+        QVERIFY(sort() && star());
+        desktop.service->filter.set_sort_mode(3, Qt::DescendingOrder);
+        QCOMPARE(sort()->currentIndex(), 3);
+        if (restart) {
+            star()->click();
+            desktop.reopen();
+            QTRY_VERIFY(desktop.service->is_ready());
+            QVERIFY(sort() && star());
+        } else {
+            QTest::keyClick(sort(), Qt::Key_Up);
+        }
+        QCOMPARE(sort()->currentIndex(), 2);
+        QVERIFY(star()->isChecked());
+        star()->click();
+        QCOMPARE(sort()->currentIndex(), 3);
+        QCOMPARE(desktop.service->filter.sortOrder(), Qt::DescendingOrder);
+        QVERIFY(!star()->isChecked());
+    }
+
     void selecting_all_applications_keeps_a_contiguous_range() {
         TestDesktop desktop;
         auto &service = *desktop.service;

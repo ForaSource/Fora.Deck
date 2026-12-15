@@ -42,6 +42,7 @@
 #include <QTreeView>
 #include <QTreeWidget>
 #include <QUrl>
+#include <utility>
 
 #include "appearance.h"
 #include "Application.h"
@@ -1370,8 +1371,13 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     QObject::connect(service, &DesktopService::appearance_changed, sort, refresh_sort_icons, Qt::QueuedConnection);
     QObject::connect(service, &DesktopService::theme_images_changed, sort, refresh_sort_icons);
     refresh_sort_icons();
-    const auto order =
-        service->settings.value("library/sort_order", 0).toInt() == 1 ? Qt::DescendingOrder : Qt::AscendingOrder;
+    const auto stored_order = [service](const QString &key) {
+        return service->settings.value(key, 0).toInt() == 1 ? Qt::DescendingOrder : Qt::AscendingOrder;
+    };
+    const auto order = stored_order("library/sort_order");
+    const auto previous_sort = std::make_shared<std::pair<int, Qt::SortOrder>>(
+        qBound(0, service->settings.value("library/sort_before_favorites", 0).toInt(), 4),
+        stored_order("library/order_before_favorites"));
     service->filter.set_sort_mode(sort->currentIndex(), order);
     QObject::connect(sort, &QComboBox::currentIndexChanged, widget,
                      [=](const int index) { service->filter.set_sort_mode(index); });
@@ -1385,16 +1391,12 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     favorites->setFixedWidth(appearance::scaled(service->settings, 44));
     favorites->setIcon(appearance::icon("favorite"));
     header->addWidget(favorites);
-    QObject::connect(favorites, &QPushButton::clicked, widget,
-                     [=, previous_mode = 0, previous_order = Qt::AscendingOrder](bool checked) mutable {
-                         if (checked) {
-                             previous_mode = service->filter.sort_mode_value();
-                             previous_order = service->filter.sortOrder();
-                             service->filter.set_sort_mode(2);
-                         } else {
-                             service->filter.set_sort_mode(previous_mode, previous_order);
-                         }
-                     });
+    QObject::connect(favorites, &QPushButton::clicked, widget, [=](bool checked) {
+        if (checked)
+            service->filter.set_sort_mode(2);
+        else
+            service->filter.set_sort_mode(previous_sort->first, previous_sort->second);
+    });
     header->addWidget(sort);
     auto *library_actions = button({}, "quiet", "more");
     library_actions->setObjectName("library_actions");
@@ -1445,6 +1447,8 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     view->header()->setSectionsClickable(true);
     view->header()->setHighlightSections(false);
     const auto update_indicator = [=](int mode, Qt::SortOrder direction) {
+        if (mode != 2)
+            *previous_sort = {mode, direction};
         favorites->setProperty("appearance_icon", mode == 2 ? "favorite_filled" : "favorite");
         favorites->setChecked(mode == 2);
         view->header()->setSortIndicatorShown(mode != 1 && mode != 2);
@@ -1463,16 +1467,20 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     };
     QObject::connect(view->header(), &QHeaderView::sectionClicked, widget, sort_column);
     QObject::connect(view->header(), &QHeaderView::sectionDoubleClicked, widget, sort_column);
-    QObject::connect(&service->filter, &LibraryFilter::sort_changed, widget,
-                     [=](const int mode, const Qt::SortOrder direction) {
-                         const QSignalBlocker blocker(sort);
-                         sort->setCurrentIndex(mode);
-                         update_indicator(mode, direction);
-                         if (service->profile_busy() || service->restart_required())
-                             return;
-                         service->settings.setValue("library/sort", mode);
-                         service->settings.setValue("library/sort_order", static_cast<int>(direction));
-                     });
+    QObject::connect(
+        &service->filter, &LibraryFilter::sort_changed, widget, [=](const int mode, const Qt::SortOrder direction) {
+            const QSignalBlocker blocker(sort);
+            sort->setCurrentIndex(mode);
+            update_indicator(mode, direction);
+            if (service->profile_busy() || service->restart_required())
+                return;
+            if (mode == 2) {
+                service->settings.setValue("library/sort_before_favorites", previous_sort->first);
+                service->settings.setValue("library/order_before_favorites", static_cast<int>(previous_sort->second));
+            }
+            service->settings.setValue("library/sort", mode);
+            service->settings.setValue("library/sort_order", static_cast<int>(direction));
+        });
     view->setContextMenuPolicy(Qt::CustomContextMenu);
     stack->addWidget(view);
     auto *cards = new QListView;
