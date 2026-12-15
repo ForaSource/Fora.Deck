@@ -650,8 +650,9 @@ SearchResults::file_query SearchResults::current_file_query() const {
         compact ? 30
                 : qBound(1, service.settings.value("files/result_limit", FileManager::default_result_limit).toInt(),
                          FileManager::max_result_limit);
-    return {input.text(), compact ? QStringList{} : service.tags(), !compact && service.section() == "favorites", limit,
-            sort_mode};
+    // A sort change starts a new search but can keep the previous rows visible until it finishes.
+    return {input.text(), compact ? QStringList{} : service.tags(), !compact && service.section() == "favorites",
+            limit};
 }
 
 void SearchResults::update_files() {
@@ -667,7 +668,7 @@ void SearchResults::update_files() {
             file_matches = std::move(matches);
             update_entries(false);
         },
-        generation, service.catalog().file_usage, query.tags, query.favorites_only, query.limit, query.sort_mode);
+        generation, service.catalog().file_usage, query.tags, query.favorites_only, query.limit, sort_mode);
 }
 
 void SearchResults::update_entries(const bool refine_files) {

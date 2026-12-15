@@ -199,7 +199,6 @@ class SearchResults : public QTreeView {
         QStringList tags;
         bool favorites_only;
         int limit;
-        int sort_mode;
         bool operator==(const file_query &) const = default;
     };
     std::optional<file_query> rendered_file_query;

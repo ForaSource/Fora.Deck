@@ -2791,6 +2791,39 @@ private slots:
         QVERIFY(service.selected_file().endsWith("invoice-a.txt"));
     }
 
+    void file_sorting_keeps_the_selected_document() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.enable_file_search();
+        const auto first = desktop.file("invoice-a.txt", "a");
+        const auto second = desktop.file("invoice-b.md", "b");
+        service.files->save_files({first, second}, &service,
+                                  [](const auto &result) { QCOMPARE(result.added.size(), 2); });
+        QTRY_VERIFY(!service.profile_busy());
+        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *view = desktop.window->findChild<SearchResults *>("file_list");
+        QVERIFY(input && view);
+        view->set_sort_mode(1);
+        input->setText("invoice-*");
+        QTRY_COMPARE(view->result_count(), 2);
+        auto *model = view->model();
+        QTRY_COMPARE(model->index(0, 0).data().toString(), QString("invoice-a.txt"));
+        view->setCurrentIndex(model->index(0, 0));
+        const auto selected = service.selected_file();
+        QVERIFY(selected.endsWith("invoice-a.txt"));
+        QSignalSpy resets(model, &QAbstractItemModel::modelReset);
+        view->set_sort_mode(5);
+        QTRY_COMPARE(model->index(0, 0).data().toString(), QString("invoice-b.md"));
+        QCOMPARE(service.selected_file(), selected);
+        QCOMPARE(view->currentIndex().row(), 1);
+        QCOMPARE(resets.size(), 1);
+        view->set_sort_mode(1);
+        QTRY_COMPARE(view->currentIndex().row(), 0);
+        QCOMPARE(service.selected_file(), selected);
+        QCOMPARE(resets.size(), 2);
+    }
+
     void file_metadata_edits_keep_the_selected_result() {
         TestDesktop desktop;
         auto &service = *desktop.service;
