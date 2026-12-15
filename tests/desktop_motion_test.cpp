@@ -2962,6 +2962,45 @@ private slots:
         QVERIFY((*remove)->visibleRegion().contains((*remove)->rect().center()));
     }
 
+    void library_cards_fit_the_viewport_after_resizing() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.service->settings.setValue("appearance/text_scale", 200);
+        desktop.service->settings.setValue("library/view", 1);
+        desktop.service->settings.setValue("files/view", 1);
+        desktop.reopen();
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.window->resize(1440, 900);
+        const auto check = [&](const char *name) {
+            auto *cards = desktop.window->findChild<QListView *>(name);
+            QVERIFY(cards && cards->isVisible());
+            QTRY_COMPARE(cards->model()->rowCount(), 1);
+            const auto card = [&] { return cards->visualRect(cards->model()->index(0, 0)); };
+            QTRY_VERIFY(!card().isEmpty());
+            const int wide = card().width();
+            desktop.window->resize(960, 900);
+            QTRY_VERIFY(card().width() > 0 && card().width() <= cards->viewport()->width());
+            desktop.window->resize(1440, 900);
+            QTRY_COMPARE(card().width(), wide);
+        };
+        app_record record;
+        record.name = "Editor";
+        record.path = desktop.application_file("editor");
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        check("application_cards");
+
+        desktop.enable_file_search();
+        const auto file = desktop.file("review-card.txt", "notes");
+        service.files->save_files({file}, &service, [](const auto &result) { QCOMPARE(result.added.size(), 1); });
+        QTRY_VERIFY(!service.profile_busy());
+        auto *search = desktop.window->findChild<QLineEdit *>("search_input");
+        QVERIFY(search);
+        search->setText("review-card");
+        check("file_cards");
+    }
+
     void default_navigation_fits_localized_labels() {
         class RussianNavigation final : public QTranslator {
         public:

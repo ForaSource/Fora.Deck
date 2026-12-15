@@ -297,8 +297,11 @@ class ApplicationDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override {
-        if (parent()->property("cards").toBool())
-            return {scaled_size(option, 240), scaled_size(option, 184)};
+        if (const auto *cards = qobject_cast<QListView *>(parent()); cards && cards->property("cards").toBool()) {
+            const int width = scaled_size(option, 240);
+            const int available = cards->viewport()->width();
+            return {available > 0 ? qMin(width, available) : width, scaled_size(option, 184)};
+        }
         return {100, qMax(scaled_size(option, 52), option.fontMetrics.height() + scaled_size(option, 20))};
     }
     bool editorEvent(QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option,
