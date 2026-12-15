@@ -584,7 +584,7 @@ PluginManager::PluginManager(DesktopService &service, QWidget &window, const boo
     // A selected sandboxed theme without data grants can publish before the catalog opens.
     if (prioritize_startup_theme && waiting_for_startup_theme() && !service.profile_busy()) {
         const auto package = std::ranges::find(packages, selected_theme(), &plugin_package::id);
-        if (!sessions.contains(package->id) && grants(*package).isEmpty())
+        if (package->kind == plugin_kind::javascript && !sessions.contains(package->id) && grants(*package).isEmpty())
             start(*package);
     }
 }
@@ -613,11 +613,8 @@ bool PluginManager::has_selected_theme() const {
 }
 
 bool PluginManager::waiting_for_startup_theme() const {
-    if (!has_selected_theme() || (!service.is_ready() && !service.is_opening()))
-        return false;
-    const auto package = std::ranges::find(packages, selected_theme(), &plugin_package::id);
-    // Native startup runs on the GUI thread and cannot be waited on with a deadline.
-    return package->kind == plugin_kind::javascript;
+    // Native themes also need a chance to publish, but start only once the catalog is ready.
+    return has_selected_theme() && (service.is_ready() || service.is_opening());
 }
 
 bool PluginManager::startup_theme_ready() const {
@@ -846,7 +843,7 @@ void PluginManager::synchronize() {
         return;
     const bool waiting_for_theme = prioritize_startup_theme && waiting_for_startup_theme();
     for (const auto &package : std::as_const(packages)) {
-        if (waiting_for_theme && (package.kind != plugin_kind::javascript || package.id != selected_theme()))
+        if (waiting_for_theme && package.id != selected_theme())
             continue;
         if (approved(package) && approvals.value(setting_key(package, "enabled")).toBool() &&
             !errors.contains(package.id) && !sessions.contains(package.id) && !attempted_native.contains(package.id))

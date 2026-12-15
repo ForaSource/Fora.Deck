@@ -15,6 +15,7 @@
 #include "MainWindow.h"
 #include "NativePluginImage.h"
 #include "PluginPackage.h"
+#include "PluginPresentation.h"
 
 class PluginNativeTest : public QObject {
     Q_OBJECT
@@ -58,7 +59,14 @@ private slots:
     }
 #endif
 
+    void loads_approved_sample_and_opens_sidebar_page_data() {
+        QTest::addColumn<QString>("mode");
+        for (const auto *mode : {"built-in", "selected", "expired"})
+            QTest::newRow(mode) << QString::fromLatin1(mode);
+    }
+
     void loads_approved_sample_and_opens_sidebar_page() {
+        QFETCH(QString, mode);
         QTemporaryDir profile;
         QVERIFY(profile.isValid());
         const QDir root(profile.path());
@@ -108,6 +116,8 @@ private slots:
             database.save_workspace(workspace);
         }
         DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+        if (mode != "built-in")
+            service.settings.setValue("appearance/plugin_theme", package.id);
         MainWindow window(service);
         auto *page = window.findChild<QWidget *>("plugins_page");
         QVERIFY(page);
@@ -121,7 +131,7 @@ private slots:
         QVERIFY(std::ranges::any_of(labels,
                                     [](const QLabel *label) { return label->text().contains("C++: no isolation"); }));
         service.settings.setValue("onboarding/completed", true);
-        window.start();
+        window.start({}, QDeadlineTimer(mode == "expired" ? 0 : 5000, Qt::PreciseTimer));
         service.navigate("plugins");
         QTRY_VERIFY(service.is_ready());
         const auto shows_workspace = [page] {
@@ -131,6 +141,20 @@ private slots:
             return false;
         };
         QTRY_VERIFY(shows_workspace());
+
+        // The native sample has started normally, after the catalog opened. Publish a palette
+        // through its presentation channel, before showing the window or after the deadline.
+        auto *presentation = service.findChild<PluginPresentation *>();
+        QVERIFY(presentation);
+        const bool already_visible = window.isVisible();
+        const QJsonObject palette{{"background", "#222244"}, {"surface", "#333355"},    {"text", "#ffffff"},
+                                  {"accent", "#aabbff"},     {"accentText", "#222244"}, {"favorite", "#fed123"}};
+        QVERIFY(presentation->publish(package.id, "ui.themes.publish", {{"theme", QJsonObject{{"palette", palette}}}})
+                    .contains("result"));
+        QTRY_VERIFY(window.isVisible());
+        QCoreApplication::processEvents();
+        QCOMPARE(presentation->favorite_color(), mode == "selected" ? QColor("#fed123") : QColor{});
+        QCOMPARE(already_visible, mode != "selected");
     }
 };
 
