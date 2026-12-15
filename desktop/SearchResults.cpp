@@ -910,6 +910,16 @@ void SearchResults::show_actions() {
 }
 
 bool SearchResults::eventFilter(QObject *const object, QEvent *const event) {
+    const auto actions_shortcut = [](const QKeyEvent *key) {
+        return key->key() == Qt::Key_F10 && key->modifiers() == Qt::ShiftModifier;
+    };
+    // A configured shortcut takes precedence when focus has left the search field.
+    if (file_workspace && object != &input && event->type() == QEvent::KeyPress &&
+        actions_shortcut(static_cast<QKeyEvent *>(event)) && object == active_view() && currentIndex().isValid()) {
+        show_actions();
+        event->accept();
+        return true;
+    }
     if (object == &input && (compact || isVisible() || (file_workspace && files_enabled)) &&
         (compact || special || (files_enabled && results->rowCount() > 0))) {
         if (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) {
@@ -929,8 +939,7 @@ bool SearchResults::eventFilter(QObject *const object, QEvent *const event) {
             }
             const bool plain = !(key->modifiers() & ~Qt::KeypadModifier);
             const bool actions_key =
-                (compact || files_enabled) && ((plain && key->key() == Qt::Key_Tab) ||
-                                               (key->key() == Qt::Key_F10 && key->modifiers() == Qt::ShiftModifier));
+                (compact || files_enabled) && ((plain && key->key() == Qt::Key_Tab) || actions_shortcut(key));
             if (actions_key && currentIndex().isValid() &&
                 (results->entries[currentIndex().row()].type == search_entry::kind::application ||
                  results->entries[currentIndex().row()].type == search_entry::kind::file ||

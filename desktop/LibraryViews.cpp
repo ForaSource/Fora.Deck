@@ -1269,6 +1269,8 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
     cards->setModel(view->model());
     cards->setUniformItemSizes(true);
     cards->setSelectionModel(view->selectionModel());
+    view->installEventFilter(view);
+    cards->installEventFilter(view);
     cards->setItemDelegate(new ApplicationDelegate(cards));
     cards->setViewMode(QListView::IconMode);
     cards->setResizeMode(QListView::Adjust);

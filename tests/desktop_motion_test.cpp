@@ -2622,6 +2622,45 @@ private slots:
         QCOMPARE(search->text(), QString("scan-live-*.txt"));
     }
 
+    void file_actions_shortcut_works_from_the_results_data() {
+        QTest::addColumn<bool>("cards");
+        QTest::newRow("list") << false;
+        QTest::newRow("cards") << true;
+    }
+
+    void file_actions_shortcut_works_from_the_results() {
+        QFETCH(bool, cards);
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.service->settings.setValue("files/view", cards ? 1 : 0);
+        desktop.reopen();
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.enable_file_search();
+        const auto first = desktop.file("invoice-a.txt", "notes");
+        const auto second = desktop.file("invoice-b.txt", "notes");
+        service.files->save_files({first, second}, &service,
+                                  [](const auto &result) { QCOMPARE(result.added.size(), 2); });
+        QTRY_VERIFY(!service.profile_busy());
+        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *view = desktop.window->findChild<QAbstractItemView *>(cards ? "file_cards" : "file_list");
+        QVERIFY(input && view);
+        input->setText("invoice-*.txt");
+        QTRY_VERIFY(view->isVisible() && view->model()->rowCount() == 2);
+        desktop.window->activateWindow();
+        view->setFocus();
+        QTRY_VERIFY(view->hasFocus());
+        view->setCurrentIndex(view->model()->index(1, 0));
+        const auto path = service.selected_file();
+        QVERIFY(!path.isEmpty());
+        QTest::keyClick(view, Qt::Key_F10, Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(qobject_cast<QMenu *>(QApplication::activePopupWidget()), 1000);
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        QTest::keyClick(menu, Qt::Key_Escape);
+        QTRY_VERIFY(!QApplication::activePopupWidget());
+        QCOMPARE(service.selected_file(), path);
+    }
+
     void refining_a_file_query_keeps_unchanged_results_actionable() {
         TestDesktop desktop;
         auto &service = *desktop.service;
