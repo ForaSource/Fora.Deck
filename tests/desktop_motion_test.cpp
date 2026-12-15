@@ -2908,6 +2908,60 @@ private slots:
 #endif
     }
 
+    void library_controls_remain_reachable_with_large_text() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.service->settings.setValue("appearance/text_scale", 200);
+        desktop.reopen();
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.window->resize(960, 640);
+        desktop.window->activateWindow();
+        desktop.enable_file_search();
+        service.set_searching_files(false);
+        app_record record;
+        record.name = "Editor";
+        record.path = desktop.application_file("editor");
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        auto *menu = desktop.window->findChild<QPushButton *>("library_actions");
+        QVERIFY(menu);
+        menu->setFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(menu->hasFocus());
+        QVERIFY(menu->visibleRegion().contains(menu->rect().center()));
+
+        const auto first = desktop.file("layout-1.txt", "one");
+        const auto second = desktop.file("layout-2.txt", "two");
+        service.files->save_files({first, second}, &service,
+                                  [](const auto &result) { QCOMPARE(result.added.size(), 2); });
+        QTRY_VERIFY(!service.profile_busy());
+        auto *search = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *list = desktop.window->findChild<SearchResults *>("file_list");
+        QVERIFY(search && list);
+        search->setText("layout-?.txt");
+        service.set_searching_files(true);
+        QTRY_COMPARE(list->result_count(), 2);
+        search->setFocus();
+        QTest::keyClick(search, Qt::Key_Down);
+        QTRY_COMPARE(list->currentIndex().row(), 1);
+        const auto row = list->visualRect(list->currentIndex());
+        QVERIFY(list->viewport()->visibleRegion().contains(row.center()));
+
+        service.navigate("files");
+        auto *saved = desktop.window->findChild<QTreeWidget *>("my_files_list");
+        QVERIFY(saved);
+        QTRY_COMPARE(saved->topLevelItemCount(), 2);
+        saved->setCurrentItem(saved->topLevelItem(0));
+        const auto buttons = saved->parentWidget()->findChildren<QPushButton *>();
+        const auto remove = std::ranges::find_if(buttons, [](const auto *button) {
+            return button->text() == QCoreApplication::translate("Fora.Deck", "Remove from My files");
+        });
+        QVERIFY(remove != buttons.end());
+        (*remove)->setFocus(Qt::TabFocusReason);
+        QTRY_VERIFY((*remove)->hasFocus());
+        QVERIFY((*remove)->visibleRegion().contains((*remove)->rect().center()));
+    }
+
     void default_navigation_fits_localized_labels() {
         class RussianNavigation final : public QTranslator {
         public:

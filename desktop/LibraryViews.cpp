@@ -837,6 +837,27 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
     return area;
 }
 
+// Wrapped toolbars can outgrow a short window at large text sizes. Keep the search bar fixed
+// and let the page scroll to the focused control or the keyboard-selected result.
+QScrollArea *scrollable_results(QWidget *page, QAbstractItemView *list, QAbstractItemView *cards = nullptr) {
+    auto *area = scroll(page);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setFocusPolicy(Qt::NoFocus);
+    page->setAutoFillBackground(false);
+    const auto reveal = [=](QWidget *control) {
+        if (!control || !area->verticalScrollBar()->maximum() || !control->isVisible() || !page->isAncestorOf(control))
+            return;
+        const auto center = control->mapTo(page, control->rect().center());
+        area->ensureVisible(center.x(), center.y(), 0, qMin(control->height() / 2 + 4, area->viewport()->height() / 2));
+    };
+    QObject::connect(qApp, &QApplication::focusChanged, area, [=](QWidget *, QWidget *now) { reveal(now); });
+    QObject::connect(list->selectionModel(), &QItemSelectionModel::currentChanged, area, [=](const QModelIndex &index) {
+        if (index.isValid())
+            reveal(cards && cards->isVisible() ? cards : list);
+    });
+    return area;
+}
+
 QWidget *my_files(const ui_context &context, QWidget *const parent) {
     auto *service = static_cast<DesktopService *>(context.service);
     auto *widget = new QWidget(parent);
@@ -967,7 +988,7 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
         reload();
     apply_plugin_region(service, "my_files", widget,
                         {{"toolbar", heading}, {"entries", layout->itemAt(layout->indexOf(list))}});
-    return widget;
+    return scrollable_results(widget, list);
 }
 
 QWidget *search_bar(const ui_context &context, QWidget *const parent) {
@@ -1315,7 +1336,7 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
     apply_plugin_region(
         service, "file_workspace", widget,
         {{"toolbar", header}, {"results", stack}, {"footer", footer}, {"status", root->itemAt(root->indexOf(status))}});
-    return widget;
+    return scrollable_results(widget, view, cards);
 }
 
 QWidget *library(const ui_context &context, QWidget *const parent) {
@@ -1764,7 +1785,7 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
                          {"progress", root->itemAt(root->indexOf(progress))},
                          {"results", root->itemAt(root->indexOf(library_transition))},
                          {"footer", selection_tools}});
-    return widget;
+    return scrollable_results(widget, view, cards);
 }
 
 class LaunchTargetText final : public QTextEdit {
