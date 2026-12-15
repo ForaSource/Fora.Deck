@@ -681,6 +681,11 @@ void SearchResults::update_entries(const bool refine_files) {
     }
     if (!file_workspace || entries != results->entries)
         replace_entries(std::move(entries));
+    else if (property("rendered_query").toString() != input.text()) {
+        // A refined query can keep every row but still needs a keyboard target.
+        setProperty("rendered_query", input.text());
+        setCurrentIndex(results->index(0, 0));
+    }
 }
 
 void SearchResults::read_path() {

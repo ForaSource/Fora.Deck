@@ -2471,6 +2471,38 @@ private slots:
         QCOMPARE(search->text(), QString("scan-live-*.txt"));
     }
 
+    void refining_a_file_query_keeps_unchanged_results_actionable() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.enable_file_search();
+        service.set_searching_files(false);
+        const auto first = desktop.file("invoice-a.txt", "first");
+        const auto second = desktop.file("invoice-b.txt", "second");
+        QVERIFY(!first.isEmpty() && !second.isEmpty());
+        service.files->save_files({first, second}, &service,
+                                  [](const auto &result) { QCOMPARE(result.added.size(), 2); });
+        QTRY_VERIFY(!service.profile_busy());
+        auto *search = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *view = desktop.window->findChild<SearchResults *>("file_list");
+        QVERIFY(search && view);
+        search->setText("inv");
+        service.set_searching_files(true);
+        QTRY_COMPARE(view->result_count(), 2);
+        view->setCurrentIndex(view->model()->index(1, 0));
+        QCOMPARE(QFileInfo(service.selected_file()), QFileInfo(second));
+        QSignalSpy resets(view->model(), &QAbstractItemModel::modelReset);
+        QTest::keyClick(search, Qt::Key_O);
+        QCOMPARE(search->text(), QString("invo"));
+        QCOMPARE(view->currentIndex().row(), 0);
+        QCOMPARE(QFileInfo(service.selected_file()), QFileInfo(first));
+        view->setCurrentIndex(view->model()->index(1, 0));
+        QTest::keyClick(search, Qt::Key_Backspace);
+        QCOMPARE(view->currentIndex().row(), 0);
+        QCOMPARE(QFileInfo(service.selected_file()), QFileInfo(first));
+        QCOMPARE(resets.size(), 0);
+    }
+
     void file_results_survive_application_edits_and_recheck_availability() {
         TestDesktop desktop;
         auto &service = *desktop.service;
