@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <QImage>
 #include <QLocale>
+#include <QTemporaryDir>
 #include <QtTest>
 
 #include "LibraryModel.h"
@@ -30,6 +31,52 @@ class LibraryModelTest : public QObject {
     }
 
 private slots:
+    void file_icons_keep_application_rows_intact_and_refresh_modified_previews() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("chart.png");
+        QImage image(16, 16, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(path));
+
+        LibraryModel model;
+        model.replace({application(1, "Studio")});
+        QSignalSpy changes(&model, &QAbstractItemModel::dataChanged);
+        QSignalSpy ready(&model, &LibraryModel::icon_ready);
+        const auto preview = [&](qint64 modified) {
+            return model.file_icon(path, modified, 100).pixmap(16, 16).toImage().pixelColor(8, 8);
+        };
+        preview(1);
+        QTRY_COMPARE(ready.size(), 1);
+        QCOMPARE(preview(1), QColor(Qt::red));
+        image.fill(Qt::blue);
+        QVERIFY(image.save(path));
+        preview(2);
+        QTRY_COMPARE(ready.size(), 2);
+        QCOMPARE(preview(2), QColor(Qt::blue));
+        QVERIFY(changes.isEmpty());
+    }
+
+    void application_icon_waiting_for_a_full_thumbnail_queue_is_retried() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("editor.png");
+        QImage image(16, 16, QImage::Format_RGB32);
+        image.fill(Qt::green);
+        QVERIFY(image.save(path));
+
+        auto editor = application(1, "Editor");
+        editor.icon_path = path;
+        LibraryModel model;
+        model.replace({editor});
+        QSignalSpy changes(&model, &QAbstractItemModel::dataChanged);
+        for (int i = 0; i < 32; ++i)
+            model.file_icon(path, i, 100);
+        model.application_icon(editor);
+        QTRY_VERIFY(!changes.isEmpty());
+        QTRY_COMPARE(model.application_icon(editor).pixmap(16, 16).toImage().pixelColor(8, 8), QColor(Qt::green));
+    }
+
     void combined_section_tags_and_query() {
         auto match = application(1, "Studio");
         match.favorite = true;

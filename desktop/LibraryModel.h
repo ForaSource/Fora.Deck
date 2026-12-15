@@ -9,6 +9,7 @@
 #include <QSet>
 #include <QSortFilterProxyModel>
 #include <QThreadPool>
+#include <QTimer>
 
 #include "CatalogTypes.h"
 #include "SearchQuery.h"
@@ -33,6 +34,8 @@ private:
     mutable QCache<QString, QIcon> icons{256};
     mutable QSet<QString> pending_icons;
     QThreadPool icon_pool;
+    QTimer thumbnail_update;
+    mutable bool waiting_application_icons = false;
     bool show_memory = true;
     bool show_cpu = true;
     QIcon fallback_icon(const QString &kind) const;
