@@ -774,7 +774,7 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     }
     layout->addWidget(buttons);
     quint64 save_request = 0;
-    const auto selected = [&] { return items->indexOfTopLevelItem(items->currentItem()); };
+    const auto selected = [&] { return items->selectionModel()->selectedRows().value(0).row(); };
     const auto sync_buttons = [&] {
         const auto index = selected();
         for (auto *add : add_buttons)
@@ -848,6 +848,8 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     QObject::connect(items, &QTreeWidget::itemActivated, &dialog, edit_selected);
     QObject::connect(remove, &QPushButton::clicked, &dialog, [&] {
         const auto index = selected();
+        if (index < 0 || save_request)
+            return;
         record.items.removeAt(index);
         fill(qMin(index, static_cast<int>(record.items.size()) - 1));
     });
@@ -859,6 +861,8 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     };
     const auto move = [&](const int offset) {
         const auto index = selected();
+        if (save_request || index < 0 || index + offset < 0 || index + offset >= record.items.size())
+            return;
         record.items.move(index, index + offset);
         fill(index + offset);
     };

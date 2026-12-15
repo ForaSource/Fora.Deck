@@ -1596,6 +1596,62 @@ private slots:
         QVERIFY(!service.model.find(id)->favorite);
     }
 
+    void workspace_actions_ignore_a_deselected_row() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        QVector<workspace_item> items;
+        for (int i = 0; i < 3; ++i) {
+            workspace_item item;
+            item.kind = workspace_item_kind::file;
+            item.target = desktop.file(QString::number(i) + ".txt", "note");
+            QVERIFY(!item.target.isEmpty());
+            items.append(item);
+        }
+        QVERIFY(service.save_workspace({0, "Notes", items}));
+        QTRY_COMPARE(service.catalog().workspaces.size(), 1);
+        QTRY_VERIFY(!service.saving_catalog());
+        service.navigate("workspaces");
+        const auto control = [](QWidget *parent, const QString &name) -> QPushButton * {
+            for (auto *button : parent->findChildren<QPushButton *>())
+                if (button->isVisible() && (button->text() == name || button->accessibleName() == name))
+                    return button;
+            return nullptr;
+        };
+        auto *edit = control(desktop.window.get(), "Edit");
+        QVERIFY(edit && edit->isEnabled());
+        bool opened = false;
+        QTimer::singleShot(0, edit, [&] {
+            auto *dialog = desktop.window->findChild<QDialog *>("workspace_editor");
+            QVERIFY(dialog);
+            const auto cleanup = qScopeGuard([dialog] { dialog->reject(); });
+            opened = true;
+            auto *list = dialog->findChild<QTreeWidget *>();
+            auto *remove = control(dialog, "Remove");
+            auto *up = control(dialog, "Move up");
+            auto *down = control(dialog, "Move down");
+            auto *change = control(dialog, "Edit");
+            QVERIFY(list && remove && up && down && change);
+            QCOMPARE(list->topLevelItemCount(), 3);
+            auto *second = list->topLevelItem(1);
+            list->setCurrentItem(second);
+            list->scrollToItem(second);
+            QTRY_VERIFY(second->isSelected() && remove->isEnabled() && up->isEnabled() && down->isEnabled());
+            QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::ControlModifier,
+                              list->visualItemRect(second).center());
+            QVERIFY(list->selectedItems().isEmpty());
+            remove->click();
+            QCOMPARE(list->topLevelItemCount(), 3);
+            QVERIFY(!remove->isEnabled() && !change->isEnabled() && !up->isEnabled() && !down->isEnabled());
+            list->setCurrentItem(list->topLevelItem(0));
+            remove->click();
+            QCOMPARE(list->topLevelItemCount(), 2);
+        });
+        edit->click();
+        QVERIFY(opened);
+        QCOMPARE(service.catalog().workspaces.front().items.size(), 3);
+    }
+
     void workspace_launch_survives_file_writes() {
         TestDesktop desktop;
         auto &service = *desktop.service;
