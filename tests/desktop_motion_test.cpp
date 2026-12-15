@@ -557,6 +557,45 @@ private slots:
         QVERIFY(tags->selectedItems().isEmpty());
     }
 
+    void library_health_requires_a_visible_selected_application() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        app_record record;
+        record.name = "Notes";
+        record.path = desktop.application_file("notes");
+        QVERIFY(!record.path.isEmpty());
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        QTRY_VERIFY(!service.profile_busy());
+        QVERIFY(QFile::rename(record.path, record.path + ".moved"));
+        service.refresh_availability();
+        QTRY_VERIFY(!service.catalog().applications.front().available);
+        QTRY_VERIFY(!service.profile_busy());
+        desktop.trigger("library_health");
+        auto *dialog = desktop.window->findChild<QDialog *>("library_health");
+        QVERIFY(dialog);
+        auto *table = dialog->findChild<QTableWidget *>("library_health_applications");
+        auto *tabs = dialog->findChild<QTabWidget *>();
+        QVERIFY(table && tabs && table->rowCount() == 1);
+        QPushButton *locate = nullptr;
+        for (auto *button : dialog->findChildren<QPushButton *>())
+            if (button->text() == QCoreApplication::translate("Fora.Deck", "Locate application…"))
+                locate = button;
+        QVERIFY(locate);
+        table->setCurrentCell(0, 0);
+        QVERIFY(locate->isEnabled());
+        table->clearSelection();
+        QCOMPARE(table->currentRow(), 0);
+        QVERIFY(!locate->isEnabled());
+        table->selectRow(0);
+        QVERIFY(locate->isEnabled());
+        tabs->setCurrentIndex(1);
+        QVERIFY(!locate->isEnabled());
+        tabs->setCurrentIndex(0);
+        QVERIFY(locate->isEnabled());
+    }
+
     void sidebar_tag_style_survives_rename_and_restart() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());

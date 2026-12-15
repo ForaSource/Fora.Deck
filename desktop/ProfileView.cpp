@@ -406,13 +406,14 @@ void show_library_health(const ui_context &context) {
     layout->addWidget(buttons);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     const auto selected_record = [=]() -> const app_record * {
-        const auto *item = table->item(table->currentRow(), 0);
-        return item ? service->model.find(item->data(Qt::UserRole).toLongLong()) : nullptr;
+        const auto selected = table->selectionModel()->selectedRows().value(0);
+        return selected.isValid() ? service->model.find(selected.data(Qt::UserRole).toLongLong()) : nullptr;
     };
     const auto update_actions = [=] {
         const bool idle = service->is_ready() && !service->profile_busy() && !service->restart_required();
         const auto *record = selected_record();
-        locate->setEnabled(idle && record && !record->available && Application::file_target(*record));
+        locate->setEnabled(idle && tabs->currentWidget() == table && record && !record->available &&
+                           Application::file_target(*record));
         recover->setEnabled(idle && !service->is_discovering() && !service->is_scenario_active());
         refresh_files->setEnabled(idle && service->files->is_enabled());
     };
@@ -475,6 +476,7 @@ void show_library_health(const ui_context &context) {
         update_actions();
     };
     QObject::connect(table, &QTableWidget::itemSelectionChanged, dialog, update_actions);
+    QObject::connect(tabs, &QTabWidget::currentChanged, dialog, update_actions);
     QObject::connect(locate, &QPushButton::clicked, dialog, [=] {
         if (const auto *record = selected_record(); record && locate->isEnabled())
             select_application_replacement(service, *record, dialog);
