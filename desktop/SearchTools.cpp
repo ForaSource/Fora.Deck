@@ -154,6 +154,9 @@ QWidget *search_tools(DesktopService &service, QLineEdit &input, QWidget *const 
     state_row->addWidget(clear);
 
     const auto refresh = [=, &service, &input] {
+        // The disabled panel must not rebuild two suggestions per tag on every keystroke.
+        if (!widget->isEnabled() && widget->isHidden())
+            return;
         const QSignalBlocker tag_blocker(tags);
         const QSignalBlocker filter_blocker(filters);
         tags->clear();

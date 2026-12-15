@@ -418,6 +418,30 @@ private slots:
         }
     }
 
+    void typing_skips_inactive_tag_suggestions() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        app_record record;
+        record.name = "Editor";
+        record.path = desktop.application_file("editor");
+        record.tags = {"Work"};
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.catalog().tags.size(), 1);
+        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *suggestions = desktop.window->findChild<QComboBox *>("search_tag_suggestions");
+        QVERIFY(input && suggestions);
+        QSignalSpy inserts(suggestions->model(), &QAbstractItemModel::rowsInserted);
+        input->setFocus();
+        QTest::keyClicks(input, "editor #Work");
+        QTRY_COMPARE(service.filter.text(), input->text());
+        QCOMPARE(service.filter.rowCount(), 1);
+        QTest::keyClicks(input, " -#Work");
+        QTRY_COMPARE(service.filter.rowCount(), 0);
+        if (!suggestions->isEnabled() && !suggestions->isVisible())
+            QCOMPARE(inserts.size(), 0);
+    }
+
     void navigation_reuses_tag_rows_until_their_source_changes() {
         TestDesktop desktop;
         auto &service = *desktop.service;
