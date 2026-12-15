@@ -3368,6 +3368,51 @@ private slots:
         dialog->reject();
     }
 
+    void file_search_folders_only_remove_selected_entries() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        const QStringList roots{QDir::tempPath()};
+        const QStringList exclusions{desktop.file("notes.txt", "notes")};
+        QVERIFY(!exclusions.first().isEmpty());
+        service.settings.setValue("files/roots", roots);
+        service.settings.setValue("files/exclusions", exclusions);
+        desktop.trigger("settings");
+        auto *dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        auto *section = dialog->findChild<QAbstractButton *>("settings_files_category");
+        QVERIFY(section);
+        section->click();
+        auto *page = dialog->findChild<QWidget *>("settings_files");
+        QVERIFY(page);
+        QList<QPushButton *> buttons;
+        for (auto *button : page->findChildren<QPushButton *>())
+            if (button->text() == QCoreApplication::translate("Fora.Deck", "Remove selected"))
+                buttons.append(button);
+        QCOMPARE(buttons.size(), 2);
+        for (int i = 0; i < buttons.size(); ++i) {
+            auto *list = page->findChild<QListWidget *>(i == 0 ? "file_search_roots" : "file_search_exclusions");
+            QVERIFY(list);
+            QCOMPARE(list->count(), 1);
+            auto *remove = buttons.at(i);
+            list->setCurrentRow(0);
+            QVERIFY(remove->isEnabled());
+            QTest::keyClick(list, Qt::Key_Space, Qt::ControlModifier);
+            QVERIFY(list->selectedItems().isEmpty());
+            remove->click();
+            QCOMPARE(list->count(), 1);
+            QVERIFY(!remove->isEnabled());
+            list->item(0)->setSelected(true);
+            QVERIFY(remove->isEnabled());
+            remove->click();
+            QCOMPARE(list->count(), 0);
+            QVERIFY(!remove->isEnabled());
+        }
+        dialog->reject();
+        QCOMPARE(service.settings.value("files/roots").toStringList(), roots);
+        QCOMPARE(service.settings.value("files/exclusions").toStringList(), exclusions);
+    }
+
     void file_index_details_are_visible_with_keyboard_navigation() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());

@@ -680,9 +680,12 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
         }
         tools->addWidget(remove);
         remove->setEnabled(false);
-        QObject::connect(paths, &QListWidget::currentRowChanged, remove,
-                         [remove](int row) { remove->setEnabled(row >= 0); });
-        QObject::connect(remove, &QPushButton::clicked, widget, [=] { delete paths->takeItem(paths->currentRow()); });
+        QObject::connect(paths, &QListWidget::itemSelectionChanged, remove,
+                         [=] { remove->setEnabled(!paths->selectedItems().isEmpty()); });
+        QObject::connect(remove, &QPushButton::clicked, widget, [paths] {
+            if (auto *selected = paths->selectedItems().value(0))
+                delete paths->takeItem(paths->row(selected));
+        });
         static_cast<QVBoxLayout *>(widget->layout())->addLayout(tools);
     };
     path_list(QCoreApplication::translate("Fora.Deck", "Additional recursive folders"), "files/roots", false);
