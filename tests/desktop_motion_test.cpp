@@ -1637,6 +1637,39 @@ private slots:
             QTRY_VERIFY(tabs->currentWidget()->hasFocus());
             QVERIFY(!tabs->currentWidget()->visibleRegion().isEmpty());
         }
+        QPushButton *edit = nullptr;
+        for (auto *action : page->findChildren<QPushButton *>())
+            if (action->text() == "Edit" && action->isVisible())
+                edit = action;
+        QVERIFY(edit && edit->isEnabled());
+        bool opened = false;
+        QTimer::singleShot(0, edit, [&] {
+            auto *dialog = desktop.window->findChild<QDialog *>("workspace_editor");
+            QVERIFY(dialog);
+            const auto cleanup = qScopeGuard([dialog] { dialog->reject(); });
+            opened = true;
+            dialog->setMinimumSize(720, 600);
+            dialog->resize(dialog->minimumSize());
+            QCoreApplication::processEvents();
+            auto *last = dialog->findChild<QPushButton *>("add_browser_set");
+            QVERIFY(last);
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            QVERIFY(buttons);
+            QVERIFY(dialog->rect().contains(buttons->geometry()));
+            const auto row = [&](const QString &text) {
+                for (auto *add : dialog->findChildren<QPushButton *>())
+                    if (add->text() == text)
+                        return QRect(add->mapTo(dialog, QPoint{}), add->size());
+                return QRect{};
+            };
+            const auto application = row("Application");
+            const auto folder = row("Folder");
+            QVERIFY(application.isValid() && folder.isValid());
+            QVERIFY(application.bottom() < folder.top());
+            QVERIFY(folder.bottom() < last->mapTo(dialog, QPoint{}).y());
+        });
+        edit->click();
+        QVERIFY(opened);
     }
 
     void workspace_actions_ignore_a_deselected_row() {

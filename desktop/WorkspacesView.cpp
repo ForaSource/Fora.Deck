@@ -119,6 +119,25 @@ QTreeWidget *table(const QStringList &headers, const QString &name) {
     return list;
 }
 
+QScrollArea *workspace_panel(QWidget *page) {
+    auto *area = ui_helpers::scroll(page);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setFocusPolicy(Qt::NoFocus);
+    page->setAutoFillBackground(false);
+    const auto reveal = [=](QWidget *current) {
+        if (!current || !current->isVisible() || !page->isAncestorOf(current))
+            return;
+        const auto center = current->mapTo(page, current->rect().center());
+        area->ensureVisible(center.x(), center.y(), qMin(current->width() / 2 + 4, area->viewport()->width() / 2),
+                            qMin(current->height() / 2 + 4, area->viewport()->height() / 2));
+    };
+    QObject::connect(qApp, &QApplication::focusChanged, area, [=](QWidget *, QWidget *now) { reveal(now); });
+    QObject::connect(
+        area->verticalScrollBar(), &QScrollBar::rangeChanged, area, [=] { reveal(QApplication::focusWidget()); },
+        Qt::QueuedConnection);
+    return area;
+}
+
 class RunReport final : public QTreeWidget {
     std::array<bool, 3> manual_width{};
     bool fitting = false;
@@ -708,7 +727,10 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     dialog.setWindowTitle(record.id ? QCoreApplication::translate("Workspaces", "Edit workspace")
                                     : QCoreApplication::translate("Workspaces", "New workspace"));
     prepare_dialog(&dialog, context, {700, 580}, {390, 440});
-    auto *layout = new QVBoxLayout(&dialog);
+    auto *outer = new QVBoxLayout(&dialog);
+    auto *form = new QWidget;
+    auto *layout = new QVBoxLayout(form);
+    layout->setContentsMargins(0, 0, 0, 0);
     auto *name = new QLineEdit(record.name);
     name->setMaxLength(128);
     name->setPlaceholderText(QCoreApplication::translate("Workspaces", "e.g. Design, Study, or Work"));
@@ -740,6 +762,7 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
         items,
         {QCoreApplication::translate("Workspaces", "Resource"), QCoreApplication::translate("Workspaces", "Type")},
         QCoreApplication::translate("Workspaces", "Resources in launch order"));
+    items->setMinimumHeight(appearance::scaled(service.settings, 96));
     items->setDragDropMode(QAbstractItemView::InternalMove);
     items->setDropIndicatorShown(true);
     contents->addWidget(items);
@@ -764,16 +787,17 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     tools->addWidget(up);
     tools->addWidget(down);
     layout->addWidget(actions);
+    outer->addWidget(workspace_panel(form), 1);
     auto *error = label({}, "muted");
     error->hide();
-    layout->addWidget(error);
+    outer->addWidget(error);
     auto *save = button(QCoreApplication::translate("Workspaces", "Save workspace"), "primary", "save");
     auto *buttons = dialog_buttons(save);
     if (from_capture) {
         auto *back = buttons->button(QDialogButtonBox::Cancel);
         back->setText(QCoreApplication::translate("Workspaces", "Back to windows"));
     }
-    layout->addWidget(buttons);
+    outer->addWidget(buttons);
     quint64 save_request = 0;
     const auto selected = [&] { return items->selectionModel()->selectedRows().value(0).row(); };
     const auto sync_buttons = [&] {
@@ -905,9 +929,9 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     fill(0);
     name->setFocus();
     if (auto *presentation = service.findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
-        presentation->apply_region("editors", &dialog,
-                                   {{"body", layout->itemAt(layout->indexOf(contents))},
-                                    {"actions", layout->itemAt(layout->indexOf(buttons))}});
+        presentation->apply_region(
+            "editors", &dialog,
+            {{"body", layout->itemAt(layout->indexOf(contents))}, {"actions", outer->itemAt(outer->indexOf(buttons))}});
     return dialog.exec() == QDialog::Accepted;
 }
 
@@ -1768,20 +1792,5 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
                                    {{"list", layout->itemAt(layout->indexOf(list))},
                                     {"actions", layout->itemAt(layout->indexOf(action_panel))},
                                     {"details", layout->itemAt(layout->indexOf(tabs))}});
-    auto *area = ui_helpers::scroll(page);
-    area->setFrameShape(QFrame::NoFrame);
-    area->setFocusPolicy(Qt::NoFocus);
-    page->setAutoFillBackground(false);
-    const auto reveal = [=](QWidget *current) {
-        if (!current || !current->isVisible() || !page->isAncestorOf(current))
-            return;
-        const auto center = current->mapTo(page, current->rect().center());
-        area->ensureVisible(center.x(), center.y(), qMin(current->width() / 2 + 4, area->viewport()->width() / 2),
-                            qMin(current->height() / 2 + 4, area->viewport()->height() / 2));
-    };
-    QObject::connect(qApp, &QApplication::focusChanged, area, [=](QWidget *, QWidget *now) { reveal(now); });
-    QObject::connect(
-        area->verticalScrollBar(), &QScrollBar::rangeChanged, area, [=] { reveal(QApplication::focusWidget()); },
-        Qt::QueuedConnection);
-    return area;
+    return workspace_panel(page);
 }
