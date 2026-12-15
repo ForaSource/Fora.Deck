@@ -446,6 +446,9 @@ void SearchResults::replace_entries(QVector<search_entry> entries) {
                 break;
             }
     setCurrentIndex(results->index(selected, 0));
+    // A model reset can clear the index without emitting currentChanged for the disabled placeholder.
+    if (!currentIndex().isValid())
+        sync_file_selection({});
     const int visible_rows = compact ? qBound(3, service.settings.value("search/overlay_rows", 5).toInt(), 10) : 5;
     const auto rows = qMin(results->rowCount(), visible_rows);
     if (!compact && files_enabled) {

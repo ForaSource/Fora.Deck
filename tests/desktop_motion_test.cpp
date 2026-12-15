@@ -2733,6 +2733,32 @@ private slots:
         QVERIFY(visible());
     }
 
+    void empty_favorites_clear_the_file_inspector() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.enable_file_search();
+        const auto path = desktop.file("invoice.txt", "a");
+        service.files->save_files({path}, &service, [](const auto &result) { QCOMPARE(result.added.size(), 1); });
+        QTRY_VERIFY(!service.profile_busy());
+        service.files->update_metadata(path, {}, true);
+        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *view = desktop.window->findChild<SearchResults *>("file_list");
+        QVERIFY(input && view);
+        input->setText("invoice*.txt");
+        service.navigate("favorites");
+        QTRY_COMPARE(view->result_count(), 1);
+        const auto selected = service.selected_file();
+        QVERIFY(selected.endsWith("invoice.txt"));
+        view->toggle_favorite();
+        QTRY_COMPARE(view->result_count(), 0);
+        QVERIFY(!view->currentIndex().isValid());
+        QVERIFY(service.selected_file().isEmpty());
+        service.navigate("library");
+        QTRY_COMPARE(view->result_count(), 1);
+        QCOMPARE(service.selected_file(), selected);
+    }
+
     void file_metadata_edits_keep_the_selected_result() {
         TestDesktop desktop;
         auto &service = *desktop.service;
