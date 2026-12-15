@@ -477,6 +477,49 @@ private slots:
         }
     }
 
+    void application_editor_keeps_library_fields_in_view_when_tabbing() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        app_record record;
+        record.name = "Editor";
+        record.path = desktop.application_file("editor");
+        record.tags = {"Work", "Paper", "Design", "Music", "Tools"};
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        service.select(service.catalog().applications.first().id);
+        desktop.trigger("edit_application");
+        auto *dialog = desktop.window->findChild<QDialog *>("application_editor");
+        QVERIFY(dialog);
+        auto *body = dialog->findChild<QScrollArea *>();
+        auto *tabs = dialog->findChild<QTabBar *>("application_options_tabs");
+        auto *aliases = dialog->findChild<QPlainTextEdit *>("application_aliases");
+        auto *tags = dialog->findChild<QListWidget *>("application_editor_tags");
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(body && tabs && aliases && tags && buttons);
+        body->setMaximumHeight(tags->height() + 100);
+        for (auto *button : dialog->findChildren<QPushButton *>())
+            if (button->text() == QCoreApplication::translate("Fora.Deck", "More options"))
+                button->click();
+        tabs->setCurrentIndex(1);
+        QTRY_VERIFY(aliases->isVisible() && body->verticalScrollBar()->maximum() > 0);
+        const auto visible = [body](QWidget *field) {
+            return body->viewport()->rect().contains(QRect(field->mapTo(body->viewport(), QPoint{}), field->size()));
+        };
+        auto *save = buttons->button(QDialogButtonBox::Save);
+        save->setFocus();
+        QTRY_VERIFY(save->hasFocus());
+        body->verticalScrollBar()->setValue(0);
+        QTest::keyClick(save, Qt::Key_Tab, Qt::ShiftModifier);
+        QTRY_VERIFY(aliases->hasFocus());
+        QTRY_VERIFY(visible(aliases));
+        tabs->setFocus();
+        for (int step = 0; step < 3; ++step)
+            QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
+        QTRY_VERIFY(tags->hasFocus());
+        QTRY_VERIFY(visible(tags));
+    }
+
     void navigation_reuses_tag_rows_until_their_source_changes() {
         TestDesktop desktop;
         auto &service = *desktop.service;

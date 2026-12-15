@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <memory>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -866,6 +867,15 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
     error->hide();
     form_layout->addStretch();
     auto *body = scroll(form);
+    // Qt can expose just one list row, or none of the aliases when tabbing back from Save.
+    QObject::connect(
+        qApp, &QApplication::focusChanged, body, [body, tag_search, tag_list, aliases](QWidget *, QWidget *now) {
+            if ((now != tag_search && now != tag_list && now != aliases) ||
+                QApplication::mouseButtons() != Qt::NoButton)
+                return;
+            const auto center = now->mapTo(body->widget(), now->rect().center());
+            body->ensureVisible(center.x(), center.y(), 0, qMin(now->height() / 2 + 4, body->viewport()->height() / 2));
+        });
     root->addWidget(body, 1);
     root->addWidget(error);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel | QDialogButtonBox::Save);
