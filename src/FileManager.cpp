@@ -543,6 +543,8 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                                     .arg(QString::fromUtf8(error.what()));
                     }
                     emit status_changed();
+                    if (result.second)
+                        emit index_refreshed();
                 }
                 if (rescan_pending) {
                     const auto allow_change = pending_volume_change;

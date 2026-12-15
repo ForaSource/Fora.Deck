@@ -354,6 +354,13 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
         if (!pending_path.isEmpty())
             read_path();
     });
+    connect(service.files, &FileManager::index_refreshed, this, [this] {
+        // Keep the current rows and selection while replacing any query that read the unfinished index.
+        if (search_active && files_enabled && !special && !file_delay.isActive()) {
+            ++*generation;
+            update_files();
+        }
+    });
     connect(service.files, &FileManager::changed, this, [this] {
         ++*generation;
         file_matches.clear();

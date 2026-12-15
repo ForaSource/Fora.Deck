@@ -2437,6 +2437,39 @@ private slots:
         }
     }
 
+    void refreshing_the_index_updates_visible_results_without_another_search() {
+        // The default temporary folder may be a tmpfs, intentionally excluded from indexing.
+        QTemporaryDir source(QDir::current().absoluteFilePath("file-source-XXXXXX"));
+        QVERIFY(source.isValid());
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        QVERIFY(QFile(source.filePath("scan-live-first.txt")).open(QIODevice::WriteOnly));
+        QStringList exclusions;
+        for (const auto location :
+             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
+            exclusions.append(QStandardPaths::writableLocation(location));
+        service.files->configure(file_search_mode::basic, {source.path()}, exclusions);
+        QTRY_VERIFY(!service.files->sources().isEmpty());
+        auto *search = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *view = desktop.window->findChild<SearchResults *>("file_list");
+        QVERIFY(search && view);
+        search->setText("scan-live-*.txt");
+        service.set_searching_files(true);
+        QTRY_COMPARE(view->result_count(), 1);
+        const auto selected = service.selected_file();
+        QVERIFY(selected.endsWith("scan-live-first.txt"));
+
+        QVERIFY(QFile(source.filePath("scan-live-second.txt")).open(QIODevice::WriteOnly));
+        QSignalSpy resets(view->model(), &QAbstractItemModel::modelReset);
+        service.files->rescan();
+        QCOMPARE(view->result_count(), 1);
+        QTRY_COMPARE(view->result_count(), 2);
+        QCOMPARE(resets.size(), 1);
+        QCOMPARE(service.selected_file(), selected);
+        QCOMPARE(search->text(), QString("scan-live-*.txt"));
+    }
+
     void file_limit_applies_on_save_and_results_survive_a_tab_switch() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());

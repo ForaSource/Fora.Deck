@@ -143,6 +143,7 @@ signals:
     void saved_paths_changed(const QStringList &paths);
     void metadata_changed();
     void status_changed();
+    void index_refreshed();
     void error(const QString &message);
 };
 #endif
