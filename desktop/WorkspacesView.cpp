@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -1470,12 +1471,11 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     layout->addWidget(label(
         QCoreApplication::translate("Workspaces", "Open a group of applications, files, folders and links together."),
         "muted"));
-    auto *header = new QHBoxLayout;
+    auto *header = new ui_helpers::AdaptiveToolbar;
     auto *create = button(QCoreApplication::translate("Workspaces", "New workspace"), "primary", "add");
     auto *capture = button(QCoreApplication::translate("Workspaces", "Capture open windows"), nullptr, "workspaces");
     header->addWidget(create);
     header->addWidget(capture);
-    header->addStretch();
     layout->addLayout(header);
     auto *limitation = label({}, "muted");
     layout->addWidget(limitation);
@@ -1487,12 +1487,14 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     auto *list = table(
         {QCoreApplication::translate("Workspaces", "Name"), QCoreApplication::translate("Workspaces", "Resources")},
         QCoreApplication::translate("Workspaces", "Saved workspaces"));
+    const auto minimum_table_height = appearance::scaled(service->settings, 96);
+    list->setMinimumHeight(minimum_table_height);
     layout->addWidget(list, 2);
     auto *workspace_title = label({}, "subheading");
     layout->addWidget(workspace_title);
     auto *action_panel = new QWidget;
-    auto *actions = new QHBoxLayout(action_panel);
-    actions->setContentsMargins(0, 0, 0, 0);
+    auto *actions = new ui_helpers::AdaptiveToolbar;
+    action_panel->setLayout(actions);
     auto *run = button(QCoreApplication::translate("Workspaces", "Run workspace"), "primary", "play");
     auto *edit = button(QCoreApplication::translate("Workspaces", "Edit"), nullptr, "edit");
     auto *duplicate = button(QCoreApplication::translate("Workspaces", "Duplicate"), nullptr, "copy");
@@ -1501,7 +1503,6 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     actions->addWidget(edit);
     actions->addWidget(duplicate);
     actions->addWidget(remove);
-    actions->addStretch();
     layout->addWidget(action_panel);
 
     auto *tabs = new QTabWidget;
@@ -1511,6 +1512,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     auto *resources = table(
         {QCoreApplication::translate("Workspaces", "Resource"), QCoreApplication::translate("Workspaces", "Status")},
         QCoreApplication::translate("Workspaces", "Selected workspace resources"));
+    resources->setMinimumHeight(minimum_table_height);
     tabs->addTab(resources, QCoreApplication::translate("Workspaces", "Resources"));
     auto *last_run = new QWidget;
     auto *run_layout = new QVBoxLayout(last_run);
@@ -1546,10 +1548,9 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     auto *cancel = button(QCoreApplication::translate("Workspaces", "Cancel run"), nullptr, "stop");
     auto *export_report =
         button(QCoreApplication::translate("Workspaces", "Export run diagnostics…"), nullptr, "export");
-    auto *run_actions = new QHBoxLayout;
+    auto *run_actions = new ui_helpers::AdaptiveToolbar;
     run_actions->addWidget(cancel);
     run_actions->addWidget(export_report);
-    run_actions->addStretch();
     run_layout->addLayout(run_actions);
 
     const auto selection = [=]() -> qint64 {
@@ -1767,5 +1768,20 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
                                    {{"list", layout->itemAt(layout->indexOf(list))},
                                     {"actions", layout->itemAt(layout->indexOf(action_panel))},
                                     {"details", layout->itemAt(layout->indexOf(tabs))}});
-    return page;
+    auto *area = ui_helpers::scroll(page);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setFocusPolicy(Qt::NoFocus);
+    page->setAutoFillBackground(false);
+    const auto reveal = [=](QWidget *current) {
+        if (!current || !current->isVisible() || !page->isAncestorOf(current))
+            return;
+        const auto center = current->mapTo(page, current->rect().center());
+        area->ensureVisible(center.x(), center.y(), qMin(current->width() / 2 + 4, area->viewport()->width() / 2),
+                            qMin(current->height() / 2 + 4, area->viewport()->height() / 2));
+    };
+    QObject::connect(qApp, &QApplication::focusChanged, area, [=](QWidget *, QWidget *now) { reveal(now); });
+    QObject::connect(
+        area->verticalScrollBar(), &QScrollBar::rangeChanged, area, [=] { reveal(QApplication::focusWidget()); },
+        Qt::QueuedConnection);
+    return area;
 }

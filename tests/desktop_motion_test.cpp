@@ -1596,6 +1596,49 @@ private slots:
         QVERIFY(!service.model.find(id)->favorite);
     }
 
+    void workspace_lists_fit_a_full_row_at_large_text_sizes() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        workspace_item item;
+        item.kind = workspace_item_kind::file;
+        item.target = desktop.file("note.txt", "note");
+        QVERIFY(!item.target.isEmpty());
+        QVERIFY(service.save_workspace({0, "Notes", {item}}));
+        QTRY_COMPARE(service.catalog().workspaces.size(), 1);
+        QTRY_VERIFY(!service.saving_catalog());
+        service.settings.setValue("appearance/text_scale", 200);
+        emit service.appearance_changed();
+        service.navigate("workspaces");
+        auto *page = desktop.window->findChild<QWidget *>("workspaces");
+        QVERIFY(page);
+        for (const auto size : {QSize(960, 640), QSize(1366, 768)}) {
+            desktop.window->resize(size);
+            QCoreApplication::processEvents();
+            int tables = 0;
+            for (auto *tree : page->findChildren<QTreeWidget *>()) {
+                if (!tree->isVisible())
+                    continue;
+                QCOMPARE(tree->topLevelItemCount(), 1);
+                const auto row = tree->visualItemRect(tree->topLevelItem(0));
+                QVERIFY(row.height() > 0);
+                QVERIFY(tree->viewport()->height() >= row.height());
+                ++tables;
+            }
+            QCOMPARE(tables, 2);
+            for (auto *action : page->findChildren<QPushButton *>())
+                if (action->isVisible())
+                    QVERIFY(action->width() >= action->minimumSizeHint().width());
+            auto *tabs = page->findChild<QTabWidget *>("workspaces_tabs");
+            QVERIFY(tabs);
+            tabs->tabBar()->setFocus();
+            QTRY_VERIFY(tabs->tabBar()->hasFocus());
+            tabs->currentWidget()->setFocus(Qt::TabFocusReason);
+            QTRY_VERIFY(tabs->currentWidget()->hasFocus());
+            QVERIFY(!tabs->currentWidget()->visibleRegion().isEmpty());
+        }
+    }
+
     void workspace_actions_ignore_a_deselected_row() {
         TestDesktop desktop;
         auto &service = *desktop.service;
