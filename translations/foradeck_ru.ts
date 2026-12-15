@@ -3754,8 +3754,8 @@ Qt: %4
         <translation>Дополнительные папки расширяют область проверки. Исключения применяются после выбора области и всегда имеют приоритет, в том числе внутри дополнительных папок. Исключение папки исключает все вложенные папки. Правила применяются после сохранения.</translation>
     </message>
     <message>
-        <source>The index is saved locally and refreshes no sooner than every 6 hours, or on manual request. Search remains available during indexing. New files appear on your next search; the current results stay in place. Supported working-file formats are indexed; unavailable locations and symbolic links are skipped.</source>
-        <translation>Индекс сохраняется локально и обновляется не чаще раза в 6 часов или по ручному запросу. Во время индексации поиск доступен. Новые файлы появятся при следующем поиске; текущая выдача остаётся на месте. Индексируются поддерживаемые форматы рабочих файлов; недоступные пути и символические ссылки пропускаются.</translation>
+        <source>The index is saved locally and refreshes no sooner than every 6 hours, or on manual request. Search remains available during indexing. When the scan finishes, the results update automatically. Supported working-file formats are indexed; unavailable locations and symbolic links are skipped.</source>
+        <translation>Индекс сохраняется локально и обновляется не чаще раза в 6 часов или по ручному запросу. Во время индексации поиск доступен. После сканирования результаты обновятся автоматически. Индексируются поддерживаемые форматы рабочих файлов; недоступные пути и символические ссылки пропускаются.</translation>
     </message>
     <message>
         <source>Choose an absolute file or folder path.</source>

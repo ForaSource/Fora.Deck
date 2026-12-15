@@ -723,8 +723,7 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
         label(QCoreApplication::translate(
                   "Fora.Deck",
                   "The index is saved locally and refreshes no sooner than every 6 hours, or on manual request. "
-                  "Search remains available during indexing. New files appear on your next search; the current results "
-                  "stay in place. "
+                  "Search remains available during indexing. When the scan finishes, the results update automatically. "
                   "Supported working-file formats are indexed; unavailable locations and symbolic links are skipped."),
               "muted"));
     widget->layout()->addWidget(label(

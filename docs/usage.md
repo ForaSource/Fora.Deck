@@ -181,7 +181,8 @@ On Linux, source identity uses the filesystem UUID and subvolume where exposed b
 Without an exposed UUID, cached deletions are kept conservatively and source identity is limited to the current boot;
 use a manual refresh after reboot if the source is reported unavailable.
 Indexing and querying use separate background workers: the rest of the application and searches remain available.
-Index progress does not replace the visible results; discovered files appear on the next query.
+The current results stay visible during the scan. When it finishes, the open file search updates automatically.
+You do not need to type the query again.
 
 Supported formats include documents, spreadsheets, images, design files, and media. Unsupported, hidden, temporary and executable
 files remain excluded. Directory traversal does not follow symbolic links or Windows reparse points; unavailable locations and
