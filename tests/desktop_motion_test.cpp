@@ -2397,6 +2397,46 @@ private slots:
                                          FileManager::saved_path_identity(folder.filePath("second"))}));
     }
 
+    void hidden_quick_search_does_not_repeat_the_library_file_query() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.enable_file_search();
+        service.set_searching_files(false);
+        const auto path = desktop.file("visible-report.txt", "notes");
+        QVERIFY(!path.isEmpty());
+        service.files->save_files({path}, &service, [](const auto &result) { QCOMPARE(result.added.size(), 1); });
+        QTRY_VERIFY(!service.profile_busy());
+        QCoreApplication::processEvents();
+
+        QWidget *overlay = nullptr;
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (widget->objectName() == "search_overlay")
+                overlay = widget;
+        QVERIFY(overlay && !overlay->isVisible());
+        auto *quick = overlay->findChild<SearchResults *>();
+        auto *library = desktop.window->findChild<SearchResults *>("file_list");
+        auto *files = desktop.window->findChild<QPushButton *>("search_files");
+        auto *applications = desktop.window->findChild<QPushButton *>("search_applications");
+        QVERIFY(quick && library && files && applications);
+        const auto has_report = [](const SearchResults *results) {
+            const auto *model = results->model();
+            return !model
+                        ->match(model->index(0, 0), Qt::DisplayRole, QString("visible-report.txt"), 1, Qt::MatchExactly)
+                        .isEmpty();
+        };
+        for (int pass = 0; pass < 2; ++pass) {
+            files->click();
+            QVERIFY(quick->findChildren<QFutureWatcherBase *>().isEmpty());
+            QTRY_VERIFY(has_report(library));
+            desktop.window->show_overlay();
+            QTRY_VERIFY(has_report(quick));
+            overlay->hide();
+            applications->click();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        }
+    }
+
     void file_limit_applies_on_save_and_results_survive_a_tab_switch() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());

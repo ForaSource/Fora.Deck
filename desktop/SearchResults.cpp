@@ -309,6 +309,8 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
     });
     connect(&service.model, &QAbstractItemModel::dataChanged, viewport(), qOverload<>(&QWidget::update));
     connect(&service, &DesktopService::catalog_changed, this, [this] {
+        if (!search_active)
+            return;
         if (this->compact && this->input.text().trimmed().startsWith('@')) {
             update_query();
             return;
@@ -505,6 +507,13 @@ void SearchResults::update_applications() {
     application_entries = entries;
 }
 
+void SearchResults::set_search_active(const bool active) {
+    if (search_active == active)
+        return;
+    search_active = active;
+    update_query();
+}
+
 void SearchResults::update_query(const bool debounce_files) {
     if (action_menu)
         action_menu->close();
@@ -514,6 +523,11 @@ void SearchResults::update_query(const bool debounce_files) {
         setCurrentIndex({});
     ++*generation;
     pending_path.clear();
+    // Hidden quick search shares the library's single index worker. Cancel stale work until it reopens.
+    if (!search_active) {
+        file_matches.clear();
+        return;
+    }
     if (!compact && ((file_workspace && !files_enabled) || (!file_workspace && service.file_search_active()))) {
         special = false;
         if (file_workspace)

@@ -39,6 +39,7 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
       reveal(new QVariantAnimation(this)), height_animation(new QVariantAnimation(this)),
       activation_check(new QTimer(this)) {
     setObjectName("search_overlay");
+    results->set_search_active(false);
     setWindowTitle(QCoreApplication::translate("Fora.Deck", "Quick search"));
     setAttribute(Qt::WA_TranslucentBackground);
     auto *dismiss = new QAction(this);
@@ -315,6 +316,7 @@ void SearchOverlay::show_search() {
     dismiss_on_deactivate = isVisible() && isActiveWindow();
     progress = 0;
     input->clear();
+    results->set_search_active(true);
     position_on_screen();
     progress = desktop_platform::animations_enabled() ? 0 : 1;
     update_surface();
@@ -350,7 +352,7 @@ bool SearchOverlay::eventFilter(QObject *const object, QEvent *const event) {
 }
 
 void SearchOverlay::hideEvent(QHideEvent *const event) {
-    results->reset_launch();
+    results->set_search_active(false);
     reveal->stop();
     height_animation->stop();
     activation_check->stop();

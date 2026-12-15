@@ -191,6 +191,7 @@ class SearchResults : public QTreeView {
     quint64 active_generation = 0;
     bool special = false;
     bool files_enabled = false;
+    bool search_active = true;
     int sort_mode = 0;
     QTimer file_delay;
     struct file_query {
@@ -226,7 +227,7 @@ public:
                   bool file_workspace = false);
     ~SearchResults() override;
     bool handles_query() const { return special; }
-    void reset_launch() { pending_launch = 0; }
+    void set_search_active(bool active);
     void activate_current();
     void show_actions();
     void toggle_favorite();
