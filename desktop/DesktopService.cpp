@@ -83,7 +83,7 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
         [this](const app_record &app, const QString &selected, const bool fresh, const quint64 generation,
                const WorkspaceCoordinator::launch_token &token,
                const std::optional<workspace_browser_set> &browser_set) {
-            if (!is_ready() || profile_busy() || restart_pending || launching.contains(app.id))
+            if (!is_ready() || launching.contains(app.id))
                 return quint64{0};
             launching.insert(app.id);
             const auto request = enqueue(
@@ -556,7 +556,9 @@ quint64 DesktopService::enqueue(const QString &operation, std::function<void(Man
     if (source == operation_error_source::sqlite || operation == "profile_restore" || operation == "profile_backup" ||
         operation == "export" || operation == "diagnostics")
         catalog_writes.insert(id);
-    if ((profile_busy() || restart_pending) && !operation.startsWith("profile_") && operation != "folder" &&
+    // A prepared workspace launches catalog entries, independent of writes to the separate My files index.
+    const bool busy = operation == "workspace_launch" ? profile_status == operation_state::loading : profile_busy();
+    if ((busy || restart_pending) && !operation.startsWith("profile_") && operation != "folder" &&
         operation != "diagnostics") {
         QTimer::singleShot(0, this, [this, id, operation] {
             publish_result(

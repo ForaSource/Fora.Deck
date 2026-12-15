@@ -1156,6 +1156,41 @@ private slots:
         QVERIFY(!service.model.find(id)->favorite);
     }
 
+    void workspace_launch_survives_file_writes() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        const auto local_file = desktop.file("notes.txt", "test file");
+        app_record program;
+        program.name = "Workspace test";
+        program.path = desktop.application_file("workspace-check");
+        QVERIFY(!local_file.isEmpty() && !program.path.isEmpty());
+        QVERIFY(service.save_application(program));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        workspace_item item;
+        item.application_id = service.catalog().applications.front().id;
+        QVERIFY(service.save_workspace({0, "Test workspace", {item}}));
+        QTRY_COMPARE(service.catalog().workspaces.size(), 1);
+        QTRY_VERIFY(!service.saving_catalog());
+
+        auto &runs = service.workspace_runs();
+        bool started_write = false;
+        connect(&runs, &WorkspaceCoordinator::changed, this, [&] {
+            if (started_write || runs.report().isEmpty() ||
+                runs.report().front().state != workspace_step_state::launching)
+                return;
+            started_write = true;
+            service.files->set_saved(local_file, true);
+            QVERIFY(service.profile_busy());
+        });
+        QVERIFY(service.prepare_workspace(service.catalog().workspaces.front().id));
+        QTRY_VERIFY(started_write && !runs.active() && !service.profile_busy());
+        QVERIFY(service.files->persisted_saved_paths().contains(local_file));
+        QCOMPARE(runs.report().size(), 1);
+        QVERIFY2(runs.report().front().opened, qPrintable(runs.report().front().detail));
+        QTRY_COMPARE(service.model.find(item.application_id)->launch_count, 1);
+    }
+
     void quick_search_runs_selected_workspace() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());
