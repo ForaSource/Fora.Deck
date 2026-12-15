@@ -1220,6 +1220,49 @@ private slots:
         }
     }
 
+    void scenario_icons_follow_the_library_after_loading() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        service.navigate("scenarios");
+        QVector<scenario_step> steps;
+        const QList<QColor> colors{QColor("#1867d0"), QColor("#d14d72"), QColor("#20aa5b")};
+        for (const auto &color : colors) {
+            app_record app;
+            app.name = "Study " + QString::number(steps.size());
+            app.path = desktop.application_file(app.name);
+            app.icon_path = desktop.file(app.name + ".png", {});
+            QImage image(32, 32, QImage::Format_ARGB32);
+            image.fill(color);
+            QVERIFY(!app.path.isEmpty() && image.save(app.icon_path));
+            QVERIFY(service.save_application(app));
+            QTRY_COMPARE(service.catalog().applications.size(), steps.size() + 1);
+            QTRY_VERIFY(!service.saving_catalog());
+            const auto &records = service.catalog().applications;
+            const auto found = std::ranges::find(records, app.name, &app_record::name);
+            QVERIFY(found != records.end());
+            steps.append({found->id, 0, true, {}});
+        }
+        QVERIFY(service.save_scenario({0, "Notes", steps}));
+        QTRY_COMPARE(service.catalog().scenarios.size(), 1);
+        auto *page = desktop.window->findChild<QWidget *>("scenarios");
+        QVERIFY(page);
+        auto *list = page->findChild<QListWidget *>();
+        auto *rows = page->findChild<QTreeWidget *>();
+        QVERIFY(list && rows);
+        QTRY_COMPARE(list->count(), 1);
+        QTRY_COMPARE(rows->topLevelItemCount(), 3);
+        const auto color_at = [](const QIcon &icon, int index, int count) {
+            const auto image = icon.pixmap(20 * count, 20).toImage();
+            return image.isNull() ? QColor{}
+                                  : image.pixelColor((2 * index + 1) * image.width() / (2 * count), image.height() / 2);
+        };
+        for (int i = 0; i < 3; ++i) {
+            QTRY_COMPARE(color_at(rows->topLevelItem(i)->icon(0), 0, 1), colors[i]);
+            QTRY_COMPARE(color_at(list->item(0)->icon(), i, 3), colors[i]);
+        }
+    }
+
     void scenario_removal_keeps_its_target_data() {
         QTest::addColumn<bool>("refresh");
         QTest::newRow("removal pending") << false;

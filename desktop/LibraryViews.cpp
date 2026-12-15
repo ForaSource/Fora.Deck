@@ -2473,6 +2473,63 @@ QWidget *application_menu(const ui_context &context, QWidget *const parent) {
     return menu;
 }
 
+// Keep application IDs, not the temporary fallback icons returned while the library is loading.
+class ScenarioListItem final : public QListWidgetItem {
+    const LibraryModel &library;
+    const int icon_size;
+    QVector<qint64> applications;
+
+public:
+    ScenarioListItem(const LibraryModel &model, const scenario_record &record, int size)
+        : QListWidgetItem(record.name +
+                          QCoreApplication::translate("Fora.Deck", "\nApplications: %1").arg(record.steps.size())),
+          library(model), icon_size(size) {
+        for (const auto &step : record.steps) {
+            if (library.row_for_id(step.application_id) >= 0)
+                applications.append(step.application_id);
+            if (applications.size() == 3)
+                break;
+        }
+    }
+
+    QVariant data(int role) const override {
+        if (role != Qt::DecorationRole)
+            return QListWidgetItem::data(role);
+        if (applications.isEmpty())
+            return appearance::icon("scenarios");
+        QPixmap preview(icon_size * 3, icon_size);
+        preview.fill(Qt::transparent);
+        QPainter painter(&preview);
+        int offset = 0;
+        for (const auto id : applications) {
+            const auto index = library.index(library.row_for_id(id), 0);
+            const auto image = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
+            image.paint(&painter, offset, 0, icon_size, icon_size);
+            offset += icon_size;
+        }
+        painter.end();
+        return QIcon(preview);
+    }
+};
+
+class ScenarioStepItem final : public QTreeWidgetItem {
+    const LibraryModel &library;
+    const qint64 application_id;
+
+public:
+    ScenarioStepItem(const LibraryModel &model, qint64 id, const QStringList &labels)
+        : QTreeWidgetItem(labels), library(model), application_id(id) {}
+
+    QVariant data(int column, int role) const override {
+        if (column != 0 || role != Qt::DecorationRole)
+            return QTreeWidgetItem::data(column, role);
+        const auto row = library.row_for_id(application_id);
+        if (row < 0)
+            return appearance::icon("app");
+        return library.index(row, 0).data(Qt::DecorationRole);
+    }
+};
+
 QWidget *scenarios(const ui_context &context, QWidget *const parent) {
     auto *service = static_cast<DesktopService *>(context.service);
     class ScenarioWorkspace final : public QWidget {
@@ -2560,6 +2617,13 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
     };
     steps->setItemDelegate(new StepDelegate(steps));
     detail_layout->addWidget(steps, 1);
+    QObject::connect(&service->model, &QAbstractItemModel::dataChanged, widget,
+                     [list, steps](const QModelIndex &, const QModelIndex &, const QList<int> &roles) {
+                         if (roles.contains(Qt::DecorationRole)) {
+                             list->viewport()->update();
+                             steps->viewport()->update();
+                         }
+                     });
     const auto selection = [list] { return list->selectionModel()->selectedIndexes().value(0); };
     const auto rebuild_steps = [=] {
         steps->clear();
@@ -2604,16 +2668,8 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
             }
             const auto description = QString::number(index + 1) + ". " + name +
                                      (information.isEmpty() ? QString{} : "\n" + information.join(" · "));
-            auto *item = new QTreeWidgetItem(steps, {description, state});
-            QIcon image = appearance::icon("app");
-            for (int row = 0; app && row < service->model.rowCount(); ++row) {
-                const auto application_index = service->model.index(row, 0);
-                if (application_index.data(LibraryModel::id_role).toLongLong() == app->id) {
-                    image = qvariant_cast<QIcon>(application_index.data(Qt::DecorationRole));
-                    break;
-                }
-            }
-            item->setIcon(0, image);
+            auto *item = new ScenarioStepItem(service->model, step.application_id, {description, state});
+            steps->addTopLevelItem(item);
             const bool current_step = has_run && service->is_scenario_active() &&
                                       (state == QCoreApplication::translate("Fora.Deck", "Delay") ||
                                        state == QCoreApplication::translate("Fora.Deck", "Launching"));
@@ -2693,29 +2749,8 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
         const auto selected = selection().data(Qt::UserRole).toLongLong();
         list->clear();
         for (const auto &record : service->catalog().scenarios) {
-            const int preview_size = appearance::scaled(service->settings, 20);
-            QPixmap preview(preview_size * 3, preview_size);
-            preview.fill(Qt::transparent);
-            QPainter preview_painter(&preview);
-            int preview_count = 0;
-            for (const auto &step : record.steps) {
-                for (int row = 0; row < service->model.rowCount(); ++row) {
-                    const auto application_index = service->model.index(row, 0);
-                    if (application_index.data(LibraryModel::id_role).toLongLong() != step.application_id)
-                        continue;
-                    const auto image = qvariant_cast<QIcon>(application_index.data(Qt::DecorationRole));
-                    image.paint(&preview_painter, preview_count * preview_size, 0, preview_size, preview_size);
-                    ++preview_count;
-                    break;
-                }
-                if (preview_count == 3)
-                    break;
-            }
-            preview_painter.end();
-            auto *item = new QListWidgetItem(
-                preview_count ? QIcon(preview) : appearance::icon("scenarios"),
-                record.name + QCoreApplication::translate("Fora.Deck", "\nApplications: %1").arg(record.steps.size()),
-                list);
+            auto *item = new ScenarioListItem(service->model, record, appearance::scaled(service->settings, 20));
+            list->addItem(item);
             item->setData(Qt::UserRole, record.id);
             item->setData(Qt::UserRole + 1, record.name);
             item->setSizeHint({100, appearance::scaled(service->settings, 64)});
