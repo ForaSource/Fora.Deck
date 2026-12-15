@@ -2470,6 +2470,45 @@ private slots:
         QCOMPARE(search->text(), QString("scan-live-*.txt"));
     }
 
+    void file_results_survive_application_edits_and_recheck_availability() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.enable_file_search();
+        service.set_searching_files(false);
+        const auto first = desktop.file("snapshot-first.txt", "first");
+        const auto second = desktop.file("snapshot-second.txt", "second");
+        QVERIFY(!first.isEmpty() && !second.isEmpty());
+        service.files->save_files({first, second}, &service,
+                                  [](const auto &result) { QCOMPARE(result.added.size(), 2); });
+        QTRY_VERIFY(!service.profile_busy());
+        auto *search = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *view = desktop.window->findChild<SearchResults *>("file_list");
+        QVERIFY(search && view);
+        search->setText("snapshot-*.txt");
+        service.set_searching_files(true);
+        QTRY_COMPARE(view->result_count(), 2);
+        view->setCurrentIndex(view->model()->index(1, 0));
+        const auto selected = service.selected_file();
+        const QPersistentModelIndex row(view->currentIndex());
+        QCOMPARE(QFileInfo(selected), QFileInfo(second));
+
+        service.set_searching_files(false);
+        app_record record;
+        record.name = "Editor";
+        record.path = desktop.application_file("editor");
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        QVERIFY(row.isValid());
+        QVERIFY(QFile::remove(second));
+        service.set_searching_files(true);
+        QCOMPARE(view->result_count(), 2);
+        QCOMPARE(service.selected_file(), selected);
+        QCOMPARE(view->currentIndex(), QModelIndex(row));
+        QTRY_VERIFY(!view->currentIndex().data(LibraryModel::available_role).toBool());
+        QCOMPARE(service.selected_file(), selected);
+    }
+
     void file_limit_applies_on_save_and_results_survive_a_tab_switch() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());

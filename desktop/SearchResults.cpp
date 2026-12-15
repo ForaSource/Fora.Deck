@@ -309,7 +309,8 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
     });
     connect(&service.model, &QAbstractItemModel::dataChanged, viewport(), qOverload<>(&QWidget::update));
     connect(&service, &DesktopService::catalog_changed, this, [this] {
-        if (!search_active)
+        // Application edits must not clear the last file query while the library is in application mode.
+        if (!search_active || this->file_workspace)
             return;
         if (this->compact && this->input.text().trimmed().startsWith('@')) {
             update_query();
@@ -537,9 +538,7 @@ void SearchResults::update_query(const bool debounce_files) {
     }
     if (!compact && ((file_workspace && !files_enabled) || (!file_workspace && service.file_search_active()))) {
         special = false;
-        if (file_workspace)
-            setCurrentIndex({});
-        else
+        if (!file_workspace)
             replace_entries({});
         return;
     }
