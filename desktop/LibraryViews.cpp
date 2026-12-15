@@ -953,9 +953,17 @@ QWidget *search_bar(const ui_context &context, QWidget *const parent) {
         }
     });
     QObject::connect(timer, &QTimer::timeout, widget, [=] { service->filter.set_query(search->text()); });
-    QObject::connect(context.actions.value("focus_search"), &QAction::triggered, search, [=] {
-        if (service->section() == "workspaces")
+    const auto reveal_search = [service] {
+        const auto section = service->section();
+        if (section != "library" && section != "favorites" && section != "running")
             service->navigate("library");
+    };
+    QObject::connect(search, &QLineEdit::textEdited, search, [=](const QString &text) {
+        if (!text.isEmpty())
+            reveal_search();
+    });
+    QObject::connect(context.actions.value("focus_search"), &QAction::triggered, search, [=] {
+        reveal_search();
         search->setFocus();
         search->selectAll();
     });

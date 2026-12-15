@@ -2010,6 +2010,33 @@ private slots:
     }
 #endif
 
+    void library_search_reveals_its_results() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
+        QVERIFY(input);
+        input->setText("draft");
+        for (const auto *section : {"plugins", "workspaces", "files", "scenarios", "favorites", "running"}) {
+            service.navigate(section);
+            desktop.trigger("focus_search");
+            const bool filtered = QString(section) == "favorites" || QString(section) == "running";
+            QCOMPARE(service.section(), filtered ? QString(section) : QStringLiteral("library"));
+            QVERIFY(input->isVisible());
+            QCOMPARE(input->selectedText(), QString("draft"));
+        }
+        for (const auto *section : {"scenarios", "files"}) {
+            service.navigate(section);
+            input->selectAll();
+            QTest::keyClicks(input, "notes");
+            QCOMPARE(service.section(), QString("library"));
+            QTRY_COMPARE(service.filter.text(), QString("notes"));
+        }
+        desktop.enable_file_search();
+        desktop.trigger("focus_search");
+        QVERIFY(service.file_search_active());
+    }
+
     void search_hint_tracks_remapped_shortcut() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());
