@@ -3368,6 +3368,40 @@ private slots:
         dialog->reject();
     }
 
+    void file_index_details_are_visible_with_keyboard_navigation() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.trigger("settings");
+        auto *dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        dialog->resize(dialog->minimumSize());
+        auto *section = dialog->findChild<QAbstractButton *>("settings_files_category");
+        QVERIFY(section);
+        section->click();
+        auto *details = dialog->findChild<QPlainTextEdit *>("file_index_diagnostics");
+        auto *surface = dialog->findChild<QFrame *>("settings_surface");
+        QVERIFY(details && surface);
+        auto *pages = surface->findChild<QStackedWidget *>();
+        QVERIFY(pages);
+        auto *page = qobject_cast<QScrollArea *>(pages->currentWidget());
+        QVERIFY(page);
+        QTRY_VERIFY(details->isVisible());
+        section->setFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(section->hasFocus(), 2000);
+        for (int i = 0; i < 20 && !details->hasFocus(); ++i) {
+            QVERIFY(dialog->focusWidget());
+            QTest::keyClick(dialog->focusWidget(), Qt::Key_Tab);
+            QCoreApplication::processEvents();
+        }
+        QVERIFY(details->hasFocus());
+        auto *viewport = page->viewport();
+        const auto visible_height = [=] {
+            const QRect rect(details->mapTo(viewport, QPoint{}), details->size());
+            return viewport->rect().intersected(rect).height();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(visible_height(), qMin(details->height(), viewport->height()), 1000);
+    }
+
     void settings_pages_fit() {
         const auto old_version = QCoreApplication::applicationVersion();
         const auto restore_version = qScopeGuard([&] { QCoreApplication::setApplicationVersion(old_version); });

@@ -1,5 +1,6 @@
 #include <memory>
 #include <QAbstractTextDocumentLayout>
+#include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QClipboard>
@@ -1182,6 +1183,16 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             return;
         const auto &id = sections.at(index).second;
         page->setWidget(context.registry->create(id, context, pages));
+        if (auto *details = page->findChild<QPlainTextEdit *>("file_index_diagnostics")) {
+            // The default focus scroll exposes only the first line of this nested read-only view.
+            QObject::connect(qApp, &QApplication::focusChanged, details, [page, details](QWidget *, QWidget *now) {
+                if (now != details)
+                    return;
+                const auto center = details->mapTo(page->widget(), details->rect().center());
+                page->ensureVisible(center.x(), center.y(), 0,
+                                    qMin(details->height() / 2 + 4, page->viewport()->height() / 2));
+            });
+        }
         if (id == "settings_update" || id == "settings_profile" || id == "settings_storage")
             if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
                 presentation->apply_palette(page);
