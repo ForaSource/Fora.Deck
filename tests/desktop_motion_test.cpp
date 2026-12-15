@@ -2887,6 +2887,55 @@ private slots:
         QCOMPARE(desktop.service->settings.value("window/navigation_width").toInt(), 270);
     }
 
+    void shortcut_tables_load_only_when_needed_and_follow_hidden_edits() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        for (const auto &name : {QString("First"), QString("Second")}) {
+            app_record record;
+            record.name = name;
+            record.path = desktop.application_file(name);
+            QVERIFY(!record.path.isEmpty());
+            QVERIFY(service.save_application(record));
+            QTRY_VERIFY(!service.profile_busy());
+        }
+        QTRY_COMPARE(service.catalog().applications.size(), 2);
+        desktop.trigger("settings");
+        auto *dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        auto *category = dialog->findChild<QAbstractButton *>("settings_hotkeys_category");
+        QVERIFY(category);
+        category->click();
+        auto *tabs = dialog->findChild<QTabBar *>("shortcut_tabs");
+        auto *pages = dialog->findChild<QStackedWidget *>("shortcut_pages");
+        QVERIFY(tabs && pages && pages->count() == 5);
+        auto *targets = pages->widget(3)->findChild<QTreeWidget *>();
+        QVERIFY(targets);
+        QCOMPARE(targets->topLevelItemCount(), 0);
+        QSignalSpy inserts(targets->model(), &QAbstractItemModel::rowsInserted);
+        tabs->setCurrentIndex(3);
+        QCOMPARE(targets->topLevelItemCount(), 2);
+        QCOMPARE(inserts.size(), 1);
+        targets->setCurrentItem(targets->topLevelItem(1));
+        QPersistentModelIndex current(targets->currentIndex());
+        const auto id = current.data(Qt::UserRole).toLongLong();
+        tabs->setCurrentIndex(4);
+        tabs->setCurrentIndex(3);
+        QVERIFY(current.isValid());
+        QCOMPARE(targets->currentIndex(), QModelIndex(current));
+        tabs->setCurrentIndex(0);
+        QVERIFY(service.model.find(id));
+        auto renamed = *service.model.find(id);
+        renamed.name = "Renamed";
+        QVERIFY(service.save_application(renamed));
+        QTRY_COMPARE(service.model.find(id)->name, renamed.name);
+        QCOMPARE(inserts.size(), 1);
+        tabs->setCurrentIndex(3);
+        QCOMPARE(inserts.size(), 2);
+        QCOMPARE(targets->currentIndex().data(Qt::UserRole).toLongLong(), id);
+        QCOMPARE(targets->currentIndex().data().toString(), renamed.name);
+    }
+
     void settings_build_each_page_on_demand_and_preserve_unvisited_values() {
         TestDesktop desktop;
         auto &service = *desktop.service;

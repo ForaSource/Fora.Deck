@@ -387,21 +387,29 @@ QWidget *hotkeys(const ui_context &context, QWidget *) {
                          [=](QTreeWidgetItem *, int) { open_editor(); });
         QObject::connect(targets, &QTreeWidget::itemSelectionChanged, contents,
                          [=] { edit->setEnabled(targets->currentItem() != nullptr); });
-        const auto rebuild = [=] {
+        auto dirty = std::make_shared<bool>(true);
+        const auto refresh = [=] {
+            if (pages->currentWidget() != contents || !*dirty)
+                return;
+            *dirty = false;
             const auto selected =
                 targets->currentItem() ? targets->currentItem()->data(0, Qt::UserRole).toLongLong() : 0;
             targets->clear();
-            const auto add_target = [=](const qint64 id, const QString &name) {
+            QList<QTreeWidgetItem *> items;
+            items.reserve(scenario ? service->catalog().scenarios.size() : service->catalog().applications.size());
+            QTreeWidgetItem *current = nullptr;
+            const auto missing = QCoreApplication::translate("Fora.Deck", "Not assigned");
+            const auto command =
+                scenario ? QStringLiteral("foradeck --scenario-id ") : QStringLiteral("foradeck --launch-id ");
+            const auto add_target = [&](const qint64 id, const QString &name) {
                 const auto sequence = service->target_shortcut(scenario, id);
                 auto *item = new QTreeWidgetItem(
-                    targets, {name, sequence.isEmpty() ? QCoreApplication::translate("Fora.Deck", "Not assigned")
-                                                       : sequence.toString(QKeySequence::NativeText)});
+                    QStringList{name, sequence.isEmpty() ? missing : sequence.toString(QKeySequence::NativeText)});
                 item->setData(0, Qt::UserRole, id);
-                item->setToolTip(0, QStringLiteral("foradeck ") +
-                                        (scenario ? QStringLiteral("--scenario-id ") : QStringLiteral("--launch-id ")) +
-                                        QString::number(id));
+                item->setToolTip(0, command + QString::number(id));
+                items.append(item);
                 if (id == selected)
-                    targets->setCurrentItem(item);
+                    current = item;
             };
             if (scenario) {
                 for (const auto &record : service->catalog().scenarios)
@@ -410,11 +418,18 @@ QWidget *hotkeys(const ui_context &context, QWidget *) {
                 for (const auto &record : service->catalog().applications)
                     add_target(record.id, record.name);
             }
+            targets->addTopLevelItems(items);
+            if (current)
+                targets->setCurrentItem(current);
             edit->setEnabled(targets->currentItem() != nullptr);
         };
-        QObject::connect(service, &DesktopService::catalog_changed, contents, rebuild);
-        QObject::connect(service, &DesktopService::target_shortcuts_changed, contents, rebuild);
-        rebuild();
+        const auto invalidate = [=] {
+            *dirty = true;
+            refresh();
+        };
+        QObject::connect(service, &DesktopService::catalog_changed, contents, invalidate);
+        QObject::connect(service, &DesktopService::target_shortcuts_changed, contents, invalidate);
+        QObject::connect(pages, &QStackedWidget::currentChanged, contents, refresh);
 #ifdef Q_OS_LINUX
         layout->addWidget(
             label(QCoreApplication::translate("Fora.Deck", "On Wayland, configure a desktop shortcut for foradeck "
