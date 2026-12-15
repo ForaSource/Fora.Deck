@@ -431,14 +431,16 @@ void SearchResults::replace_entries(QVector<search_entry> entries) {
     const auto top_entry = top_index.isValid() ? results->entries[top_index.row()] : search_entry{};
     const auto top_offset = top_index.isValid() ? visible_view->visualRect(top_index).top() : 0;
     const auto scroll_position = visible_view->verticalScrollBar()->value();
-    const auto previous = currentIndex().isValid() ? results->entries[currentIndex().row()] : search_entry{};
+    const auto previous_row = currentIndex().row();
+    const auto previous = previous_row >= 0 ? results->entries[previous_row] : search_entry{};
     const auto same_entry = [](const search_entry &a, const search_entry &b) {
         if (a.type == search_entry::kind::workspace || b.type == search_entry::kind::workspace)
             return a.type == b.type && a.workspace_id == b.workspace_id;
         return a.type == b.type && a.path == b.path && a.application_id == b.application_id;
     };
     results->replace(std::move(entries));
-    int selected = 0;
+    // When the selected result leaves a filtered list, continue at that row or its last neighbor.
+    int selected = follow_selection ? qMin(previous_row, results->rowCount() - 1) : 0;
     if (preserve_position && !previous.path.isEmpty())
         for (qsizetype i = 0; i < results->entries.size(); ++i)
             if (same_entry(results->entries[i], previous)) {
@@ -473,8 +475,7 @@ void SearchResults::replace_entries(QVector<search_entry> entries) {
                                                                 top_offset);
                     break;
                 }
-        if (follow_selection && currentIndex().isValid() && !selected_visible() &&
-            same_entry(previous, results->entries[selected]))
+        if (follow_selection && currentIndex().isValid() && !selected_visible())
             visible_view->scrollTo(currentIndex());
     }
     setProperty("rendered_query", input.text());

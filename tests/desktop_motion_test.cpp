@@ -2759,6 +2759,38 @@ private slots:
         QCOMPARE(service.selected_file(), selected);
     }
 
+    void removing_a_favorite_selects_a_neighboring_file() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.enable_file_search();
+        const QStringList paths{desktop.file("invoice-a.txt", "a"), desktop.file("invoice-b.txt", "b"),
+                                desktop.file("invoice-c.txt", "c")};
+        service.files->save_files(paths, &service, [](const auto &result) { QCOMPARE(result.added.size(), 3); });
+        QTRY_VERIFY(!service.profile_busy());
+        for (const auto &path : paths)
+            service.files->update_metadata(path, {}, true);
+        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *view = desktop.window->findChild<SearchResults *>("file_list");
+        QVERIFY(input && view);
+        view->set_sort_mode(1);
+        input->setText("invoice-*.txt");
+        service.navigate("favorites");
+        QTRY_COMPARE(view->result_count(), 3);
+        view->setCurrentIndex(view->model()->index(1, 0));
+        view->scrollTo(view->currentIndex());
+        QTRY_VERIFY(view->viewport()->rect().intersects(view->visualRect(view->currentIndex())));
+        QVERIFY(service.selected_file().endsWith("invoice-b.txt"));
+        view->toggle_favorite();
+        QTRY_COMPARE(view->result_count(), 2);
+        QCOMPARE(view->currentIndex().row(), 1);
+        QVERIFY(service.selected_file().endsWith("invoice-c.txt"));
+        view->toggle_favorite();
+        QTRY_COMPARE(view->result_count(), 1);
+        QCOMPARE(view->currentIndex().row(), 0);
+        QVERIFY(service.selected_file().endsWith("invoice-a.txt"));
+    }
+
     void file_metadata_edits_keep_the_selected_result() {
         TestDesktop desktop;
         auto &service = *desktop.service;
