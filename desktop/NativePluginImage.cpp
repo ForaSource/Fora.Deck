@@ -101,8 +101,8 @@ bool trusted_temp_path(const QString &path) {
 }
 
 std::unique_ptr<QPluginLoader> load_native_plugin(const QByteArray &entry, QString &error) {
-    error = message("Could not prepare the verified native plugin.");
 #ifdef Q_OS_WIN
+    error = message("Native plugins require a local fixed drive with access control for the TEMP folder.");
     const auto temp_path = QDir::cleanPath(QDir::tempPath());
     if (temp_path.size() < 3 || temp_path.mid(1, 2) != ":/")
         return {};
@@ -113,6 +113,7 @@ std::unique_ptr<QPluginLoader> load_native_plugin(const QByteArray &entry, QStri
         !(volume_flags & FILE_PERSISTENT_ACLS))
         return {};
 
+    error = message("The temporary folder is unavailable or its permissions are unsuitable for native plugins.");
     // Pin each directory against writes and renames. Reject junctions and mount points.
     auto parent_path = root;
     std::vector<FileHandle> parents;
@@ -133,6 +134,7 @@ std::unique_ptr<QPluginLoader> load_native_plugin(const QByteArray &entry, QStri
             return {};
     }
 
+    error = message("Could not create a private temporary folder for the native plugin.");
     HANDLE token_handle = nullptr;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token_handle))
         return {};
@@ -163,6 +165,7 @@ std::unique_ptr<QPluginLoader> load_native_plugin(const QByteArray &entry, QStri
     if (!directory || !private_acl(directory.get(), user))
         return {};
 
+    error = message("Could not write or verify the native plugin file. Check free space and folder permissions.");
     // A unique DLL name also keeps the Win32 loader from mistaking it for another module.
     const auto filename = QDir(QDir::fromNativeSeparators(directory_path)).filePath(staging_name + ".dll");
     const auto native_filename = QDir::toNativeSeparators(filename);
@@ -182,10 +185,12 @@ std::unique_ptr<QPluginLoader> load_native_plugin(const QByteArray &entry, QStri
     if (!image || !private_acl(image.get(), user))
         return {};
 #else
+    error = message("The temporary folder is unavailable or its permissions are unsuitable for native plugins.");
     const auto temp_path = QFileInfo(QDir::tempPath()).canonicalFilePath();
     if (temp_path.isEmpty() || !trusted_temp_path(temp_path))
         return {};
 
+    error = message("Could not create a private temporary folder for the native plugin.");
     const QTemporaryDir directory(QDir(temp_path).filePath("foradeck-native-XXXXXX"));
     if (!directory.isValid())
         return {};
@@ -195,6 +200,7 @@ std::unique_ptr<QPluginLoader> load_native_plugin(const QByteArray &entry, QStri
         dir_info.st_uid != geteuid() || (dir_info.st_mode & 0777) != 0700)
         return {};
 
+    error = message("Could not write or verify the native plugin file. Check free space and folder permissions.");
     const auto filename = directory.filePath(foradeck::plugin_entry_name(foradeck::plugin_kind::native));
     QFile image(filename);
     if (!image.open(QIODevice::WriteOnly | QIODevice::NewOnly) || image.write(entry) != entry.size() ||
@@ -238,7 +244,8 @@ std::unique_ptr<QPluginLoader> load_native_plugin(const QByteArray &entry, QStri
     const auto release_module = qScopeGuard([&] { FreeLibrary(module); });
 #endif
     if (!loader->load()) {
-        error = loader->errorString();
+        // Qt's loader error may include the user's full staging path.
+        error = message("Could not load the native plugin. Check its required libraries and system compatibility.");
         return {};
     }
     error.clear();

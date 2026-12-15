@@ -56,7 +56,8 @@ private slots:
         QVERIFY(sample.open(QIODevice::ReadOnly));
         QString error;
         QVERIFY(!load_native_plugin(sample.readAll(), error));
-        QCOMPARE(error, "Could not prepare the verified native plugin.");
+        QCOMPARE(error, "The temporary folder is unavailable or its permissions are unsuitable for native plugins.");
+        QVERIFY(!error.contains(temporary.path()));
     }
 #endif
 

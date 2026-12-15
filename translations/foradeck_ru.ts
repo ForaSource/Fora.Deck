@@ -3970,8 +3970,24 @@ Qt: %4
         <translation>Не удалось запустить изолированный JavaScript-плагин.</translation>
     </message>
     <message>
-        <source>Could not prepare the verified native plugin.</source>
-        <translation>Не удалось подготовить проверенный нативный плагин.</translation>
+        <source>Native plugins require a local fixed drive with access control for the TEMP folder.</source>
+        <translation>Для нативных плагинов папка TEMP должна находиться на локальном несъёмном диске с поддержкой прав доступа.</translation>
+    </message>
+    <message>
+        <source>The temporary folder is unavailable or its permissions are unsuitable for native plugins.</source>
+        <translation>Временная папка недоступна или её права доступа не подходят для запуска нативных плагинов.</translation>
+    </message>
+    <message>
+        <source>Could not create a private temporary folder for the native plugin.</source>
+        <translation>Не удалось создать временную папку с закрытым доступом для нативного плагина.</translation>
+    </message>
+    <message>
+        <source>Could not write or verify the native plugin file. Check free space and folder permissions.</source>
+        <translation>Не удалось записать или проверить файл нативного плагина. Проверьте свободное место и права на папку.</translation>
+    </message>
+    <message>
+        <source>Could not load the native plugin. Check its required libraries and system compatibility.</source>
+        <translation>Не удалось загрузить нативный плагин. Проверьте его библиотеки и совместимость с системой.</translation>
     </message>
     <message>
         <source>Could not load the verified native plugin (Windows error %1).</source>

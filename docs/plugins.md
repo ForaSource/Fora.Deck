@@ -191,7 +191,9 @@ Fora.Deck loads the approved C++ entry bytes from a new private directory in the
 temporary location. Linux checks directory ownership and permissions along the path. Windows requires
 a local fixed volume with ACL support and checks that the staging directory and file grant access only
 to the current user. Fora.Deck skips the plugin and reports an error if it cannot prepare the directory
-and file safely. Staging protects against other accounts that can write to the profile. Fora.Deck
+and file safely. The error distinguishes unsupported TEMP drives, folder access, private folder
+creation, and file preparation. Check the indicated setting or disk space without relaxing permissions.
+Staging protects against other accounts that can write to the profile. Fora.Deck
 trusts its own account and runtime environment.
 
 The package contains one native binary. Bundle private dependencies into that binary at build time,
