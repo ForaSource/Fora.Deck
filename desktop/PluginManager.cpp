@@ -418,6 +418,30 @@ QString approval_path(const DesktopService &service) {
     return QFileInfo(service.settings.fileName()).dir().filePath("plugin-authorizations.ini");
 }
 
+// QSettings remembers the first error for the object's lifetime. Use a fresh writer
+// for each attempt; same-process readers share the INI cache even when sync fails.
+bool save_approvals(const QSettings &approvals, const QVariantMap &changes) {
+    QSettings writer(approvals.fileName(), QSettings::IniFormat);
+    writer.setFallbacksEnabled(false);
+    const auto apply = [&](const QVariantMap &values) {
+        for (auto it = values.cbegin(); it != values.cend(); ++it) {
+            if (it.value().isValid())
+                writer.setValue(it.key(), it.value());
+            else
+                writer.remove(it.key());
+        }
+    };
+    QVariantMap previous;
+    for (auto it = changes.cbegin(); it != changes.cend(); ++it)
+        previous.insert(it.key(), approvals.value(it.key()));
+    apply(changes);
+    writer.sync();
+    if (writer.status() == QSettings::NoError)
+        return true;
+    apply(previous);
+    return false;
+}
+
 QString collection_name(const QString &name) {
     if (name == "catalog.applications")
         return message("Applications");
@@ -1400,8 +1424,13 @@ QWidget *PluginManager::create_page(QWidget *parent) {
                 selector->addItem(provider, provider);
             selector->setCurrentIndex(qMax(0, selector->findData(approvals.value(setting))));
             connect(selector, &QComboBox::activated, this, [this, selector, setting](int) {
-                approvals.setValue(setting, selector->currentData());
-                approvals.sync();
+                const auto previous = approvals.value(setting);
+                if (!can_install() || !save_approvals(approvals, {{setting, selector->currentData()}})) {
+                    selector->setCurrentIndex(qMax(0, selector->findData(previous)));
+                    service.notify(
+                        message("Could not save plugin settings. Check the settings again after restarting."));
+                    return;
+                }
                 update_presentation();
             });
             appearance->addRow(label, selector);

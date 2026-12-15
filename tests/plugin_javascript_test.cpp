@@ -363,6 +363,51 @@ private slots:
         QVERIFY(foradeck::scan_plugin_packages(profile.path()).isEmpty());
     }
 
+    void region_choice_requires_saved_settings_and_can_be_retried() {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        const auto path = profile.filePath("plugin-authorizations.ini");
+        const auto database = profile.filePath("foradeck.db");
+        const auto setting = QStringLiteral("appearance/regions/my_files");
+        for (bool reopened : {false, true}) {
+            DesktopService service(nullptr, profile.path(), database);
+            MainWindow window(service);
+            QTRY_VERIFY(service.is_ready());
+            auto *presentation = service.findChild<PluginPresentation *>();
+            auto *details = window.findChild<QScrollArea *>("plugin_details");
+            QVERIFY(presentation && details);
+            QWidget region;
+            auto *layout = new QVBoxLayout(&region);
+            layout->setSpacing(6);
+            presentation->apply_region("my_files", &region);
+            QVERIFY(presentation
+                        ->publish("sample", "ui.regions.publishLayout",
+                                  {{"region", "my_files"}, {"layout", QJsonObject{{"spacing", 13}}}})
+                        .contains("result"));
+            const auto selector = [details] { return details->widget()->findChild<QComboBox *>(); };
+            QTRY_VERIFY(selector());
+            QCOMPARE(selector()->accessibleName(), "my_files");
+            if (reopened) {
+                QCOMPARE(selector()->currentData().toString(), "sample");
+                QCOMPARE(layout->spacing(), 13);
+                continue;
+            }
+            QSignalSpy messages(&service, &DesktopService::message);
+            QVERIFY(QDir().mkdir(path));
+            selector()->setCurrentIndex(1);
+            emit selector() -> activated(1);
+            QCOMPARE(selector()->currentIndex(), 0);
+            QCOMPARE(layout->spacing(), 6);
+            QVERIFY(!messages.isEmpty());
+            QVERIFY(QDir().rmdir(path));
+            QVERIFY(!QSettings(path, QSettings::IniFormat).contains(setting));
+            selector()->setCurrentIndex(1);
+            emit selector() -> activated(1);
+            QCOMPARE(layout->spacing(), 13);
+            QCOMPARE(QSettings(path, QSettings::IniFormat).value(setting).toString(), "sample");
+        }
+    }
+
     void permission_presets_and_manual_changes_are_staged_until_saved() {
         QTemporaryDir profile;
         const QDir root(profile.path());
