@@ -627,6 +627,7 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
             const auto update_mode = [=] {
                 item->setText(service->searching_files() ? QCoreApplication::translate("Fora.Deck", "Files")
                                                          : QCoreApplication::translate("Fora.Deck", "Library"));
+                item->setToolTip(item->text());
                 item->setIcon(appearance::icon(service->searching_files() ? "file" : "library"));
                 item->setProperty("appearance_icon", service->searching_files() ? "file" : "library");
             };

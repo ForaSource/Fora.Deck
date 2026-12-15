@@ -4227,6 +4227,10 @@ private slots:
             QString translate(const char *context, const char *source, const char *, int) const override {
                 if (qstrcmp(context, "Workspaces") == 0 && qstrcmp(source, "Workspaces") == 0)
                     return QStringLiteral("Рабочие пространства");
+                if (qstrcmp(context, "Fora.Deck") == 0 && qstrcmp(source, "Library") == 0)
+                    return QStringLiteral("Библиотека");
+                if (qstrcmp(context, "Fora.Deck") == 0 && qstrcmp(source, "Files") == 0)
+                    return QStringLiteral("Файлы");
                 if (qstrcmp(context, "Fora.Deck") == 0 && qstrcmp(source, "Take a quick tour") == 0)
                     return QStringLiteral("Пройти обучение");
                 return {};
@@ -4275,8 +4279,29 @@ private slots:
         desktop.service->settings.setValue("window/navigation_width", 270);
         emit desktop.service->appearance_changed();
         QTRY_COMPARE(navigation->width(), 270);
-        desktop.window->resize(1010, 690);
-        QCOMPARE(desktop.service->settings.value("window/navigation_width").toInt(), 270);
+        const auto library = std::ranges::find_if(
+            buttons, [](const auto *button) { return button->property("navigation_section").toString() == "library"; });
+        QVERIFY(library != buttons.end());
+        desktop.enable_file_search();
+        QTRY_COMPARE((*library)->text(), QString("Файлы"));
+        QCOMPARE((*library)->toolTip(), (*library)->text());
+        desktop.service->set_searching_files(false);
+        QTRY_COMPARE((*library)->text(), QString("Библиотека"));
+        QCOMPARE((*library)->toolTip(), (*library)->text());
+        for (const int scale : {100, 150, 200}) {
+            desktop.window->resize(1600, 850);
+            desktop.service->settings.setValue("appearance/text_scale", scale);
+            emit desktop.service->appearance_changed();
+            QTRY_COMPARE(navigation->width(), appearance::scaled(desktop.service->settings, 270));
+            desktop.window->resize(1010, 690);
+            for (auto *button : {*workspaces, *library}) {
+                QCOMPARE(button->toolTip(), button->text());
+                button->setFocus(Qt::TabFocusReason);
+                QTest::keyClick(button, Qt::Key_Space);
+                QTRY_COMPARE(desktop.service->section(), button->property("navigation_section").toString());
+                QCOMPARE(desktop.service->settings.value("window/navigation_width").toInt(), 270);
+            }
+        }
     }
 
     void shortcut_tables_load_only_when_needed_and_follow_hidden_edits() {
