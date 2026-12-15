@@ -905,13 +905,26 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
             if (request != *sequence || service->section() != "files")
                 return;
             const auto selected_path = selected_file();
-            bool unchanged = list->topLevelItemCount() == entries.size();
-            for (int i = 0; unchanged && i < list->topLevelItemCount(); ++i) {
-                const auto *item = list->topLevelItem(i);
-                unchanged = item->data(0, Qt::UserRole).toString() == entries[i].path &&
-                            item->data(0, LibraryModel::available_role).toBool() == entries[i].available;
-            }
-            if (unchanged) {
+            const auto update_status = [list](QTreeWidgetItem *item, const file_match &entry) {
+                item->setData(0, LibraryModel::available_role, entry.available);
+                if (entry.available) {
+                    item->setText(0, entry.name);
+                    item->setForeground(0, QBrush{});
+                } else {
+                    item->setText(0, entry.name + " · " + QCoreApplication::translate("Fora.Deck", "Unavailable"));
+                    item->setForeground(0, list->palette().color(QPalette::PlaceholderText));
+                }
+            };
+            bool same_paths = list->topLevelItemCount() == entries.size();
+            for (int i = 0; same_paths && i < list->topLevelItemCount(); ++i)
+                same_paths = list->topLevelItem(i)->data(0, Qt::UserRole).toString() == entries[i].path;
+            if (same_paths) {
+                // A background refresh must not reset selection or scroll when just availability changes.
+                for (int i = 0; i < list->topLevelItemCount(); ++i) {
+                    auto *item = list->topLevelItem(i);
+                    if (item->data(0, LibraryModel::available_role).toBool() != entries[i].available)
+                        update_status(item, entries[i]);
+                }
                 if (!selected_path.isEmpty())
                     service->select_file(selected_path);
                 return;
@@ -921,16 +934,12 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
             items.reserve(entries.size());
             QTreeWidgetItem *selected = nullptr;
             for (const auto &entry : entries) {
-                auto *item = new QTreeWidgetItem(QStringList{entry.name, QDir::toNativeSeparators(entry.path)});
+                auto *item = new QTreeWidgetItem(QStringList{QString{}, QDir::toNativeSeparators(entry.path)});
                 item->setData(0, Qt::UserRole, entry.path);
-                item->setData(0, LibraryModel::available_role, entry.available);
+                update_status(item, entry);
                 item->setToolTip(0, entry.path);
                 if (entry.path == selected_path)
                     selected = item;
-                if (!entry.available) {
-                    item->setText(0, entry.name + " · " + QCoreApplication::translate("Fora.Deck", "Unavailable"));
-                    item->setForeground(0, list->palette().color(QPalette::PlaceholderText));
-                }
                 items.append(item);
             }
             list->addTopLevelItems(items);
@@ -939,18 +948,14 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
         };
         service->files->saved_files(widget, display, service->catalog().file_usage);
     };
-    QObject::connect(service->files, &FileManager::saved_paths_changed, widget, [=] {
+    const auto refresh_visible = [=] {
         if (service->section() == "files")
             reload();
-    });
-    QObject::connect(service, &DesktopService::catalog_changed, widget, [=] {
-        if (service->section() == "files")
-            reload();
-    });
-    QObject::connect(service, &DesktopService::navigation_changed, widget, [=] {
-        if (service->section() == "files")
-            reload();
-    });
+    };
+    QObject::connect(service->files, &FileManager::saved_paths_changed, widget, refresh_visible);
+    QObject::connect(service->files, &FileManager::index_refreshed, widget, refresh_visible);
+    QObject::connect(service, &DesktopService::catalog_changed, widget, refresh_visible);
+    QObject::connect(service, &DesktopService::navigation_changed, widget, refresh_visible);
     auto *tools = new AdaptiveToolbar;
     const auto action = [=](const QString &title, const std::function<void(QString)> &callback) {
         auto *control = button(title);

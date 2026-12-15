@@ -3039,6 +3039,51 @@ private slots:
         QVERIFY(probe->measured.size() < paths.size());
     }
 
+    void saved_file_availability_follows_an_index_refresh() {
+        QTemporaryDir source(QDir::current().absoluteFilePath("saved-source-XXXXXX"));
+        QVERIFY(source.isValid());
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        const auto path = source.filePath("report.txt");
+        const auto moved = source.filePath("moved-report.txt");
+        QVERIFY(QFile(path).open(QIODevice::WriteOnly));
+        QStringList exclusions;
+        for (const auto location :
+             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
+            exclusions.append(QStandardPaths::writableLocation(location));
+        QSignalSpy scans(service.files, &FileManager::index_refreshed);
+        service.files->configure(file_search_mode::basic, {source.path()}, exclusions);
+        QTRY_VERIFY(!scans.isEmpty());
+        service.files->set_saved(path, true);
+        QTRY_VERIFY(!service.profile_busy());
+        service.navigate("files");
+        auto *list = desktop.window->findChild<QTreeWidget *>("my_files_list");
+        QVERIFY(list);
+        QTRY_COMPARE(list->topLevelItemCount(), 1);
+        list->setCurrentItem(list->topLevelItem(0));
+        const auto selected = FileManager::saved_path_identity(path);
+        QCOMPARE(service.selected_file(), selected);
+        const auto available = [list] {
+            return list->model()->index(0, 0).data(LibraryModel::available_role).toBool();
+        };
+        QVERIFY(available());
+        const QPersistentModelIndex current(list->currentIndex());
+        QVERIFY(QFile::rename(path, moved));
+        service.files->rescan();
+        QTRY_VERIFY(!available());
+        QCOMPARE(list->topLevelItemCount(), 1);
+        QVERIFY(list->topLevelItem(0)->text(0).contains(QCoreApplication::translate("Fora.Deck", "Unavailable")));
+        QCOMPARE(service.selected_file(), selected);
+        QVERIFY(QFile::rename(moved, path));
+        service.files->rescan();
+        QTRY_VERIFY(available());
+        QCOMPARE(list->topLevelItem(0)->text(0), QString("report.txt"));
+        QCOMPARE(service.selected_file(), selected);
+        QVERIFY(current.isValid());
+        QCOMPARE(current, list->currentIndex());
+    }
+
     void saved_files_publish_one_batch_and_keep_unchanged_rows() {
         TestDesktop desktop;
         auto &service = *desktop.service;
