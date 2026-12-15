@@ -379,6 +379,7 @@ void show_library_health(const ui_context &context) {
     auto *tabs = new QTabWidget;
     auto *table = new QTableWidget(0, 3);
     table->setObjectName("library_health_applications");
+    table->setTabKeyNavigation(false);
     table->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     table->setHorizontalHeaderLabels({QCoreApplication::translate("Fora.Deck", "Name"),
                                       QCoreApplication::translate("Fora.Deck", "Problem"),

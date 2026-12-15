@@ -594,6 +594,14 @@ private slots:
         QVERIFY(!locate->isEnabled());
         tabs->setCurrentIndex(0);
         QVERIFY(locate->isEnabled());
+        table->setFocus(Qt::TabFocusReason);
+        QTRY_COMPARE(dialog->focusWidget(), table);
+        QTest::keyClick(table, Qt::Key_Tab);
+        QVERIFY(dialog->focusWidget() != table);
+        QVERIFY(locate->isEnabled());
+        table->setFocus(Qt::BacktabFocusReason);
+        QTest::keyClick(table, Qt::Key_Backtab, Qt::ShiftModifier);
+        QVERIFY(dialog->focusWidget() != table);
     }
 
     void library_health_buttons_fit_at_large_text_sizes() {
