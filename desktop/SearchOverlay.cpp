@@ -203,7 +203,12 @@ void SearchOverlay::update_height() {
     const int desired_height = qMin(qRound(target) + 16, available.height());
     const bool animate =
         isVisible() && desktop_platform::animations_enabled() && progress >= 1 && surface_height != target;
-    resize(width(), animate ? qMax(desired_height, height()) : desired_height);
+    auto bounds = geometry();
+    bounds.setHeight(animate ? qMax(desired_height, height()) : desired_height);
+    // Keep the search field still unless the growing results would run off the screen.
+    if (isVisible() && bounds.bottom() > available.bottom())
+        bounds.moveTop(qMax(available.top(), available.bottom() - bounds.height() + 1));
+    setGeometry(bounds);
     contents->setGeometry(inset, inset, qMax(1, width() - inset * 2), content_height);
     height_animation->stop();
     if (animate) {

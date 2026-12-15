@@ -3510,10 +3510,19 @@ private slots:
         auto *results = overlay->findChild<SearchResults *>();
         QVERIFY(input);
         QVERIFY(results);
+        // A short panel may have enough space at its initial position, but a full list may not.
+        const auto available = overlay->screen()->availableGeometry();
+        overlay->move(overlay->x(), qMax(available.top(), available.bottom() - overlay->height() + 1));
         input->setText("Motion suite");
         QTRY_COMPARE(results->model()->rowCount(), 11);
         QCOMPARE(results->property("preferred_height").toInt(),
                  10 * appearance::scaled(desktop.service->settings, 60) + 4);
+        QTRY_VERIFY_WITH_TIMEOUT(overlay->geometry().bottom() <= available.bottom(), 1000);
+        for (int i = 0; i < 10; ++i)
+            QTest::keyClick(input, Qt::Key_Down);
+        QCOMPARE(results->currentIndex().row(), 10);
+        const auto row = results->visualRect(results->currentIndex());
+        QVERIFY(available.contains(results->viewport()->mapToGlobal(row.center())));
         capture_widget(overlay, "overlay.png");
     }
 };
