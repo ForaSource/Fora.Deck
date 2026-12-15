@@ -1085,6 +1085,47 @@ private slots:
         QVERIFY(prompt.contains("Alpha"));
     }
 
+    void selecting_all_applications_keeps_a_contiguous_range() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        constexpr int count = 24;
+        for (int i = 0; i < count; ++i) {
+            app_record record;
+            record.name = QString("Editor %1").arg(i);
+            record.path = desktop.application_file(QString("editor-%1").arg(i));
+            QVERIFY(service.save_application(record));
+        }
+        auto *list = desktop.window->findChild<QTreeView *>("application_list");
+        auto *cards = desktop.window->findChild<QListView *>("application_cards");
+        QVERIFY(list && cards);
+        QTRY_COMPARE(list->model()->rowCount(), count);
+        const auto check = [&](QAbstractItemView *view) {
+            QVERIFY(view->isVisible());
+            view->clearSelection();
+            view->setFocus();
+            QTest::keyClick(view, Qt::Key_A, Qt::ControlModifier);
+            QCOMPARE(service.selections().size(), count);
+            auto *selected = view->selectionModel();
+            QCOMPARE(selected->selection().size(), 1);
+            QCOMPARE(selected->selectedRows().size(), count);
+            const auto first = service.catalog().applications.front();
+            QVERIFY(service.set_application_favorite(first.id, !first.favorite));
+            QTRY_VERIFY(service.model.find(first.id) && service.model.find(first.id)->favorite != first.favorite);
+            QCOMPARE(service.selections().size(), count);
+            QCOMPARE(selected->selection().size(), 1);
+            view->scrollToTop();
+            QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::ControlModifier,
+                              view->visualRect(view->model()->index(0, 0)).center());
+            QCOMPARE(service.selections().size(), count - 1);
+            QVERIFY(!selected->isRowSelected(0));
+            QVERIFY(selected->isRowSelected(count - 1));
+        };
+        check(list);
+        desktop.trigger("library_cards");
+        check(cards);
+    }
+
     void application_menu_closes_when_its_selection_changes() {
         TestDesktop desktop;
         auto &service = *desktop.service;

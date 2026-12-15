@@ -1605,13 +1605,14 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
         for (const auto &index : view->selectionModel()->selectedIndexes())
             if (index.column() == 0)
                 ids.append(index.data(LibraryModel::id_role).toLongLong());
-        // Both views share one row selection, including columns hidden by the card view.
-        {
+        // Extend partial card selections without splitting Ctrl+A into one range per application.
+        QItemSelection partial;
+        for (const auto &range : view->selectionModel()->selection())
+            if (range.left() == 0 && range.width() < view->model()->columnCount())
+                partial.append(range);
+        if (!partial.isEmpty()) {
             const QSignalBlocker blocker(view->selectionModel());
-            const auto selected_indexes = view->selectionModel()->selectedIndexes();
-            for (const auto &index : selected_indexes)
-                if (index.column() == 0)
-                    view->selectionModel()->select(index, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            view->selectionModel()->select(partial, QItemSelectionModel::Select | QItemSelectionModel::Rows);
         }
         service->select_applications(ids);
         const auto current_id = view->currentIndex().data(LibraryModel::id_role).toLongLong();
@@ -1696,11 +1697,23 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
             target = service->filter.index(0, 0);
         if (*resetting) {
             const QSignalBlocker blocker(view->selectionModel());
-            for (int row = 0; row < service->filter.rowCount(); ++row) {
-                const auto index = service->filter.index(row, 0);
-                if (service->selections().contains(index.data(LibraryModel::id_role).toLongLong()))
-                    view->selectionModel()->select(index, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            const auto &ids = service->selections();
+            const QSet<qint64> selected(ids.cbegin(), ids.cend());
+            QItemSelection restored;
+            const int last_column = service->filter.columnCount() - 1;
+            const int count = selected.isEmpty() ? 0 : service->filter.rowCount();
+            int first = -1;
+            for (int row = 0; row <= count; ++row) {
+                const auto index = row < count ? service->filter.index(row, 0) : QModelIndex{};
+                if (index.isValid() && selected.contains(index.data(LibraryModel::id_role).toLongLong())) {
+                    if (first < 0)
+                        first = row;
+                } else if (first >= 0) {
+                    restored.select(service->filter.index(first, 0), service->filter.index(row - 1, last_column));
+                    first = -1;
+                }
             }
+            view->selectionModel()->select(restored, QItemSelectionModel::Select);
             *resetting = false;
         }
         if (view->currentIndex().siblingAtColumn(0) != target)
