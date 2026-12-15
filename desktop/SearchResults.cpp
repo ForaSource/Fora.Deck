@@ -700,6 +700,9 @@ void SearchResults::update_entries(const bool refine_files) {
         entries.last().volume_root = match.volume_root;
         entries.last().volume_device = match.volume_device;
     }
+    // A user can edit a preview row before the background search finishes.
+    if (file_workspace && refine_files && !entries.isEmpty())
+        rendered_file_query = current_file_query();
     if (!file_workspace || entries != results->entries)
         replace_entries(std::move(entries));
     else if (property("rendered_query").toString() != input.text()) {

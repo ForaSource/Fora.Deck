@@ -2773,8 +2773,11 @@ private slots:
         auto *view = desktop.window->findChild<SearchResults *>("file_list");
         QVERIFY(input && view);
         view->set_sort_mode(1);
-        input->setText("invoice-*.txt");
+        input->setText("invoice-*");
         QTRY_COMPARE(view->result_count(), 2);
+        // Act on the immediate preview before the debounced search returns.
+        input->setText("invoice-*.txt");
+        QCOMPARE(view->result_count(), 2);
         auto *model = view->model();
         view->setCurrentIndex(model->index(1, 0));
         const auto path = service.selected_file();
