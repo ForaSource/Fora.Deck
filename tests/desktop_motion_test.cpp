@@ -24,6 +24,7 @@
 #include <QMimeData>
 #include <QMimeDatabase>
 #include <QNetworkProxy>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QProgressBar>
@@ -37,7 +38,9 @@
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStandardItemModel>
 #include <QStandardPaths>
+#include <QStyleOptionViewItem>
 #include <QTabBar>
 #include <QTableWidget>
 #include <QTabWidget>
@@ -3108,6 +3111,33 @@ private slots:
         (*remove)->setFocus(Qt::TabFocusReason);
         QTRY_VERIFY((*remove)->hasFocus());
         QVERIFY((*remove)->visibleRegion().contains((*remove)->rect().center()));
+    }
+
+    void file_cards_distinguish_same_names_in_sibling_folders() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.enable_file_search();
+        auto *cards = desktop.window->findChild<QListView *>("file_cards");
+        QVERIFY(cards);
+        QStandardItemModel model(1, 5);
+        const auto file = model.index(0, 0);
+        model.setData(file, "invoice.txt");
+        model.setData(file, true, LibraryModel::available_role);
+        const auto render = [&](const QString &folder) {
+            model.setData(model.index(0, 4), QString("/Shared/Documents/").repeated(8) + folder);
+            QStyleOptionViewItem option;
+            option.initFrom(cards);
+            option.widget = cards;
+            const auto &settings = desktop.service->settings;
+            option.rect = QRect(0, 0, appearance::scaled(settings, 240), appearance::scaled(settings, 184));
+            QImage image(option.rect.size(), QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            cards->itemDelegate()->paint(&painter, option, file);
+            painter.end();
+            return image;
+        };
+        QVERIFY(render("Spring") != render("Autumn"));
     }
 
     void library_cards_fit_the_viewport_after_resizing() {

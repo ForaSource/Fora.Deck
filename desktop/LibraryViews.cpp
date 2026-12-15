@@ -426,13 +426,11 @@ public:
             }
             painter->setPen(secondary_color);
             const auto usage = index.data(LibraryModel::process_usage_role).toString();
+            const bool folder = usage.isEmpty() && parent()->property("file_workspace").toBool();
+            const auto detail = usage.isEmpty() ? index.siblingAtColumn(folder ? 4 : 2).data().toString() : usage;
             painter->drawText(
                 status_rect, Qt::AlignVCenter,
-                option.fontMetrics.elidedText(
-                    usage.isEmpty()
-                        ? index.siblingAtColumn(parent()->property("file_workspace").toBool() ? 4 : 2).data().toString()
-                        : usage,
-                    Qt::ElideRight, status_rect.width()));
+                option.fontMetrics.elidedText(detail, folder ? Qt::ElideLeft : Qt::ElideRight, status_rect.width()));
             painter->restore();
             return;
         }
