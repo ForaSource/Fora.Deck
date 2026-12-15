@@ -710,7 +710,6 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         tag_names.sort(Qt::CaseInsensitive);
         const auto styles = service->settings.value("appearance/tags").toMap();
         const auto choices = hues.keys();
-        qsizetype next_color = 0;
         for (const auto &tag : tag_names) {
             const auto key = tag_name_key(tag);
             const auto usage = usages.value(key);
@@ -721,8 +720,9 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
             const auto symbol = style.value("icon").toString();
             const auto hue = style.value("hue", -1).toInt();
             item->setData(Qt::UserRole + 2, symbols.contains(symbol) ? symbol : QStringLiteral("tag"));
-            item->setData(Qt::UserRole + 3, hues.contains(hue) ? hue : choices.at(next_color));
-            next_color = (next_color + 1) % choices.size();
+            // Use the canonical name, not list order or a process-specific hash seed.
+            item->setData(Qt::UserRole + 3,
+                          hues.contains(hue) ? hue : choices.at(qChecksum(key.toUtf8()) % choices.size()));
             item->setToolTip(item->text());
             item->setHidden(!tag.contains(tag_search->text().trimmed(), Qt::CaseInsensitive));
             item->setSizeHint({100, appearance::scaled(*context.settings, 36)});

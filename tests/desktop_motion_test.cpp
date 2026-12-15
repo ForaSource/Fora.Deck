@@ -677,6 +677,30 @@ private slots:
         }
     }
 
+    void automatic_tag_color_is_independent_of_tag_order() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.service->save_tag({}, "Work");
+        auto *tags = desktop.window->findChild<QListWidget *>("tag_list");
+        QVERIFY(tags);
+        QTRY_COMPARE(tags->count(), 1);
+        const auto hue = tags->item(0)->data(Qt::UserRole + 3).toInt();
+        QVERIFY(hue > 0);
+        desktop.service->save_tag({}, "Archive");
+        QTRY_COMPARE(tags->count(), 2);
+        QCOMPARE(tags->item(1)->data(Qt::UserRole).toString(), QStringLiteral("Work"));
+        QCOMPARE(tags->item(1)->data(Qt::UserRole + 3).toInt(), hue);
+        desktop.reopen();
+        tags = desktop.window->findChild<QListWidget *>("tag_list");
+        QVERIFY(tags);
+        QTRY_COMPARE(tags->count(), 2);
+        QCOMPARE(tags->item(1)->data(Qt::UserRole + 3).toInt(), hue);
+        desktop.service->remove_tag("Archive");
+        QTRY_COMPARE(tags->count(), 1);
+        QCOMPARE(tags->item(0)->data(Qt::UserRole + 3).toInt(), hue);
+        QVERIFY(desktop.service->settings.value("appearance/tags").toMap().isEmpty());
+    }
+
     void sidebar_tag_style_survives_rename_and_restart() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());
