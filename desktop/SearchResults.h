@@ -166,7 +166,7 @@ inline QVector<search_entry> directory_entries(
     }
     if (cancelled())
         return {};
-    if (working_files_only && (sort_mode == 0 || sort_mode == 5 || sort_mode == 6))
+    if (working_files_only)
         std::sort(entries.begin(), entries.end(),
                   [&](const auto &left, const auto &right) { return ordered(left, right, false); });
     if (limited)

@@ -965,13 +965,13 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
                 }
                 if (sort_mode == 2 && a.last_used != b.last_used)
                     return a.last_used > b.last_used;
-                if (a.favorite != b.favorite)
-                    return a.favorite;
                 if (sort_mode == 4) {
                     const auto comparison = QString::compare(a.tags.join(','), b.tags.join(','), Qt::CaseInsensitive);
                     if (comparison != 0)
                         return comparison < 0;
                 }
+                if (a.favorite != b.favorite)
+                    return a.favorite;
                 if (a.saved != b.saved)
                     return a.saved;
                 if (a.use_count != b.use_count)
@@ -1093,16 +1093,14 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
                     if (matches.size() == limit || candidates.size() < capacity)
                         break;
                 }
-                std::sort(matches.begin(), matches.end(), better);
             }
             if (!matches.isEmpty()) {
-                const auto best = matches.first().rank;
+                // Relevance selects the bounded subset; the user's sort order applies across match ranks.
+                const auto best = std::ranges::min_element(matches, {}, &file_match::rank)->rank;
                 matches.removeIf([best](const auto &entry) { return !SearchQuery::accepts_rank(entry.rank, best); });
-            }
-            // Matching chooses the bounded relevant subset; presentation groups extensions across match ranks.
-            if (sort_mode == 0 || sort_mode == 5 || sort_mode == 6)
                 std::sort(matches.begin(), matches.end(),
                           [&](const auto &a, const auto &b) { return ordered(a, b, false); });
+            }
         } catch (const std::exception &) { /* Index status exposes persistent storage failures. */
         }
         return cancelled() ? QVector<file_match>{} : matches;

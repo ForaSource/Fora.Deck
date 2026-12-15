@@ -272,6 +272,43 @@ private slots:
         QVERIFY(saved.first().available);
     }
 
+    void file_search_applies_display_order_after_selecting_matches() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto first = temporary.filePath("report.txt");
+        const auto second = temporary.filePath("a-report.txt");
+        QVERIFY(write_file(first) && write_file(second));
+        FileManager manager(temporary.filePath("profile"), {first, second});
+        QStringList exclusions;
+        for (const auto location :
+             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
+            exclusions.append(QStandardPaths::writableLocation(location));
+        manager.configure(file_search_mode::basic, {}, exclusions);
+        manager.update_metadata(first, {"Alpha", "Fixture"}, false);
+        manager.update_metadata(second, {"Zulu", "Fixture"}, true);
+        const QHash<QString, usage_record> history{{FileManager::saved_path_identity(second), {1, 200}}};
+        const auto search = [&](const QString &query, int limit, int mode) {
+            return wait_for_result<QVector<file_match>>([&](QObject *receiver, auto completed) {
+                manager.search(
+                    query, 1, receiver,
+                    [completed](quint64, QVector<file_match> matches) { completed(std::move(matches)); },
+                    std::make_shared<std::atomic<quint64>>(1), history, {"Fixture"}, false, limit, mode);
+            });
+        };
+        // Relevance still selects the bounded subset, even when display order would put a-report first.
+        const auto limited = search("report", 1, 1);
+        QCOMPARE(limited.size(), 1);
+        QCOMPARE(limited.first().name, QString("report.txt"));
+        for (const int mode : {1, 2, 3}) {
+            const auto entries = search("report", 2, mode);
+            QCOMPARE(entries.size(), 2);
+            QCOMPARE(entries.first().name, QString("a-report.txt"));
+        }
+        const auto by_tag = search("*report*", 2, 4);
+        QCOMPARE(by_tag.size(), 2);
+        QCOMPARE(by_tag.first().name, QString("report.txt"));
+    }
+
     void search_honors_large_limit_and_refills_after_rejected_files() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
