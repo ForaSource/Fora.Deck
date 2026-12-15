@@ -1314,8 +1314,7 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
         table->cellWidget(row, 2)->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Delay before step ") +
                                                      number + QCoreApplication::translate("Fora.Deck", ", seconds"));
     };
-    auto add_step = [=](const scenario_step &step) {
-        const auto row = table->rowCount();
+    const auto insert_step = [=](const int row, const scenario_step &step) {
         table->insertRow(row);
         auto *enabled = new QTableWidgetItem;
         enabled->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
@@ -1369,7 +1368,7 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
         table->setRowHeight(row, qMax(apps->sizeHint().height(), delay->sizeHint().height()) + 8);
     };
     for (const auto &step : record.steps)
-        add_step(step);
+        insert_step(table->rowCount(), step);
     form_layout->addWidget(table, 1);
     auto *tools = new QGridLayout;
     auto *add = button(QCoreApplication::translate("Fora.Deck", "+ Add application"));
@@ -1383,15 +1382,17 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
     form_layout->addLayout(tools);
     auto *body = scroll(form);
     root->addWidget(body, 1);
-    auto read_steps = [=] {
+    const auto read_step = [table](const int row) {
+        auto *apps = qobject_cast<QComboBox *>(table->cellWidget(row, 1));
+        auto *delay = qobject_cast<QDoubleSpinBox *>(table->cellWidget(row, 2));
+        auto *profiles = qobject_cast<QComboBox *>(table->cellWidget(row, 3));
+        return scenario_step{apps->currentData().toLongLong(), qRound(delay->value() * 1000),
+                             table->item(row, 0)->checkState() == Qt::Checked, profiles->currentData().toString()};
+    };
+    const auto read_steps = [=] {
         QVector<scenario_step> steps;
-        for (int row = 0; row < table->rowCount(); ++row) {
-            auto *apps = qobject_cast<QComboBox *>(table->cellWidget(row, 1));
-            auto *delay = qobject_cast<QDoubleSpinBox *>(table->cellWidget(row, 2));
-            auto *profiles = qobject_cast<QComboBox *>(table->cellWidget(row, 3));
-            steps.append({apps->currentData().toLongLong(), qRound(delay->value() * 1000),
-                          table->item(row, 0)->checkState() == Qt::Checked, profiles->currentData().toString()});
-        }
+        for (int row = 0; row < table->rowCount(); ++row)
+            steps.append(read_step(row));
         return steps;
     };
     const auto selected_row = [table] { return table->selectionModel()->selectedRows().value(0).row(); };
@@ -1405,7 +1406,7 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
     update_step_actions();
     QObject::connect(add, &QPushButton::clicked, dialog, [=] {
         if (service->model.rowCount() > 0) {
-            add_step({});
+            insert_step(table->rowCount(), {});
             table->selectRow(table->rowCount() - 1);
         }
     });
@@ -1421,12 +1422,13 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
         const auto row = selected_row();
         if (row < 0 || row + offset < 0 || row + offset >= table->rowCount())
             return;
-        auto steps = read_steps();
-        steps.swapItemsAt(row, row + offset);
-        table->setRowCount(0);
-        for (const auto &step : steps)
-            add_step(step);
+        // Only the moved step needs a new application picker. Its neighbour keeps its controls.
+        const auto step = read_step(row);
+        table->removeRow(row);
+        insert_step(row + offset, step);
+        label_step(row);
         table->selectRow(row + offset);
+        update_step_actions();
     };
     QObject::connect(up, &QPushButton::clicked, dialog, [=] { move_step(-1); });
     QObject::connect(down, &QPushButton::clicked, dialog, [=] { move_step(1); });

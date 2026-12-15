@@ -1471,6 +1471,46 @@ private slots:
         QVERIFY(table->cellWidget(2, 2)->accessibleName() != second_delay);
     }
 
+    void moving_a_scenario_step_keeps_the_other_editors() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        for (int i = 0; i < 2; ++i) {
+            app_record program;
+            program.name = "Editor";
+            program.path = desktop.application_file("editor" + QString::number(i));
+            QVERIFY(!program.path.isEmpty());
+            QVERIFY(desktop.service->save_application(program));
+            QTRY_COMPARE(desktop.service->model.rowCount(), i + 1);
+            QTRY_VERIFY(!desktop.service->profile_busy());
+        }
+        desktop.trigger("add_scenario");
+        auto *dialog = desktop.window->findChild<QDialog *>("scenario_editor");
+        QVERIFY(dialog);
+        auto *table = dialog->findChild<QTableWidget *>();
+        QVERIFY(table);
+        const auto controls = dialog->findChildren<QPushButton *>();
+        const auto add = std::ranges::find(controls, QString("+ Add application"), &QPushButton::text);
+        const auto up = std::ranges::find(controls, QString("Move up"), &QPushButton::text);
+        QVERIFY(add != controls.end() && up != controls.end());
+        (*add)->click();
+        (*add)->click();
+        const auto choice = [table](int row) { return qobject_cast<QComboBox *>(table->cellWidget(row, 1)); };
+        QVERIFY(choice(0) && choice(1));
+        QCOMPARE(choice(0)->count(), 2);
+        auto *unchanged = choice(0);
+        const auto second_name = choice(1)->accessibleName();
+        const auto first = choice(0)->currentData();
+        choice(1)->setCurrentIndex(1);
+        const auto second = choice(1)->currentData();
+        QVERIFY(first != second);
+        QCOMPARE(choice(0)->currentData(), first);
+        (*up)->click();
+        QCOMPARE(choice(0)->currentData(), second);
+        QCOMPARE(choice(1)->currentData(), first);
+        QCOMPARE(choice(1), unchanged);
+        QCOMPARE(choice(1)->accessibleName(), second_name);
+    }
+
     void scenario_launch_profile_fits_heading_and_selection() {
         QTranslator translator;
         if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
