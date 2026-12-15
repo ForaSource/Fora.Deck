@@ -42,6 +42,8 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
                             this);
     files->restore_metadata(settings.value("files/metadata").toMap());
     connect(files, &FileManager::metadata_changed, this, [this] {
+        if (searching_files())
+            refresh_tag_filter();
         settings.setValue("files/metadata", files->metadata_values());
         settings.sync();
         if (settings.status() != QSettings::NoError)
@@ -257,25 +259,21 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
                 styles.insert(tag_name_key(new_name), style);
             settings.setValue("appearance/tags", styles);
         }
+        // File metadata updates can remove the last occurrence of a selected file-only tag.
+        auto renamed_tags = current_tags;
         files->rename_tag(old_name, new_name);
         filter.set_query(search_query::rewrite_tag(filter.text(), old_name, new_name));
-        auto renamed_tags = current_tags;
         for (auto &tag : renamed_tags)
             if (tag_name_key(tag) == tag_name_key(old_name))
                 tag = new_name;
+        renamed_tags.removeAll(QString{});
         if (renamed_tags != current_tags)
             navigate_tags(current_section, renamed_tags);
     });
     connect(worker, &Manager::loaded, this, [this](const catalog_snapshot &value) {
         snapshot = value;
         clear_stale_scenario_run();
-        auto remaining_tags = current_tags;
-        const auto file_tags = files->tag_names();
-        remaining_tags.removeIf([&](const QString &tag) {
-            return !has_tag(snapshot.tags, tag) && (!searching_files() || !has_tag(file_tags, tag));
-        });
-        if (remaining_tags != current_tags)
-            navigate_tags(current_section, remaining_tags);
+        refresh_tag_filter();
         model.replace(value.applications);
         invalidate_scenario_checks();
         if (!model.find(selected_id))
@@ -643,7 +641,15 @@ void DesktopService::set_searching_files(const bool selected) {
     if (enabled)
         navigate("library");
     else
-        emit navigation_changed();
+        refresh_tag_filter(true);
+}
+
+void DesktopService::refresh_tag_filter(const bool mode_changed) {
+    auto remaining = current_tags;
+    const auto file_tags = !remaining.isEmpty() && searching_files() ? files->tag_names() : QStringList{};
+    remaining.removeIf([&](const QString &tag) { return !has_tag(snapshot.tags, tag) && !has_tag(file_tags, tag); });
+    if (mode_changed || remaining != current_tags)
+        navigate_tags(current_section, remaining);
 }
 
 quint64 DesktopService::save_application(app_record record) {

@@ -119,6 +119,7 @@ private:
     QString selected_file_volume_device;
     QString current_section = "library";
     QStringList current_tags;
+    void refresh_tag_filter(bool mode_changed = false);
     bool files_selected = false;
     catalog_snapshot snapshot;
     quint64 begin_operation(const QString &operation);

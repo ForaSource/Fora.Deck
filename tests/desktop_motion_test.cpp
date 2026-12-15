@@ -2179,6 +2179,50 @@ private slots:
         QVERIFY(enabled("launch") && enabled("remove_application"));
     }
 
+    void file_tags_never_leave_invisible_filters_data() {
+        QTest::addColumn<QString>("action");
+        for (const auto *name : {"applications", "disable", "untag", "rename"})
+            QTest::newRow(name) << QString(name);
+    }
+
+    void file_tags_never_leave_invisible_filters() {
+        QFETCH(QString, action);
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        app_record record;
+        record.name = "Notes";
+        record.path = desktop.application_file("notes");
+        record.tags = {"Work"};
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        desktop.enable_file_search();
+        const auto path = desktop.file("note.txt", "notes");
+        QVERIFY(!path.isEmpty());
+        service.files->update_metadata(path, {"Work", "Paper"}, false);
+        service.navigate_tags("library", {"Work", "Paper"});
+        auto *tags = desktop.window->findChild<QListWidget *>("tag_list");
+        QVERIFY(tags);
+        QCOMPARE(tags->selectedItems().size(), 2);
+        if (action == "applications") {
+            auto *applications = desktop.window->findChild<QPushButton *>("search_applications");
+            QVERIFY(applications);
+            applications->click();
+        } else if (action == "disable") {
+            service.files->configure(file_search_mode::off, {}, {});
+        } else if (action == "untag") {
+            service.files->update_metadata(path, {"Work"}, false);
+        } else {
+            QVERIFY(service.save_tag("Paper", "Book"));
+            QTRY_COMPARE(service.files->tag_names(), QStringList({"Book", "Work"}));
+            QCOMPARE(service.tags(), QStringList({"Work", "Book"}));
+            return;
+        }
+        QCOMPARE(tags->count(), 1);
+        QCOMPARE(service.tags(), QStringList{"Work"});
+        QCOMPARE(service.filter.rowCount(), 1);
+    }
+
     void file_search_hints_use_file_tags() {
         TestDesktop desktop;
         auto &service = *desktop.service;
