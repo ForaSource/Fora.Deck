@@ -2494,7 +2494,7 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
     auto *root = new QVBoxLayout(widget);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(16);
-    auto *header = new QHBoxLayout;
+    auto *header = new AdaptiveToolbar;
     header->addWidget(label(QCoreApplication::translate("Fora.Deck", "Scenarios"), "heading"), 1);
     header->addWidget(action_button(context.actions.value("add_scenario")));
     root->addLayout(header);
@@ -2559,7 +2559,6 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
         }
     };
     steps->setItemDelegate(new StepDelegate(steps));
-    steps->setMinimumHeight(appearance::scaled(*context.settings, 150));
     detail_layout->addWidget(steps, 1);
     const auto selection = [list] { return list->selectionModel()->selectedIndexes().value(0); };
     const auto rebuild_steps = [=] {
@@ -2631,7 +2630,7 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
     QObject::connect(service, &DesktopService::scenario_steps_changed, widget, rebuild_steps);
     QObject::connect(service, &DesktopService::catalog_changed, widget, rebuild_steps);
     QObject::connect(list, &QListWidget::itemSelectionChanged, widget, rebuild_steps);
-    auto *tools = new QHBoxLayout;
+    auto *tools = new AdaptiveToolbar;
     auto *run = button(QCoreApplication::translate("Fora.Deck", "Run scenario"), "primary", "play");
     auto *edit = button(QCoreApplication::translate("Fora.Deck", "Edit"), nullptr, "edit");
     auto *remove = button(QCoreApplication::translate("Fora.Deck", "Remove"), "danger", "trash");
@@ -2642,8 +2641,6 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
     auto *issues = new QPlainTextEdit;
     issues->setReadOnly(true);
     issues->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Scenario issues"));
-    issues->setMinimumHeight(appearance::scaled(*context.settings, 60));
-    issues->setMaximumHeight(appearance::scaled(*context.settings, 150));
     auto *recheck = button(QCoreApplication::translate("Fora.Deck", "Check again"), nullptr, "refresh");
     detail_layout->addWidget(issues);
     const auto check_selected = [=] {
@@ -2678,17 +2675,19 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
         check_selected();
     });
     tools->addWidget(run);
-    tools->addStretch();
     tools->addWidget(stop);
     detail_layout->insertLayout(1, tools);
-    auto *secondary_tools = new QHBoxLayout;
+    auto *secondary_tools = new AdaptiveToolbar;
     secondary_tools->addWidget(edit);
     secondary_tools->addWidget(remove);
-    secondary_tools->addStretch();
     secondary_tools->addWidget(recheck);
     detail_layout->addLayout(secondary_tools);
     auto rebuild = [=] {
         widget->stack_width = appearance::scaled(service->settings, 720);
+        list->setMinimumHeight(appearance::scaled(service->settings, 84));
+        steps->setMinimumHeight(appearance::scaled(service->settings, 150));
+        issues->setMinimumHeight(appearance::scaled(service->settings, 60));
+        issues->setMaximumHeight(appearance::scaled(service->settings, 150));
         columns->setDirection(widget->width() < widget->stack_width ? QBoxLayout::TopToBottom
                                                                     : QBoxLayout::LeftToRight);
         const auto selected = selection().data(Qt::UserRole).toLongLong();
@@ -2785,7 +2784,7 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
         service, "scenarios", widget,
         {{"list", columns->itemAt(columns->indexOf(master))}, {"detail", columns->itemAt(columns->indexOf(detail))}},
         columns);
-    return widget;
+    return scrollable_results(widget, list);
 }
 }
 

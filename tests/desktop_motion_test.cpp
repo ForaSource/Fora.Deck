@@ -1180,6 +1180,46 @@ private slots:
         }
     }
 
+    void scenario_lists_fit_a_full_row_at_large_text_sizes() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        app_record program;
+        program.name = "Study";
+        program.path = desktop.application_file("study");
+        QVERIFY(!program.path.isEmpty());
+        QVERIFY(service.save_application(program));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        const auto id = service.catalog().applications.front().id;
+        QVERIFY(service.save_scenario({0, "Notes", {{id, 250, true, {}}}}));
+        QTRY_COMPARE(service.catalog().scenarios.size(), 1);
+        QTRY_VERIFY(!service.saving_catalog());
+        service.navigate("scenarios");
+        auto *page = desktop.window->findChild<QWidget *>("scenarios");
+        QVERIFY(page);
+        auto *list = page->findChild<QListWidget *>();
+        QVERIFY(list && list->currentItem());
+        auto *steps = page->findChild<QTreeWidget *>();
+        QVERIFY(steps && steps->topLevelItemCount() == 1);
+        const auto initial_height = list->visualItemRect(list->currentItem()).height();
+        service.settings.setValue("appearance/text_scale", 200);
+        emit service.appearance_changed();
+        QTRY_VERIFY(list->visualItemRect(list->currentItem()).height() > initial_height);
+        for (const auto size : {QSize(960, 640), QSize(1366, 768)}) {
+            desktop.window->resize(size);
+            QCoreApplication::processEvents();
+            const auto row = list->visualItemRect(list->currentItem());
+            QVERIFY(row.height() > 0);
+            QVERIFY(list->viewport()->height() >= row.height());
+            const auto step = steps->visualItemRect(steps->topLevelItem(0));
+            QVERIFY(step.height() > 0);
+            QVERIFY(steps->viewport()->height() >= step.height());
+            for (auto *action : page->findChildren<QPushButton *>())
+                if (action->isVisible())
+                    QVERIFY(action->width() >= action->minimumSizeHint().width());
+        }
+    }
+
     void scenario_removal_keeps_its_target_data() {
         QTest::addColumn<bool>("refresh");
         QTest::newRow("removal pending") << false;
