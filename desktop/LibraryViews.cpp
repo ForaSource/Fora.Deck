@@ -861,6 +861,23 @@ QScrollArea *scrollable_results(QWidget *page, QAbstractItemView *list, QAbstrac
     return area;
 }
 
+class SavedPathDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+protected:
+    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override {
+        QStyledItemDelegate::initStyleOption(option, index);
+        if (!option->rect.isValid() || option->fontMetrics.horizontalAdvance(option->text) <= option->rect.width())
+            return;
+        // The name is already in the first column. Keep its parent folder visible instead of a common path prefix.
+        const auto separator = option->text.lastIndexOf(QDir::separator());
+        if (separator >= 0)
+            option->text.truncate(separator + 1);
+        option->textElideMode = Qt::ElideLeft;
+    }
+};
+
 QWidget *my_files(const ui_context &context, QWidget *const parent) {
     auto *service = static_cast<DesktopService *>(context.service);
     auto *widget = new QWidget(parent);
@@ -882,6 +899,7 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
         "muted"));
     auto *list = new QTreeWidget;
     list->setObjectName("my_files_list");
+    list->setItemDelegateForColumn(1, new SavedPathDelegate(list));
     list->setUniformRowHeights(true);
     list->setAccessibleName(QCoreApplication::translate("Fora.Deck", "My files"));
     list->setRootIsDecorated(false);
@@ -938,6 +956,7 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
                 item->setData(0, Qt::UserRole, entry.path);
                 update_status(item, entry);
                 item->setToolTip(0, entry.path);
+                item->setToolTip(1, item->text(1));
                 if (entry.path == selected_path)
                     selected = item;
                 items.append(item);

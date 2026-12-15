@@ -3581,6 +3581,34 @@ private slots:
         QVERIFY(!open->isEnabled());
     }
 
+    void saved_files_distinguish_same_names_in_sibling_folders() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.service->navigate("files");
+        auto *list = desktop.window->findChild<QTreeWidget *>("my_files_list");
+        QVERIFY(list);
+        QStandardItemModel model(1, 2);
+        model.setData(model.index(0, 0), "project-report-for-december.pdf");
+        const auto path = model.index(0, 1);
+        const auto render = [&](const QString &folder) {
+            const QString full =
+                QString("/Shared/Documents").repeated(5) + "/" + folder + "/project-report-for-december.pdf";
+            model.setData(path, QDir::toNativeSeparators(full));
+            QStyleOptionViewItem option;
+            option.initFrom(list);
+            option.widget = list;
+            option.textElideMode = list->textElideMode();
+            option.rect = QRect(0, 0, 180, list->fontMetrics().height() + 16);
+            QImage image(option.rect.size(), QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            list->itemDelegateForIndex(path)->paint(&painter, option, path);
+            painter.end();
+            return image;
+        };
+        QVERIFY(render("Spring") != render("Autumn"));
+    }
+
     void saved_file_actions_ignore_a_deselected_row() {
         TestDesktop desktop;
         auto &service = *desktop.service;
