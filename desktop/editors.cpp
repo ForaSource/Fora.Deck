@@ -19,6 +19,7 @@
 #include <QScrollBar>
 #include <QSet>
 #include <QSignalBlocker>
+#include <QStandardItemModel>
 #include <QStylePainter>
 #include <QTabBar>
 #include <QTableWidget>
@@ -1314,6 +1315,8 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
         table->cellWidget(row, 2)->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Delay before step ") +
                                                      number + QCoreApplication::translate("Fora.Deck", ", seconds"));
     };
+    // Prepare the labels once for all the application pickers in this dialog.
+    auto *choices = new QStandardItemModel(dialog);
     const auto insert_step = [=](const int row, const scenario_step &step) {
         table->insertRow(row);
         auto *enabled = new QTableWidgetItem;
@@ -1322,8 +1325,29 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
         table->setItem(row, 0, enabled);
         auto *apps = new QComboBox;
         apps->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        for (const auto &application : service->model.applications())
-            apps->addItem(application.name, application.id);
+        if (!choices->rowCount()) {
+            const auto &applications = service->model.applications();
+            QHash<QString, int> names;
+            for (const auto &application : applications)
+                ++names[application.name];
+            for (const auto &application : applications) {
+                auto title = application.name;
+                if (names.value(title) > 1) {
+                    title += " · " + QDir::toNativeSeparators(Application::application_path(application));
+                    if (!application.arguments.isEmpty())
+                        title += ' ' + application.arguments;
+                    if (!application.working_directory.isEmpty())
+                        title += " · " + QDir::toNativeSeparators(application.working_directory);
+                }
+                auto *choice = new QStandardItem(title);
+                choice->setData(application.id, Qt::UserRole);
+                choice->setToolTip("<qt>" + title.toHtmlEscaped() + "</qt>");
+                choices->appendRow(choice);
+            }
+        }
+        QObject::connect(apps, &QComboBox::currentIndexChanged, apps,
+                         [apps] { apps->setToolTip(apps->currentData(Qt::ToolTipRole).toString()); });
+        apps->setModel(choices);
         apps->setCurrentIndex(qMax(0, apps->findData(step.application_id)));
         table->setCellWidget(row, 1, apps);
         auto *delay = new QDoubleSpinBox;

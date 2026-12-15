@@ -1497,12 +1497,22 @@ private slots:
         const auto choice = [table](int row) { return qobject_cast<QComboBox *>(table->cellWidget(row, 1)); };
         QVERIFY(choice(0) && choice(1));
         QCOMPARE(choice(0)->count(), 2);
+        QVERIFY(choice(0)->itemText(0) != choice(0)->itemText(1));
+        for (int i = 0; i < choice(0)->count(); ++i) {
+            const auto *program = desktop.service->model.find(choice(0)->itemData(i).toLongLong());
+            QVERIFY(program);
+            QVERIFY(choice(0)->itemText(i).contains(QFileInfo(program->path).fileName()));
+            QVERIFY(choice(0)->itemData(i, Qt::ToolTipRole).toString().contains(program->name));
+        }
         auto *unchanged = choice(0);
         const auto second_name = choice(1)->accessibleName();
         const auto first = choice(0)->currentData();
         choice(1)->setCurrentIndex(1);
         const auto second = choice(1)->currentData();
         QVERIFY(first != second);
+        QVERIFY(!choice(0)->toolTip().isEmpty());
+        QCOMPARE(choice(1)->toolTip(), choice(1)->currentData(Qt::ToolTipRole).toString());
+        QVERIFY(choice(0)->toolTip() != choice(1)->toolTip());
         QCOMPARE(choice(0)->currentData(), first);
         (*up)->click();
         QCOMPARE(choice(0)->currentData(), second);
