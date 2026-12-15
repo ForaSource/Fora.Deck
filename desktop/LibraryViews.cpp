@@ -1845,6 +1845,7 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
 class LaunchTargetText final : public QTextEdit {
     static constexpr char16_t soft_break = u'\u200b';
     QString target;
+    bool target_is_path = false;
     bool added_breaks = false;
 
 protected:
@@ -1859,9 +1860,10 @@ protected:
 
 public:
     void set_target(const QString &value, bool local_path) {
-        if (value == target)
+        if (value == target && local_path == target_is_path)
             return;
         target = value;
+        target_is_path = local_path;
         setToolTip(value);
         auto display = value;
         // Qt can break at a drive colon but doesn't treat backslashes as word boundaries.
@@ -1869,10 +1871,13 @@ public:
         if (added_breaks)
             display.replace(u'\\', QStringLiteral("\\\u200b"));
         setPlainText(display);
+        // QTextEdit can carry the selected filename's emphasis into the next target.
+        auto cursor = textCursor();
+        cursor.select(QTextCursor::Document);
+        cursor.setCharFormat(QTextCharFormat{});
         if (!local_path)
             return;
         const auto start = display.lastIndexOf(QDir::separator()) + 1;
-        auto cursor = textCursor();
         cursor.movePosition(QTextCursor::End);
         cursor.setPosition(static_cast<int>(start + (added_breaks && start > 0 ? 1 : 0)), QTextCursor::KeepAnchor);
         QTextCharFormat emphasis;

@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -50,6 +51,7 @@
 #include <QTabWidget>
 #include <QTcpServer>
 #include <QTemporaryDir>
+#include <QTextEdit>
 #include <QTimer>
 #include <QTranslator>
 #include <QTreeWidget>
@@ -1026,6 +1028,50 @@ private slots:
         QTRY_COMPARE(desktop.service->catalog().applications.size(), 2);
         QTRY_COMPARE(desktop.service->settings.value("sources/dismissed_targets").toStringList(),
                      QStringList{existing_exclusion});
+    }
+
+    void inspector_refreshes_when_the_same_text_changes_target_type() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        // Imported Steam records may carry a relative installation folder that matches another AppID.
+        const QJsonArray rows{
+            QJsonObject{{"name", "Alpha"}, {"path", "570"}, {"target_kind", "steam"}},
+            QJsonObject{
+                {"name", "Beta"}, {"path", "730"}, {"target_kind", "steam"}, {"installation_directory", "570"}}};
+        const QJsonDocument data(QJsonObject{{"format", 1}, {"applications", rows}});
+        service.import_catalog(desktop.file("steam.json", data.toJson()));
+        auto *window = desktop.window.get();
+        QTRY_VERIFY(window->findChild<QDialog *>("catalog_review"));
+        auto *dialog = window->findChild<QDialog *>("catalog_review");
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(buttons);
+        buttons->button(QDialogButtonBox::Ok)->click();
+        QTRY_COMPARE(service.catalog().applications.size(), 2);
+        auto *text = window->findChild<QTextEdit *>("inspector_application_path");
+        QVERIFY(text);
+        auto weight = [text] {
+            auto cursor = text->textCursor();
+            cursor.setPosition(1);
+            return cursor.charFormat().fontWeight();
+        };
+        const auto &records = service.catalog().applications;
+        const auto alpha = records.first().path == "570" ? records.first().id : records.last().id;
+        const auto beta = records.first().path == "730" ? records.first().id : records.last().id;
+        service.select(alpha);
+        QTRY_COMPARE(text->toPlainText(), QStringLiteral("570"));
+        QCOMPARE(text->accessibleName(), QCoreApplication::translate("Fora.Deck", "Launch target"));
+        const auto plain = weight();
+        service.select(beta);
+        QTRY_COMPARE(text->accessibleName(), QCoreApplication::translate("Fora.Deck", "Application path"));
+        QCOMPARE(text->toPlainText(), QStringLiteral("570"));
+        QCOMPARE(weight(), static_cast<int>(QFont::DemiBold));
+        text->selectAll();
+        text->copy();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("570"));
+        service.select(alpha);
+        QTRY_COMPARE(text->accessibleName(), QCoreApplication::translate("Fora.Deck", "Launch target"));
+        QCOMPARE(weight(), plain);
     }
 
     void catalog_filter_keeps_hidden_selections() {
