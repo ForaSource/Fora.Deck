@@ -343,7 +343,7 @@ QDialog *add_files_dialog(const ui_context &context, QWidget *parent) {
     const auto update_controls = [=] {
         const auto enabled = zone->available();
         zone->setEnabled(enabled);
-        remove->setEnabled(enabled && list->currentItem());
+        remove->setEnabled(enabled && !list->selectedItems().isEmpty());
         retry->setEnabled(enabled && !draft->paths.isEmpty());
         retry->setVisible(!draft->outcome.rejected.isEmpty() || !draft->outcome.error.isEmpty());
         add->setEnabled(enabled && !draft->outcome.added.isEmpty() && draft->outcome.error.isEmpty());
@@ -361,7 +361,8 @@ QDialog *add_files_dialog(const ui_context &context, QWidget *parent) {
     };
     const auto populate = [=] {
         const QSignalBlocker blocker(list);
-        const auto selected = list->currentItem() ? list->currentItem()->data(0, Qt::UserRole).toString() : QString{};
+        const auto *selected_item = list->selectedItems().value(0);
+        const auto selected = selected_item ? selected_item->data(0, Qt::UserRole).toString() : QString{};
         list->clear();
         for (const auto &path : draft->paths) {
             const auto native = QDir::toNativeSeparators(path);
@@ -406,9 +407,10 @@ QDialog *add_files_dialog(const ui_context &context, QWidget *parent) {
             zone->received(paths);
     });
     QObject::connect(remove, &QPushButton::clicked, dialog, [=] {
-        if (!list->currentItem())
+        const auto *selected = list->selectedItems().value(0);
+        if (!selected)
             return;
-        const auto key = list->currentItem()->data(0, Qt::UserRole).toString();
+        const auto key = selected->data(0, Qt::UserRole).toString();
         draft->paths.removeAll(key);
         draft->outcome.added.removeAll(key);
         draft->outcome.already_saved.removeAll(key);
@@ -416,7 +418,7 @@ QDialog *add_files_dialog(const ui_context &context, QWidget *parent) {
         populate();
     });
     QObject::connect(retry, &QPushButton::clicked, dialog, check);
-    QObject::connect(list, &QTreeWidget::currentItemChanged, dialog, update_controls);
+    QObject::connect(list, &QTreeWidget::itemSelectionChanged, dialog, update_controls);
     QObject::connect(service, &DesktopService::profile_state_changed, dialog, update_controls);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=] {

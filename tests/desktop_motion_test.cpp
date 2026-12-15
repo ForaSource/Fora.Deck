@@ -562,6 +562,45 @@ private slots:
         QCOMPARE(previews.size(), 0);
     }
 
+    void file_draft_ignores_a_deselected_document() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        const auto first = desktop.file("invoice.txt", "a");
+        const auto second = desktop.file("report.txt", "b");
+        QVERIFY(!first.isEmpty() && !second.isEmpty());
+        desktop.trigger("add_items");
+        auto *intake = desktop.window->findChild<QDialog *>("add_items_dialog");
+        QVERIFY(intake);
+        auto *zone = intake->findChild<QWidget *>("file_drop_zone");
+        QVERIFY(zone);
+        QVERIFY(drop_urls(zone, {QUrl::fromLocalFile(first), QUrl::fromLocalFile(second)}));
+        auto *dialog = desktop.window->findChild<QDialog *>("add_files_dialog");
+        QVERIFY(dialog);
+        auto *list = dialog->findChild<QTreeWidget *>("add_files_draft");
+        auto *add = dialog->findChild<QPushButton *>("confirm_add_files");
+        QVERIFY(list && add);
+        QTRY_VERIFY(add->isEnabled());
+        QCOMPARE(list->topLevelItemCount(), 2);
+        const auto buttons = dialog->findChildren<QPushButton *>();
+        const auto remove = std::ranges::find_if(buttons, [](const auto *button) {
+            return button->text() == QCoreApplication::translate("Fora.Deck", "Remove from selection");
+        });
+        QVERIFY(remove != buttons.end());
+        auto *item = list->topLevelItem(0);
+        list->setCurrentItem(item);
+        QVERIFY((*remove)->isEnabled());
+        item->setSelected(false);
+        (*remove)->click();
+        QCOMPARE(list->topLevelItemCount(), 2);
+        QVERIFY(!(*remove)->isEnabled());
+        item->setSelected(true);
+        QVERIFY((*remove)->isEnabled());
+        (*remove)->click();
+        QCOMPARE(list->topLevelItemCount(), 1);
+        QCOMPARE(list->topLevelItem(0)->data(0, Qt::UserRole).toString(), FileManager::saved_path_identity(second));
+        QVERIFY(!(*remove)->isEnabled());
+    }
+
     void mixed_selection_opens_both_drafts() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());
