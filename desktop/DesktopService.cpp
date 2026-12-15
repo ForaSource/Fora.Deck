@@ -1588,6 +1588,7 @@ bool DesktopService::reset_settings() {
             settings.setValue(key, previous.value(key));
     }
     settings.setValue("onboarding/completed", true);
+    settings.setValue(profile_settings::plugin_cleanup_pending, true);
     if (previous.contains("files/saved"))
         settings.setValue("files/saved", previous.value("files/saved"));
     if (previous.contains("files/metadata"))

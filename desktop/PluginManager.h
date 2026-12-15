@@ -30,6 +30,7 @@ public:
 private:
     struct Session;
     using Completion = std::function<void(const QJsonObject &)>;
+    void clear_profile_approvals();
     void refresh();
     bool can_install() const;
     void install(const foradeck::market_plugin &plugin, const QByteArray &entry, const QByteArray &license);

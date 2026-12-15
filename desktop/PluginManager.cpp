@@ -37,6 +37,7 @@
 #include "NativePluginImage.h"
 #include "PluginManager.h"
 #include "PluginRunner.h"
+#include "ProfileSettings.h"
 #include "UiHelpers.h"
 
 namespace {
@@ -533,6 +534,8 @@ PluginManager::PluginManager(DesktopService &service, QWidget &window, const boo
       presentation(&service), catalog(service, &window, this) {
     presentation.set_main_window(&window);
     approvals.setFallbacksEnabled(false);
+    if (service.settings.value(profile_settings::plugin_cleanup_pending).toBool())
+        clear_profile_approvals();
     connect(&market, &PluginMarket::downloaded, this, &PluginManager::install);
     connect(&service, &DesktopService::catalog_changed, this, &PluginManager::synchronize, Qt::QueuedConnection);
     connect(&service, &DesktopService::profile_state_changed, this, &PluginManager::synchronize, Qt::QueuedConnection);
@@ -541,14 +544,7 @@ PluginManager::PluginManager(DesktopService &service, QWidget &window, const boo
             profile_invalidated = true;
             while (!sessions.empty())
                 stop(sessions.begin()->first);
-            // Keep the local installation records, never permissions or activation from the old profile.
-            for (const auto &key : approvals.allKeys()) {
-                const bool market_record = key.startsWith("packages/") && key.count('/') == 2 &&
-                                           (key.endsWith("/market_digest") || key.endsWith("/market_author"));
-                if (key != external_manifests_key && !market_record)
-                    approvals.remove(key);
-            }
-            approvals.sync();
+            clear_profile_approvals();
             emit status_changed();
         }
     });
@@ -618,8 +614,37 @@ QString PluginManager::setting_key(const plugin_package &package, const QString 
     return "packages/" + package.id + "/" + key;
 }
 
+void PluginManager::clear_profile_approvals() {
+    // The marker is committed with the new profile. Never resume plugins before
+    // the separate authorization file has also been updated successfully.
+    const QFileInfo file(approvals.fileName());
+    approvals.sync();
+    const auto keys = approvals.allKeys();
+    if (approvals.status() == QSettings::NoError && (!file.exists() || (file.isFile() && file.isReadable()))) {
+        for (const auto &key : keys) {
+            const bool market_record = key.startsWith("packages/") && key.count('/') == 2 &&
+                                       (key.endsWith("/market_digest") || key.endsWith("/market_author"));
+            if (key != external_manifests_key && !market_record)
+                approvals.remove(key);
+        }
+        approvals.sync();
+        if (approvals.status() == QSettings::NoError) {
+            service.settings.remove(profile_settings::plugin_cleanup_pending);
+            service.settings.sync();
+            if (service.settings.status() == QSettings::NoError)
+                return;
+            service.settings.setValue(profile_settings::plugin_cleanup_pending, true);
+        }
+    }
+    profile_invalidated = true;
+    QTimer::singleShot(0, this, [this] {
+        service.notify(message(
+            "Could not clear plugin permissions. Plugins are disabled. Check profile access and restart Fora.Deck."));
+    });
+}
+
 bool PluginManager::approved(const plugin_package &package) const {
-    return !package.digest.isEmpty() && package.error.isEmpty() &&
+    return !profile_invalidated && !package.digest.isEmpty() && package.error.isEmpty() &&
            approvals.value(setting_key(package, "digest")).toByteArray() == package.digest.toHex();
 }
 

@@ -363,6 +363,78 @@ private slots:
         QVERIFY(foradeck::scan_plugin_packages(profile.path()).isEmpty());
     }
 
+    void profile_change_retries_activation_cleanup_after_restart_data() {
+        QTest::addColumn<bool>("restore");
+        QTest::newRow("reset") << false;
+        QTest::newRow("restore") << true;
+    }
+
+    void profile_change_retries_activation_cleanup_after_restart() {
+        QFETCH(bool, restore);
+        QTemporaryDir profile;
+        QTemporaryDir backups;
+        QVERIFY(profile.isValid() && backups.isValid());
+        const auto version = QCoreApplication::applicationVersion();
+        const auto restore_version = qScopeGuard([&] { QCoreApplication::setApplicationVersion(version); });
+        QCoreApplication::setApplicationVersion("1.0.0");
+        const auto database = profile.filePath("foradeck.db");
+        const auto path = profile.filePath("plugin-authorizations.ini");
+        const auto backup = backups.filePath("prior.foradeckprofile");
+        const auto unavailable = profile.filePath("previous.ini");
+        const QString prefix = "packages/sample.theme/";
+        const auto has_warning = [](const QSignalSpy &messages) {
+            return std::ranges::any_of(messages, [](const auto &args) {
+                return args.first().toString().contains("Could not clear plugin permissions");
+            });
+        };
+        {
+            QSettings settings(path, QSettings::IniFormat);
+            settings.setValue(prefix + "enabled", true);
+            settings.setValue(prefix + "digest", "old");
+            settings.setValue(prefix + "grants", QStringList{"catalog.tags.read"});
+            settings.setValue(prefix + "market_author", "Example");
+            settings.setValue(prefix + "market_digest", "installed");
+            settings.sync();
+            DesktopService service(nullptr, profile.path(), database);
+            MainWindow window(service);
+            QTRY_VERIFY(service.is_ready());
+            if (restore) {
+                QVERIFY(service.backup_profile(backup));
+                QTRY_VERIFY(!service.profile_busy() && QFile::exists(backup));
+            }
+            QVERIFY(QFile::rename(path, unavailable));
+            QVERIFY(QDir().mkdir(path));
+            QSignalSpy messages(&service, &DesktopService::message);
+            if (restore)
+                QVERIFY(service.restore_profile(backup, ProfileBackup::inspect(backup).fingerprint));
+            else
+                QVERIFY(service.reset_settings());
+            QTRY_VERIFY(!service.profile_busy() && service.restart_required());
+            QTRY_VERIFY_WITH_TIMEOUT(has_warning(messages), 1500);
+        }
+        {
+            DesktopService service(nullptr, profile.path(), database);
+            QSignalSpy messages(&service, &DesktopService::message);
+            MainWindow window(service);
+            QTRY_VERIFY_WITH_TIMEOUT(has_warning(messages), 1500);
+        }
+        QVERIFY(QDir().rmdir(path));
+        // Recreate the file with a new timestamp so the in-process INI cache
+        // reloads it as it would on a real restart.
+        QVERIFY(QFile::copy(unavailable, path));
+        DesktopService service(nullptr, profile.path(), database);
+        MainWindow window(service);
+        QTRY_VERIFY(service.is_ready());
+        const auto saved = profile.filePath("saved.ini");
+        QVERIFY(QFile::copy(path, saved));
+        QSettings settings(saved, QSettings::IniFormat);
+        QVERIFY(!settings.contains(prefix + "enabled"));
+        QVERIFY(!settings.contains(prefix + "digest"));
+        QVERIFY(!settings.contains(prefix + "grants"));
+        QCOMPARE(settings.value(prefix + "market_digest").toString(), "installed");
+        QCOMPARE(settings.value(prefix + "market_author").toString(), "Example");
+    }
+
     void region_choice_requires_saved_settings_and_can_be_retried() {
         QTemporaryDir profile;
         QVERIFY(profile.isValid());

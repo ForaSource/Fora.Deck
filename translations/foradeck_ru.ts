@@ -3994,6 +3994,10 @@ Qt: %4
         <translation>Включайте %1, только если доверяете его автору. Код плагина получает доступ к профилю, файлам и системе с правами Fora.Deck.</translation>
     </message>
     <message>
+        <source>Could not clear plugin permissions. Plugins are disabled. Check profile access and restart Fora.Deck.</source>
+        <translation>Не удалось сбросить разрешения плагинов. Плагины отключены. Проверьте доступ к профилю и перезапустите Fora.Deck.</translation>
+    </message>
+    <message>
         <source>Could not save plugin settings.</source>
         <translation>Не удалось сохранить настройки плагинов.</translation>
     </message>

@@ -8,6 +8,7 @@
 
 namespace profile_settings {
 using values = QMap<QString, QVariant>;
+inline constexpr auto plugin_cleanup_pending = "profile/plugin_cleanup_pending";
 inline constexpr auto token_marker = "updates/github_token_saved";
 inline constexpr auto previous_token_profile = "updates/previous_credential_profile";
 values read(const QString &path);

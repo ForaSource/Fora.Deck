@@ -694,6 +694,7 @@ QString ProfileBackup::restore(const QString &path, const QString &database_path
     if (local_token && !previous_token_profile.isEmpty())
         prepared.settings.insert(profile_settings::previous_token_profile, previous_token_profile);
     prepared.settings.insert("profile/autostart_pending", true);
+    prepared.settings.insert(profile_settings::plugin_cleanup_pending, true);
     profile_settings::write(staged_settings, prepared.settings);
     const auto recovery_path = QFileInfo(database).absolutePath() + "/.foradeck-recovery-" +
                                QDateTime::currentDateTimeUtc().toString("yyyyMMddTHHmmsszzzZ") + "-" +
