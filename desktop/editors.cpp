@@ -1390,6 +1390,15 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
         }
         return steps;
     };
+    const auto selected_row = [table] { return table->selectionModel()->selectedRows().value(0).row(); };
+    const auto update_step_actions = [=] {
+        const auto row = selected_row();
+        remove->setEnabled(row >= 0);
+        up->setEnabled(row > 0);
+        down->setEnabled(row >= 0 && row + 1 < table->rowCount());
+    };
+    QObject::connect(table, &QTableWidget::itemSelectionChanged, dialog, update_step_actions);
+    update_step_actions();
     QObject::connect(add, &QPushButton::clicked, dialog, [=] {
         if (service->model.rowCount() > 0) {
             add_step({});
@@ -1397,11 +1406,13 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
         }
     });
     QObject::connect(remove, &QPushButton::clicked, dialog, [=] {
-        if (table->currentRow() >= 0)
-            table->removeRow(table->currentRow());
+        if (const auto row = selected_row(); row >= 0) {
+            table->removeRow(row);
+            update_step_actions();
+        }
     });
     auto move_step = [=](const int offset) {
-        const auto row = table->currentRow();
+        const auto row = selected_row();
         if (row < 0 || row + offset < 0 || row + offset >= table->rowCount())
             return;
         auto steps = read_steps();

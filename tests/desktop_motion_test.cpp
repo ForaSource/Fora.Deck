@@ -1413,6 +1413,56 @@ private slots:
         QCOMPARE(service.model.find(app_id)->launch_count, 0);
     }
 
+    void scenario_steps_ignore_a_deselected_row() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        app_record program;
+        program.name = "Editor";
+        program.path = desktop.application_file("editor");
+        QVERIFY(!program.path.isEmpty());
+        QVERIFY(desktop.service->save_application(program));
+        QTRY_COMPARE(desktop.service->model.rowCount(), 1);
+        desktop.trigger("add_scenario");
+        auto *dialog = desktop.window->findChild<QDialog *>("scenario_editor");
+        QVERIFY(dialog);
+        auto *table = dialog->findChild<QTableWidget *>();
+        QVERIFY(table);
+        const auto control = [dialog](const char *text) -> QPushButton * {
+            for (auto *button : dialog->findChildren<QPushButton *>())
+                if (button->text() == QCoreApplication::translate("Fora.Deck", text))
+                    return button;
+            return nullptr;
+        };
+        auto *add = control("+ Add application");
+        auto *remove = control("Remove step");
+        auto *up = control("Move up");
+        auto *down = control("Move down");
+        QVERIFY(add && remove && up && down);
+        for (int step = 0; step < 3; ++step)
+            add->click();
+        QCOMPARE(table->rowCount(), 3);
+        auto *second = table->item(1, 0);
+        table->selectRow(1);
+        table->scrollToItem(second);
+        QTRY_VERIFY(second->isSelected() && remove->isEnabled() && up->isEnabled() && down->isEnabled());
+        QTest::mouseClick(table->viewport(), Qt::LeftButton, Qt::ControlModifier,
+                          table->visualItemRect(second).center());
+        QVERIFY(table->selectedItems().isEmpty());
+        QCOMPARE(table->currentRow(), 1);
+        remove->click();
+        QCOMPARE(table->rowCount(), 3);
+        QVERIFY(!remove->isEnabled() && !up->isEnabled() && !down->isEnabled());
+
+        table->selectRow(1);
+        up->click();
+        QCOMPARE(table->currentRow(), 0);
+        QVERIFY(!up->isEnabled() && down->isEnabled());
+        down->click();
+        QCOMPARE(table->currentRow(), 1);
+        remove->click();
+        QCOMPARE(table->rowCount(), 2);
+    }
+
     void scenario_launch_profile_fits_heading_and_selection() {
         QTranslator translator;
         if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
