@@ -3591,7 +3591,7 @@ Qt: %4
     </message>
     <message>
         <source>Take a quick tour</source>
-        <translation>Пройти короткое обучение</translation>
+        <translation>Пройти обучение</translation>
     </message>
     <message>
         <source>Waiting → Delay → Launching → Success</source>

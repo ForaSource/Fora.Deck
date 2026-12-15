@@ -65,8 +65,10 @@ void SelectionButton::paintEvent(QPaintEvent *) {
     }
     option.state = state;
     option.rect = style()->subElementRect(QStyle::SE_PushButtonContents, &option, this);
-    option.text = fontMetrics().elidedText(
-        text(), Qt::ElideRight,
-        qMax(0, option.rect.width() - (option.icon.isNull() ? 0 : option.iconSize.width() + 8)));
+    // The style's size hint already includes the icon gap. Avoid shortening a label that fits at its natural width.
+    if (width() < sizeHint().width())
+        option.text = fontMetrics().elidedText(
+            text(), Qt::ElideRight,
+            qMax(0, option.rect.width() - (option.icon.isNull() ? 0 : option.iconSize.width() + 8)));
     painter.drawControl(QStyle::CE_PushButtonLabel, option);
 }

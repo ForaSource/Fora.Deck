@@ -4158,7 +4158,7 @@ private slots:
                 if (qstrcmp(context, "Workspaces") == 0 && qstrcmp(source, "Workspaces") == 0)
                     return QStringLiteral("Рабочие пространства");
                 if (qstrcmp(context, "Fora.Deck") == 0 && qstrcmp(source, "Take a quick tour") == 0)
-                    return QStringLiteral("Пройти короткое обучение");
+                    return QStringLiteral("Пройти обучение");
                 return {};
             }
         } translator;
@@ -4179,7 +4179,7 @@ private slots:
             return button->property("navigation_section").toString() == "workspaces";
         });
         QVERIFY(workspaces != buttons.end());
-        const auto tutorial = std::ranges::find(buttons, QString("Пройти короткое обучение"), &QPushButton::text);
+        const auto tutorial = std::ranges::find(buttons, QString("Пройти обучение"), &QPushButton::text);
         QVERIFY(tutorial != buttons.end());
         QCOMPARE((*workspaces)->text(), QString("Рабочие пространства"));
         QTRY_COMPARE(navigation->horizontalScrollBar()->maximum(), 0);
@@ -4190,6 +4190,18 @@ private slots:
                 QRect(button->mapTo(navigation->viewport(), QPoint{}), button->size())));
         }
 
+        for (const int scale : {100, 150, 200}) {
+            desktop.service->settings.setValue("appearance/text_scale", scale);
+            emit desktop.service->appearance_changed();
+            desktop.window->resize(960, 640);
+            desktop.service->navigate("files");
+            QTRY_COMPARE_WITH_TIMEOUT(navigation->horizontalScrollBar()->maximum(), 0, 1000);
+            for (auto *button : {*workspaces, *tutorial})
+                QVERIFY(button->width() >= button->sizeHint().width());
+            desktop.service->navigate("library");
+        }
+
+        desktop.service->settings.setValue("appearance/text_scale", 100);
         desktop.service->settings.setValue("window/navigation_width", 270);
         emit desktop.service->appearance_changed();
         QTRY_COMPARE(navigation->width(), 270);
