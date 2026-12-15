@@ -738,6 +738,43 @@ private slots:
                      QStringList{existing_exclusion});
     }
 
+    void catalog_filter_keeps_hidden_selections() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        const auto target = desktop.application_file("editor");
+        const QJsonArray rows{QJsonObject{{"name", "Editor"}, {"path", target}},
+                              QJsonObject{{"name", "Draft"}, {"path", target}, {"arguments", "Review.txt"}}};
+        const QJsonDocument data(QJsonObject{{"format", 1}, {"applications", rows}});
+        service.import_catalog(desktop.file("catalog.json", data.toJson()));
+        auto *window = desktop.window.get();
+        QTRY_VERIFY(window->findChild<QDialog *>("catalog_review"));
+        auto *dialog = window->findChild<QDialog *>("catalog_review");
+        auto *search = dialog->findChild<QLineEdit *>();
+        auto *table = dialog->findChild<QTableWidget *>("catalog_review_table");
+        QVERIFY(search && table);
+        QCOMPARE(table->rowCount(), 2);
+        search->setText("  REVIEW.TXT ");
+        QVERIFY(table->updatesEnabled());
+        const int draft = table->item(0, 0)->text() == "Draft" ? 0 : 1;
+        QVERIFY(!table->isRowHidden(draft));
+        QVERIFY(table->isRowHidden(1 - draft));
+        const auto buttons = dialog->findChildren<QPushButton *>();
+        const auto clear = std::ranges::find_if(buttons, [](const auto *item) {
+            return item->text() == QCoreApplication::translate("Fora.Deck", "Clear selection");
+        });
+        QVERIFY(clear != buttons.end());
+        (*clear)->click();
+        search->clear();
+        QVERIFY(table->updatesEnabled());
+        QVERIFY(!table->isRowHidden(1 - draft));
+        QCOMPARE(table->item(draft, 0)->checkState(), Qt::Unchecked);
+        QCOMPARE(table->item(1 - draft, 0)->checkState(), Qt::Checked);
+        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        QCOMPARE(service.catalog().applications.front().name, QString("Editor"));
+    }
+
     void catalog_import_explains_which_details_are_replaced() {
         TestDesktop desktop;
         auto &service = *desktop.service;

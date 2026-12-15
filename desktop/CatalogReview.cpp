@@ -212,12 +212,19 @@ void show_catalog_review(const ui_context &context) {
         "Fora.Deck", "Applies to the visible search results. Hidden rows keep their selection."));
     none->setToolTip(all->toolTip());
     QObject::connect(search, &QLineEdit::textChanged, dialog, [=](const QString &text) {
+        const auto query = text.trimmed();
+        // Repainting every changed row stalls the review when a large catalog is filtered.
+        const bool repaint = table->updatesEnabled();
+        if (repaint)
+            table->setUpdatesEnabled(false);
         for (int row = 0; row < table->rowCount(); ++row) {
-            bool matches = false;
-            for (int column = 0; column < table->columnCount(); ++column)
-                matches |= table->item(row, column)->text().contains(text.trimmed(), Qt::CaseInsensitive);
+            bool matches = query.isEmpty();
+            for (int column = 0; !matches && column < table->columnCount(); ++column)
+                matches = table->item(row, column)->text().contains(query, Qt::CaseInsensitive);
             table->setRowHidden(row, !matches);
         }
+        if (repaint)
+            table->setUpdatesEnabled(true);
         update_count();
     });
     auto *policy = new QComboBox;
