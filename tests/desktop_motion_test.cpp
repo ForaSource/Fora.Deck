@@ -2548,6 +2548,49 @@ private slots:
         QVERIFY(!open->isEnabled());
     }
 
+    void saved_files_publish_one_batch_and_keep_unchanged_rows() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        const auto first = desktop.file("archive-a.txt", "a");
+        const auto second = desktop.file("archive-b.txt", "b");
+        const auto third = desktop.file("archive-c.txt", "c");
+        QVERIFY(!first.isEmpty() && !second.isEmpty() && !third.isEmpty());
+        service.files->save_files({first, second, third}, &service,
+                                  [](const auto &result) { QCOMPARE(result.added.size(), 3); });
+        QTRY_VERIFY(!service.profile_busy());
+        service.record_file_use(third);
+        QTRY_VERIFY(service.catalog().file_usage.contains(normalized_path(third)));
+        auto *list = desktop.window->findChild<QTreeWidget *>("my_files_list");
+        QVERIFY(list);
+        QSignalSpy inserts(list->model(), &QAbstractItemModel::rowsInserted);
+        service.navigate("files");
+        QTRY_COMPARE(list->topLevelItemCount(), 3);
+        QCOMPARE(inserts.size(), 1);
+        QCOMPARE(list->topLevelItem(0)->text(0), QString("archive-c.txt"));
+        list->setCurrentItem(list->topLevelItem(1));
+        const auto selected = service.selected_file();
+        QCOMPARE(selected, FileManager::saved_path_identity(first));
+        const QPersistentModelIndex row(list->currentIndex());
+
+        service.navigate("library");
+        service.navigate("files");
+        bool refreshed = false;
+        QObject receiver;
+        service.files->saved_files(&receiver, [&](const auto &) { refreshed = true; });
+        QTRY_VERIFY(refreshed);
+        QVERIFY(row.isValid());
+        QCOMPARE(inserts.size(), 1);
+        QCOMPARE(service.selected_file(), selected);
+
+        service.navigate("library");
+        QVERIFY(QFile::remove(second));
+        service.navigate("files");
+        QTRY_VERIFY(list->topLevelItem(2)->text(0).contains(QCoreApplication::translate("Fora.Deck", "Unavailable")));
+        service.clear_history();
+        QTRY_COMPARE(list->topLevelItem(0)->text(0), QString("archive-a.txt"));
+    }
+
     void file_limit_applies_on_save_and_results_survive_a_tab_switch() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());

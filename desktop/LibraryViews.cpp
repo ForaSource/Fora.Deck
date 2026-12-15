@@ -871,32 +871,44 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
     auto sequence = std::make_shared<quint64>(0);
     const auto reload = [=] {
         const auto request = ++*sequence;
-        service->files->saved_files(widget, [=](QVector<file_match> entries) {
-            if (request != *sequence)
+        const auto display = [=](const QVector<file_match> &entries) {
+            if (request != *sequence || service->section() != "files")
                 return;
-            std::sort(entries.begin(), entries.end(), [=](const file_match &a, const file_match &b) {
-                const auto a_usage = service->catalog().file_usage.value(normalized_path(a.path));
-                const auto b_usage = service->catalog().file_usage.value(normalized_path(b.path));
-                if (a_usage.count != b_usage.count)
-                    return a_usage.count > b_usage.count;
-                if (a_usage.last_used != b_usage.last_used)
-                    return a_usage.last_used > b_usage.last_used;
-                return a.path < b.path;
-            });
-            const auto selected_path = service->section() == "files" ? service->selected_file() : QString{};
+            const auto selected_path =
+                list->currentItem() ? list->currentItem()->data(0, Qt::UserRole).toString() : QString{};
+            bool unchanged = list->topLevelItemCount() == entries.size();
+            for (int i = 0; unchanged && i < list->topLevelItemCount(); ++i) {
+                const auto *item = list->topLevelItem(i);
+                unchanged = item->data(0, Qt::UserRole).toString() == entries[i].path &&
+                            item->data(0, LibraryModel::available_role).toBool() == entries[i].available;
+            }
+            if (unchanged) {
+                if (!selected_path.isEmpty())
+                    service->select_file(selected_path);
+                return;
+            }
             list->clear();
+            QList<QTreeWidgetItem *> items;
+            items.reserve(entries.size());
+            QTreeWidgetItem *selected = nullptr;
             for (const auto &entry : entries) {
-                auto *item = new QTreeWidgetItem(list, {entry.name, QDir::toNativeSeparators(entry.path)});
+                auto *item = new QTreeWidgetItem(QStringList{entry.name, QDir::toNativeSeparators(entry.path)});
                 item->setData(0, Qt::UserRole, entry.path);
+                item->setData(0, LibraryModel::available_role, entry.available);
                 item->setToolTip(0, entry.path);
-                if (!selected_path.isEmpty() && entry.path == selected_path)
-                    list->setCurrentItem(item);
+                if (entry.path == selected_path)
+                    selected = item;
                 if (!entry.available) {
                     item->setText(0, entry.name + " · " + QCoreApplication::translate("Fora.Deck", "Unavailable"));
                     item->setForeground(0, list->palette().color(QPalette::PlaceholderText));
                 }
+                items.append(item);
             }
-        });
+            list->addTopLevelItems(items);
+            if (selected)
+                list->setCurrentItem(selected);
+        };
+        service->files->saved_files(widget, display, service->catalog().file_usage);
     };
     QObject::connect(service->files, &FileManager::saved_paths_changed, widget, [=] {
         if (service->section() == "files")
@@ -939,7 +951,8 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
             open(item->data(0, Qt::UserRole).toString());
     });
     layout->addLayout(tools);
-    reload();
+    if (service->section() == "files")
+        reload();
     apply_plugin_region(service, "my_files", widget,
                         {{"toolbar", heading}, {"entries", layout->itemAt(layout->indexOf(list))}});
     return widget;

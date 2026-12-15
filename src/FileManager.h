@@ -116,7 +116,8 @@ public:
                                   qint64 right_added, int sort_mode);
     void directory_dates(const QString &request, QObject *receiver,
                          std::function<void(QHash<QString, qint64>)> completed);
-    void saved_files(QObject *receiver, std::function<void(QVector<file_match>)> completed);
+    void saved_files(QObject *receiver, std::function<void(QVector<file_match>)> completed,
+                     const QHash<QString, usage_record> &usage = {});
     void set_saved(const QString &path, bool saved);
     void inspect_saved_files(QStringList paths, QObject *receiver, std::function<void(file_save_result)> completed);
     void save_files(QStringList paths, QObject *receiver, std::function<void(file_save_result)> completed);

@@ -1239,22 +1239,34 @@ void FileManager::update_metadata(const QString &path, const QStringList &tags, 
     emit changed();
 }
 
-void FileManager::saved_files(QObject *receiver, std::function<void(QVector<file_match>)> completed) {
+void FileManager::saved_files(QObject *receiver, std::function<void(QVector<file_match>)> completed,
+                              const QHash<QString, usage_record> &usage) {
     auto *watcher = new QFutureWatcher<QVector<file_match>>(receiver);
     connect(watcher, &QFutureWatcher<QVector<file_match>>::finished, receiver,
             [watcher, completed = std::move(completed)] {
                 completed(watcher->result());
                 watcher->deleteLater();
             });
-    watcher->setFuture(QtConcurrent::run(&query_pool, [path = database_path] {
+    watcher->setFuture(QtConcurrent::run(&query_pool, [path = database_path, usage] {
         QVector<file_match> entries;
         try {
             auto db = open_index(path);
             foradeck::SqliteStatement rows(db.get(), "SELECT path FROM saved ORDER BY path");
             while (rows.next()) {
                 const auto file = rows.qtext(0);
-                entries.append({file, QFileInfo(file).fileName(), 0, true, accepts_file(file)});
+                const auto history = usage.value(normalized_path(file));
+                entries.append(
+                    {file, QFileInfo(file).fileName(), 0, true, accepts_file(file), history.count, history.last_used});
             }
+            // Sort the immutable snapshot once on the query worker, not during tree insertion.
+            if (!usage.isEmpty())
+                std::sort(entries.begin(), entries.end(), [](const file_match &a, const file_match &b) {
+                    if (a.use_count != b.use_count)
+                        return a.use_count > b.use_count;
+                    if (a.last_used != b.last_used)
+                        return a.last_used > b.last_used;
+                    return a.path < b.path;
+                });
         } catch (const std::exception &) {
         }
         return entries;
