@@ -2576,8 +2576,12 @@ Technical reason: %3</source>
         <translation>Удалённые приложения и их связи восстановлены.</translation>
     </message>
     <message>
-        <source>Replace name, tags and favorite for matching configurations</source>
-        <translation>Заменить имя, теги и избранное у совпадающих конфигураций</translation>
+        <source>Replace matching card details</source>
+        <translation>Заменить данные совпадающих карточек</translation>
+    </message>
+    <message>
+        <source>Replaces names, search aliases, tags, favorites and default launch profiles.</source>
+        <translation>Будут заменены названия, псевдонимы, теги, отметки «Избранное» и профили запуска по умолчанию.</translation>
     </message>
     <message>
         <source>Reset discovery exclusions</source>
@@ -2608,8 +2612,8 @@ Technical reason: %3</source>
         <translation>Выбрано: %1 из %2. Показано: %3.</translation>
     </message>
     <message>
-        <source>Skip matching launch configurations (default)</source>
-        <translation>Пропустить совпадающие конфигурации (по умолчанию)</translation>
+        <source>Skip matches (default)</source>
+        <translation>Пропустить совпадения (по умолчанию)</translation>
     </message>
     <message>
         <source>Source</source>

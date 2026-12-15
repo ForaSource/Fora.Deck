@@ -738,6 +738,45 @@ private slots:
                      QStringList{existing_exclusion});
     }
 
+    void catalog_import_explains_which_details_are_replaced() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        app_record record;
+        record.name = "Editor";
+        record.path = desktop.application_file("editor");
+        record.aliases = {"draft"};
+        record.default_launch_profile = "profile:Default";
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        const QJsonObject card{{"name", "Notes"}, {"path", record.path}};
+        const QJsonDocument data(QJsonObject{{"format", 1}, {"applications", QJsonArray{card}}});
+        service.import_catalog(desktop.file("catalog.json", data.toJson()));
+        const auto dialog = [&] { return desktop.window->findChild<QDialog *>("catalog_review"); };
+        QTRY_VERIFY(dialog());
+        auto *policy = dialog()->findChild<QComboBox *>();
+        QVERIFY(policy && policy->isVisible());
+        QCOMPARE(policy->currentIndex(), 0);
+        const auto notice = QCoreApplication::translate(
+            "Fora.Deck", "Replaces names, search aliases, tags, favorites and default launch profiles.");
+        const auto visible = [&] {
+            return std::ranges::any_of(dialog()->findChildren<QLabel *>(),
+                                       [&](const QLabel *item) { return item->isVisible() && item->text() == notice; });
+        };
+        QVERIFY(!visible());
+        policy->setCurrentIndex(1);
+        QVERIFY(visible());
+        QCOMPARE(policy->accessibleDescription(), notice);
+        policy->setCurrentIndex(0);
+        QVERIFY(!visible());
+        policy->setCurrentIndex(1);
+        dialog()->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        QTRY_VERIFY(service.catalog().applications.size() == 1 &&
+                    service.catalog().applications.front().name == "Notes");
+        QVERIFY(service.catalog().applications.front().aliases.isEmpty());
+        QVERIFY(service.catalog().applications.front().default_launch_profile.isEmpty());
+    }
+
     void removal_review_requires_explicit_selection() {
         TestDesktop desktop;
         desktop.service->settings.setValue("sources/registry", false);
