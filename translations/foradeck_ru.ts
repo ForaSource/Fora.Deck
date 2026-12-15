@@ -4158,6 +4158,14 @@ Qt: %4
         <translation>Маркет получил неполный список плагинов. Попробуйте обновить его.</translation>
     </message>
     <message>
+        <source>The plugin market refresh timed out. Refresh to try again.</source>
+        <translation>Время обновления маркета истекло. Попробуйте ещё раз.</translation>
+    </message>
+    <message>
+        <source>The previous list may be out of date and is read-only.</source>
+        <translation>Прежний список мог устареть и доступен только для просмотра.</translation>
+    </message>
+    <message>
         <source>Some plugins could not be verified. Refresh to try again.</source>
         <translation>Часть плагинов не прошла проверку. Обновите список, чтобы повторить попытку.</translation>
     </message>

@@ -10,6 +10,7 @@
 #include <QNetworkReply>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QTimer>
 
 #include "PluginMarket.h"
 
@@ -217,16 +218,28 @@ bool remove_market_plugin(const plugin_package &package, const QString &profile_
     return stage.isValid() && QDir().rename(folder.path(), stage.filePath("package"));
 }
 
-PluginMarket::PluginMarket(QObject *parent) : QObject(parent), network(new QNetworkAccessManager(this)) {
+PluginMarket::PluginMarket(QObject *parent, QNetworkAccessManager *manager)
+    : QObject(parent), network(manager ? manager : new QNetworkAccessManager(this)), refresh_timeout(new QTimer(this)) {
+    refresh_timeout->setSingleShot(true);
 }
 
 void PluginMarket::get(const QUrl &url, qint64 limit, std::function<void(QByteArray)> complete) {
+    // An aborted manifest request must not start a new README request after the deadline.
+    if (loading && !refresh_timeout->isActive()) {
+        complete({});
+        return;
+    }
     QNetworkRequest request(url);
     request.setRawHeader("User-Agent", "Fora.Deck");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(15000);
     auto *reply = network->get(request);
     reply->setReadBufferSize(limit + 1);
+    if (loading)
+        connect(refresh_timeout, &QTimer::timeout, reply, [reply] {
+            if (!reply->isFinished())
+                reply->abort();
+        });
     connect(reply, &QNetworkReply::readyRead, reply, [reply, limit] {
         if (reply->bytesAvailable() > limit)
             reply->abort();
@@ -246,16 +259,26 @@ void PluginMarket::refresh() {
         return;
     loading = true;
     load_error.clear();
-    available.clear();
+    incoming.clear();
+    // The transfer timeout only limits inactivity on one file. Bound the entire refresh as well.
+    refresh_timeout->start(60000);
     emit changed();
     get(QUrl("https://api.github.com/repos/" + repository + "/git/trees/main?recursive=1"), 8 * mib,
         [this](const QByteArray &tree) {
-            pending = market_index(tree, load_error);
+            if (tree.isNull() && (has_index || !available.isEmpty()))
+                load_error = message("Could not load the plugin market. Check your connection and refresh.");
+            else
+                pending = market_index(tree, load_error);
             load_next();
         });
 }
 
 void PluginMarket::load_next() {
+    if (!refresh_timeout->isActive()) {
+        pending.clear();
+        incoming.clear();
+        load_error = message("The plugin market refresh timed out. Refresh to try again.");
+    }
     while (in_flight < 4 && !pending.isEmpty()) {
         auto plugin = pending.takeFirst();
         ++in_flight;
@@ -263,7 +286,7 @@ void PluginMarket::load_next() {
             [this, plugin](const QByteArray &json) {
                 get(plugin.raw_url("README.md"), mib, [this, plugin, json](const QByteArray &readme) mutable {
                     if (plugin.read_metadata(json, readme))
-                        available.append(plugin);
+                        incoming.append(plugin);
                     else if (load_error.isEmpty())
                         load_error = message("Some plugins could not be verified. Refresh to try again.");
                     --in_flight;
@@ -272,7 +295,19 @@ void PluginMarket::load_next() {
             });
     }
     if (in_flight == 0) {
-        std::ranges::sort(available, {}, [](const market_plugin &plugin) { return plugin.package.id; });
+        refresh_timeout->stop();
+        // Keep the old list visible until the whole replacement is verified. A valid empty
+        // index is authoritative too: do not resurrect bundled packages if the next request fails.
+        if (load_error.isEmpty() || (available.isEmpty() && !incoming.isEmpty() && incoming.first().read_only)) {
+            has_index = load_error.isEmpty();
+            std::ranges::sort(incoming, {}, [](const market_plugin &plugin) { return plugin.package.id; });
+            available = std::move(incoming);
+        } else if (!available.isEmpty()) {
+            for (auto &plugin : available)
+                plugin.read_only = true;
+            load_error += " " + message("The previous list may be out of date and is read-only.");
+        }
+        incoming.clear();
         loading = false;
         emit changed();
     }

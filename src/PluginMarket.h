@@ -9,6 +9,7 @@
 #include "PluginPackage.h"
 
 class QNetworkAccessManager;
+class QTimer;
 
 namespace foradeck {
 struct market_plugin {
@@ -36,7 +37,7 @@ bool remove_market_plugin(const plugin_package &package, const QString &profile_
 class PluginMarket final : public QObject {
     Q_OBJECT
 public:
-    explicit PluginMarket(QObject *parent);
+    explicit PluginMarket(QObject *parent, QNetworkAccessManager *manager = nullptr);
     void refresh();
     void download(const QString &id);
     const QVector<market_plugin> &plugins() const { return available; }
@@ -52,8 +53,11 @@ private:
     void get(const QUrl &url, qint64 limit, std::function<void(QByteArray)> complete);
     void load_next();
     QNetworkAccessManager *network;
+    QTimer *refresh_timeout;
     QVector<market_plugin> available;
+    QVector<market_plugin> incoming;
     QVector<market_plugin> pending;
+    bool has_index = false;
     int in_flight = 0;
     bool loading = false;
     QString downloading;

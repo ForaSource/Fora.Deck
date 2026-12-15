@@ -1,6 +1,9 @@
+#include <QBuffer>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -8,6 +11,45 @@
 #include "PluginPackage.h"
 
 namespace {
+// Drive the normal request callbacks deterministically without contacting GitHub.
+class MarketReply final : public QNetworkReply {
+public:
+    MarketReply(const QNetworkRequest &request, QObject *parent) : QNetworkReply(parent) {
+        setRequest(request);
+        setUrl(request.url());
+        open(ReadOnly);
+    }
+    void finish(const QByteArray &data) {
+        response.setData(data);
+        response.open(ReadOnly);
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, data.isNull() ? 503 : 200);
+        setFinished(true);
+        emit finished();
+    }
+    void abort() override { finish({}); }
+    qint64 bytesAvailable() const override { return response.bytesAvailable() + QNetworkReply::bytesAvailable(); }
+
+private:
+    qint64 readData(char *data, qint64 length) override { return response.read(data, length); }
+    QBuffer response;
+};
+
+class MarketNetwork final : public QNetworkAccessManager {
+public:
+    QList<MarketReply *> requests;
+    void respond(const QByteArray &bytes) {
+        QVERIFY(!requests.isEmpty());
+        requests.takeFirst()->finish(bytes);
+    }
+
+private:
+    QNetworkReply *createRequest(Operation, const QNetworkRequest &request, QIODevice *) override {
+        auto *reply = new MarketReply(request, this);
+        requests.append(reply);
+        return reply;
+    }
+};
+
 bool write_file(const QString &path, const QByteArray &bytes) {
     QFile file(path);
     return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
@@ -55,6 +97,80 @@ private slots:
         QVERIFY(error.contains("incomplete", Qt::CaseInsensitive));
         QVERIFY(foradeck::market_index(R"({"truncated":false,"tree":[]})", error).isEmpty());
         QVERIFY(error.isEmpty());
+    }
+
+    void market_refresh_preserves_the_last_verified_list() {
+        MarketNetwork network;
+        foradeck::PluginMarket market(nullptr, &network);
+        const QByteArray json = R"({"id":"sample.theme","name":"Theme","version":"1","api_version":1,"kind":"js"})";
+        const QByteArray readme = "# Theme";
+        QJsonArray tree;
+        const QMap<QString, QByteArray> files{
+            {"manifest.json", json}, {"README.md", readme}, {"main.js", "js"}, {"LICENSE", "MIT"}};
+        for (const auto &[file, bytes] : files.asKeyValueRange())
+            tree.append(QJsonObject{{"path", "plugins/sample.theme/" + file},
+                                    {"mode", "100644"},
+                                    {"type", "blob"},
+                                    {"sha", QString::fromLatin1(blob_id(bytes))}});
+        const auto index = QJsonDocument(QJsonObject{{"truncated", false}, {"tree", tree}}).toJson();
+        const auto complete = [&] {
+            network.respond(index);
+            network.respond(json);
+            network.respond(readme);
+            QVERIFY(!market.busy());
+            QVERIFY(market.error().isEmpty());
+            QCOMPARE(market.plugins().size(), 1);
+            QVERIFY(!market.plugins().first().read_only);
+        };
+        market.refresh();
+        complete();
+        for (const auto &failure :
+             {QByteArray{}, QByteArray(""), QByteArray("{}"), QByteArray(R"({"truncated":true,"tree":[]})"), index}) {
+            market.refresh();
+            QVERIFY(market.busy());
+            QCOMPARE(market.plugins().size(), 1);
+            network.respond(failure);
+            if (failure == index) {
+                network.respond(json);
+                network.respond(readme + " updated");
+            }
+            QVERIFY(!market.busy());
+            QVERIFY(market.error().contains("read-only"));
+            QCOMPARE(market.plugins().size(), 1);
+            QCOMPARE(market.plugins().first().readme, readme);
+            QVERIFY(market.plugins().first().read_only);
+            market.download("sample.theme");
+            QVERIFY(network.requests.isEmpty());
+        }
+        market.refresh();
+        complete();
+
+        market.refresh();
+        network.respond(index);
+        QCOMPARE(network.requests.size(), 1);
+        QSignalSpy aborted(network.requests.takeFirst(), &QNetworkReply::finished);
+        auto *deadline = market.findChild<QTimer *>(QString{}, Qt::FindDirectChildrenOnly);
+        QVERIFY(deadline);
+        QVERIFY(deadline->isActive());
+        deadline->start(1);
+        QTRY_VERIFY_WITH_TIMEOUT(!market.busy(), 1000);
+        QCOMPARE(aborted.size(), 1);
+        QVERIFY(network.requests.isEmpty());
+        QVERIFY(market.error().contains("timed out"));
+        QCOMPARE(market.plugins().size(), 1);
+        QVERIFY(market.plugins().first().read_only);
+
+        market.refresh();
+        network.respond(R"({"truncated":false,"tree":[]})");
+        QVERIFY(!market.busy());
+        QVERIFY(market.error().isEmpty());
+        QVERIFY(market.plugins().isEmpty());
+        market.refresh();
+        network.respond({});
+        QVERIFY(!market.busy());
+        QVERIFY(!market.error().isEmpty());
+        QVERIFY(market.plugins().isEmpty());
+        QVERIFY(network.requests.isEmpty());
     }
 
     void market_filters_paths_and_distinguishes_source_packages() {

@@ -16,6 +16,9 @@ If the GitHub API is unavailable on the first visit, Fora.Deck can show the **re
 It fetches descriptions at the bundled revision and checks their hashes, so an internet connection is still required.
 This list may be outdated. Refresh successfully before installing or restoring a package.
 An invalid or incomplete response is reported separately. A valid empty registry stays empty.
+Refresh replaces the previous list only after verification. If it fails, the previous list stays
+visible but read-only. The refresh has a one-minute deadline in addition to each transfer’s
+15-second inactivity timeout.
 
 Choose **Install** to download a package to the active profile and select it under **My plugins**.
 Fora.Deck checks the files against the Git tree, validates the package and moves it into
