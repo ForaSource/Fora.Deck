@@ -658,6 +658,7 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
     layout->addWidget(tag_search);
     auto *tags = new QListWidget;
     tags->setObjectName("tag_list");
+    tags->setAccessibleName(tag_title->text());
     tags->setSelectionMode(QAbstractItemView::MultiSelection);
     tags->setItemDelegate(new TagDelegate(tags));
     tags->setMouseTracking(true);
@@ -1258,12 +1259,14 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
     }
     auto *view = new SearchResults(*service, *input, false, widget, true);
     view->setObjectName("file_list");
+    view->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Files"));
     view->setProperty("file_workspace", true);
     view->setItemDelegate(new ApplicationDelegate(view));
     view->set_sort_mode(sort->currentIndex());
     QObject::connect(view, &SearchResults::sort_requested, sort, &QComboBox::setCurrentIndex);
     auto *cards = new QListView;
     cards->setObjectName("file_cards");
+    cards->setAccessibleName(view->accessibleName());
     cards->setProperty("cards", true);
     cards->setProperty("file_workspace", true);
     cards->setModel(view->model());
@@ -1429,6 +1432,7 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     auto *stack = new QStackedLayout(stack_widget);
     auto *view = new ApplicationList;
     view->setObjectName("application_list");
+    view->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Applications"));
     view->setModel(&service->filter);
     view->setItemDelegate(new ApplicationDelegate(view));
     view->setRootIsDecorated(false);
@@ -1485,6 +1489,7 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     stack->addWidget(view);
     auto *cards = new QListView;
     cards->setObjectName("application_cards");
+    cards->setAccessibleName(view->accessibleName());
     cards->setProperty("cards", true);
     cards->setModel(&service->filter);
     cards->setSelectionModel(view->selectionModel());

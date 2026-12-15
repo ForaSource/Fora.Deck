@@ -3218,6 +3218,23 @@ private slots:
         check("file_cards");
     }
 
+    void library_views_expose_their_names_to_screen_readers() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        const auto check = [&](const char *name, const QString &title) {
+            const auto *view = desktop.window->findChild<QAbstractItemView *>(name);
+            QVERIFY(view);
+            QCOMPARE(view->accessibleName(), title);
+        };
+        const auto apps = QCoreApplication::translate("Fora.Deck", "Applications");
+        const auto files = QCoreApplication::translate("Fora.Deck", "Files");
+        check("application_list", apps);
+        check("application_cards", apps);
+        check("file_list", files);
+        check("file_cards", files);
+        check("tag_list", QCoreApplication::translate("Fora.Deck", "My tags"));
+    }
+
     void default_navigation_fits_localized_labels() {
         class RussianNavigation final : public QTranslator {
         public:
