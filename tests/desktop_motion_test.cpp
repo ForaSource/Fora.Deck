@@ -33,6 +33,7 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSet>
 #include <QSignalSpy>
 #include <QSlider>
 #include <QSpinBox>
@@ -40,6 +41,7 @@
 #include <QStackedWidget>
 #include <QStandardItemModel>
 #include <QStandardPaths>
+#include <QStyledItemDelegate>
 #include <QStyleOptionViewItem>
 #include <QTabBar>
 #include <QTableWidget>
@@ -3004,6 +3006,37 @@ private slots:
         QTRY_COMPARE(list->topLevelItemCount(), 0);
         QVERIFY(!(*remove)->isEnabled());
         QVERIFY(QFileInfo::exists(path));
+    }
+
+    void my_files_can_jump_to_the_end_without_measuring_the_whole_list() {
+        struct MeasureRows final : QStyledItemDelegate {
+            mutable QSet<int> measured;
+            QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+                measured.insert(index.row());
+                return QStyledItemDelegate::sizeHint(option, index);
+            }
+        };
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        QStringList paths;
+        for (int i = 0; i < 128; ++i)
+            paths.append(desktop.file(QString("note-%1.txt").arg(i, 3, 10, QChar('0')), "a"));
+        service.files->save_files(paths, &service, [](const auto &result) { QCOMPARE(result.added.size(), 128); });
+        QTRY_VERIFY(!service.profile_busy());
+        auto *list = desktop.window->findChild<QTreeWidget *>("my_files_list");
+        QVERIFY(list);
+        auto *probe = new MeasureRows;
+        probe->setParent(list);
+        list->setItemDelegate(probe);
+        service.navigate("files");
+        QTRY_COMPARE(list->topLevelItemCount(), paths.size());
+        list->setFocus();
+        QTest::keyClick(list, Qt::Key_End);
+        QVERIFY(list->currentItem());
+        QCOMPARE(list->currentItem()->text(0), QString("note-127.txt"));
+        QVERIFY(list->viewport()->rect().intersects(list->visualItemRect(list->currentItem())));
+        QVERIFY(probe->measured.size() < paths.size());
     }
 
     void saved_files_publish_one_batch_and_keep_unchanged_rows() {

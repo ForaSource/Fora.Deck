@@ -882,6 +882,7 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
         "muted"));
     auto *list = new QTreeWidget;
     list->setObjectName("my_files_list");
+    list->setUniformRowHeights(true);
     list->setAccessibleName(QCoreApplication::translate("Fora.Deck", "My files"));
     list->setRootIsDecorated(false);
     list->setHeaderLabels(
