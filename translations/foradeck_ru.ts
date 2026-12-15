@@ -4146,8 +4146,16 @@ Qt: %4
         <translation>Не удалось загрузить маркет. Проверьте подключение и обновите список.</translation>
     </message>
     <message>
-        <source>GitHub API unavailable. Showing the bundled plugin list.</source>
-        <translation>API GitHub недоступен. Показан список плагинов из этой версии Fora.Deck.</translation>
+        <source>GitHub API unavailable. The bundled list may be out of date and is read-only.</source>
+        <translation>API GitHub недоступен. Встроенный список мог устареть и доступен только для просмотра.</translation>
+    </message>
+    <message>
+        <source>The plugin market index is invalid. Refresh to try again.</source>
+        <translation>Маркет получил некорректный список плагинов. Попробуйте обновить его.</translation>
+    </message>
+    <message>
+        <source>The plugin market index is incomplete. Refresh to try again.</source>
+        <translation>Маркет получил неполный список плагинов. Попробуйте обновить его.</translation>
     </message>
     <message>
         <source>Some plugins could not be verified. Refresh to try again.</source>

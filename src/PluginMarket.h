@@ -20,6 +20,7 @@ struct market_plugin {
     QByteArray manifest;
     QByteArray readme;
     QString revision = QStringLiteral("main");
+    bool read_only = false;
 
     bool source_only() const { return hashes.contains("manifest.json.in"); }
     bool read_metadata(const QByteArray &json, const QByteArray &documentation);

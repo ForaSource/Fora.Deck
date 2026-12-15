@@ -384,7 +384,7 @@ void setup_market(PluginPage *page, PluginMarket &market, QListWidget *list, con
                                                                                     : message("Install"),
                                                    "primary", "download");
                 install->setObjectName("install_plugin");
-                install->setEnabled(!market.busy() && page->add->isEnabled());
+                install->setEnabled(!plugin.read_only && !market.busy() && page->add->isEnabled());
                 QObject::connect(install, &QPushButton::clicked, page,
                                  [&market, id = package.id] { market.download(id); });
                 actions->addWidget(install);

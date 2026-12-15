@@ -26,12 +26,13 @@ private slots:
         QString error;
         const auto plugins = foradeck::market_index({}, error);
         QVERIFY(!plugins.isEmpty());
-        QVERIFY(!error.isEmpty());
+        QVERIFY(error.contains("read-only", Qt::CaseInsensitive));
         QFile snapshot(":/assets/plugin_market.json");
         QVERIFY(snapshot.open(QIODevice::ReadOnly));
         const auto revision = QJsonDocument::fromJson(snapshot.readAll()).object().value("revision").toString();
         QCOMPARE(revision.size(), 40);
         for (const auto &plugin : plugins) {
+            QVERIFY(plugin.read_only);
             QVERIFY(plugin.github_url().path().contains("/tree/" + revision + "/plugins/"));
             for (const auto *name : {"manifest.json", "README.md", "main.js", "LICENSE"}) {
                 QCOMPARE(plugin.hashes.value(name).size(), 40);
@@ -39,6 +40,19 @@ private slots:
                          "/ForaSource/Fora.Deck.Plugins/" + revision + "/plugins/" + plugin.package.id + "/" + name);
             }
         }
+        QVERIFY(foradeck::market_index(R"({"truncated":false,"tree":[]})", error).isEmpty());
+        QVERIFY(error.isEmpty());
+    }
+
+    void distinguishes_invalid_incomplete_and_empty_market_indexes() {
+        QString error;
+        for (const auto &bytes : {QByteArray(""), QByteArray("invalid"), QByteArray("{}"),
+                                  QByteArray(R"({"truncated":false,"tree":[null]})")}) {
+            QVERIFY(foradeck::market_index(bytes, error).isEmpty());
+            QVERIFY(error.contains("invalid", Qt::CaseInsensitive));
+        }
+        QVERIFY(foradeck::market_index(R"({"truncated":true,"tree":[]})", error).isEmpty());
+        QVERIFY(error.contains("incomplete", Qt::CaseInsensitive));
         QVERIFY(foradeck::market_index(R"({"truncated":false,"tree":[]})", error).isEmpty());
         QVERIFY(error.isEmpty());
     }
@@ -102,6 +116,10 @@ private slots:
         QVERIFY(write_file(external.filePath("main.js"), entry));
         QVERIFY(!install_market_plugin(plugin, entry, license, profile.path(), {external.filePath("manifest.json")})
                      .error.isEmpty());
+        auto stale = plugin;
+        stale.read_only = true;
+        QVERIFY(!install_market_plugin(stale, entry, license, profile.path(), {}).error.isEmpty());
+        QVERIFY(scan_plugin_packages(profile.path()).isEmpty());
         const auto installed = install_market_plugin(plugin, entry, license, profile.path(), {});
         QVERIFY2(installed.error.isEmpty(), qPrintable(installed.error));
         const auto found = scan_plugin_packages(profile.path());
