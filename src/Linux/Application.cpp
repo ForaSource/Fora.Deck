@@ -58,6 +58,7 @@ std::uint32_t Application::launch(const std::wstring &arguments, const std::file
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 
 #include "ApplicationPaths.h"
 #include "Heartbeat.h"
@@ -1058,16 +1059,35 @@ bool Application::set_autostart(const bool enabled, QString &error) {
                                        " --background\nTerminal=false\n"
                                  : QString("[Desktop Entry]\nType=Application\nName=Fora.Deck\nHidden=true\n");
     const auto bytes = content.toUtf8();
-    if (file.write(bytes) != bytes.size() || !file.commit()) {
+    if (file.write(bytes) != bytes.size()) {
         error = QCoreApplication::translate("Fora.Deck", "Could not save XDG autostart: ") + file.errorString();
         return false;
     }
-    QFile previous(directory + "/io.github.LapplandJulia.XLibrary.desktop");
-    if (previous.exists() && !previous.remove()) {
-        error = QCoreApplication::translate("Fora.Deck", "Could not save XDG autostart: ") + previous.errorString();
+    const auto commit = [&] {
+        if (file.commit())
+            return true;
+        error = QCoreApplication::translate("Fora.Deck", "Could not save XDG autostart: ") + file.errorString();
+        return false;
+    };
+
+    // Take the old entry out of XDG's search path before publishing the new one.
+    // Keep it in the same directory tree so a failed commit can put it back.
+    const auto legacy = directory + "/io.github.LapplandJulia.XLibrary.desktop";
+    QFile previous(legacy);
+    if (!previous.exists())
+        return commit();
+    QTemporaryDir backup(directory + "/.foradeck-XXXXXX");
+    if (!QFileInfo(previous).isFile() || !backup.isValid() || !previous.rename(backup.filePath("previous"))) {
+        error = QCoreApplication::translate("Fora.Deck", "Could not move the previous autostart entry.");
         return false;
     }
-    return true;
+    if (commit())
+        return true;
+    if (!previous.rename(legacy)) {
+        backup.setAutoRemove(false);
+        error += " " + QCoreApplication::translate("Fora.Deck", "Could not restore the previous autostart entry.");
+    }
+    return false;
 }
 
 QProcessEnvironment Application::environment() {

@@ -1397,6 +1397,9 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         const bool old_autostart = service->settings.value("behavior/autostart", false).toBool();
         const bool new_autostart = values.value("behavior/autostart").toBool();
         if (old_autostart != new_autostart && !desktop_platform::set_autostart(new_autostart, failure)) {
+            for (auto *box : dialog->findChildren<QCheckBox *>())
+                if (box->property("setting_key").toString() == "behavior/autostart")
+                    box->setChecked(old_autostart);
             if (hotkeys_changed)
                 restore_hotkeys();
             show_error(failure);

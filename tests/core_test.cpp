@@ -11,6 +11,7 @@
 #include <QTranslator>
 #include <QtTest>
 
+#include "Application.h"
 #include "Database.h"
 #include "LaunchIdentity.h"
 #include "Manager.h"
@@ -700,6 +701,40 @@ private slots:
         QVERIFY(Database(database_path).read().applications.isEmpty());
     }
 #ifdef Q_OS_LINUX
+    void legacy_autostart_failure_keeps_the_current_entry() {
+        QTemporaryDir config;
+        QVERIFY(config.isValid());
+        constexpr auto key = "XDG_CONFIG_HOME";
+        const auto old = qgetenv(key);
+        QVERIFY(qputenv(key, QFile::encodeName(config.path())));
+        const auto restore = qScopeGuard([&] { old.isNull() ? qunsetenv(key) : qputenv(key, old); });
+        const auto legacy = config.filePath("autostart/io.github.LapplandJulia.XLibrary.desktop");
+        const auto current = config.filePath("autostart/io.github.ForaSource.ForaDeck.desktop");
+        const auto contents = [&] {
+            QFile file(current);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+        };
+        QString error;
+        QVERIFY2(Application::set_autostart(false, error), qPrintable(error));
+        const auto disabled = contents();
+        QVERIFY(disabled.contains("Hidden=true"));
+        QVERIFY(QDir().mkdir(legacy));
+        QVERIFY(!Application::set_autostart(true, error));
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(contents(), disabled);
+        QVERIFY(QDir().rmdir(legacy));
+
+        QFile previous(legacy);
+        QVERIFY(previous.open(QIODevice::WriteOnly));
+        QVERIFY(previous.write("[Desktop Entry]\nName=XLibrary\n") > 0);
+        previous.close();
+        QVERIFY2(Application::set_autostart(true, error), qPrintable(error));
+        QVERIFY(!QFileInfo::exists(legacy));
+        QVERIFY(contents().contains(" --background"));
+        QVERIFY2(Application::set_autostart(false, error), qPrintable(error));
+        QCOMPARE(contents(), disabled);
+    }
+
     void retries_portable_migration_after_database_publication_fails() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());

@@ -1366,6 +1366,14 @@ Applications: %1</source>
         <translation>Не удалось открыть файл автозапуска: </translation>
     </message>
     <message>
+        <source>Could not move the previous autostart entry.</source>
+        <translation>Не удалось переместить прежнюю запись автозапуска.</translation>
+    </message>
+    <message>
+        <source>Could not restore the previous autostart entry.</source>
+        <translation>Не удалось восстановить прежнюю запись автозапуска.</translation>
+    </message>
+    <message>
         <source>Could not save XDG autostart: </source>
         <translation>Не удалось сохранить автозапуск XDG: </translation>
     </message>
