@@ -863,9 +863,14 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
     list->setHeaderLabels(
         {QCoreApplication::translate("Fora.Deck", "Name"), QCoreApplication::translate("Fora.Deck", "Path")});
     list->header()->setSectionResizeMode(QHeaderView::Stretch);
-    QObject::connect(list, &QTreeWidget::currentItemChanged, widget, [=](QTreeWidgetItem *item) {
+    // Ctrl-click can clear selection without moving the keyboard focus.
+    const auto selected_file = [list] {
+        const auto *item = list->selectedItems().value(0);
+        return item ? item->data(0, Qt::UserRole).toString() : QString{};
+    };
+    QObject::connect(list, &QTreeWidget::itemSelectionChanged, widget, [=] {
         if (service->section() == "files")
-            service->select_file(item ? item->data(0, Qt::UserRole).toString() : QString{});
+            service->select_file(selected_file());
     });
     layout->addWidget(list, 1);
     auto sequence = std::make_shared<quint64>(0);
@@ -874,8 +879,7 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
         const auto display = [=](const QVector<file_match> &entries) {
             if (request != *sequence || service->section() != "files")
                 return;
-            const auto selected_path =
-                list->currentItem() ? list->currentItem()->data(0, Qt::UserRole).toString() : QString{};
+            const auto selected_path = selected_file();
             bool unchanged = list->topLevelItemCount() == entries.size();
             for (int i = 0; unchanged && i < list->topLevelItemCount(); ++i) {
                 const auto *item = list->topLevelItem(i);
@@ -926,9 +930,17 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
     const auto action = [=](const QString &title, const std::function<void(QString)> &callback) {
         auto *control = button(title);
         tools->addWidget(control);
+        const auto update_enabled = [=] {
+            control->setEnabled(list->selectionModel()->hasSelection() && !service->profile_busy() &&
+                                !service->restart_required());
+        };
+        QObject::connect(list, &QTreeWidget::itemSelectionChanged, control, update_enabled);
+        QObject::connect(service, &DesktopService::profile_state_changed, control, update_enabled);
+        update_enabled();
         QObject::connect(control, &QPushButton::clicked, widget, [=] {
-            if (!service->profile_busy() && !service->restart_required() && list->currentItem())
-                callback(list->currentItem()->data(0, Qt::UserRole).toString());
+            const auto path = selected_file();
+            if (!service->profile_busy() && !service->restart_required() && !path.isEmpty())
+                callback(path);
         });
     };
     const auto open = [=](const QString &path) {

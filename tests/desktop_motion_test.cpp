@@ -2580,6 +2580,42 @@ private slots:
         QVERIFY(!open->isEnabled());
     }
 
+    void saved_file_actions_ignore_a_deselected_row() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        const auto path = desktop.file("invoice.txt", "notes");
+        QVERIFY(!path.isEmpty());
+        service.files->save_files({path}, &service, [](const auto &result) { QCOMPARE(result.added.size(), 1); });
+        QTRY_VERIFY(!service.profile_busy());
+        service.navigate("files");
+        auto *list = desktop.window->findChild<QTreeWidget *>("my_files_list");
+        QVERIFY(list);
+        QTRY_COMPARE(list->topLevelItemCount(), 1);
+        const auto buttons = list->parentWidget()->findChildren<QPushButton *>();
+        const auto remove = std::ranges::find_if(buttons, [](const auto *button) {
+            return button->text() == QCoreApplication::translate("Fora.Deck", "Remove from My files");
+        });
+        QVERIFY(remove != buttons.end());
+        const auto position = list->visualItemRect(list->topLevelItem(0)).center();
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, position);
+        QVERIFY((*remove)->isEnabled());
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::ControlModifier, position);
+        QVERIFY(list->selectedItems().isEmpty());
+        (*remove)->click();
+        QVERIFY(!service.profile_busy());
+        QVERIFY(!(*remove)->isEnabled());
+        QVERIFY(service.selected_file().isEmpty());
+        QCOMPARE(list->topLevelItemCount(), 1);
+
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, position);
+        QCOMPARE(service.selected_file(), FileManager::saved_path_identity(path));
+        (*remove)->click();
+        QTRY_COMPARE(list->topLevelItemCount(), 0);
+        QVERIFY(!(*remove)->isEnabled());
+        QVERIFY(QFileInfo::exists(path));
+    }
+
     void saved_files_publish_one_batch_and_keep_unchanged_rows() {
         TestDesktop desktop;
         auto &service = *desktop.service;
