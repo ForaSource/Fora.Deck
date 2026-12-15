@@ -285,8 +285,14 @@ private slots:
         auto *market = window.findChild<foradeck::PluginMarket *>();
         auto *reload = page->findChild<QPushButton *>("refresh_plugins");
         QVERIFY(market && reload && page->findChild<QPushButton *>("uninstall_plugin"));
-        const auto *badge = page->findChild<QLabel *>("plugin_trust");
-        QVERIFY(badge && badge->property("official").toBool());
+        const auto *badge = page->findChild<QLabel *>("plugin_origin");
+        QVERIFY(badge);
+        QCOMPARE(badge->text(), QStringLiteral("Plugin market"));
+        QVERIFY(!badge->property("official").isValid());
+        QVERIFY(std::ranges::any_of(page->findChildren<QLabel *>(), [](const auto *label) {
+            return label->text().contains("Listed author: ForaSource") &&
+                   label->text().contains("JavaScript: isolated");
+        }));
         const auto answer = [page](QMessageBox::StandardButton choice) {
             QTimer::singleShot(0, page, [choice] {
                 auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());

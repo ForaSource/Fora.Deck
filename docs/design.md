@@ -80,7 +80,7 @@ the inspector briefly highlights the star. Each control reflects its state with 
 The **Plugins** page has two tabs. **My plugins** shows a marketplace shortcut and a short comparison when empty.
 Once packages are present, rows show their type and status. The details pane separates activation and access
 from file location and removal. **Plugin market** keeps search and type filters above the results.
-Trust labels use text so they remain readable without relying on color.
+The market badge identifies the source. A separate text label explains whether a plugin runs in isolation.
 
 ## Shared implementation
 

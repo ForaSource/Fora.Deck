@@ -4014,20 +4014,12 @@ Qt: %4
         <translation>Открыть маркет</translation>
     </message>
     <message>
-        <source>Official</source>
-        <translation>Официальный</translation>
+        <source>Listed author: %1</source>
+        <translation>Указанный автор: %1</translation>
     </message>
     <message>
-        <source>Trusted</source>
-        <translation>Доверенный</translation>
-    </message>
-    <message>
-        <source>Reviewed by developers</source>
-        <translation>Проверен разработчиками</translation>
-    </message>
-    <message>
-        <source>Market label based on the listed author and plugin type. Permissions are separate.</source>
-        <translation>Метка маркета зависит от указанного автора и типа плагина. Разрешения выдаются отдельно.</translation>
+        <source>The market lists the package. It does not verify the author or grant permissions.</source>
+        <translation>Пакет есть в маркете. Это не подтверждает авторство и не даёт разрешений.</translation>
     </message>
     <message>
         <source>Choose a plugin from the market or add a local manifest.</source>

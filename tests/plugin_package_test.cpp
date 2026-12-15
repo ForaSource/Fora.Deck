@@ -69,9 +69,7 @@ private slots:
         source.hashes["README.md"] = blob_id(readme);
         QVERIFY(source.read_metadata(json, readme));
         QCOMPARE(source.author, QStringLiteral("Someone"));
-        QCOMPARE(plugin_trust(source.author, source.package.kind), market_trust::reviewed);
-        QCOMPARE(plugin_trust("ForaSource", plugin_kind::native), market_trust::official);
-        QCOMPARE(plugin_trust("Someone", plugin_kind::javascript), market_trust::trusted);
+        QCOMPARE(source.package.kind, plugin_kind::native);
         QTemporaryDir profile;
         QVERIFY(!install_market_plugin(source, "code", "license", profile.path(), {}).error.isEmpty());
         QVERIFY(scan_plugin_packages(profile.path()).isEmpty());
@@ -94,7 +92,8 @@ private slots:
         QVERIFY(!plugin.read_metadata(json + " ", readme));
         QVERIFY(!plugin.read_metadata(json, readme + " "));
         QVERIFY(plugin.read_metadata(json, readme));
-        QCOMPARE(plugin_trust(plugin.author, plugin.package.kind), market_trust::official);
+        QCOMPARE(plugin.author, QStringLiteral("ForaSource"));
+        QCOMPARE(plugin.package.kind, plugin_kind::javascript);
         QCOMPARE(plugin.description, QStringLiteral("Sample theme."));
         QVERIFY(!install_market_plugin(plugin, "changed", license, profile.path(), {}).error.isEmpty());
         QVERIFY(scan_plugin_packages(profile.path()).isEmpty());

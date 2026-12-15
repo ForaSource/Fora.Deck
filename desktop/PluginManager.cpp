@@ -72,14 +72,10 @@ QLabel *plain_label(const QString &text, QWidget *parent = nullptr) {
     return label;
 }
 
-QLabel *trust_badge(const QString &author, plugin_kind kind) {
-    const auto trust = foradeck::plugin_trust(author, kind);
-    auto *badge = plain_label(trust == foradeck::market_trust::official  ? message("Official")
-                              : trust == foradeck::market_trust::trusted ? message("Trusted")
-                                                                         : message("Reviewed by developers"));
-    badge->setObjectName("plugin_trust");
-    badge->setProperty("official", trust == foradeck::market_trust::official);
-    badge->setToolTip(message("Market label based on the listed author and plugin type. Permissions are separate."));
+QLabel *market_badge() {
+    auto *badge = plain_label(message("Plugin market"));
+    badge->setObjectName("plugin_origin");
+    badge->setToolTip(message("The market lists the package. It does not verify the author or grant permissions."));
     return badge;
 }
 
@@ -350,11 +346,11 @@ void setup_market(PluginPage *page, PluginMarket &market, QListWidget *list, con
             info->addWidget(label(name, "application_title"));
             QStringList metadata;
             if (!plugin.author.isEmpty())
-                metadata << plugin.author;
-            metadata << (js ? "JavaScript" : "C++") << message("Version %1").arg(package.version);
+                metadata << message("Listed author: %1").arg(plugin.author);
+            metadata << trust_label(package.kind) << message("Version %1").arg(package.version);
             info->addWidget(label(metadata.join("   ·   "), "muted"));
             header->addLayout(info, 1);
-            header->addWidget(trust_badge(plugin.author, package.kind), 0, Qt::AlignVCenter);
+            header->addWidget(market_badge(), 0, Qt::AlignVCenter);
             body->addLayout(header);
             const auto description =
                 language == "ru" && !plugin.description_ru.isEmpty()
@@ -1302,7 +1298,7 @@ QWidget *PluginManager::create_page(QWidget *parent) {
                 identity->addWidget(label(selected->text(), "application_title"));
                 QStringList metadata;
                 if (!author.isEmpty())
-                    metadata.append(author);
+                    metadata.append(message("Listed author: %1").arg(author));
                 if (package.error.isEmpty() || native)
                     metadata.append(trust_label(package.kind));
                 if (!package.version.isEmpty())
@@ -1315,7 +1311,7 @@ QWidget *PluginManager::create_page(QWidget *parent) {
                 summary_row->addLayout(identity, 1);
                 content->addLayout(summary_row);
                 if (managed)
-                    content->addWidget(trust_badge(author, package.kind), 0, Qt::AlignLeft);
+                    content->addWidget(market_badge(), 0, Qt::AlignLeft);
                 content->addSpacing(4);
                 content->addWidget(divider());
                 auto *toggle = new QCheckBox(native ? message("Enable after restart") : message("Enabled"), details);

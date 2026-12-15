@@ -11,9 +11,6 @@
 class QNetworkAccessManager;
 
 namespace foradeck {
-enum class market_trust { official, trusted, reviewed };
-market_trust plugin_trust(const QString &author, plugin_kind kind);
-
 struct market_plugin {
     plugin_package package;
     QString author;

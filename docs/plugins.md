@@ -27,14 +27,9 @@ The market reads `plugins/<id>/manifest.json` or the C++ source template `manife
 For native plugins the registry currently accepts source code only. A source-only listing links to GitHub and needs a
 compatible build before it can be added manually. Fora.Deck does not run build scripts from the registry.
 
-| Market label | Meaning |
-| --- | --- |
-| Official | The listed author is ForaSource, for either plugin type. |
-| Trusted | Other JavaScript packages in the registry. |
-| Reviewed by developers | Other C++ packages in the registry. |
-
-These labels follow the registry's author and type metadata. The author comes from `author` in the
-manifest or the README's **Author** row. Labels do not verify a digital signature or grant permissions.
+The **Plugin market** badge identifies a registry listing, not a verified author or a code review.
+**Listed author** comes from the manifest or the README's **Author** row. The execution label explains
+whether the plugin runs in isolation. Neither label grants permissions or replaces native consent.
 Local imports receive no market label. Changing an installed manifest or entry invalidates its label.
 
 ### Local packages

@@ -55,12 +55,6 @@ QString addons_path(const QString &profile_directory, bool create) {
 }
 }
 
-market_trust plugin_trust(const QString &author, plugin_kind kind) {
-    if (author.compare("ForaSource", Qt::CaseInsensitive) == 0)
-        return market_trust::official;
-    return kind == plugin_kind::javascript ? market_trust::trusted : market_trust::reviewed;
-}
-
 QUrl market_plugin::github_url() const {
     return QUrl("https://github.com/" + repository + "/tree/" + revision + "/plugins/" + package.id);
 }
