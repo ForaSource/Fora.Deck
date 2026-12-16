@@ -1,3 +1,4 @@
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDir>
@@ -24,6 +25,7 @@
 #include <QSlider>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStyleOptionButton>
 #include <QSystemTrayIcon>
 #include <QTabBar>
 #include <QTemporaryDir>
@@ -446,6 +448,24 @@ void PluginPresentationTest::red_palette_themes_hover_and_dialog_contents() {
     const QList<QColor> actual{editor_form_color, editor_tab_color, categories_color, settings_page_color};
     const QList<QColor> expected{QColor("#ff5050"), QColor("#ffffff"), QColor("#ff5050"), QColor("#ff5050")};
     QCOMPARE(actual, expected);
+
+    for (const auto *name :
+         {"settings_general_category", "settings_appearance_category", "settings_library_category"}) {
+        auto *category = settings->findChild<QPushButton *>(name);
+        QVERIFY(category);
+        category->click();
+        const auto boxes = pages->currentWidget()->findChildren<QCheckBox *>();
+        QVERIFY(!boxes.isEmpty());
+        for (auto *box : boxes) {
+            if (!box->isEnabled())
+                continue;
+            box->setChecked(true);
+            QStyleOptionButton option;
+            option.initFrom(box);
+            const auto indicator = box->style()->subElementRect(QStyle::SE_CheckBoxIndicator, &option, box);
+            QCOMPARE(sample(*box, *box, {indicator.left(), indicator.center().y()}), QColor("#ffffff"));
+        }
+    }
 
     auto *profile_category = settings->findChild<QPushButton *>("settings_profile_category");
     auto *update_category = settings->findChild<QPushButton *>("settings_update_category");

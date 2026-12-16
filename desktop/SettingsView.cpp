@@ -1196,7 +1196,8 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                                     qMin(details->height() / 2 + 4, page->viewport()->height() / 2));
             });
         }
-        if (id == "settings_update" || id == "settings_profile" || id == "settings_storage")
+        // Only the first page exists when the settings region receives its theme.
+        if (index != 0)
             if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
                 presentation->apply_palette(page);
     };
