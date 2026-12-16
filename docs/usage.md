@@ -8,6 +8,8 @@ The quick tour opens the first time you open the library, including for existing
 If you start in the tray or quick search, the tour waits until you open the library.
 Close the window, press **Esc** at any step, or choose **Finish** to dismiss it for this profile.
 You can take the tour again from **Settings → Quick help**.
+Both **Quick help** and **About** link to the [ForaSource website](https://forasource.github.io/) and
+the [documentation index](README.md). To report a problem, open **About → Support**.
 
 To find installed applications, add one manually, or restore a complete profile backup, open the welcome screen
 from **Settings → General**.

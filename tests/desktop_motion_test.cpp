@@ -5,6 +5,7 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -202,6 +203,9 @@ bool choose_file_with_keyboard(QDialog *form, const QString &path) {
 
 class DesktopMotionTest : public QObject {
     Q_OBJECT
+signals:
+    void link_opened(const QUrl &url);
+
 private slots:
     void initTestCase() {
         qApp->setStyle("Fusion");
@@ -4467,6 +4471,64 @@ private slots:
             return viewport->rect().intersected(rect).height();
         };
         QTRY_COMPARE_WITH_TIMEOUT(visible_height(), qMin(details->height(), viewport->height()), 1000);
+    }
+
+    void settings_hints_and_links() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.trigger("settings");
+        auto *dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        auto *hint = dialog->findChild<QLabel *>("language_restart_hint");
+        auto *language = dialog->findChild<QComboBox *>();
+        QVERIFY(hint && language && language->property("setting_key") == "interface/language");
+        QVERIFY(!hint->isVisible());
+        const auto initial = language->currentIndex();
+        language->setCurrentIndex((initial + 1) % language->count());
+        QVERIFY(hint->isVisible());
+        language->setCurrentIndex(initial);
+        QVERIFY(!hint->isVisible());
+
+        auto *files = dialog->findChild<QPushButton *>("settings_files_category");
+        QVERIFY(files);
+        files->click();
+        auto *mode = dialog->findChild<QComboBox *>("file_search_mode");
+        auto *scope = dialog->findChild<QLabel *>("file_search_scope");
+        QVERIFY(mode && scope);
+        QSet<QString> descriptions;
+        for (const auto *value : {"off", "basic", "full"}) {
+            mode->setCurrentIndex(mode->findData(value));
+            QVERIFY(!scope->text().isEmpty());
+            descriptions.insert(scope->text());
+        }
+        QCOMPARE(descriptions.size(), 3);
+        QVERIFY(!desktop.service->files->is_enabled());
+
+#ifdef Q_OS_WIN
+        // Windows opens URLs through Qt. Intercept the request without launching a browser.
+        QSignalSpy opened(this, &DesktopMotionTest::link_opened);
+        QDesktopServices::setUrlHandler("https", this, "link_opened");
+        const auto restore_handler = qScopeGuard([] { QDesktopServices::unsetUrlHandler("https"); });
+#endif
+        for (const auto &name : {QStringLiteral("settings_help"), QStringLiteral("settings_about")}) {
+            auto *category = dialog->findChild<QPushButton *>(name + "_category");
+            QVERIFY(category);
+            category->click();
+            auto *page = dialog->findChild<QWidget *>(name);
+            QVERIFY(page);
+            const auto links = page->findChildren<QPushButton *>();
+            for (const auto &url : {QUrl("https://forasource.github.io/"),
+                                    QUrl("https://github.com/ForaSource/Fora.Deck/blob/main/docs/README.md")}) {
+                const auto link = std::ranges::find(links, url.toString(), &QWidget::toolTip);
+                QVERIFY(link != links.end() && (*link)->isVisible());
+#ifdef Q_OS_WIN
+                (*link)->click();
+                QCOMPARE(opened.size(), 1);
+                QCOMPARE(opened.takeFirst().first().toUrl(), url);
+#endif
+            }
+        }
+        dialog->reject();
     }
 
     void settings_pages_fit() {

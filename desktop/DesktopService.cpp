@@ -1434,7 +1434,7 @@ QString DesktopService::diagnostics_text() const {
                        .arg(QCoreApplication::applicationVersion())
                        .arg(current_schema_version)
                        .arg(foradeck::profile_schema_version)
-                       .arg(library_file, settings.fileName(), mode,
+                       .arg(QDir::toNativeSeparators(library_file), QDir::toNativeSeparators(settings.fileName()), mode,
                             safe_mode() ? QCoreApplication::translate("Fora.Deck", "Yes")
                                         : QCoreApplication::translate("Fora.Deck", "No"));
     if (last_failure.source != operation_error_source::none)

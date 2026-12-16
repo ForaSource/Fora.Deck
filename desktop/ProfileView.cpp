@@ -288,30 +288,24 @@ QWidget *profile_view(const ui_context &context, QWidget *const parent) {
     auto *export_button =
         button(QCoreApplication::translate("Fora.Deck", "Export safe diagnostics…"), nullptr, "export");
     layout->addWidget(export_button, 0, Qt::AlignLeft);
-    layout->addWidget(
-        label(QCoreApplication::translate(
-                  "Fora.Deck",
-                  "The diagnostic export contains service versions, mode, and error codes. It excludes the application "
-                  "catalog, arguments, settings contents, and tokens."),
-              "muted"));
+    layout->addWidget(label(QCoreApplication::translate(
+                                "Fora.Deck", "The report includes local profile paths. Check them before sharing it."),
+                            "caption"));
     settings_section(layout, QCoreApplication::translate("Fora.Deck", "Complete profile backup"));
-    layout->addWidget(
-        label(QCoreApplication::translate(
-                  "Fora.Deck",
-                  "A profile backup includes applications, all tags, scenarios, history, and settings. It contains "
-                  "private paths and arguments. Native module files and system-stored tokens are not included."),
-              "muted"));
+    layout->addWidget(label(
+        QCoreApplication::translate(
+            "Fora.Deck", "Backups include the library, scenarios, workspaces, history and settings, including private "
+                         "paths and arguments. Copy documents and plugins separately. Tokens are excluded."),
+        "muted"));
     auto *backup = button(QCoreApplication::translate("Fora.Deck", "Back up profile…"), nullptr, "export");
     auto *restore = button(QCoreApplication::translate("Fora.Deck", "Restore profile…"), nullptr, "import");
     settings_actions(layout, {backup, restore});
     settings_section(layout, QCoreApplication::translate("Fora.Deck", "Recover application paths"));
     layout->addWidget(
         label(QCoreApplication::translate(
-                  "Fora.Deck",
-                  "After moving a folder, preview replacement paths for missing applications. To replace one target, "
-                  "select its missing application in the library."),
+                  "Fora.Deck", "If you moved a folder, review the new application paths before applying them."),
               "muted"));
-    auto *recover = button(QCoreApplication::translate("Fora.Deck", "Recover moved folder…"));
+    auto *recover = button(QCoreApplication::translate("Fora.Deck", "Recover moved folder…"), nullptr, "folder");
     layout->addWidget(recover, 0, Qt::AlignLeft);
     auto *restart_hint =
         label(QCoreApplication::translate(
@@ -319,7 +313,7 @@ QWidget *profile_view(const ui_context &context, QWidget *const parent) {
                   "The profile was restored. Restart Fora.Deck to apply its settings before making further changes."),
               "muted");
     layout->addWidget(restart_hint);
-    layout->addStretch();
+    layout->addStretch(1);
     const auto update = [=] {
         const auto text = service->diagnostics_text();
         if (diagnostics->toPlainText() != text)

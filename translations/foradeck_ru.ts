@@ -300,10 +300,6 @@
         <translation>Последняя ошибка операции в этом сеансе: %1</translation>
     </message>
     <message>
-        <source>Unavailable sources are checked about every 30 seconds. Returning sources refresh separately from the regular index refresh.</source>
-        <translation>Доступность источников проверяется примерно каждые 30 секунд. Вернувшиеся источники обновляются отдельно от планового обновления индекса.</translation>
-    </message>
-    <message>
         <source>File index diagnostics</source>
         <translation>Диагностика файлового индекса</translation>
     </message>
@@ -368,10 +364,6 @@
         <translation>Поиск, вычисление или путь</translation>
     </message>
     <message>
-        <source>Show quick search from any application</source>
-        <translation>Открыть быстрый поиск из любого приложения</translation>
-    </message>
-    <message>
         <source>Quick search</source>
         <translation>Быстрый поиск</translation>
     </message>
@@ -404,16 +396,8 @@
         <translation>Сохранённый токен GitHub не найден. Сохраните новый токен или удалите его из настроек обновлений.</translation>
     </message>
     <message>
-        <source>Paste a GitHub Personal Access Token</source>
-        <translation>Вставьте личный токен доступа GitHub</translation>
-    </message>
-    <message>
         <source>Personal GitHub token (optional)</source>
         <translation>Личный токен GitHub (необязательно)</translation>
-    </message>
-    <message>
-        <source>For public releases, use a token without additional permissions. It is sent only to the GitHub API.</source>
-        <translation>Для публичных релизов используйте токен без дополнительных разрешений. Он передаётся только в GitHub API.</translation>
     </message>
     <message>
         <source>Save token</source>
@@ -422,18 +406,6 @@
     <message>
         <source>Delete token</source>
         <translation>Удалить токен</translation>
-    </message>
-    <message>
-        <source>A personal token is saved in the system secret store.</source>
-        <translation>Личный токен сохранён в системном хранилище секретов.</translation>
-    </message>
-    <message>
-        <source>No token saved. Update checks use unauthenticated requests.</source>
-        <translation>Токен не сохранён. Обновления проверяются без авторизации.</translation>
-    </message>
-    <message>
-        <source>Save token and Delete token take effect immediately. The token is not stored in the settings file or library export.</source>
-        <translation>Кнопки сохранения и удаления токена действуют сразу. Токен не попадает в файл настроек и экспорт библиотеки.</translation>
     </message>
     <message>
         <source>Saving token…</source>
@@ -1438,20 +1410,12 @@ Applications: %1</source>
         <translation>Убрать из избранного</translation>
     </message>
     <message>
-        <source>Application behavior</source>
-        <translation>Поведение приложения</translation>
-    </message>
-    <message>
         <source>Start at login</source>
         <translation>Запускать при входе в систему</translation>
     </message>
     <message>
         <source>Minimize to tray on close</source>
         <translation>Сворачивать в трей при закрытии</translation>
-    </message>
-    <message>
-        <source>After launching an application</source>
-        <translation>После запуска приложения</translation>
     </message>
     <message>
         <source>Keep window in background</source>
@@ -1467,11 +1431,11 @@ Applications: %1</source>
     </message>
     <message>
         <source>Switch to the open window</source>
-        <translation>Перейти к открытому окну</translation>
+        <translation>Показать открытое окно</translation>
     </message>
     <message>
         <source>Open a new instance</source>
-        <translation>Открыть новый экземпляр</translation>
+        <translation>Запустить ещё раз</translation>
     </message>
     <message>
         <source>At startup</source>
@@ -1487,7 +1451,7 @@ Applications: %1</source>
     </message>
     <message>
         <source>Appearance</source>
-        <translation>Оформление</translation>
+        <translation>Внешний вид</translation>
     </message>
     <message>
         <source>Theme</source>
@@ -1506,28 +1470,12 @@ Applications: %1</source>
         <translation>Системная</translation>
     </message>
     <message>
-        <source>Windows 11 system window material</source>
-        <translation>Системный материал рамки Windows 11</translation>
-    </message>
-    <message>
-        <source>Windows 10 uses a standard opaque frame. The list and text remain opaque.</source>
-        <translation>В Windows 10 используется обычная непрозрачная рамка. Список и текст остаются непрозрачными.</translation>
-    </message>
-    <message>
         <source>Text size</source>
         <translation>Размер текста</translation>
     </message>
     <message>
         <source>Visible results in quick search</source>
-        <translation>Количество видимых результатов быстрого поиска</translation>
-    </message>
-    <message>
-        <source>Scroll to see more results. The height is limited by the screen size.</source>
-        <translation>Прокрутите список, чтобы увидеть остальные результаты. Высота ограничена размером экрана.</translation>
-    </message>
-    <message>
-        <source>Short, smooth transitions follow available system animation settings.</source>
-        <translation>Короткие плавные переходы учитывают доступные системные настройки анимации.</translation>
+        <translation>Число строк в быстром поиске</translation>
     </message>
     <message>
         <source>Keyboard shortcuts</source>
@@ -1546,10 +1494,6 @@ Applications: %1</source>
         <translation>Действия</translation>
     </message>
     <message>
-        <source>Show the library from any application</source>
-        <translation>Показать библиотеку из любого приложения</translation>
-    </message>
-    <message>
         <source>Search the library</source>
         <translation>Поиск в библиотеке</translation>
     </message>
@@ -1560,10 +1504,6 @@ Applications: %1</source>
     <message>
         <source>On Wayland, assign a desktop shortcut to the Fora.Deck command. It opens the running library. The built-in global shortcut is available on X11.</source>
         <translation>В Wayland назначьте сочетание в настройках рабочего стола для команды Fora.Deck. Она открывает уже запущенную библиотеку. Встроенное глобальное сочетание доступно в X11.</translation>
-    </message>
-    <message>
-        <source>An empty field disables the shortcut. Application actions use the selected library entry. Text editing keys keep their usual behavior in text fields. ↑↓ selects a row. Escape clears the search and is reserved.</source>
-        <translation>Пустое поле отключает сочетание. Действия выполняются с выбранным приложением в библиотеке. В текстовых полях клавиши редактирования работают как обычно. ↑↓ выбирают строку. Escape очищает поиск и не может быть переназначен.</translation>
     </message>
     <message>
         <source>Application sources</source>
@@ -1650,36 +1590,8 @@ Applications: %1</source>
         <translation>Обновление</translation>
     </message>
     <message>
-        <source>Version </source>
-        <translation>Версия </translation>
-    </message>
-    <message>
-        <source>Application library for Windows and Linux</source>
-        <translation>Библиотека приложений для Windows и Linux</translation>
-    </message>
-    <message>
-        <source>Applications, tags, and scenarios in one place. The catalog is stored locally; no internet connection is required.</source>
-        <translation>Приложения, теги и сценарии в одном месте. Каталог хранится локально; интернет для работы не требуется.</translation>
-    </message>
-    <message>
-        <source>Open GitHub ↗</source>
-        <translation>Открыть GitHub ↗</translation>
-    </message>
-    <message>
-        <source>Report an issue ↗</source>
-        <translation>Сообщить о проблеме ↗</translation>
-    </message>
-    <message>
         <source>Technologies and licenses</source>
         <translation>Технологии и лицензии</translation>
-    </message>
-    <message>
-        <source>Qt %1 · C++23 · SQLite · QtKeychain · Inter
-Fora.Deck — MIT; Inter — OFL 1.1
-Third-party licenses are included with the application.</source>
-        <translation>Qt %1 · C++23 · SQLite · QtKeychain · Inter
-Fora.Deck — MIT; Inter — OFL 1.1
-Лицензии сторонних компонентов включены в поставку приложения.</translation>
     </message>
     <message>
         <source>Fora.Deck settings</source>
@@ -1692,10 +1604,6 @@ Fora.Deck — MIT; Inter — OFL 1.1
     <message>
         <source>General</source>
         <translation>Общие</translation>
-    </message>
-    <message>
-        <source>Appearance settings</source>
-        <translation>Внешний вид</translation>
     </message>
     <message>
         <source>Plugins</source>
@@ -1796,10 +1704,6 @@ Fora.Deck — MIT; Inter — OFL 1.1
     <message>
         <source>System language</source>
         <translation>Язык системы</translation>
-    </message>
-    <message>
-        <source>Language changes take effect after restarting Fora.Deck.</source>
-        <translation>Изменение языка применяется после перезапуска Fora.Deck.</translation>
     </message>
     <message>
         <source>Check for updates</source>
@@ -2412,16 +2316,8 @@ Technical reason: %3</source>
         <translation>Экспорт диагностики…</translation>
     </message>
     <message>
-        <source>The diagnostic export contains service versions, mode, and error codes. It excludes the application catalog, arguments, settings contents, and tokens.</source>
-        <translation>Диагностический отчёт содержит версии служебных компонентов, режим работы и коды ошибок. Каталог приложений, аргументы, содержимое настроек и токены в него не входят.</translation>
-    </message>
-    <message>
         <source>Complete profile backup</source>
         <translation>Полная резервная копия профиля</translation>
-    </message>
-    <message>
-        <source>A profile backup includes applications, all tags, scenarios, history, and settings. It contains private paths and arguments. Native module files and system-stored tokens are not included.</source>
-        <translation>Резервная копия профиля включает приложения, все теги, сценарии, историю и настройки. Она содержит личные пути и аргументы. Файлы нативных модулей и токены из системного хранилища в неё не входят.</translation>
     </message>
     <message>
         <source>Back up profile…</source>
@@ -2434,10 +2330,6 @@ Technical reason: %3</source>
     <message>
         <source>Recover application paths</source>
         <translation>Восстановление путей приложений</translation>
-    </message>
-    <message>
-        <source>After moving a folder, preview replacement paths for missing applications. To replace one target, select its missing application in the library.</source>
-        <translation>После переноса папки проверьте новые пути к недоступным приложениям. Чтобы указать новый файл для одного приложения, выберите его в библиотеке.</translation>
     </message>
     <message>
         <source>Recover moved folder…</source>
@@ -2560,10 +2452,6 @@ Technical reason: %3</source>
         <translation>Каталог JSON</translation>
     </message>
     <message>
-        <source>JSON saves applications, parameters, favorites, and tags. Review the entries and conflict policy before importing. Matching configurations are skipped by default. Applications are never launched automatically.</source>
-        <translation>JSON сохраняет приложения, параметры, избранное и теги. Перед импортом просмотрите записи и выберите правило обработки совпадений. По умолчанию совпадающие конфигурации пропускаются. Приложения никогда не запускаются автоматически.</translation>
-    </message>
-    <message>
         <source>Mixed means keep each application&apos;s current value.</source>
         <translation>Смешанное состояние сохраняет текущее значение каждого приложения.</translation>
     </message>
@@ -2593,7 +2481,7 @@ Technical reason: %3</source>
     </message>
     <message>
         <source>Reset discovery exclusions</source>
-        <translation>Сбросить исключения обнаружения</translation>
+        <translation>Сбросить исключения</translation>
     </message>
     <message>
         <source>Review applications before import</source>
@@ -2842,10 +2730,6 @@ Technical reason: %3</source>
     <message>
         <source>Remove “%1” from the library? The application files will be kept.</source>
         <translation>Удалить «%1» из библиотеки? Файлы приложения будут сохранены.</translation>
-    </message>
-    <message>
-        <source>Assign a global shortcut in the application or scenario editor. An empty shortcut disables it.</source>
-        <translation>Назначьте глобальное сочетание клавиш в редакторе приложения или сценария. Чтобы отключить сочетание, оставьте поле пустым.</translation>
     </message>
     <message>
         <source>Not assigned</source>
@@ -3176,16 +3060,8 @@ Technical reason: %3</source>
         <translation>Оставить все</translation>
     </message>
     <message>
-        <source>Applications are checked in the background at every startup. New applications are offered for selection. Applications removed from the library are not offered again. Changed sources will be used after saving settings.</source>
-        <translation>При каждом запуске приложения проверяются в фоне. Новые приложения предлагаются на выбор. Удалённые из библиотеки больше не предлагаются. Изменённые источники будут использованы после сохранения настроек.</translation>
-    </message>
-    <message>
         <source>Ask before removing uninstalled applications from the library</source>
-        <translation>Спрашивать перед удалением из библиотеки приложений, удалённых с компьютера</translation>
-    </message>
-    <message>
-        <source>When disabled, confirmed missing applications are removed automatically. Unavailable drives and uncertain targets are kept.</source>
-        <translation>Если выключено, подтверждённо отсутствующие приложения убираются автоматически. Записи на недоступных дисках и сомнительные случаи сохраняются.</translation>
+        <translation>Спрашивать, убирать ли из библиотеки удалённые приложения</translation>
     </message>
     <message>
         <source>Could not save discovery exclusions.</source>
@@ -3193,11 +3069,7 @@ Technical reason: %3</source>
     </message>
     <message>
         <source>Automatically remove unavailable applications without icons</source>
-        <translation>Автоматически удалять недоступные приложения без иконок</translation>
-    </message>
-    <message>
-        <source>Runs at startup and during application scans.</source>
-        <translation>Очистка выполняется при запуске и сканировании приложений.</translation>
+        <translation>Автоматически убирать недоступные приложения без значков</translation>
     </message>
     <message>
         <source>Removed unavailable applications without icons: %1.</source>
@@ -3228,14 +3100,6 @@ Technical reason: %3</source>
         <translation>Канал обновлений</translation>
     </message>
     <message>
-        <source>Stable includes published stable releases. Preview also includes pre-releases. Changing the channel takes effect immediately and cancels any current update request.</source>
-        <translation>В стабильном канале выходят только готовые версии, в предварительном доступны и тестовые. Смена канала сразу отменяет текущую проверку или загрузку.</translation>
-    </message>
-    <message>
-        <source>Checks GitHub Releases at startup and on request for the selected channel. Results are cached for 60 seconds without a token or 5 seconds with a token.</source>
-        <translation>Fora.Deck проверяет обновления на GitHub при запуске и по запросу. Результат хранится 60 секунд без токена и 5 секунд с токеном.</translation>
-    </message>
-    <message>
         <source>Channel changed. Check for updates.</source>
         <translation>Канал изменён. Проверьте обновления.</translation>
     </message>
@@ -3262,10 +3126,6 @@ Technical reason: %3</source>
     <message>
         <source>Results limited. Open folder</source>
         <translation>Выдача ограничена. Открыть папку</translation>
-    </message>
-    <message>
-        <source>Wayland shortcuts request permission through the GlobalShortcuts portal when supported. If refused or unavailable, bind foradeck --overlay in system keyboard settings: KDE: Keyboard → Shortcuts; GNOME: Keyboard → Custom Shortcuts; Xfce: Keyboard → Application Shortcuts. Use foradeck for the library.</source>
-        <translation>При поддержке Wayland горячие клавиши запрашивают разрешение через портал GlobalShortcuts. При отказе или недоступности задайте foradeck --overlay в системных настройках: KDE: Клавиатура → Комбинации клавиш; GNOME: Клавиатура → Пользовательские комбинации; Xfce: Клавиатура → Комбинации клавиш приложений. Для библиотеки используйте foradeck.</translation>
     </message>
     <message>
         <source>Refresh availability</source>
@@ -3320,18 +3180,6 @@ Technical reason: %3</source>
         <translation>База данных каталога</translation>
     </message>
     <message>
-        <source>Current mode: installed</source>
-        <translation>Текущий режим: установленное приложение</translation>
-    </message>
-    <message>
-        <source>Current mode: portable</source>
-        <translation>Текущий режим: portable</translation>
-    </message>
-    <message>
-        <source>Installed mode uses your operating system&apos;s user data folders. A portable.flag next to the executable selects the data folder beside it. An AppImage uses &lt;AppImage&gt;.data beside the image. Moving the executable alone does not transfer installed-mode data; use a complete profile backup to move your library.</source>
-        <translation>Установленное приложение использует пользовательские каталоги данных ОС. Файл portable.flag рядом с исполняемым файлом выбирает папку data рядом с ним. AppImage использует папку &lt;AppImage&gt;.data рядом с образом. Перемещение одного исполняемого файла не переносит данные установленной программы; для переноса библиотеки используйте полную резервную копию профиля.</translation>
-    </message>
-    <message>
         <source>No additional folders</source>
         <translation>Дополнительных папок нет</translation>
     </message>
@@ -3346,10 +3194,6 @@ Technical reason: %3</source>
     <message>
         <source>Settings file</source>
         <translation>Файл настроек</translation>
-    </message>
-    <message>
-        <source>Your library, tags, scenarios and settings are stored on this computer. Fora.Deck does not upload your catalog. Update checks contact GitHub; your saved access token is kept in the system credential store.</source>
-        <translation>Библиотека, теги, сценарии и настройки хранятся на этом компьютере. Fora.Deck не загружает каталог в сеть. Проверка обновлений обращается к GitHub; сохранённый токен доступа хранится в системном хранилище учётных данных.</translation>
     </message>
     <message>
         <source>Delay</source>
@@ -3396,32 +3240,12 @@ Technical reason: %3</source>
         <translation>Рабочая папка недоступна.</translation>
     </message>
     <message>
-        <source>Create a scenario from the Scenarios section. Add applications in launch order, set each delay and choose a launch profile. Disabled steps are skipped. Fix the listed problems before running. Success means the launch request was accepted, not that the application finished loading. Stop skips remaining steps and keeps already opened applications running.</source>
-        <translation>Создайте сценарий в разделе «Сценарии». Добавьте приложения по порядку, задайте задержки и профили запуска. Выключенные шаги пропускаются. Перед запуском исправьте перечисленные проблемы. Успех означает принятие команды запуска, а не завершение загрузки приложения. Остановка пропускает оставшиеся шаги; уже открытые приложения продолжают работать.</translation>
-    </message>
-    <message>
-        <source>Create tags in the sidebar or application editor. A tag has up to 64 characters without spaces, commas or #. Select several applications with Ctrl or Shift to edit their tags together. Removing a tag keeps the applications.</source>
-        <translation>Создавайте теги в боковом меню или редакторе приложения. Тег содержит до 64 символов без пробелов, запятых и #. Выделите несколько приложений с Ctrl или Shift для изменения тегов сразу у всех. Удаление тега сохраняет приложения.</translation>
-    </message>
-    <message>
-        <source>Open Settings → Keyboard shortcuts to see or change the current bindings. Clear a binding to disable it. Assign application and scenario shortcuts in their editors. A shortcut already used by Fora.Deck or another application may be refused. On Wayland, system permission or a desktop shortcut may be required.</source>
-        <translation>Откройте «Настройки → Горячие клавиши» для просмотра и изменения сочетаний. Очистите поле, чтобы отключить сочетание. Клавиши для приложений и сценариев назначаются в их редакторах. Занятое сочетание может быть отклонено. На Wayland может потребоваться системное разрешение или настройка сочетания в среде рабочего стола.</translation>
-    </message>
-    <message>
         <source>Quick help</source>
         <translation>Краткая справка</translation>
     </message>
     <message>
-        <source>Type an application name, alias or filename. Use #work to require a tag and -#games to exclude one; combine them with text. Clear filters to search the whole library. Quick search also accepts file paths and calculations such as (2 + 3) * 4; Enter copies the result.</source>
-        <translation>Введите название, псевдоним или имя файла приложения. #работа требует тег, а -#игры исключает его; их можно сочетать с текстом. Сбросьте фильтры для поиска по всей библиотеке. Быстрый поиск также принимает пути и выражения вроде (2 + 3) * 4; Enter копирует результат.</translation>
-    </message>
-    <message>
         <source>Copy version and environment</source>
-        <translation>Копировать версию и окружение</translation>
-    </message>
-    <message>
-        <source>Open documentation ↗</source>
-        <translation>Открыть документацию ↗</translation>
+        <translation>Скопировать версию и данные ОС</translation>
     </message>
     <message>
         <source>Version and environment copied.</source>
@@ -3662,10 +3486,6 @@ Qt: %4
         <translation>Добавить диск</translation>
     </message>
     <message>
-        <source>Filename masks: * matches any number of characters; ? matches one character. Examples: *.pdf, report-??.txt. Other characters are literal.</source>
-        <translation>Маски имени файла: * — любое число символов; ? — один символ. Примеры: *.pdf, report-??.txt. Остальные символы ищутся буквально.</translation>
-    </message>
-    <message>
         <source>Remove folder</source>
         <translation>Убрать папку</translation>
     </message>
@@ -3731,7 +3551,7 @@ Qt: %4
     </message>
     <message>
         <source>Maximum results in the Files tab</source>
-        <translation>Максимум результатов во вкладке «Файлы»</translation>
+        <translation>Лимит результатов в «Файлах»</translation>
     </message>
     <message>
         <source>Custom</source>
@@ -3742,12 +3562,8 @@ Qt: %4
         <translation>Свой лимит результатов для файлов</translation>
     </message>
     <message>
-        <source>Off by default. Basic: Desktop, Documents and Downloads, including all subfolders; other local drives are checked only at the root and one folder level below it (max-depth=1). Full: all accessible local drives recursively. Not recommended: indexing can take a long time.</source>
-        <translation>По умолчанию выключен. Базовый: рабочий стол, документы и загрузки со всеми вложенными папками; остальные локальные диски — только корень и один уровень папок (max-depth=1). Полный: все доступные локальные диски рекурсивно. Не рекомендуется: индексация может занять много времени.</translation>
-    </message>
-    <message>
         <source>Additional recursive folders</source>
-        <translation>Дополнительные папки для рекурсивной проверки</translation>
+        <translation>Дополнительные папки с подпапками</translation>
     </message>
     <message>
         <source>Excluded folders and files</source>
@@ -3756,14 +3572,6 @@ Qt: %4
     <message>
         <source>Add file</source>
         <translation>Добавить файл</translation>
-    </message>
-    <message>
-        <source>Additional folders expand the selected scope. Exclusions are applied afterwards and always win, including inside additional folders. Excluding a folder excludes all its subfolders. These rules take effect after Save.</source>
-        <translation>Дополнительные папки расширяют область проверки. Исключения применяются после выбора области и всегда имеют приоритет, в том числе внутри дополнительных папок. Исключение папки исключает все вложенные папки. Правила применяются после сохранения.</translation>
-    </message>
-    <message>
-        <source>The index is saved locally and refreshes no sooner than every 6 hours, or on manual request. Search remains available during indexing. When the scan finishes, the results update automatically. Supported working-file formats are indexed; unavailable locations and symbolic links are skipped.</source>
-        <translation>Индекс сохраняется локально и обновляется не чаще раза в 6 часов или по ручному запросу. Во время индексации поиск доступен. После сканирования результаты обновятся автоматически. Индексируются поддерживаемые форматы рабочих файлов; недоступные пути и символические ссылки пропускаются.</translation>
     </message>
     <message>
         <source>Choose an absolute file or folder path.</source>
@@ -3784,10 +3592,6 @@ Qt: %4
     <message>
         <source>File index is up to date</source>
         <translation>Файловый индекс актуален</translation>
-    </message>
-    <message>
-        <source>By ForaSource</source>
-        <translation>Автор: ForaSource</translation>
     </message>
     <message>
         <source>↑↓ Select · Enter Open · Esc Close · %1 Quick search</source>
@@ -4340,6 +4144,168 @@ Qt: %4
     <message>
         <source>Could not save plugin permissions. Check the settings again after restarting.</source>
         <translation>Не удалось сохранить разрешения плагина. Проверьте их после перезапуска.</translation>
+    </message>
+    <message>
+        <source>Restart Fora.Deck to apply the new language.</source>
+        <translation>Перезапустите Fora.Deck, чтобы сменить язык.</translation>
+    </message>
+    <message>
+        <source>Startup and closing</source>
+        <translation>Запуск и закрытие</translation>
+    </message>
+    <message>
+        <source>Launching applications</source>
+        <translation>Запуск приложений</translation>
+    </message>
+    <message>
+        <source>After launch</source>
+        <translation>Окно после запуска</translation>
+    </message>
+    <message>
+        <source>Use the Windows 11 window backdrop</source>
+        <translation>Использовать системный фон окна Windows 11</translation>
+    </message>
+    <message>
+        <source>If Wayland blocks global shortcuts, bind foradeck and foradeck --overlay in your system settings.</source>
+        <translation>Если Wayland блокирует сочетания, назначьте их в настройках системы для команд foradeck и foradeck --overlay.</translation>
+    </message>
+    <message>
+        <source>Clear a field to disable its shortcut. Esc is reserved.</source>
+        <translation>Очистите поле, чтобы отключить сочетание. Клавиша Esc зарезервирована.</translation>
+    </message>
+    <message>
+        <source>Select an item and choose Edit to assign a shortcut.</source>
+        <translation>Выберите строку и нажмите «Изменить», чтобы назначить сочетание.</translation>
+    </message>
+    <message>
+        <source>Library cleanup</source>
+        <translation>Очистка библиотеки</translation>
+    </message>
+    <message>
+        <source>Cleanup runs during scans. Entries on disconnected drives are kept.</source>
+        <translation>Очистка выполняется при сканировании. Записи с отключённых дисков сохраняются.</translation>
+    </message>
+    <message>
+        <source>JSON includes applications, launch options, favorites and tags. Review changes before importing.</source>
+        <translation>В JSON входят приложения, параметры запуска, избранное и теги. Перед импортом можно проверить записи.</translation>
+    </message>
+    <message>
+        <source>Portable mode keeps your profile next to Fora.Deck. Keep the data folder when updating.</source>
+        <translation>В переносном режиме профиль хранится рядом с Fora.Deck. При обновлении сохраните папку с данными.</translation>
+    </message>
+    <message>
+        <source>Your profile is stored locally in your user account. Use a profile backup to move it to another computer.</source>
+        <translation>Профиль хранится на этом компьютере в папке пользователя. Для переноса создайте резервную копию в разделе «Профиль».</translation>
+    </message>
+    <message>
+        <source>Desktop, Documents and Downloads include all subfolders. Elsewhere, only drive roots and their immediate subfolders are scanned.</source>
+        <translation>Рабочий стол, документы и загрузки проверяются целиком. На остальных дисках поиск охватывает корень и первый уровень папок.</translation>
+    </message>
+    <message>
+        <source>All folders on accessible local drives are scanned. This can take a long time.</source>
+        <translation>Проверяются все папки на доступных локальных дисках. Это может занять много времени.</translation>
+    </message>
+    <message>
+        <source>Choose Basic or Full and save to show Files in the library and quick search.</source>
+        <translation>Выберите режим и сохраните настройки, чтобы раздел «Файлы» появился в библиотеке и быстром поиске.</translation>
+    </message>
+    <message>
+        <source>Exclusions override additional folders and apply to all subfolders.</source>
+        <translation>Исключения действуют и в дополнительных папках, включая все подпапки.</translation>
+    </message>
+    <message>
+        <source>Save changes before refreshing the index. You can keep searching during a scan.</source>
+        <translation>Сохраните изменения перед обновлением индекса. Во время сканирования поиск доступен.</translation>
+    </message>
+    <message>
+        <source>Could not open %1 in the browser.</source>
+        <translation>Не удалось открыть %1 в браузере.</translation>
+    </message>
+    <message>
+        <source>Documentation</source>
+        <translation>Документация</translation>
+    </message>
+    <message>
+        <source>Search by name or alias. Add #work to include a tag or -#games to exclude one. Hold Ctrl or Shift to select several entries and edit their tags together.</source>
+        <translation>Ищите по названию или псевдониму. Запрос #работа -#игры покажет записи с тегом «работа» без тега «игры». Для группового выбора используйте Ctrl или Shift.</translation>
+    </message>
+    <message>
+        <source>Type @ to find a workspace. Enter a calculation like (2 + 3) * 4 and press Enter to copy the result.</source>
+        <translation>Введите @ для поиска рабочих пространств или выражение вроде (2 + 3) * 4 для расчёта. Нажмите Enter, чтобы скопировать результат расчёта.</translation>
+    </message>
+    <message>
+        <source>Enable file search in settings and switch to Files. Try *.pdf for all PDFs or report-??.txt for two characters after the dash.</source>
+        <translation>Включите файловый поиск и выберите «Файлы». Запрос *.pdf найдёт PDF-файлы, а отчёт-??.txt — файлы вида отчёт-01.txt.</translation>
+    </message>
+    <message>
+        <source>Arrange applications in launch order and set delays between steps. Stopping a scenario leaves opened applications running.</source>
+        <translation>Задайте порядок запуска приложений и задержки между шагами. При остановке сценария открытые приложения продолжат работать.</translation>
+    </message>
+    <message>
+        <source>Change shortcuts in Settings → Keyboard shortcuts. You can also assign one in an application or scenario editor.</source>
+        <translation>Меняйте сочетания в разделе «Горячие клавиши». Для приложения или сценария их также можно задать в редакторе.</translation>
+    </message>
+    <message>
+        <source>Version %1 · ForaSource</source>
+        <translation>Версия %1 · ForaSource</translation>
+    </message>
+    <message>
+        <source>Application launcher and file search for Windows and Linux</source>
+        <translation>Запуск приложений и поиск файлов в Windows и Linux</translation>
+    </message>
+    <message>
+        <source>Support</source>
+        <translation>Поддержка</translation>
+    </message>
+    <message>
+        <source>Report an issue</source>
+        <translation>Сообщить о проблеме</translation>
+    </message>
+    <message>
+        <source>Qt %1 · C++23 · SQLite · QtKeychain
+Fora.Deck — MIT · Inter — OFL 1.1</source>
+        <translation>Qt %1 · C++23 · SQLite · QtKeychain
+Fora.Deck — MIT · Inter — OFL 1.1</translation>
+    </message>
+    <message>
+        <source>Fora.Deck checks GitHub at startup. Downloads require your confirmation.</source>
+        <translation>Fora.Deck проверяет обновления на GitHub при запуске. Загрузка начнётся только с вашего согласия.</translation>
+    </message>
+    <message>
+        <source>Preview includes test versions. Switching channels immediately cancels any current check or download.</source>
+        <translation>В предварительном канале доступны и тестовые версии. Смена канала сразу отменяет проверку или загрузку.</translation>
+    </message>
+    <message>
+        <source>Paste a token</source>
+        <translation>Вставьте токен</translation>
+    </message>
+    <message>
+        <source>Token saved in the system credential store.</source>
+        <translation>Токен сохранён в системном хранилище.</translation>
+    </message>
+    <message>
+        <source>No token saved. Add one if you reach the GitHub request limit.</source>
+        <translation>Токен не сохранён. Добавьте его, если достигли лимита запросов GitHub.</translation>
+    </message>
+    <message>
+        <source>Use a token without extra permissions. Saving or deleting it takes effect immediately.</source>
+        <translation>Используйте токен без дополнительных разрешений. Сохранение и удаление действуют сразу.</translation>
+    </message>
+    <message>
+        <source>The report includes local profile paths. Check them before sharing it.</source>
+        <translation>Отчёт содержит пути к файлам профиля. Проверьте их перед отправкой.</translation>
+    </message>
+    <message>
+        <source>Backups include the library, scenarios, workspaces, history and settings, including private paths and arguments. Copy documents and plugins separately. Tokens are excluded.</source>
+        <translation>В копию входят библиотека, сценарии, рабочие пространства, история и настройки, включая личные пути и аргументы. Документы и плагины перенесите отдельно. Токены в копию не входят.</translation>
+    </message>
+    <message>
+        <source>If you moved a folder, review the new application paths before applying them.</source>
+        <translation>Если вы переместили папку, проверьте новые пути к приложениям перед сохранением.</translation>
+    </message>
+    <message>
+        <source>Fora.Deck checks for new applications at startup. Manually removed entries stay hidden until you reset exclusions.</source>
+        <translation>При запуске Fora.Deck предлагает новые приложения. Удалённые вручную записи скрыты до сброса исключений.</translation>
     </message>
 </context>
 <context>
