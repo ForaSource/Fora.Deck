@@ -133,7 +133,12 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           ctest --test-dir build -C $env:BUILD_CONFIGURATION --output-on-failure
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) {
+            $testExit = $LASTEXITCODE
+            Get-ChildItem build/tests -Filter '*_test.txt' |
+              Select-String -Pattern 'FAIL!|QFATAL|FATAL ERROR' -Context 0,4
+            exit $testExit
+          }
 
       - name: MSVC Release install smoke test
         if: matrix.compiler == 'msvc' && matrix.configuration == 'Release'
@@ -173,6 +178,7 @@ jobs:
           name: diagnostics-${{ matrix.compiler }}-${{ matrix.configuration }}-${{ matrix.browser_extension }}-${{ github.run_attempt }}
           path: |
             build/Testing/Temporary/LastTest.log
+            build/tests/*_test.txt
             build/CMakeCache.txt
             build/CMakeFiles/CMakeConfigureLog.yaml
             build/install-check/

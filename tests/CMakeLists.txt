@@ -8,7 +8,12 @@ function(foradeck_add_test name)
     if(MSVC)
         target_compile_options(${name} PRIVATE /utf-8)
     endif()
-    add_test(NAME ${name} COMMAND ${name})
+    # Windows runners can send Qt Test output to the debugger instead of CTest.
+    if(WIN32 AND DEFINED ENV{GITHUB_ACTIONS})
+        add_test(NAME ${name} COMMAND ${name} -o -,txt -o ${name}.txt,txt)
+    else()
+        add_test(NAME ${name} COMMAND ${name})
+    endif()
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 endfunction()
 

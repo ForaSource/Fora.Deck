@@ -26,14 +26,14 @@ Ordinary CI creates no tags, release Drafts or deployments. Its Linux packages a
 
 ## Diagnostics and limits
 
-`windows-msvc-Debug` has a **25-minute** timeout. The other Windows Build jobs and `linux-clang-debug` have **15 minutes**.
+`windows-msvc-Debug` has a **25-minute** timeout. The other Windows Build jobs, `linux-release` and `linux-clang-debug` have **15 minutes**.
 The other Linux build and package jobs have **10 minutes**.
 Lint and format jobs have **5 minutes**. Release workflow limits are 5 minutes for validation, 45 for each platform
 and 15 for Draft assembly.
 
 Qt SDK downloads are cached. Linux builds use ccache, capped at 200 MiB per configuration, with keys based on preset, Qt and CMake inputs. Install trees are not cached. Linux build jobs use available runner cores; Windows and packagers use up to four parallel build tasks. Release Windows jobs cache verified Qt source archives, rechecking hashes after restoration.
 
-External startup checks normally have a **45-second** timeout; Linux packager startup checks use **60 seconds**. The Windows MSVC Release install step is limited to two minutes. Failed ordinary builds upload CMake cache/configuration logs and CTest `LastTest.log` for **7 days**. Windows install diagnostics also include stdout/stderr and Qt plugin logging under `build/install-check/`. Local Windows packager output is saved in `<BuildPath>/packaging-release.log`; local package checks use `build/package-check/`.
+External startup checks normally have a **45-second** timeout; Linux packager startup checks use **60 seconds**. The Windows MSVC Release install step is limited to two minutes. Failed ordinary builds upload CMake cache/configuration logs and CTest `LastTest.log` for **7 days**. Windows builds also retain individual Qt Test logs under `build/tests/` on failure and print failed assertions in the workflow log. Windows install diagnostics include stdout/stderr and Qt plugin logging under `build/install-check/`. Local Windows packager output is saved in `<BuildPath>/packaging-release.log`; local package checks use `build/package-check/`.
 
 Successful compilation, CTest and `--check-startup` establish different things. Startup uses a temporary profile.
 Xvfb and Weston confirm that the installed DEB can start with the respective Qt platform plugin. Interactive desktop behavior,
