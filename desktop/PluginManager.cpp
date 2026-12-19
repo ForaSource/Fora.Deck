@@ -666,17 +666,10 @@ bool PluginManager::startup_theme_ready() const {
     return has_selected_theme() && presentation.themes().contains(selected_theme());
 }
 
-void PluginManager::finish_startup_theme(const bool use_preferred) {
-    if (!use_preferred) {
-        suppressed_startup_theme = selected_theme();
-        update_presentation();
-    }
+void PluginManager::finish_startup_theme() {
+    // The deadline limits the first frame wait. A late theme can still update the visible window.
     prioritize_startup_theme = false;
     QMetaObject::invokeMethod(this, &PluginManager::synchronize, Qt::QueuedConnection);
-}
-
-void PluginManager::allow_theme_selection() {
-    suppressed_startup_theme.clear();
 }
 
 QString PluginManager::selected_theme() const {
@@ -1266,10 +1259,7 @@ void PluginManager::set_grants(const plugin_package &package, const QSet<QString
 }
 
 void PluginManager::update_presentation() {
-    const auto selection = selected_theme();
-    if (selection != suppressed_startup_theme)
-        suppressed_startup_theme.clear();
-    presentation.choose_theme(suppressed_startup_theme.isEmpty() ? selection : QString{});
+    presentation.choose_theme(selected_theme());
     for (const auto &region : presentation.regions())
         presentation.choose_region(region, approvals.value("appearance/regions/" + region).toString());
 }

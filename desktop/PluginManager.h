@@ -21,8 +21,7 @@ public:
     bool has_selected_theme() const;
     bool waiting_for_startup_theme() const;
     bool startup_theme_ready() const;
-    void finish_startup_theme(bool use_preferred);
-    void allow_theme_selection();
+    void finish_startup_theme();
     QString selected_theme() const;
     QList<QPair<QString, QString>> available_themes() const;
     QWidget *create_page(QWidget *parent);
@@ -66,7 +65,6 @@ private:
     QHash<QString, QString> errors;
     QSet<QString> attempted_native;
     std::map<QString, std::shared_ptr<Session>> sessions;
-    QString suppressed_startup_theme;
     bool prioritize_startup_theme = false;
     bool profile_invalidated = false;
     bool profile_suspended = false;

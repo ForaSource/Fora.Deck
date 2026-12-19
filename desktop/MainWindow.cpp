@@ -649,7 +649,7 @@ void MainWindow::check_startup_theme() {
     if (!expired && !ready && plugin_manager->waiting_for_startup_theme())
         return;
     startup_theme_pending = false;
-    plugin_manager->finish_startup_theme(!expired && ready);
+    plugin_manager->finish_startup_theme();
     if (startup_view) {
         const auto view = std::exchange(startup_view, std::nullopt);
         show_requested(view->quick_search, view->activation_token);
@@ -678,7 +678,7 @@ void MainWindow::start(const QByteArray &activation_token, const QDeadlineTimer 
         const auto delay_ms = static_cast<int>((remaining_ns + 999'999) / 1'000'000);
         QTimer::singleShot(delay_ms, Qt::PreciseTimer, this, &MainWindow::check_startup_theme);
     } else {
-        plugin_manager->finish_startup_theme(plugin_manager->startup_theme_ready());
+        plugin_manager->finish_startup_theme();
     }
     if (!startup_check && QCoreApplication::arguments().contains("--overlay"))
         show_requested(true, activation_token);

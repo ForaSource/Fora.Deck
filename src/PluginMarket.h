@@ -52,6 +52,9 @@ signals:
 private:
     void get(const QUrl &url, qint64 limit, std::function<void(QByteArray)> complete);
     void load_next();
+    void load_fallback(bool api_unavailable);
+    void finish_refresh();
+    void download_files(const market_plugin &plugin);
     QNetworkAccessManager *network;
     QTimer *refresh_timeout;
     QVector<market_plugin> available;

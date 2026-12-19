@@ -12,13 +12,16 @@ Windows or `plugin.so` on Linux for C++.
 Open **Plugins → Plugin market** to browse the [Fora.Deck.Plugins registry](https://github.com/ForaSource/Fora.Deck.Plugins/tree/main/plugins).
 Search by name, ID or author, filter by type, and use **GitHub** to inspect the source and permissions.
 **Refresh** reloads the catalog. Browsing uses public GitHub requests without the update checker's token.
-If the GitHub API is unavailable on the first visit, Fora.Deck can show the **read-only** list bundled with the app.
-It fetches descriptions at the bundled revision and checks their hashes, so an internet connection is still required.
-This list may be outdated. Refresh successfully before installing or restoring a package.
-An invalid or incomplete response is reported separately. A valid empty registry stays empty.
-Refresh replaces the previous list only after verification. If it fails, the previous list stays
-visible but read-only. The refresh has a one-minute deadline in addition to each transfer’s
-15-second inactivity timeout.
+If GitHub cannot supply a valid index, manifest or README, Fora.Deck tries the
+[ForaSource website](https://forasource.github.io/plugins/catalog.json). If that also fails, it keeps
+the last verified online catalog in this session or opens the bundled catalog for offline browsing.
+A valid empty GitHub index stays empty. An invalid index, failed metadata verification or timeout
+leaves the previous list read-only when the website cannot supply a replacement.
+The refresh has a one-minute deadline and a 15-second inactivity timeout per transfer.
+
+Website and bundled catalogs may be out of date. Installation requires access to the registry’s
+`main` branch on GitHub. Fora.Deck checks the manifest, README, entry file and license against
+the catalog hashes. Refresh the catalog if a package has changed.
 
 Choose **Install** to download a package to the active profile and select it under **My plugins**.
 Fora.Deck checks the files against the Git tree, validates the package and moves it into

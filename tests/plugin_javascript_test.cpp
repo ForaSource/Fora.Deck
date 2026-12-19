@@ -122,9 +122,8 @@ private slots:
             // Exercise the real renderer and window independently of process isolation in CI.
             const QJsonObject palette{{"background", "#222244"}, {"surface", "#333355"},    {"text", "#ffffff"},
                                       {"accent", "#aabbff"},     {"accentText", "#222244"}, {"favorite", "#fed123"}};
-            QVERIFY(
-                presentation->publish(package.id, "ui.themes.publish", {{"theme", QJsonObject{{"palette", palette}}}})
-                    .contains("result"));
+            const QJsonObject theme{{"palette", palette}, {"branding", QJsonObject{{"color", "#fed123"}}}};
+            QVERIFY(presentation->publish(package.id, "ui.themes.publish", {{"theme", theme}}).contains("result"));
         };
         if (mode == "published") {
             QVERIFY(!window.isVisible());
@@ -145,17 +144,15 @@ private slots:
             QVERIFY(window.background.lightness() > 128);
         }
         if (mode == "expired") {
+            const auto original = window.windowIcon().pixmap(32).toImage();
+            QVERIFY(!original.isNull());
             fixture_palette();
-            QCoreApplication::processEvents();
-            emit service.appearance_changed();
-            QVERIFY(!presentation->favorite_color().isValid());
+            QTRY_COMPARE(presentation->favorite_color(), QColor("#fed123"));
+            const auto themed = window.windowIcon().pixmap(32).toImage();
+            QVERIFY(!themed.isNull());
+            QVERIFY(themed != original);
+            QCOMPARE(qApp->windowIcon().pixmap(32).toImage(), themed);
             QCOMPARE(service.settings.value("appearance/plugin_theme").toString(), package.id);
-
-            auto *manager = window.findChild<PluginManager *>();
-            QVERIFY(manager);
-            manager->allow_theme_selection();
-            emit service.appearance_changed();
-            QCOMPARE(presentation->favorite_color(), QColor("#fed123"));
         }
     }
 

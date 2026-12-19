@@ -18,6 +18,12 @@ if ($Compiler -eq 'msvc') {
 } else {
     $required_files += @('libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll')
 }
+if (Test-Path -LiteralPath "$package/opengl32sw.dll" -PathType Leaf) {
+    $required_files += 'licenses/mesa_license.txt'
+    if (-not (Select-String -LiteralPath "$package/THIRD_PARTY_NOTICES.txt" -SimpleMatch 'licenses/mesa_license.txt' -Quiet)) {
+        throw 'Missing Mesa notice for opengl32sw.dll.'
+    }
+}
 foreach ($file in $required_files) {
     if (-not (Test-Path -LiteralPath (Join-Path $package $file) -PathType Leaf)) {
         throw "Missing package dependency: $file"

@@ -61,23 +61,16 @@ QUrl market_plugin::github_url() const {
 }
 
 QUrl market_plugin::raw_url(const QString &file) const {
-    return QUrl("https://raw.githubusercontent.com/" + repository + "/" + revision + "/plugins/" + package.id + "/" +
-                file);
+    // Even with bundled hashes, never fetch a removed package from an old commit.
+    return QUrl("https://raw.githubusercontent.com/" + repository + "/main/plugins/" + package.id + "/" + file);
 }
 
-QVector<market_plugin> market_index(const QByteArray &data, QString &error) {
+static QVector<market_plugin> parse_index(const QByteArray &data, QString &error, bool snapshot) {
     error.clear();
-    // Only a failed request may use the bundled index. An empty HTTP 200 is invalid.
-    const bool bundled = data.isNull();
-    QFile snapshot(":/assets/plugin_market.json");
-    if (bundled && !snapshot.open(QIODevice::ReadOnly)) {
-        error = message("Could not load the plugin market. Check your connection and refresh.");
-        return {};
-    }
-    const auto root = QJsonDocument::fromJson(bundled ? snapshot.readAll() : data).object();
+    const auto root = QJsonDocument::fromJson(data).object();
     static const QRegularExpression revision(QStringLiteral("\\A[0-9a-f]{40}\\z"));
     if (!root.value("tree").isArray() || !root.value("truncated").isBool() ||
-        (bundled && !revision.match(root.value("revision").toString()).hasMatch())) {
+        (snapshot && !revision.match(root.value("revision").toString()).hasMatch())) {
         error = message("The plugin market index is invalid. Refresh to try again.");
         return {};
     }
@@ -85,8 +78,6 @@ QVector<market_plugin> market_index(const QByteArray &data, QString &error) {
         error = message("The plugin market index is incomplete. Refresh to try again.");
         return {};
     }
-    if (bundled)
-        error = message("GitHub API unavailable. The bundled list may be out of date and is read-only.");
     QMap<QString, market_plugin> folders;
     const auto tree = root.value("tree").toArray();
     const QStringList names{"manifest.json", "manifest.json.in", "README.md",
@@ -103,24 +94,44 @@ QVector<market_plugin> market_index(const QByteArray &data, QString &error) {
             blob.value("type") != "blob" || blob.value("mode") != "100644")
             continue;
         auto &plugin = folders[parts[1]];
-        if (bundled) {
+        if (snapshot) {
             plugin.revision = root.value("revision").toString();
-            plugin.read_only = true;
+            if (!revision.match(blob.value("sha").toString()).hasMatch() || plugin.hashes.contains(parts[2])) {
+                error = message("The plugin market index is invalid. Refresh to try again.");
+                return {};
+            }
+            if (parts[2] == "README.md")
+                plugin.readme = blob.value("content").toString().toUtf8();
+            else if (parts[2] == "manifest.json" || parts[2] == "manifest.json.in")
+                plugin.manifest = blob.value("content").toString().toUtf8();
         }
         plugin.package.id = parts[1];
         plugin.hashes.insert(parts[2], blob.value("sha").toString().toLatin1());
     }
     QVector<market_plugin> results;
-    for (const auto &plugin : std::as_const(folders)) {
+    for (auto &plugin : folders) {
         const auto &files = plugin.hashes;
         if (!files.contains("README.md") || !files.contains("LICENSE") ||
-            files.contains("manifest.json") == plugin.source_only()) {
+            files.contains("manifest.json") == plugin.source_only() ||
+            (snapshot && (plugin.manifest.size() > 64 * 1024 || plugin.readme.size() > mib ||
+                          !plugin.read_metadata(plugin.manifest, plugin.readme)))) {
             error = message("Some plugins could not be verified. Refresh to try again.");
             continue;
         }
         results.append(plugin);
     }
     return results;
+}
+
+QVector<market_plugin> market_index(const QByteArray &data, QString &error) {
+    if (!data.isNull())
+        return parse_index(data, error, false);
+    QFile snapshot(":/assets/plugin_market.json");
+    if (!snapshot.open(QIODevice::ReadOnly)) {
+        error = message("Could not load the plugin market. Check your connection and refresh.");
+        return {};
+    }
+    return parse_index(snapshot.readAll(), error, true);
 }
 
 bool market_plugin::read_metadata(const QByteArray &json, const QByteArray &documentation) {
@@ -260,15 +271,16 @@ void PluginMarket::refresh() {
     loading = true;
     load_error.clear();
     incoming.clear();
-    // The transfer timeout only limits inactivity on one file. Bound the entire refresh as well.
-    refresh_timeout->start(60000);
+    // Reserve the last 15 seconds of the refresh for the website.
+    refresh_timeout->start(45000);
     emit changed();
     get(QUrl("https://api.github.com/repos/" + repository + "/git/trees/main?recursive=1"), 8 * mib,
         [this](const QByteArray &tree) {
-            if (tree.isNull() && (has_index || !available.isEmpty()))
-                load_error = message("Could not load the plugin market. Check your connection and refresh.");
-            else
-                pending = market_index(tree, load_error);
+            if (tree.isNull()) {
+                load_fallback(true);
+                return;
+            }
+            pending = market_index(tree, load_error);
             load_next();
         });
 }
@@ -276,8 +288,10 @@ void PluginMarket::refresh() {
 void PluginMarket::load_next() {
     if (!refresh_timeout->isActive()) {
         pending.clear();
-        incoming.clear();
-        load_error = message("The plugin market refresh timed out. Refresh to try again.");
+        if (in_flight != 0)
+            return;
+        load_fallback(false);
+        return;
     }
     while (in_flight < 4 && !pending.isEmpty()) {
         auto plugin = pending.takeFirst();
@@ -294,23 +308,61 @@ void PluginMarket::load_next() {
                 });
             });
     }
-    if (in_flight == 0) {
-        refresh_timeout->stop();
-        // Keep the old list visible until the whole replacement is verified. A valid empty
-        // index is authoritative too: do not resurrect bundled packages if the next request fails.
-        if (load_error.isEmpty() || (available.isEmpty() && !incoming.isEmpty() && incoming.first().read_only)) {
-            has_index = load_error.isEmpty();
-            std::ranges::sort(incoming, {}, [](const market_plugin &plugin) { return plugin.package.id; });
-            available = std::move(incoming);
-        } else if (!available.isEmpty()) {
-            for (auto &plugin : available)
-                plugin.read_only = true;
-            load_error += " " + message("The previous list may be out of date and is read-only.");
-        }
-        incoming.clear();
-        loading = false;
-        emit changed();
+    if (in_flight != 0)
+        return;
+    if (!load_error.isEmpty()) {
+        load_fallback(false);
+        return;
     }
+    has_index = true;
+    std::ranges::sort(incoming, {}, [](const market_plugin &plugin) { return plugin.package.id; });
+    available = std::move(incoming);
+    finish_refresh();
+}
+
+void PluginMarket::load_fallback(bool api_unavailable) {
+    incoming.clear();
+    if (!refresh_timeout->isActive()) {
+        load_error = message("The plugin market refresh timed out. Refresh to try again.");
+        api_unavailable = false;
+    }
+    refresh_timeout->start(15000);
+    get(QUrl("https://forasource.github.io/plugins/catalog.json"), 8 * mib,
+        [this, api_unavailable](const QByteArray &data) {
+            QString error;
+            auto website = parse_index(data, error, true);
+            const bool timed_out = !refresh_timeout->isActive();
+            if (timed_out)
+                load_error = message("The plugin market refresh timed out. Refresh to try again.");
+            if (!timed_out && error.isEmpty() && !website.isEmpty()) {
+                available = std::move(website);
+                has_index = true;
+                load_error =
+                    message("Using the ForaSource website catalog. Only matching files from GitHub can be installed.");
+            } else if (!has_index) {
+                available = market_index({}, load_error);
+                if (load_error.isEmpty())
+                    load_error =
+                        message("Using the bundled catalog. Only matching files from GitHub can be installed.");
+            } else if (api_unavailable && !timed_out && !available.isEmpty() && !available.first().read_only) {
+                load_error = message("Using the previous catalog. Only matching files from GitHub can be installed.");
+            } else {
+                if (load_error.isEmpty())
+                    load_error = message("Could not load the plugin market. Check your connection and refresh.");
+                if (!available.isEmpty()) {
+                    for (auto &plugin : available)
+                        plugin.read_only = true;
+                    load_error += " " + message("The previous list may be out of date and is read-only.");
+                }
+            }
+            finish_refresh();
+        });
+}
+
+void PluginMarket::finish_refresh() {
+    refresh_timeout->stop();
+    loading = false;
+    emit changed();
 }
 
 void PluginMarket::download(const QString &id) {
@@ -322,6 +374,25 @@ void PluginMarket::download(const QString &id) {
     const auto plugin = *it;
     downloading = id;
     emit changed();
+    if (plugin.revision == "main") {
+        download_files(plugin);
+        return;
+    }
+    // A snapshot can be browsed offline. Recheck its metadata against main before installing.
+    get(plugin.raw_url("manifest.json"), 64 * 1024, [this, plugin](const QByteArray &manifest) {
+        get(plugin.raw_url("README.md"), mib, [this, plugin, manifest](const QByteArray &readme) {
+            if (manifest == plugin.manifest && readme == plugin.readme) {
+                download_files(plugin);
+                return;
+            }
+            emit downloaded(plugin, {}, {});
+            downloading.clear();
+            emit changed();
+        });
+    });
+}
+
+void PluginMarket::download_files(const market_plugin &plugin) {
     get(plugin.raw_url(plugin_entry_name(plugin.package.kind)),
         plugin.package.kind == plugin_kind::javascript ? mib : 32 * mib, [this, plugin](const QByteArray &entry) {
             get(plugin.raw_url("LICENSE"), mib, [this, plugin, entry](const QByteArray &license) {

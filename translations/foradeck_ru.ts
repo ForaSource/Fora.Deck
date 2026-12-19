@@ -3974,8 +3974,16 @@ Qt: %4
         <translation>Не удалось загрузить маркет. Проверьте подключение и обновите список.</translation>
     </message>
     <message>
-        <source>GitHub API unavailable. The bundled list may be out of date and is read-only.</source>
-        <translation>API GitHub недоступен. Встроенный список мог устареть и доступен только для просмотра.</translation>
+        <source>Using the ForaSource website catalog. Only matching files from GitHub can be installed.</source>
+        <translation>Показан каталог с сайта ForaSource. Установка доступна, если файлы на GitHub совпадают с каталогом.</translation>
+    </message>
+    <message>
+        <source>Using the bundled catalog. Only matching files from GitHub can be installed.</source>
+        <translation>Показан встроенный каталог. Установка доступна, если файлы на GitHub совпадают с каталогом.</translation>
+    </message>
+    <message>
+        <source>Using the previous catalog. Only matching files from GitHub can be installed.</source>
+        <translation>Показан предыдущий каталог. Установка доступна, если файлы на GitHub совпадают с каталогом.</translation>
     </message>
     <message>
         <source>The plugin market index is invalid. Refresh to try again.</source>
