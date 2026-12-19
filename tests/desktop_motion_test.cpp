@@ -3267,6 +3267,9 @@ private slots:
         auto *files = desktop.window->findChild<QPushButton *>("search_files");
         auto *applications = desktop.window->findChild<QPushButton *>("search_applications");
         QVERIFY(quick && library && files && applications);
+        // Keep the saved fixture ahead of indexed files even after a scan fills the 30-row overlay.
+        quick->set_sort_mode(3);
+        library->set_sort_mode(3);
         const auto has_report = [](const SearchResults *results) {
             const auto *model = results->model();
             return !model
