@@ -1362,7 +1362,7 @@ private slots:
         service.run_scenario(scenario_id);
         QTRY_VERIFY(started_write && !service.profile_busy());
         QTRY_VERIFY_WITH_TIMEOUT(!service.is_scenario_active(), 1500);
-        QVERIFY(service.files->persisted_saved_paths().contains(local_file));
+        QVERIFY(service.files->persisted_saved_paths().contains(FileManager::saved_path_identity(local_file)));
         if (cancel) {
             QCOMPARE(service.model.find(app_id)->launch_count, 0);
             if (phase == "step")
@@ -1852,7 +1852,11 @@ private slots:
         QTRY_VERIFY(service.is_ready());
         app_record record;
         record.name = "Firefox";
+#ifdef Q_OS_WIN
+        record.path = desktop.file("firefox.exe", "browser fixture");
+#else
         record.path = desktop.application_file("firefox");
+#endif
         QVERIFY(!record.path.isEmpty());
         QVERIFY(service.save_application(record));
         QTRY_COMPARE(service.catalog().applications.size(), 1);
@@ -2066,7 +2070,7 @@ private slots:
         });
         QVERIFY(service.prepare_workspace(service.catalog().workspaces.front().id));
         QTRY_VERIFY(started_write && !runs.active() && !service.profile_busy());
-        QVERIFY(service.files->persisted_saved_paths().contains(local_file));
+        QVERIFY(service.files->persisted_saved_paths().contains(FileManager::saved_path_identity(local_file)));
         QCOMPARE(runs.report().size(), 1);
         QVERIFY2(runs.report().front().opened, qPrintable(runs.report().front().detail));
         QTRY_COMPARE(service.model.find(item.application_id)->launch_count, 1);
@@ -4180,7 +4184,8 @@ private slots:
         desktop.window->resize(1440, 900);
         const auto check = [&](const char *name) {
             auto *cards = desktop.window->findChild<QListView *>(name);
-            QVERIFY(cards && cards->isVisible());
+            QVERIFY2(cards, name);
+            QTRY_VERIFY2(cards->isVisible(), name);
             QTRY_COMPARE(cards->model()->rowCount(), 1);
             const auto card = [&] { return cards->visualRect(cards->model()->index(0, 0)); };
             QTRY_VERIFY(!card().isEmpty());

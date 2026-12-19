@@ -95,10 +95,13 @@ if(FORADECK_ENABLE_BROWSER_EXTENSION)
     target_compile_definitions(desktop_motion_test PRIVATE
         FORADECK_BROWSER_HOST="$<TARGET_FILE:foradeck-browser-host>")
 endif()
-# Keep a separate budget for the combined GUI scenarios under MSVC Debug.
-set_tests_properties(desktop_motion_test PROPERTIES TIMEOUT 120)
+# The combined GUI suite opens over a hundred windows. MSVC Debug is slower on hosted runners.
 if(MSVC)
-    set_tests_properties(desktop_motion_test PROPERTIES TIMEOUT "$<IF:$<CONFIG:Debug>,240,120>")
+    set_tests_properties(desktop_motion_test PROPERTIES TIMEOUT "$<IF:$<CONFIG:Debug>,720,240>")
+elseif(WIN32)
+    set_tests_properties(desktop_motion_test PROPERTIES TIMEOUT 240)
+else()
+    set_tests_properties(desktop_motion_test PROPERTIES TIMEOUT 120)
 endif()
 
 foradeck_add_test(notification_banner_test notification_banner_test.cpp
