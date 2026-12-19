@@ -544,8 +544,8 @@ private slots:
         }
         if (mode == "foreign")
             ++forwarded.process_birth;
-        controlled->windows(multiple || mode == "ambiguous" ? QVector{forwarded, extra, existing}
-                                                            : QVector{existing, forwarded});
+        controlled->windows(multiple || mode == "ambiguous" ? QVector<workspace_window>{forwarded, extra, existing}
+                                                            : QVector<workspace_window>{existing, forwarded});
         runs.launch_finished({16, "workspace_launch", operation_state::completed, {}}, existing.pid + 1);
         QTRY_COMPARE_WITH_TIMEOUT(other, 1, 1500);
         QVERIFY(!runs.active());
@@ -726,7 +726,8 @@ private slots:
         QTRY_VERIFY(launched);
         auto forwarded = existing;
         forwarded.handle = 2;
-        controlled->windows(cold ? QVector{forwarded} : QVector{existing, forwarded});
+        controlled->windows(cold ? QVector<workspace_window>{forwarded}
+                                 : QVector<workspace_window>{existing, forwarded});
         runs.launch_finished({16, "workspace_launch", operation_state::completed, {}}, existing.pid + 1);
         QTRY_COMPARE_WITH_TIMEOUT(other, 1, 1200);
         const auto confirm = mode == "forwarded" || mode == "explicit" || mode == "complete-duplicate" || cold;

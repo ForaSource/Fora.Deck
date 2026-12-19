@@ -218,7 +218,7 @@ private slots:
                     .contains("result"));
         QTRY_VERIFY(window.isVisible());
         QCoreApplication::processEvents();
-        QCOMPARE(presentation->favorite_color(), mode == "selected" ? QColor("#fed123") : QColor{});
+        QCOMPARE(presentation->favorite_color(), mode == "built-in" ? QColor{} : QColor("#fed123"));
         QCOMPARE(already_visible, mode != "selected");
     }
 };

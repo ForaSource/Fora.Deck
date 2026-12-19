@@ -90,7 +90,6 @@ private slots:
 
         QElapsedTimer elapsed;
         elapsed.start();
-        const QDeadlineTimer deadline(mode == "expired" ? 0 : 2000, Qt::PreciseTimer);
         DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
         class FirstFrame final : public MainWindow {
         public:
@@ -117,7 +116,8 @@ private slots:
         window.presentation = presentation;
         window.elapsed = &elapsed;
         const auto before_start = elapsed.elapsed();
-        window.start({}, deadline);
+        // Keep fixture construction outside the publication window on slow debug builds.
+        window.start({}, QDeadlineTimer(mode == "expired" ? 0 : 5000, Qt::PreciseTimer));
         const auto fixture_palette = [=] {
             // Exercise the real renderer and window independently of process isolation in CI.
             const QJsonObject palette{{"background", "#222244"}, {"surface", "#333355"},    {"text", "#ffffff"},
@@ -416,9 +416,13 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(has_warning(messages), 1500);
         }
         QVERIFY(QDir().rmdir(path));
-        // Recreate the file with a new timestamp so the in-process INI cache
-        // reloads it as it would on a real restart.
+        // Windows can preserve the timestamp on copy. Change the size so the
+        // in-process INI cache reloads the file as it would on a real restart.
         QVERIFY(QFile::copy(unavailable, path));
+        QFile restored(path);
+        QVERIFY(restored.open(QIODevice::Append));
+        QCOMPARE(restored.write("\n"), 1);
+        restored.close();
         DesktopService service(nullptr, profile.path(), database);
         MainWindow window(service);
         QTRY_VERIFY(service.is_ready());

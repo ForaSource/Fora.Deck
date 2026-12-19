@@ -263,6 +263,8 @@ void PluginPresentationTest::red_palette_themes_library_chrome() {
     };
     const auto palette_colors = [&] {
         const auto image = shell->grab().toImage();
+        // With animations disabled the banner can clip the manually shown bar.
+        const auto bar = progress->grab().toImage();
         return QList<QColor>{
             sample(image, splitter->handle(1), {2, 20}),
             sample(image, workspace, {0, 0}),
@@ -276,10 +278,11 @@ void PluginPresentationTest::red_palette_themes_library_chrome() {
             sample(image, footer, {footer->width() - 3, footer->height() / 2}),
             sample(image, details, {0, 0}),
             sample(image, notice, {notice->width() / 2, notice->height() / 2}),
-            sample(image, progress, {10, progress->height() / 2}),
+            bar.pixelColor(bar.width() / 4, bar.height() / 2),
         };
     };
     const auto original = palette_colors();
+    QCOMPARE(original.last(), QColor("#F16647"));
     const QColor background("#ff0000");
     const QColor surface("#ff4949");
     const QColor accent("#ffffff");
