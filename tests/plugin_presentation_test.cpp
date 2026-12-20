@@ -255,9 +255,12 @@ void PluginPresentationTest::red_palette_themes_library_chrome() {
     QVERIFY(notice);
     auto *progress = notice->findChild<QProgressBar *>("notification_progress");
     QVERIFY(progress);
-    for (auto *animation : notice->findChildren<QPropertyAnimation *>())
+    QPropertyAnimation *countdown = nullptr;
+    for (auto *animation : window.findChildren<QPropertyAnimation *>())
         if (animation->targetObject() == progress && animation->propertyName() == "value")
-            animation->stop();
+            countdown = animation;
+    QVERIFY(countdown);
+    countdown->stop();
     progress->show();
     progress->setValue(3500);
     QCoreApplication::processEvents();

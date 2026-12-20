@@ -421,7 +421,7 @@ jobs:
   # 4. Package only after both build matrices pass, then install the resulting DEB.
   linux-packages:
     needs: [linux-build, windows-build]
-    name: linux-AppImage-and-DEB
+    name: Build AppImage and DEB
     runs-on: ubuntu-24.04
     # Building on the target baseline avoids upgrading Qt and glibc in Debian 13.
     container: debian:13
@@ -482,3 +482,21 @@ jobs:
     uses: ./.github/workflows/deb-runtime.yml
     with:
       package_artifact: Fora.Deck-linux-x86_64
+
+  # Skipped jobs satisfy GitHub's required checks, so report the entire chain explicitly.
+  package-status:
+    name: linux-AppImage-and-DEB
+    needs: [linux-build, windows-build, linux-packages, linux-deb-runtime]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require both matrices, packages and Debian runtime
+        env:
+          LINUX: ${{ needs.linux-build.result }}
+          WINDOWS: ${{ needs.windows-build.result }}
+          PACKAGES: ${{ needs.linux-packages.result }}
+          RUNTIME: ${{ needs.linux-deb-runtime.result }}
+        run: |
+          echo "Linux=$LINUX Windows=$WINDOWS packages=$PACKAGES runtime=$RUNTIME"
+          test "$LINUX $WINDOWS $PACKAGES $RUNTIME" = "success success success success"

@@ -15,7 +15,9 @@ PR events are the default `opened`, `synchronize` and `reopened`. Title/descript
 3. Run the four remaining Linux configurations and all five Windows configurations in parallel. Each matrix collects all failures.
 4. Build AppImage and DEB after both matrices pass. Install and test the resulting DEB in a fresh container.
 
-A failed stage skips downstream jobs. Manual CI runs use the same dependencies. Release workflows remain separate.
+A failed stage skips downstream builds and packaging. The required `linux-AppImage-and-DEB` check
+reports failure unless both matrices, packaging and the Debian runtime check all pass. It runs even when
+a prerequisite fails, because a skipped required check can otherwise allow merging. Manual CI runs use the same dependencies. Release workflows remain separate.
 
 | Check | Coverage |
 | --- | --- |
