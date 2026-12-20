@@ -52,6 +52,24 @@ private slots:
         QCOMPARE(no_files.front().type, search_entry::kind::directory);
     }
 
+    void working_file_sort_can_put_another_match_before_an_exact_name() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto report = directory.filePath("report.txt");
+        const auto notes = directory.filePath("report.txt.md");
+        touch(report);
+        touch(notes);
+        const auto key = normalized_path(notes);
+        const auto generation = std::make_shared<std::atomic<quint64>>(1);
+        const QVariantMap metadata{{key, QVariantMap{{"favorite", true}}}};
+        for (const int mode : {2, 3}) {
+            const auto entries = search_results::directory_entries(report, generation, 1, {{key, {1, 50}}}, {}, true,
+                                                                   metadata, {}, false, {}, mode);
+            QCOMPARE(entries.size(), 2);
+            QCOMPARE(entries.first().path, notes);
+        }
+    }
+
     void calculator_data() {
         QTest::addColumn<QString>("query");
         QTest::addColumn<bool>("recognized");

@@ -496,8 +496,8 @@ void appearance::apply(const QSettings &settings) {
         QPushButton[navigation="true"]:hover { background: %17; }
         QPushButton[navigation="true"]:checked { background: %7; border-color: transparent; }
         QPushButton[navigation="true"][keyboard_focus="true"]:focus, QPushButton[quiet="true"][keyboard_focus="true"]:focus { border-color: %16; }
-        QLineEdit, QComboBox, QSpinBox, QKeySequenceEdit { background: %5; border: 2px solid @input_border@; border-radius: 8px; padding: 6px 8px; min-height: %10px; selection-background-color: %7; selection-color: %1; }
-        QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QKeySequenceEdit:focus, QPushButton[keyboard_focus="true"]:focus, QToolButton[keyboard_focus="true"]:focus { border-color: %16; }
+        QLineEdit, QComboBox, QAbstractSpinBox, QKeySequenceEdit { background: %5; border: 2px solid @input_border@; border-radius: 8px; padding: 6px 8px; min-height: %10px; selection-background-color: %7; selection-color: %1; }
+        QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus, QKeySequenceEdit:focus, QPushButton[keyboard_focus="true"]:focus, QToolButton[keyboard_focus="true"]:focus { border-color: %16; }
         QWidget[segmented="true"] { background: %5; border-radius: 8px; }
         QPushButton[segment="true"] { background: transparent; border: 2px solid transparent; padding: 3px 10px; min-height: %10px; }
         QPushButton[segment="true"]:checked { background: transparent; color: %1; border-color: transparent; }
@@ -559,6 +559,7 @@ void appearance::apply(const QSettings &settings) {
         QTreeWidget#workspace_capture_tree::indicator:disabled { background: %3; border-color: %6; }
         QHeaderView::section { background: %2; color: %4; border: none; border-bottom: 1px solid %6; padding: 8px 12px; text-align: left; }
         QHeaderView::section:hover { color: %1; background: %3; }
+        QHeaderView#workspace_report_header::section { border-right: 1px solid %6; }
         QScrollArea { border: none; background: transparent; }
         QListWidget#plugin_list, QScrollArea#plugin_details { background: @inspector@; border: 1px solid %6; }
         QScrollArea#plugin_details > QWidget, QScrollArea#plugin_details > QWidget > QWidget { background: transparent; }
@@ -595,8 +596,7 @@ void appearance::apply(const QSettings &settings) {
         QFrame[card="true"] { background: @inspector@; border: 1px solid %6; border-radius: 12px; }
         QFrame[card="true"] QLabel { background: transparent; border: none; }
         QWidget#plugins_page QLabel#plugin_icon { background: %7; border-radius: 12px; }
-        QWidget#plugins_page QLabel#plugin_trust { background: %5; color: %1; border-radius: 7px; padding: 5px 9px; font-size: %14px; font-weight: 600; }
-        QWidget#plugins_page QLabel#plugin_trust[official="true"] { background: %7; color: %1; border: 1px solid %16; }
+        QWidget#plugins_page QLabel#plugin_origin { background: %5; color: %1; border-radius: 7px; padding: 5px 9px; font-size: %14px; font-weight: 600; }
         QFrame#settings_surface { background: %2; border: none; }
         QFrame#settings_divider { background: %6; border: none; }
         QFrame#settings_surface QPlainTextEdit[rounded_surface="true"], QListWidget#file_search_roots, QListWidget#file_search_exclusions { background: %3; border: 1px solid %6; border-radius: 8px; padding: 6px; }
@@ -615,6 +615,8 @@ void appearance::apply(const QSettings &settings) {
         QToolButton#notification_dismiss:hover { background: %7; }
         QToolButton#notification_dismiss:pressed { background: %3; }
         QToolButton#notification_dismiss[keyboard_focus="true"]:focus { border-color: %16; }
+        QProgressBar#workspace_progress { background: %5; border: none; border-radius: 4px; }
+        QProgressBar#workspace_progress::chunk { background: #F16647; border-radius: 4px; }
         QProgressBar#notification_progress { background: %3; border: none; border-radius: 2px; }
         QProgressBar#notification_progress::chunk { background: #F16647; border-radius: 2px; }
         QFrame#discovery_panel { background: %3; border: 1px solid %6; border-radius: 12px; }

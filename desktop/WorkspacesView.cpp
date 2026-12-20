@@ -1,5 +1,7 @@
 #include <algorithm>
+#include <array>
 #include <functional>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -17,6 +19,7 @@
 #include <QMimeData>
 #include <QPlainTextEdit>
 #include <QProgressBar>
+#include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStackedWidget>
@@ -115,6 +118,67 @@ QTreeWidget *table(const QStringList &headers, const QString &name) {
     setup_table(list, headers, name);
     return list;
 }
+
+QScrollArea *workspace_panel(QWidget *page) {
+    auto *area = ui_helpers::scroll(page);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setFocusPolicy(Qt::NoFocus);
+    page->setAutoFillBackground(false);
+    const auto reveal = [=](QWidget *current) {
+        if (!current || !current->isVisible() || !page->isAncestorOf(current))
+            return;
+        const auto center = current->mapTo(page, current->rect().center());
+        area->ensureVisible(center.x(), center.y(), qMin(current->width() / 2 + 4, area->viewport()->width() / 2),
+                            qMin(current->height() / 2 + 4, area->viewport()->height() / 2));
+    };
+    QObject::connect(qApp, &QApplication::focusChanged, area, [=](QWidget *, QWidget *now) { reveal(now); });
+    QObject::connect(
+        area->verticalScrollBar(), &QScrollBar::rangeChanged, area, [=] { reveal(QApplication::focusWidget()); },
+        Qt::QueuedConnection);
+    return area;
+}
+
+class RunReport final : public QTreeWidget {
+    std::array<bool, 3> manual_width{};
+    bool fitting = false;
+
+    void fit_columns() {
+        QScopedValueRollback guard(fitting, true);
+        const int available = viewport()->width();
+        const int line = fontMetrics().height();
+        if (!manual_width[0])
+            setColumnWidth(0, qMin(available / 5, 14 * line));
+        if (!manual_width[1])
+            setColumnWidth(1, qMin(available * 3 / 8, 20 * line));
+        if (!manual_width[2])
+            setColumnWidth(2, qMax(header()->minimumSectionSize(), available - columnWidth(0) - columnWidth(1)));
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QTreeWidget::resizeEvent(event);
+        fit_columns();
+    }
+
+public:
+    RunReport() {
+        setup_table(this,
+                    {QCoreApplication::translate("Workspaces", "Resource"),
+                     QCoreApplication::translate("Workspaces", "Status"),
+                     QCoreApplication::translate("Workspaces", "Details")},
+                    QCoreApplication::translate("Workspaces", "Workspace run report"));
+        setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+        header()->setObjectName("workspace_report_header");
+        header()->setSectionResizeMode(QHeaderView::Interactive);
+        header()->setMinimumSectionSize(5 * fontMetrics().height());
+        connect(header(), &QHeaderView::sectionResized, this, [this](const int column) {
+            if (fitting)
+                return;
+            manual_width[column] = true;
+            fit_columns();
+        });
+    }
+};
 
 class ResourceOrder : public QTreeWidget {
 public:
@@ -508,6 +572,18 @@ std::optional<workspace_item> edit_browser_set(DesktopService &service, const ui
         return links;
     };
     const auto selected_browser = [&] { return service.model.find(browser->currentData().toLongLong()); };
+    // Desktop entries can include launch options in Exec. Do not reread them on each keystroke.
+    QString arguments_issue;
+    const auto check_arguments = [&] {
+        arguments_issue.clear();
+        if (const auto *record = selected_browser()) {
+            try {
+                Application::validate_workspace_browser_arguments(*record);
+            } catch (const std::exception &error) {
+                arguments_issue = QString::fromUtf8(error.what());
+            }
+        }
+    };
     const auto refresh_status = [&] {
         const auto *record = selected_browser();
         if (restore_layout)
@@ -526,8 +602,8 @@ std::optional<workspace_item> edit_browser_set(DesktopService &service, const ui
             hint = tr("Firefox can open one link per private browser set.");
         else
             hint = tr("%1 / %2 links · one per line").arg(links.size()).arg(limit);
-        if (is_browser && !record->arguments.trimmed().isEmpty()) {
-            hint = tr("Choose a browser entry without custom launch arguments.");
+        if (is_browser && !arguments_issue.isEmpty()) {
+            hint = arguments_issue;
             save->setEnabled(false);
         } else if (is_browser && !links.isEmpty() && links.size() <= limit) {
             if (const auto issue = foradeck::workspace_browser_set_issue({private_mode, links}); !issue.isEmpty()) {
@@ -551,6 +627,7 @@ std::optional<workspace_item> edit_browser_set(DesktopService &service, const ui
         refresh_status();
     });
     const auto refresh_profiles = [&] {
+        check_arguments();
         const auto *record = selected_browser();
         const auto selected = profiles.value(browser->currentData().toLongLong());
         profile->clear();
@@ -622,6 +699,7 @@ std::optional<workspace_item> edit_browser_set(DesktopService &service, const ui
         urls->moveCursor(QTextCursor::End);
     });
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        check_arguments();
         refresh_status();
         if (save->isEnabled())
             dialog.accept();
@@ -649,7 +727,10 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     dialog.setWindowTitle(record.id ? QCoreApplication::translate("Workspaces", "Edit workspace")
                                     : QCoreApplication::translate("Workspaces", "New workspace"));
     prepare_dialog(&dialog, context, {700, 580}, {390, 440});
-    auto *layout = new QVBoxLayout(&dialog);
+    auto *outer = new QVBoxLayout(&dialog);
+    auto *form = new QWidget;
+    auto *layout = new QVBoxLayout(form);
+    layout->setContentsMargins(0, 0, 0, 0);
     auto *name = new QLineEdit(record.name);
     name->setMaxLength(128);
     name->setPlaceholderText(QCoreApplication::translate("Workspaces", "e.g. Design, Study, or Work"));
@@ -681,6 +762,7 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
         items,
         {QCoreApplication::translate("Workspaces", "Resource"), QCoreApplication::translate("Workspaces", "Type")},
         QCoreApplication::translate("Workspaces", "Resources in launch order"));
+    items->setMinimumHeight(appearance::scaled(service.settings, 96));
     items->setDragDropMode(QAbstractItemView::InternalMove);
     items->setDropIndicatorShown(true);
     contents->addWidget(items);
@@ -705,18 +787,19 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     tools->addWidget(up);
     tools->addWidget(down);
     layout->addWidget(actions);
+    outer->addWidget(workspace_panel(form), 1);
     auto *error = label({}, "muted");
     error->hide();
-    layout->addWidget(error);
+    outer->addWidget(error);
     auto *save = button(QCoreApplication::translate("Workspaces", "Save workspace"), "primary", "save");
     auto *buttons = dialog_buttons(save);
     if (from_capture) {
         auto *back = buttons->button(QDialogButtonBox::Cancel);
         back->setText(QCoreApplication::translate("Workspaces", "Back to windows"));
     }
-    layout->addWidget(buttons);
+    outer->addWidget(buttons);
     quint64 save_request = 0;
-    const auto selected = [&] { return items->indexOfTopLevelItem(items->currentItem()); };
+    const auto selected = [&] { return items->selectionModel()->selectedRows().value(0).row(); };
     const auto sync_buttons = [&] {
         const auto index = selected();
         for (auto *add : add_buttons)
@@ -790,6 +873,8 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     QObject::connect(items, &QTreeWidget::itemActivated, &dialog, edit_selected);
     QObject::connect(remove, &QPushButton::clicked, &dialog, [&] {
         const auto index = selected();
+        if (index < 0 || save_request)
+            return;
         record.items.removeAt(index);
         fill(qMin(index, static_cast<int>(record.items.size()) - 1));
     });
@@ -801,6 +886,8 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     };
     const auto move = [&](const int offset) {
         const auto index = selected();
+        if (save_request || index < 0 || index + offset < 0 || index + offset >= record.items.size())
+            return;
         record.items.move(index, index + offset);
         fill(index + offset);
     };
@@ -842,9 +929,9 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     fill(0);
     name->setFocus();
     if (auto *presentation = service.findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
-        presentation->apply_region("editors", &dialog,
-                                   {{"body", layout->itemAt(layout->indexOf(contents))},
-                                    {"actions", layout->itemAt(layout->indexOf(buttons))}});
+        presentation->apply_region(
+            "editors", &dialog,
+            {{"body", layout->itemAt(layout->indexOf(contents))}, {"actions", outer->itemAt(outer->indexOf(buttons))}});
     return dialog.exec() == QDialog::Accepted;
 }
 
@@ -1408,12 +1495,11 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     layout->addWidget(label(
         QCoreApplication::translate("Workspaces", "Open a group of applications, files, folders and links together."),
         "muted"));
-    auto *header = new QHBoxLayout;
+    auto *header = new ui_helpers::AdaptiveToolbar;
     auto *create = button(QCoreApplication::translate("Workspaces", "New workspace"), "primary", "add");
     auto *capture = button(QCoreApplication::translate("Workspaces", "Capture open windows"), nullptr, "workspaces");
     header->addWidget(create);
     header->addWidget(capture);
-    header->addStretch();
     layout->addLayout(header);
     auto *limitation = label({}, "muted");
     layout->addWidget(limitation);
@@ -1425,12 +1511,14 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     auto *list = table(
         {QCoreApplication::translate("Workspaces", "Name"), QCoreApplication::translate("Workspaces", "Resources")},
         QCoreApplication::translate("Workspaces", "Saved workspaces"));
+    const auto minimum_table_height = appearance::scaled(service->settings, 96);
+    list->setMinimumHeight(minimum_table_height);
     layout->addWidget(list, 2);
     auto *workspace_title = label({}, "subheading");
     layout->addWidget(workspace_title);
     auto *action_panel = new QWidget;
-    auto *actions = new QHBoxLayout(action_panel);
-    actions->setContentsMargins(0, 0, 0, 0);
+    auto *actions = new ui_helpers::AdaptiveToolbar;
+    action_panel->setLayout(actions);
     auto *run = button(QCoreApplication::translate("Workspaces", "Run workspace"), "primary", "play");
     auto *edit = button(QCoreApplication::translate("Workspaces", "Edit"), nullptr, "edit");
     auto *duplicate = button(QCoreApplication::translate("Workspaces", "Duplicate"), nullptr, "copy");
@@ -1439,7 +1527,6 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     actions->addWidget(edit);
     actions->addWidget(duplicate);
     actions->addWidget(remove);
-    actions->addStretch();
     layout->addWidget(action_panel);
 
     auto *tabs = new QTabWidget;
@@ -1449,34 +1536,50 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     auto *resources = table(
         {QCoreApplication::translate("Workspaces", "Resource"), QCoreApplication::translate("Workspaces", "Status")},
         QCoreApplication::translate("Workspaces", "Selected workspace resources"));
+    resources->setMinimumHeight(minimum_table_height);
     tabs->addTab(resources, QCoreApplication::translate("Workspaces", "Resources"));
     auto *last_run = new QWidget;
     auto *run_layout = new QVBoxLayout(last_run);
     const auto run_tab =
         tabs->addTab(last_run, QCoreApplication::translate("Workspaces", "Last run across workspaces"));
+    auto *progress_panel = new QWidget;
+    auto *progress_layout = new QVBoxLayout(progress_panel);
+    progress_layout->setContentsMargins(0, 0, 0, 6);
+    progress_layout->setSpacing(6);
+    auto *progress_header = new QHBoxLayout;
     auto *progress_title = label({}, "heading");
-    run_layout->addWidget(progress_title);
+    progress_title->setTextFormat(Qt::PlainText);
+    progress_title->setWordWrap(true);
+    progress_header->addWidget(progress_title, 1);
+    auto *progress_count = label({}, "muted");
+    progress_count->setObjectName("workspace_progress_count");
+    progress_count->setAlignment(Qt::AlignTrailing | Qt::AlignVCenter);
+    progress_header->addWidget(progress_count);
+    progress_layout->addLayout(progress_header);
     auto *progress = new QProgressBar;
+    progress->setObjectName("workspace_progress");
     progress->setAccessibleName(QCoreApplication::translate("Workspaces", "Workspace steps processed"));
-    progress->setFormat(QCoreApplication::translate("Workspaces", "%v / %m steps processed"));
-    run_layout->addWidget(progress);
-    auto *report = table({QCoreApplication::translate("Workspaces", "Resource"),
-                          QCoreApplication::translate("Workspaces", "Status"),
-                          QCoreApplication::translate("Workspaces", "Details")},
-                         QCoreApplication::translate("Workspaces", "Workspace run report"));
-    report->header()->setSectionResizeMode(2, QHeaderView::Stretch);
+    progress->setTextVisible(false);
+    progress->setFixedHeight(8);
+    progress_layout->addWidget(progress);
+    auto *progress_status = label({}, "muted");
+    progress_status->setObjectName("workspace_progress_status");
+    progress_status->setWordWrap(true);
+    progress_layout->addWidget(progress_status);
+    run_layout->addWidget(progress_panel);
+    auto *report = new RunReport;
     run_layout->addWidget(report, 3);
     auto *cancel = button(QCoreApplication::translate("Workspaces", "Cancel run"), nullptr, "stop");
     auto *export_report =
         button(QCoreApplication::translate("Workspaces", "Export run diagnostics…"), nullptr, "export");
-    auto *run_actions = new QHBoxLayout;
+    auto *run_actions = new ui_helpers::AdaptiveToolbar;
     run_actions->addWidget(cancel);
     run_actions->addWidget(export_report);
-    run_actions->addStretch();
     run_layout->addLayout(run_actions);
 
     const auto selection = [=]() -> qint64 {
-        return list->currentItem() ? list->currentItem()->data(0, Qt::UserRole).toLongLong() : 0;
+        const auto *selected = list->selectedItems().value(0);
+        return selected ? selected->data(0, Qt::UserRole).toLongLong() : 0;
     };
     const auto selected = [=]() -> const workspace_record * {
         const auto &workspaces = service->catalog().workspaces;
@@ -1557,8 +1660,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     const auto render_run = [=] {
         const auto &steps = runs->report();
         report->setVisible(!steps.isEmpty());
-        progress_title->setVisible(!steps.isEmpty());
-        progress->setVisible(!steps.isEmpty());
+        progress_panel->setVisible(!steps.isEmpty());
         tabs->setTabEnabled(run_tab, !steps.isEmpty());
         sync_panels();
         if (!steps.isEmpty()) {
@@ -1566,31 +1668,52 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
                 last_run->setProperty("run_id", runs->run_id());
                 tabs->setCurrentIndex(run_tab);
             }
-            const auto outcome = workspace_outcome_text(runs->outcome());
-            progress_title->setText(outcome.isEmpty() ? runs->name() : runs->name() + " · " + outcome);
+            progress_title->setText(runs->name());
             if (report->topLevelItemCount() != steps.size()) {
                 report->clear();
                 for (qsizetype index = 0; index < steps.size(); ++index)
                     row(report, {});
             }
             int processed = 0;
+            bool checking_tabs = false;
             for (int index = 0; index < steps.size(); ++index) {
                 const auto &step = steps[index];
                 auto *item = report->topLevelItem(index);
                 auto status = workspace_step_text(step.state);
                 if (step.reused && step.state == workspace_step_state::positioned)
                     status = workspace_step_text(workspace_step_state::reused) + " · " + status;
-                const QStringList texts{step.label, status, step.detail};
+                auto detail = step.detail;
+                if (step.checking_tabs) {
+                    checking_tabs = true;
+                    status = QCoreApplication::translate("Workspaces", "Checking tabs");
+                    detail = QCoreApplication::translate("Workspaces", "Launch accepted. Checking the requested tabs…");
+                } else if (step.confirmed_tabs) {
+                    status = QCoreApplication::translate("Workspaces", "Tabs: %1/%1").arg(step.confirmed_tabs);
+                    if (step.placement_requested && !step.placement_verified)
+                        status += " · " + QCoreApplication::translate("Workspaces", "Position not verified");
+                } else if (step.browser_tabs_unconfirmed) {
+                    status = QCoreApplication::translate("Workspaces", "Tabs not verified");
+                }
+                const QStringList texts{step.label, status, detail};
                 for (int column = 0; column < texts.size(); ++column) {
                     item->setText(column, texts[column]);
                     item->setToolTip(column, texts[column].toHtmlEscaped());
                 }
-                if (step.state == workspace_step_state::disabled ||
-                    (step.state >= workspace_step_state::opened && step.state != workspace_step_state::cancelled))
+                if (!step.checking_tabs &&
+                    (step.state == workspace_step_state::disabled ||
+                     (step.state >= workspace_step_state::opened && step.state != workspace_step_state::cancelled)))
                     ++processed;
             }
             progress->setRange(0, static_cast<int>(steps.size()));
             progress->setValue(processed);
+            progress_count->setText(
+                QCoreApplication::translate("Workspaces", "%1 / %2 steps processed").arg(processed).arg(steps.size()));
+            const auto status = checking_tabs    ? QCoreApplication::translate("Workspaces", "Checking tabs")
+                                : runs->active() ? QCoreApplication::translate("Workspaces", "Opening workspace…")
+                                                 : workspace_outcome_text(runs->outcome());
+            progress_status->setText(status);
+            progress_status->setVisible(!status.isEmpty());
+            progress->setAccessibleDescription(status);
         }
         sync_controls();
     };
@@ -1669,5 +1792,5 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
                                    {{"list", layout->itemAt(layout->indexOf(list))},
                                     {"actions", layout->itemAt(layout->indexOf(action_panel))},
                                     {"details", layout->itemAt(layout->indexOf(tabs))}});
-    return page;
+    return workspace_panel(page);
 }

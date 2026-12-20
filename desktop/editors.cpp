@@ -1,11 +1,14 @@
 #include <algorithm>
 #include <memory>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGridLayout>
+#include <QHash>
 #include <QHeaderView>
 #include <QKeySequenceEdit>
 #include <QLineEdit>
@@ -14,8 +17,9 @@
 #include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QScrollBar>
+#include <QSet>
 #include <QSignalBlocker>
-#include <QSpinBox>
+#include <QStandardItemModel>
 #include <QStylePainter>
 #include <QTabBar>
 #include <QTableWidget>
@@ -23,6 +27,7 @@
 #include <QTimer>
 #include <QTreeWidget>
 #include <QWindow>
+#include <utility>
 
 #include "Application.h"
 #include "DesktopService.h"
@@ -343,7 +348,7 @@ QDialog *add_files_dialog(const ui_context &context, QWidget *parent) {
     const auto update_controls = [=] {
         const auto enabled = zone->available();
         zone->setEnabled(enabled);
-        remove->setEnabled(enabled && list->currentItem());
+        remove->setEnabled(enabled && !list->selectedItems().isEmpty());
         retry->setEnabled(enabled && !draft->paths.isEmpty());
         retry->setVisible(!draft->outcome.rejected.isEmpty() || !draft->outcome.error.isEmpty());
         add->setEnabled(enabled && !draft->outcome.added.isEmpty() && draft->outcome.error.isEmpty());
@@ -361,7 +366,8 @@ QDialog *add_files_dialog(const ui_context &context, QWidget *parent) {
     };
     const auto populate = [=] {
         const QSignalBlocker blocker(list);
-        const auto selected = list->currentItem() ? list->currentItem()->data(0, Qt::UserRole).toString() : QString{};
+        const auto *selected_item = list->selectedItems().value(0);
+        const auto selected = selected_item ? selected_item->data(0, Qt::UserRole).toString() : QString{};
         list->clear();
         for (const auto &path : draft->paths) {
             const auto native = QDir::toNativeSeparators(path);
@@ -406,9 +412,10 @@ QDialog *add_files_dialog(const ui_context &context, QWidget *parent) {
             zone->received(paths);
     });
     QObject::connect(remove, &QPushButton::clicked, dialog, [=] {
-        if (!list->currentItem())
+        const auto *selected = list->selectedItems().value(0);
+        if (!selected)
             return;
-        const auto key = list->currentItem()->data(0, Qt::UserRole).toString();
+        const auto key = selected->data(0, Qt::UserRole).toString();
         draft->paths.removeAll(key);
         draft->outcome.added.removeAll(key);
         draft->outcome.already_saved.removeAll(key);
@@ -416,7 +423,7 @@ QDialog *add_files_dialog(const ui_context &context, QWidget *parent) {
         populate();
     });
     QObject::connect(retry, &QPushButton::clicked, dialog, check);
-    QObject::connect(list, &QTreeWidget::currentItemChanged, dialog, update_controls);
+    QObject::connect(list, &QTreeWidget::itemSelectionChanged, dialog, update_controls);
     QObject::connect(service, &DesktopService::profile_state_changed, dialog, update_controls);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=] {
@@ -789,10 +796,16 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
     auto *tag_list = new QListWidget;
     tag_list->setObjectName("application_editor_tags");
     tag_list->setProperty("tag_selector", true);
+    QHash<QString, qsizetype> usages;
+    for (const auto &application : service->catalog().applications) {
+        QSet<QString> counted;
+        for (const auto &name : application.tags)
+            counted.insert(tag_name_key(name));
+        for (const auto &key : std::as_const(counted))
+            ++usages[key];
+    }
     for (const auto &tag : service->catalog().tags) {
-        qsizetype usage = 0;
-        for (const auto &application : service->catalog().applications)
-            usage += has_tag(application.tags, tag);
+        const auto usage = usages.value(tag_name_key(tag));
         auto *item = new QListWidgetItem(QString("#%1 (%2)").arg(tag, QString::number(usage)), tag_list);
         item->setData(Qt::UserRole, tag);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
@@ -848,9 +861,22 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
         error->setVisible(!message.isEmpty());
         request_fit();
     };
+    const auto set_shortcut_error = [=](const QString &details) {
+        set_error(QCoreApplication::translate("Fora.Deck", "Application saved. Could not change the shortcut: %1")
+                      .arg(details));
+    };
     error->hide();
     form_layout->addStretch();
     auto *body = scroll(form);
+    // Qt can expose just one list row, or none of the aliases when tabbing back from Save.
+    QObject::connect(
+        qApp, &QApplication::focusChanged, body, [body, tag_search, tag_list, aliases](QWidget *, QWidget *now) {
+            if ((now != tag_search && now != tag_list && now != aliases) ||
+                QApplication::mouseButtons() != Qt::NoButton)
+                return;
+            const auto center = now->mapTo(body->widget(), now->rect().center());
+            body->ensureVisible(center.x(), center.y(), 0, qMin(now->height() / 2 + 4, body->viewport()->height() / 2));
+        });
     root->addWidget(body, 1);
     root->addWidget(error);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel | QDialogButtonBox::Save);
@@ -1132,7 +1158,7 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
                 else {
                     form->setEnabled(true);
                     update_save();
-                    set_error(result.error.user_message);
+                    set_shortcut_error(result.error.user_message);
                 }
             }
             return;
@@ -1169,7 +1195,7 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
                     dialog->setProperty("waiting_shortcut", false);
                     form->setEnabled(true);
                     update_save();
-                    set_error(shortcut_error);
+                    set_shortcut_error(shortcut_error);
                 }
             } else {
                 form->setEnabled(true);
@@ -1273,6 +1299,8 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
                                       QCoreApplication::translate("Fora.Deck", "Delay, s"),
                                       QCoreApplication::translate("Fora.Deck", "Launch profile")});
     table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    table->horizontalHeader()->setMinimumSectionSize(table->horizontalHeader()->sectionSizeHint(1));
+    table->horizontalHeader()->resizeSection(3, table->horizontalHeader()->sectionSizeHint(3));
     table->horizontalHeader()->resizeSection(0, appearance::scaled(*context.settings, 95));
     table->horizontalHeader()->resizeSection(2, appearance::scaled(*context.settings, 140));
     table->verticalHeader()->hide();
@@ -1280,8 +1308,16 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
     table->setSelectionMode(QAbstractItemView::SingleSelection);
     table->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Scenario steps"));
     table->setMinimumHeight(appearance::scaled(*context.settings, 120));
-    auto add_step = [=](const scenario_step &step) {
-        const auto row = table->rowCount();
+    const auto label_step = [table](const int row) {
+        const auto number = QString::number(row + 1);
+        table->cellWidget(row, 1)->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Application for step ") +
+                                                     number);
+        table->cellWidget(row, 2)->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Delay before step ") +
+                                                     number + QCoreApplication::translate("Fora.Deck", ", seconds"));
+    };
+    // Prepare the labels once for all the application pickers in this dialog.
+    auto *choices = new QStandardItemModel(dialog);
+    const auto insert_step = [=](const int row, const scenario_step &step) {
         table->insertRow(row);
         auto *enabled = new QTableWidgetItem;
         enabled->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
@@ -1289,20 +1325,41 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
         table->setItem(row, 0, enabled);
         auto *apps = new QComboBox;
         apps->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        for (const auto &application : service->model.applications())
-            apps->addItem(application.name, application.id);
-        apps->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Application for step ") +
-                                QString::number(row + 1));
+        if (!choices->rowCount()) {
+            const auto &applications = service->model.applications();
+            QHash<QString, int> names;
+            for (const auto &application : applications)
+                ++names[application.name];
+            for (const auto &application : applications) {
+                auto title = application.name;
+                if (names.value(title) > 1) {
+                    title += " · " + QDir::toNativeSeparators(Application::application_path(application));
+                    if (!application.arguments.isEmpty())
+                        title += ' ' + application.arguments;
+                    if (!application.working_directory.isEmpty())
+                        title += " · " + QDir::toNativeSeparators(application.working_directory);
+                }
+                auto *choice = new QStandardItem(title);
+                choice->setData(application.id, Qt::UserRole);
+                choice->setToolTip("<qt>" + title.toHtmlEscaped() + "</qt>");
+                choices->appendRow(choice);
+            }
+        }
+        QObject::connect(apps, &QComboBox::currentIndexChanged, apps,
+                         [apps] { apps->setToolTip(apps->currentData(Qt::ToolTipRole).toString()); });
+        apps->setModel(choices);
         apps->setCurrentIndex(qMax(0, apps->findData(step.application_id)));
         table->setCellWidget(row, 1, apps);
-        auto *delay = new QSpinBox;
+        auto *delay = new QDoubleSpinBox;
+        delay->setDecimals(step.delay_ms % 1000 == 0 ? 0 : 3);
         delay->setRange(0, 3600);
-        delay->setValue(step.delay_ms / 1000);
-        delay->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Delay before step ") +
-                                 QString::number(row + 1) + QCoreApplication::translate("Fora.Deck", ", seconds"));
+        delay->setValue(step.delay_ms / 1000.0);
         table->setCellWidget(row, 2, delay);
+        label_step(row);
         auto *profiles = new QComboBox;
         profiles->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Launch profile"));
+        QObject::connect(profiles, &QComboBox::currentTextChanged, profiles,
+                         [profiles](const QString &text) { profiles->setToolTip(text.toHtmlEscaped()); });
         const auto update_profiles = [=] {
             const auto previous = profiles->count() ? profiles->currentData().toString() : step.launch_profile;
             profiles->clear();
@@ -1329,10 +1386,13 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
         });
         update_profiles();
         table->setCellWidget(row, 3, profiles);
+        // The table delegate also reserves horizontal padding around embedded controls.
+        const int profile_width = qMin(profiles->sizeHint().width(), appearance::scaled(*context.settings, 300));
+        table->setColumnWidth(3, qMax(table->columnWidth(3), profile_width + 20));
         table->setRowHeight(row, qMax(apps->sizeHint().height(), delay->sizeHint().height()) + 8);
     };
     for (const auto &step : record.steps)
-        add_step(step);
+        insert_step(table->rowCount(), step);
     form_layout->addWidget(table, 1);
     auto *tools = new QGridLayout;
     auto *add = button(QCoreApplication::translate("Fora.Deck", "+ Add application"));
@@ -1346,41 +1406,61 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
     form_layout->addLayout(tools);
     auto *body = scroll(form);
     root->addWidget(body, 1);
-    auto read_steps = [=] {
+    const auto read_step = [table](const int row) {
+        auto *apps = qobject_cast<QComboBox *>(table->cellWidget(row, 1));
+        auto *delay = qobject_cast<QDoubleSpinBox *>(table->cellWidget(row, 2));
+        auto *profiles = qobject_cast<QComboBox *>(table->cellWidget(row, 3));
+        return scenario_step{apps->currentData().toLongLong(), qRound(delay->value() * 1000),
+                             table->item(row, 0)->checkState() == Qt::Checked, profiles->currentData().toString()};
+    };
+    const auto read_steps = [=] {
         QVector<scenario_step> steps;
-        for (int row = 0; row < table->rowCount(); ++row) {
-            auto *apps = qobject_cast<QComboBox *>(table->cellWidget(row, 1));
-            auto *delay = qobject_cast<QSpinBox *>(table->cellWidget(row, 2));
-            auto *profiles = qobject_cast<QComboBox *>(table->cellWidget(row, 3));
-            steps.append({apps->currentData().toLongLong(), delay->value() * 1000,
-                          table->item(row, 0)->checkState() == Qt::Checked, profiles->currentData().toString()});
-        }
+        for (int row = 0; row < table->rowCount(); ++row)
+            steps.append(read_step(row));
         return steps;
     };
+    const auto selected_row = [table] { return table->selectionModel()->selectedRows().value(0).row(); };
+    const auto update_step_actions = [=] {
+        const auto row = selected_row();
+        remove->setEnabled(row >= 0);
+        up->setEnabled(row > 0);
+        down->setEnabled(row >= 0 && row + 1 < table->rowCount());
+    };
+    QObject::connect(table, &QTableWidget::itemSelectionChanged, dialog, update_step_actions);
+    update_step_actions();
     QObject::connect(add, &QPushButton::clicked, dialog, [=] {
         if (service->model.rowCount() > 0) {
-            add_step({});
+            insert_step(table->rowCount(), {});
             table->selectRow(table->rowCount() - 1);
         }
     });
     QObject::connect(remove, &QPushButton::clicked, dialog, [=] {
-        if (table->currentRow() >= 0)
-            table->removeRow(table->currentRow());
+        if (const auto row = selected_row(); row >= 0) {
+            table->removeRow(row);
+            for (int next = row; next < table->rowCount(); ++next)
+                label_step(next);
+            update_step_actions();
+        }
     });
     auto move_step = [=](const int offset) {
-        const auto row = table->currentRow();
+        const auto row = selected_row();
         if (row < 0 || row + offset < 0 || row + offset >= table->rowCount())
             return;
-        auto steps = read_steps();
-        steps.swapItemsAt(row, row + offset);
-        table->setRowCount(0);
-        for (const auto &step : steps)
-            add_step(step);
+        // Only the moved step needs a new application picker. Its neighbour keeps its controls.
+        const auto step = read_step(row);
+        table->removeRow(row);
+        insert_step(row + offset, step);
+        label_step(row);
         table->selectRow(row + offset);
+        update_step_actions();
     };
     QObject::connect(up, &QPushButton::clicked, dialog, [=] { move_step(-1); });
     QObject::connect(down, &QPushButton::clicked, dialog, [=] { move_step(1); });
     auto *error = label("", "error");
+    const auto set_shortcut_error = [=](const QString &details) {
+        error->setText(
+            QCoreApplication::translate("Fora.Deck", "Scenario saved. Could not change the shortcut: %1").arg(details));
+    };
     root->addWidget(error);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Save)->setText(QCoreApplication::translate("Fora.Deck", "Save"));
@@ -1434,7 +1514,7 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
                 } else {
                     buttons->button(QDialogButtonBox::Save)->setEnabled(true);
                     save_and_run->setEnabled(true);
-                    error->setText(result.error.user_message);
+                    set_shortcut_error(result.error.user_message);
                 }
             }
             return;
@@ -1457,7 +1537,7 @@ QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
                     dialog->setProperty("waiting_shortcut", false);
                     buttons->button(QDialogButtonBox::Save)->setEnabled(true);
                     save_and_run->setEnabled(true);
-                    error->setText(shortcut_error);
+                    set_shortcut_error(shortcut_error);
                 }
             } else {
                 buttons->button(QDialogButtonBox::Save)->setEnabled(true);

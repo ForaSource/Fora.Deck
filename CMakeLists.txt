@@ -111,13 +111,13 @@ target_link_libraries(sqlite3 PUBLIC
 # ------------------------------------------------------------
 
 add_library(foradeck_core STATIC
-        src/browser_session.h src/browser_session.cpp
-        src/browser_devtools.cpp
+        src/BrowserSession.h src/BrowserSession.cpp
+        src/BrowserDevTools.cpp
         src/WorkspaceTypes.h src/WorkspaceTypes.cpp
         src/CatalogTypes.h
         src/OperationTypes.h
         src/PluginPackage.h src/PluginPackage.cpp
-        src/plugin_market.h src/plugin_market.cpp
+        src/PluginMarket.h src/PluginMarket.cpp
         src/PathHelpers.h
         src/ApplicationPaths.h
         src/SearchQuery.h
@@ -221,7 +221,7 @@ add_library(foradeck_desktop STATIC
 )
 set_target_properties(foradeck_desktop PROPERTIES AUTOMOC ON)
 qt_add_executable(foradeck WIN32 main.cpp)
-qt_add_executable(foradeck-plugin-host WIN32 src/plugin_script_host.cpp src/plugin_protocol.h)
+qt_add_executable(foradeck-plugin-host WIN32 src/PluginScriptHost.cpp src/PluginProtocol.h)
 set_target_properties(foradeck-plugin-host PROPERTIES AUTOMOC ON)
 target_link_libraries(foradeck-plugin-host PRIVATE Qt6::Core Qt6::Qml)
 add_dependencies(foradeck foradeck-plugin-host)
@@ -230,7 +230,7 @@ if(WIN32)
     target_link_libraries(foradeck_desktop PRIVATE userenv)
 endif()
 if(FORADECK_ENABLE_BROWSER_EXTENSION)
-    add_executable(foradeck-browser-host src/browser_import_host.cpp src/browser_import_protocol.h)
+    add_executable(foradeck-browser-host src/BrowserImportHost.cpp src/BrowserImportProtocol.h)
     target_link_libraries(foradeck-browser-host PRIVATE Qt6::Network)
     if(WIN32)
         target_link_libraries(foradeck-browser-host PRIVATE advapi32)

@@ -1,3 +1,4 @@
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDir>
@@ -17,6 +18,7 @@
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QProgressBar>
+#include <QPropertyAnimation>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScrollArea>
@@ -24,6 +26,7 @@
 #include <QSlider>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStyleOptionButton>
 #include <QSystemTrayIcon>
 #include <QTabBar>
 #include <QTemporaryDir>
@@ -53,6 +56,7 @@ private slots:
     void red_palette_themes_hover_and_dialog_contents();
     void theme_colors_navigation_marker_and_favorite_stars();
     void theme_colors_icons_and_replaces_branding();
+    void plugin_search_icon_tracks_theme_changes();
     void selected_plugin_row_keeps_contrast_and_rounded_focus();
     void theme_colors_drop_zone_and_prompt_in_both_add_dialogs();
     void theme_separates_windows_menus_and_tooltips();
@@ -251,6 +255,12 @@ void PluginPresentationTest::red_palette_themes_library_chrome() {
     QVERIFY(notice);
     auto *progress = notice->findChild<QProgressBar *>("notification_progress");
     QVERIFY(progress);
+    QPropertyAnimation *countdown = nullptr;
+    for (auto *animation : window.findChildren<QPropertyAnimation *>())
+        if (animation->targetObject() == progress && animation->propertyName() == "value")
+            countdown = animation;
+    QVERIFY(countdown);
+    countdown->stop();
     progress->show();
     progress->setValue(3500);
     QCoreApplication::processEvents();
@@ -260,6 +270,8 @@ void PluginPresentationTest::red_palette_themes_library_chrome() {
     };
     const auto palette_colors = [&] {
         const auto image = shell->grab().toImage();
+        // With animations disabled the banner can clip the manually shown bar.
+        const auto bar = progress->grab().toImage();
         return QList<QColor>{
             sample(image, splitter->handle(1), {2, 20}),
             sample(image, workspace, {0, 0}),
@@ -273,10 +285,11 @@ void PluginPresentationTest::red_palette_themes_library_chrome() {
             sample(image, footer, {footer->width() - 3, footer->height() / 2}),
             sample(image, details, {0, 0}),
             sample(image, notice, {notice->width() / 2, notice->height() / 2}),
-            sample(image, progress, {10, progress->height() / 2}),
+            bar.pixelColor(bar.width() / 4, bar.height() / 2),
         };
     };
     const auto original = palette_colors();
+    QCOMPARE(original.last(), QColor("#F16647"));
     const QColor background("#ff0000");
     const QColor surface("#ff4949");
     const QColor accent("#ffffff");
@@ -446,6 +459,24 @@ void PluginPresentationTest::red_palette_themes_hover_and_dialog_contents() {
     const QList<QColor> expected{QColor("#ff5050"), QColor("#ffffff"), QColor("#ff5050"), QColor("#ff5050")};
     QCOMPARE(actual, expected);
 
+    for (const auto *name :
+         {"settings_general_category", "settings_appearance_category", "settings_library_category"}) {
+        auto *category = settings->findChild<QPushButton *>(name);
+        QVERIFY(category);
+        category->click();
+        const auto boxes = pages->currentWidget()->findChildren<QCheckBox *>();
+        QVERIFY(!boxes.isEmpty());
+        for (auto *box : boxes) {
+            if (!box->isEnabled())
+                continue;
+            box->setChecked(true);
+            QStyleOptionButton option;
+            option.initFrom(box);
+            const auto indicator = box->style()->subElementRect(QStyle::SE_CheckBoxIndicator, &option, box);
+            QCOMPARE(sample(*box, *box, {indicator.left(), indicator.center().y()}), QColor("#ffffff"));
+        }
+    }
+
     auto *profile_category = settings->findChild<QPushButton *>("settings_profile_category");
     auto *update_category = settings->findChild<QPushButton *>("settings_update_category");
     QVERIFY(profile_category && update_category);
@@ -526,6 +557,8 @@ void PluginPresentationTest::red_palette_themes_hover_and_dialog_contents() {
     QCOMPARE(sample(window, *plugin_details, plugin_details->rect().center()), QColor("#ff0000"));
     QCOMPARE(sample(window, *plugin_list, {0, 0}), QColor("#ff4949"));
     QCOMPARE(sample(window, *plugin_details, {0, 0}), QColor("#ff4949"));
+    QCOMPARE(sample(window, *plugin_list, {plugin_list->width() / 2, 0}), QColor("#b33333"));
+    QCOMPARE(sample(window, *plugin_details, {plugin_details->width() / 2, 0}), QColor("#b33333"));
 
     service.navigate("library");
     QTRY_COMPARE(list->model()->rowCount(), 1);
@@ -641,6 +674,25 @@ void PluginPresentationTest::theme_colors_navigation_marker_and_favorite_stars()
     presentation->remove("custom");
     QCOMPARE(marker_color(), original_marker);
     QCOMPARE(icon_color(), original_star);
+}
+
+void PluginPresentationTest::plugin_search_icon_tracks_theme_changes() {
+    QTemporaryDir profile;
+    QVERIFY(profile.isValid());
+    DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+    service.settings.setValue("appearance/theme", "dark");
+    MainWindow window(service);
+    auto *search = window.findChild<QLineEdit *>("plugin_search");
+    QVERIFY(search && !search->actions().isEmpty());
+    const auto icon = [search] { return search->actions().first()->icon().pixmap(20, 20).toImage(); };
+    const auto dark = icon();
+    service.settings.setValue("appearance/theme", "light");
+    emit service.appearance_changed();
+    QVERIFY(icon() != dark);
+    QCOMPARE(icon(), appearance::icon("search").pixmap(20, 20).toImage());
+    service.settings.setValue("appearance/theme", "dark");
+    emit service.appearance_changed();
+    QCOMPARE(icon(), dark);
 }
 
 void PluginPresentationTest::selected_plugin_row_keeps_contrast_and_rounded_focus() {

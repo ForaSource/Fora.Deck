@@ -74,6 +74,35 @@ capture dialog. Titles and links are used for that preview, and only selected li
 Run the saved set after disabling the extension. Check that the report distinguishes an accepted browser
 launch from verified window readiness. See [setup and usage](usage.md#browser-sets).
 
+## Browser launch verification
+
+For a regular Firefox, Chrome, Edge, Brave, Opera or Opera GX browser set, Fora.Deck checks for a new native
+window and a fresh local session snapshot of the selected or unambiguous default profile. It looks for all
+requested addresses in one new window, including duplicate counts, queries and fragments. Firefox recovery data
+is compared using current tab identities. Chromium-based browsers use the normal window and tab identifiers in
+their local cleartext session log. An existing window, reused tabs, a partial log, or an older file left by a
+previous run cannot confirm a launch. Private sets skip this check.
+
+If the same profile saves several launches in one update, each set must match a different new window
+unambiguously. Fora.Deck only positions forwarded windows if it observed each one appear separately during
+its launch step. It never uses the order of the saved windows to assign desktop positions.
+
+The check runs in the background without holding up subsequent resources and updates **Last run** as soon as the
+browser writes usable evidence, at most 30 seconds after the launch step. Starting a new run supersedes it.
+If the file is absent, delayed, encrypted, locked, the profile is ambiguous, or the browser redirects an address
+before saving it, the links remain unconfirmed. This does not mean they failed to open. Fora.Deck does not start
+remote debugging, use the import extension in the background, decrypt sessions, or write browser files.
+Finding URLs in a snapshot does not prove that the websites finished loading.
+
+Fora.Deck checks all regular windows, irrespective of focus or order. It polls for session changes every
+100 ms while waiting, but the browser controls when its session is saved. If the browser forwards the request
+to an existing process, placement waits for both the requested tabs and a unique new desktop window. The
+initial session and desktop window counts must agree. All old windows must remain identifiable. The new
+window must belong to a previously observed browser process with the expected executable, process ID and
+creation time. Fora.Deck checks the window identity and geometry again before moving it and verifies the
+result with the window manager. If the user moved the window, the evidence is ambiguous or placement fails,
+the report can confirm the tabs without claiming the saved position. A cold start uses the usual window timeout.
+
 ## Capture and execution
 
 Windows and X11 backends enumerate eligible foreign windows asynchronously.
@@ -93,9 +122,8 @@ reuse is enabled. Opting out of reuse requests a fresh launch and permits
 placement only on a newly identified window. Profiles and custom arguments
 restrict reuse where window identity cannot prove the selected configuration.
 Cancellation invalidates pending work using its run ID and leaves opened
-applications running. Each restart begins a fresh run session. After a fresh
-launch, placement requires both the executable identity and the process ID
-returned by the launch pipeline.
+applications running. Each restart begins a fresh run session. New window placement requires the executable
+identity and the launched process ID, except for [verified browser handoffs](#browser-launch-verification).
 
 ## Platform capabilities
 

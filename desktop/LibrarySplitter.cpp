@@ -1,4 +1,6 @@
+#include <QAbstractButton>
 #include <QCursor>
+#include <QLayout>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QResizeEvent>
@@ -149,16 +151,30 @@ void LibrarySplitter::update_layout(const bool show_details) {
         details_requested && width() >= qMax(appearance::scaled(settings, 1180),
                                              navigation_min + center_min + details_min + handleWidth() * 2);
     widget(2)->setVisible(visible);
-    const auto navigation_width =
-        qMax(navigation_min,
-             appearance::scaled(settings, qBound(176, settings.value("window/navigation_width", 208).toInt(), 420)));
     const auto details_width =
         visible
             ? qMax(details_min,
                    appearance::scaled(settings, qBound(264, settings.value("window/details_width", 320).toInt(), 640)))
             : 0;
-    setSizes({navigation_width, qMax(center_min, width() - navigation_width - details_width - handleWidth() * 2),
-              details_width});
+    auto navigation_width =
+        qMax(navigation_min,
+             appearance::scaled(settings, qBound(176, settings.value("window/navigation_width", 208).toInt(), 420)));
+    const auto panel_space = width() - details_width - handleWidth() * (visible ? 2 : 1);
+    if (!settings.contains("window/navigation_width"))
+        if (const auto *navigation = qobject_cast<QScrollArea *>(widget(0)); navigation && navigation->widget()) {
+            // Section buttons can elide when the user narrows the sidebar. Prefer their full text by default.
+            auto *panel = navigation->widget();
+            auto content_width = panel->minimumSizeHint().width();
+            const auto margins = panel->layout() ? panel->layout()->contentsMargins() : QMargins{};
+            for (auto *button : panel->findChildren<QAbstractButton *>(QString{}, Qt::FindDirectChildrenOnly))
+                if (button->property("navigation_section").isValid())
+                    content_width = qMax(content_width, button->sizeHint().width() + margins.left() + margins.right());
+            const auto preferred =
+                content_width + navigation->frameWidth() * 2 + navigation->verticalScrollBar()->sizeHint().width();
+            const auto available = panel_space - center_min;
+            navigation_width = qMax(navigation_width, qMin(preferred, qMin(available, widget(0)->maximumWidth())));
+        }
+    setSizes({navigation_width, qMax(center_min, panel_space - navigation_width), details_width});
     applying_layout = false;
 }
 

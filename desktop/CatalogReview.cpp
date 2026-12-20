@@ -212,21 +212,39 @@ void show_catalog_review(const ui_context &context) {
         "Fora.Deck", "Applies to the visible search results. Hidden rows keep their selection."));
     none->setToolTip(all->toolTip());
     QObject::connect(search, &QLineEdit::textChanged, dialog, [=](const QString &text) {
+        const auto query = text.trimmed();
+        // Repainting every changed row stalls the review when a large catalog is filtered.
+        const bool repaint = table->updatesEnabled();
+        if (repaint)
+            table->setUpdatesEnabled(false);
         for (int row = 0; row < table->rowCount(); ++row) {
-            bool matches = false;
-            for (int column = 0; column < table->columnCount(); ++column)
-                matches |= table->item(row, column)->text().contains(text.trimmed(), Qt::CaseInsensitive);
+            bool matches = query.isEmpty();
+            for (int column = 0; !matches && column < table->columnCount(); ++column)
+                matches = table->item(row, column)->text().contains(query, Qt::CaseInsensitive);
             table->setRowHidden(row, !matches);
         }
+        if (repaint)
+            table->setUpdatesEnabled(true);
         update_count();
     });
     auto *policy = new QComboBox;
-    policy->addItems(
-        {QCoreApplication::translate("Fora.Deck", "Skip matching launch configurations (default)"),
-         QCoreApplication::translate("Fora.Deck", "Replace name, tags and favorite for matching configurations")});
+    policy->addItems({QCoreApplication::translate("Fora.Deck", "Skip matches (default)"),
+                      QCoreApplication::translate("Fora.Deck", "Replace matching card details")});
     policy->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Conflict policy"));
     policy->setVisible(service->is_json_preview());
     layout->addWidget(policy);
+    if (service->is_json_preview()) {
+        const auto notice = QCoreApplication::translate(
+            "Fora.Deck", "Replaces names, search aliases, tags, favorites and default launch profiles.");
+        auto *details = label(notice, "muted");
+        details->hide();
+        layout->addWidget(details);
+        policy->setItemData(1, notice, Qt::ToolTipRole);
+        QObject::connect(policy, &QComboBox::currentIndexChanged, dialog, [=](int index) {
+            details->setVisible(index == 1);
+            policy->setAccessibleDescription(index == 1 ? notice : QString{});
+        });
+    }
     auto *remember = new QCheckBox(
         QCoreApplication::translate("Fora.Deck", "Hide unchecked applications from future scans after confirming"));
     remember->setChecked(true);

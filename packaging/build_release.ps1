@@ -240,6 +240,10 @@ try {
     $notices.Add('Inter is distributed under SIL OFL 1.1; see licenses/inter/OFL.txt.')
     $notices.Add("Qt $qt_version is dynamically linked under LGPLv3; see licenses/qtbase and sources/.")
     $notices.Add('You may replace the Qt DLLs/plugins with compatible modified builds. Reverse engineering for debugging those modifications is permitted.')
+    if (Test-Path -LiteralPath "$package/opengl32sw.dll" -PathType Leaf) {
+        Copy-Item -LiteralPath "$PSScriptRoot/mesa_license.txt" -Destination "$licenses/mesa_license.txt"
+        $notices.Add('Mesa 11.2.2 (opengl32sw.dll), software OpenGL for Qt. Core license: MIT. See licenses/mesa_license.txt.')
+    }
     $notices.Add('Qt licensing: https://www.qt.io/licensing/open-source-lgpl-obligations')
     foreach ($module in ($modules | Sort-Object)) {
         $hash = $source_manifest[$qt_version][$module]

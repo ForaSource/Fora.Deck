@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QObject>
 #include <QThreadPool>
@@ -38,6 +39,9 @@ struct workspace_step_report {
     bool placement_requested = false;
     bool placement_attempted = false;
     bool placement_verified = false;
+    bool checking_tabs = false;
+    bool browser_tabs_unconfirmed = false;
+    qsizetype confirmed_tabs = 0;
     qint64 duration_ms = 0;
 };
 
@@ -84,8 +88,50 @@ private:
         QString executable;
         QString issue;
         bool can_reuse = false;
+        QString browser_family;
         bool ambiguous_configuration = false;
     };
+
+    struct BrowserEvidence {
+        browser_tab_check before;
+        QVector<workspace_window> previous;
+        std::optional<workspace_window> forwarded{};
+    };
+    struct PlacementCheck {
+        quint64 id;
+        qsizetype step;
+        workspace_window window;
+        QRect frame;
+        QString monitor;
+        bool forwarded;
+        QDeadlineTimer deadline{2000};
+    };
+    struct BrowserBatch {
+        browser_tab_check before;
+        QVector<workspace_window> previous;
+        QVector<workspace_window> forwarded;
+        QVector<browser_tab_request> requests;
+    };
+    struct BrowserCheck {
+        quint64 id;
+        qsizetype step;
+        std::shared_ptr<BrowserBatch> batch;
+        qsizetype position;
+        QString placement;
+        QDeadlineTimer deadline{30000};
+        QString file{};
+        qint64 modified = 0;
+        qint64 size = -1;
+        qsizetype checked_count = 0;
+        bool found = false;
+        bool attempted = false;
+        std::optional<PlacementCheck> readback{};
+    };
+    std::optional<BrowserEvidence> browser_evidence;
+    qint64 browser_launch_time = 0;
+    QVector<std::shared_ptr<BrowserBatch>> browser_batches;
+    std::shared_ptr<BrowserBatch> record_browser_launch(BrowserEvidence evidence);
+    void check_browser_tabs(BrowserCheck check);
 
     std::shared_ptr<WorkspaceWindowBackend> backend;
     app_launcher launch_app;
@@ -113,7 +159,6 @@ private:
     workspace_window target_window;
     QString placement_monitor;
     QString placement_note;
-    qint64 placement_started = 0;
     qint64 readiness_started = 0;
     launch_token run_token;
     launch_token request_token;
@@ -126,7 +171,8 @@ private:
     void resolve_app(workspace_desktop desktop);
     void wait_for_window();
     void use_window(const workspace_window &window, const workspace_desktop &desktop, bool reuse);
-    void verify_placement();
+    void verify_placement(PlacementCheck check);
+    workspace_outcome completed_outcome() const;
     void complete_step(workspace_step_state state, const QString &detail);
     void finish(workspace_outcome outcome);
     void update_step(workspace_step_state state, const QString &detail);

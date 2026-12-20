@@ -276,8 +276,10 @@ FileManager::FileManager(const QString &directory, const QStringList &saved_path
             if (!QFileInfo(path).isAbsolute())
                 continue;
             foradeck::SqliteStatement insert(db.get(), "INSERT OR IGNORE INTO saved VALUES(?)");
-            insert.bind(1, identity(path));
+            const auto key = identity(path);
+            insert.bind(1, key);
             insert.next();
+            saved_keys.insert(key);
         }
         foradeck::sqlite_execute(db.get(), "COMMIT");
     } catch (const std::exception &e) {
@@ -541,6 +543,8 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                                     .arg(QString::fromUtf8(error.what()));
                     }
                     emit status_changed();
+                    if (result.second)
+                        emit index_refreshed();
                 }
                 if (rescan_pending) {
                     const auto allow_change = pending_volume_change;
@@ -961,13 +965,13 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
                 }
                 if (sort_mode == 2 && a.last_used != b.last_used)
                     return a.last_used > b.last_used;
-                if (a.favorite != b.favorite)
-                    return a.favorite;
                 if (sort_mode == 4) {
                     const auto comparison = QString::compare(a.tags.join(','), b.tags.join(','), Qt::CaseInsensitive);
                     if (comparison != 0)
                         return comparison < 0;
                 }
+                if (a.favorite != b.favorite)
+                    return a.favorite;
                 if (a.saved != b.saved)
                     return a.saved;
                 if (a.use_count != b.use_count)
@@ -1089,16 +1093,14 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
                     if (matches.size() == limit || candidates.size() < capacity)
                         break;
                 }
-                std::sort(matches.begin(), matches.end(), better);
             }
             if (!matches.isEmpty()) {
-                const auto best = matches.first().rank;
+                // Relevance selects the bounded subset; the user's sort order applies across match ranks.
+                const auto best = std::ranges::min_element(matches, {}, &file_match::rank)->rank;
                 matches.removeIf([best](const auto &entry) { return !SearchQuery::accepts_rank(entry.rank, best); });
-            }
-            // Matching chooses the bounded relevant subset; presentation groups extensions across match ranks.
-            if (sort_mode == 0 || sort_mode == 5 || sort_mode == 6)
                 std::sort(matches.begin(), matches.end(),
                           [&](const auto &a, const auto &b) { return ordered(a, b, false); });
+            }
         } catch (const std::exception &) { /* Index status exposes persistent storage failures. */
         }
         return cancelled() ? QVector<file_match>{} : matches;
@@ -1235,22 +1237,34 @@ void FileManager::update_metadata(const QString &path, const QStringList &tags, 
     emit changed();
 }
 
-void FileManager::saved_files(QObject *receiver, std::function<void(QVector<file_match>)> completed) {
+void FileManager::saved_files(QObject *receiver, std::function<void(QVector<file_match>)> completed,
+                              const QHash<QString, usage_record> &usage) {
     auto *watcher = new QFutureWatcher<QVector<file_match>>(receiver);
     connect(watcher, &QFutureWatcher<QVector<file_match>>::finished, receiver,
             [watcher, completed = std::move(completed)] {
                 completed(watcher->result());
                 watcher->deleteLater();
             });
-    watcher->setFuture(QtConcurrent::run(&query_pool, [path = database_path] {
+    watcher->setFuture(QtConcurrent::run(&query_pool, [path = database_path, usage] {
         QVector<file_match> entries;
         try {
             auto db = open_index(path);
             foradeck::SqliteStatement rows(db.get(), "SELECT path FROM saved ORDER BY path");
             while (rows.next()) {
                 const auto file = rows.qtext(0);
-                entries.append({file, QFileInfo(file).fileName(), 0, true, accepts_file(file)});
+                const auto history = usage.value(normalized_path(file));
+                entries.append(
+                    {file, QFileInfo(file).fileName(), 0, true, accepts_file(file), history.count, history.last_used});
             }
+            // Sort the immutable snapshot once on the query worker, not during tree insertion.
+            if (!usage.isEmpty())
+                std::sort(entries.begin(), entries.end(), [](const file_match &a, const file_match &b) {
+                    if (a.use_count != b.use_count)
+                        return a.use_count > b.use_count;
+                    if (a.last_used != b.last_used)
+                        return a.last_used > b.last_used;
+                    return a.path < b.path;
+                });
         } catch (const std::exception &) {
         }
         return entries;
@@ -1332,9 +1346,10 @@ void FileManager::update_saved_files(QStringList paths, const bool saved, QObjec
             [this, watcher, receiver = QPointer<QObject>(receiver), completed = std::move(completed)] {
                 auto [outcome, paths] = watcher->result();
                 watcher->deleteLater();
-                if (outcome.error.isEmpty() && (completed || outcome.rejected.isEmpty()))
+                if (outcome.error.isEmpty() && (completed || outcome.rejected.isEmpty())) {
+                    saved_keys = QSet<QString>(paths.cbegin(), paths.cend());
                     emit saved_paths_changed(paths);
-                else if (!completed && !outcome.error.isEmpty())
+                } else if (!completed && !outcome.error.isEmpty())
                     emit error(outcome.error);
                 else if (!completed && !outcome.rejected.isEmpty())
                     emit error(outcome.rejected.cbegin().value());

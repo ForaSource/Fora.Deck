@@ -29,8 +29,8 @@
 #include "Database.h"
 #include "DesktopService.h"
 #include "MainWindow.h"
-#include "plugin_market.h"
 #include "PluginManager.h"
+#include "PluginMarket.h"
 #include "PluginPackage.h"
 #include "PluginPresentation.h"
 
@@ -48,6 +48,114 @@ class PluginJavaScriptTest : public QObject {
     }
 
 private slots:
+    void startup_theme_first_frame_data() {
+        QTest::addColumn<QString>("mode");
+        for (const auto *mode : {"built-in", "published", "expired", "disabled", "missing", "worker-failure", "violet"})
+            QTest::newRow(mode) << QString::fromLatin1(mode);
+    }
+
+    void startup_theme_first_frame() {
+        QFETCH(QString, mode);
+        if (mode == "violet" && !can_run_javascript())
+            QSKIP("The platform sandbox is not available in this test environment.");
+
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        const QDir root(profile.path());
+        QVERIFY(root.mkpath("addons/sample"));
+        const QDir target(root.filePath("addons/sample"));
+        const QDir source(mode == "violet"
+                              ? QDir(QString::fromUtf8(SAMPLE_JS_DIR)).absoluteFilePath("../javascript-violet-theme")
+                              : QString::fromUtf8(SAMPLE_JS_DIR));
+        for (const auto *name : {"manifest.json", "main.js"})
+            QVERIFY(QFile::copy(source.filePath(name), target.filePath(name)));
+        if (mode == "worker-failure") {
+            QFile entry(target.filePath("main.js"));
+            QVERIFY(entry.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QVERIFY(entry.write("throw new Error('test startup failure');") > 0);
+        }
+        const auto package = foradeck::read_plugin_package(target.filePath("manifest.json"));
+        QVERIFY2(package.error.isEmpty(), qPrintable(package.error));
+        QSettings approvals(profile.filePath("plugin-authorizations.ini"), QSettings::IniFormat);
+        const auto prefix = "packages/" + package.id + "/";
+        approvals.setValue(prefix + "digest", package.digest.toHex());
+        approvals.setValue(prefix + "enabled", mode != "disabled");
+        approvals.sync();
+        QSettings settings(profile.filePath("settings.ini"), QSettings::IniFormat);
+        settings.setValue("appearance/theme", "light");
+        if (mode != "built-in")
+            settings.setValue("appearance/plugin_theme", mode == "missing" ? "missing.theme" : package.id);
+        settings.setValue("onboarding/completed", true);
+        settings.sync();
+
+        QElapsedTimer elapsed;
+        elapsed.start();
+        DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+        class FirstFrame final : public MainWindow {
+        public:
+            using MainWindow::MainWindow;
+            PluginPresentation *presentation = nullptr;
+            QColor favorite;
+            QColor background;
+            qint64 first_show = -1;
+            const QElapsedTimer *elapsed = nullptr;
+
+        protected:
+            void showEvent(QShowEvent *event) override {
+                if (first_show < 0) {
+                    first_show = elapsed->elapsed();
+                    favorite = presentation->favorite_color();
+                    background = QApplication::palette().color(QPalette::Window);
+                }
+                MainWindow::showEvent(event);
+            }
+        };
+        FirstFrame window(service);
+        auto *presentation = service.findChild<PluginPresentation *>();
+        QVERIFY(presentation);
+        window.presentation = presentation;
+        window.elapsed = &elapsed;
+        const auto before_start = elapsed.elapsed();
+        // Keep fixture construction outside the publication window on slow debug builds.
+        window.start({}, QDeadlineTimer(mode == "expired" ? 0 : 5000, Qt::PreciseTimer));
+        const auto fixture_palette = [=] {
+            // Exercise the real renderer and window independently of process isolation in CI.
+            const QJsonObject palette{{"background", "#222244"}, {"surface", "#333355"},    {"text", "#ffffff"},
+                                      {"accent", "#aabbff"},     {"accentText", "#222244"}, {"favorite", "#fed123"}};
+            const QJsonObject theme{{"palette", palette}, {"branding", QJsonObject{{"color", "#fed123"}}}};
+            QVERIFY(presentation->publish(package.id, "ui.themes.publish", {{"theme", theme}}).contains("result"));
+        };
+        if (mode == "published") {
+            QVERIFY(!window.isVisible());
+            fixture_palette();
+        } else if (mode != "violet" && mode != "worker-failure") {
+            // Built-in, unknown, disabled and expired selections do not wait for a worker.
+            QVERIFY(window.isVisible());
+        }
+        QTRY_VERIFY(window.isVisible());
+        qInfo().nospace() << "First show: " << window.first_show << " ms; window.start at " << before_start << " ms";
+        if (mode == "published" || mode == "violet") {
+            QCOMPARE(window.favorite, QColor(mode == "violet" ? "#f0c48b" : "#fed123"));
+            const auto directory = qEnvironmentVariable("FORADECK_TEST_CAPTURES");
+            if (!directory.isEmpty())
+                QVERIFY(window.grab().save(QDir(directory).filePath("startup-" + mode + ".png")));
+        } else {
+            QVERIFY(!window.favorite.isValid());
+            QVERIFY(window.background.lightness() > 128);
+        }
+        if (mode == "expired") {
+            const auto original = window.windowIcon().pixmap(32).toImage();
+            QVERIFY(!original.isNull());
+            fixture_palette();
+            QTRY_COMPARE(presentation->favorite_color(), QColor("#fed123"));
+            const auto themed = window.windowIcon().pixmap(32).toImage();
+            QVERIFY(!themed.isNull());
+            QVERIFY(themed != original);
+            QCOMPARE(qApp->windowIcon().pixmap(32).toImage(), themed);
+            QCOMPARE(service.settings.value("appearance/plugin_theme").toString(), package.id);
+        }
+    }
+
     void empty_plugin_cards_fit_wrapped_text() {
         QTemporaryDir profile;
         QVERIFY(profile.isValid());
@@ -89,7 +197,18 @@ private slots:
         }
     }
 
+    void installed_market_package_is_selected_without_inheriting_permissions_data() {
+        QTest::addColumn<bool>("missing_entry");
+        QTest::addColumn<QString>("profile_change");
+        QTest::newRow("normal") << false << QString{};
+        QTest::newRow("restore") << true << QString{};
+        QTest::newRow("reset-settings") << false << QString("reset");
+        QTest::newRow("restore-profile") << true << QString("restore");
+    }
+
     void installed_market_package_is_selected_without_inheriting_permissions() {
+        QFETCH(bool, missing_entry);
+        QFETCH(QString, profile_change);
         QTemporaryDir profile;
         QVERIFY(profile.isValid());
         const auto database_path = profile.filePath("foradeck.db");
@@ -103,12 +222,13 @@ private slots:
         const QByteArray license = "MIT";
         const QMap<QString, QByteArray> files{
             {"manifest.json", json}, {"main.js", script}, {"README.md", readme}, {"LICENSE", license}};
-        for (auto it = files.cbegin(); it != files.cend(); ++it) {
-            const auto &data = it.value();
-            plugin.hashes[it.key()] = QCryptographicHash::hash("blob " + QByteArray::number(data.size()) + '\0' + data,
-                                                               QCryptographicHash::Sha1)
-                                          .toHex();
-        }
+        const auto blob = [](const QByteArray &data) {
+            return QCryptographicHash::hash("blob " + QByteArray::number(data.size()) + '\0' + data,
+                                            QCryptographicHash::Sha1)
+                .toHex();
+        };
+        for (auto it = files.cbegin(); it != files.cend(); ++it)
+            plugin.hashes[it.key()] = blob(it.value());
         QVERIFY(plugin.read_metadata(json, readme));
         {
             QSettings settings(settings_path, QSettings::IniFormat);
@@ -130,23 +250,235 @@ private slots:
             settings.sync();
             QVERIFY(!settings.contains(prefix + "grants"));
             QVERIFY(!settings.contains(prefix + "enabled"));
+            if (!profile_change.isEmpty()) {
+                QTRY_VERIFY(service.is_ready());
+                const auto version = QCoreApplication::applicationVersion();
+                const auto restore_version = qScopeGuard([&] { QCoreApplication::setApplicationVersion(version); });
+                QCoreApplication::setApplicationVersion("1.2.3");
+                settings.setValue(prefix + "grants", QStringList{"catalog.tags.read"});
+                settings.setValue(prefix + "digest", "old");
+                settings.setValue(prefix + "enabled", true);
+                settings.sync();
+                if (profile_change == "reset") {
+                    QVERIFY(service.reset_settings());
+                } else {
+                    QTemporaryDir backups;
+                    const auto path = backups.filePath("backup.foradeckprofile");
+                    QVERIFY(service.backup_profile(path));
+                    QTRY_VERIFY(!service.profile_busy() && QFile::exists(path));
+                    QVERIFY(service.restore_profile(path, ProfileBackup::inspect(path).fingerprint));
+                    QTRY_VERIFY(!service.profile_busy() && service.restart_required());
+                }
+                settings.sync();
+                QVERIFY(!settings.contains(prefix + "digest"));
+                QVERIFY(!settings.contains(prefix + "grants"));
+                QVERIFY(!settings.contains(prefix + "enabled"));
+            }
         }
         DesktopService service(nullptr, profile.path(), database_path);
         MainWindow window(service);
         auto *page = window.findChild<QWidget *>("plugins_page");
         QVERIFY(page);
-        const auto *badge = page->findChild<QLabel *>("plugin_trust");
-        QVERIFY(badge && badge->property("official").toBool());
+        auto *market = window.findChild<foradeck::PluginMarket *>();
+        auto *reload = page->findChild<QPushButton *>("refresh_plugins");
+        QVERIFY(market && reload && page->findChild<QPushButton *>("uninstall_plugin"));
+        const auto *badge = page->findChild<QLabel *>("plugin_origin");
+        QVERIFY(badge);
+        QCOMPARE(badge->text(), QStringLiteral("Plugin market"));
+        QVERIFY(!badge->property("official").isValid());
+        QVERIFY(std::ranges::any_of(page->findChildren<QLabel *>(), [](const auto *label) {
+            return label->text().contains("Listed author: ForaSource") &&
+                   label->text().contains("JavaScript: isolated");
+        }));
+        const auto answer = [page](QMessageBox::StandardButton choice) {
+            QTimer::singleShot(0, page, [choice] {
+                auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                dialog->button(choice)->click();
+            });
+        };
+        if (missing_entry) {
+            const auto entry = profile.filePath("addons/sample.theme/main.js");
+            QVERIFY(QFile::remove(entry));
+            reload->click();
+            QTRY_VERIFY(page->findChild<QPushButton *>("restore_plugin"));
+            QVERIFY(!page->findChild<QPushButton *>("uninstall_plugin"));
+            const auto repair = [&](QMessageBox::StandardButton choice, const QByteArray &bytes) {
+                answer(choice);
+                emit market->downloaded(plugin, bytes, license);
+                QCoreApplication::processEvents();
+            };
+            repair(QMessageBox::Cancel, script);
+            QVERIFY(!QFile::exists(entry));
+            repair(QMessageBox::Yes, "different");
+            QVERIFY(!QFile::exists(entry));
+            auto &hash = plugin.hashes["main.js"];
+            const auto original = hash;
+            hash = blob("different");
+            repair(QMessageBox::Yes, "different");
+            QVERIFY(!QFile::exists(entry));
+            hash = original;
+            QFile local(profile.filePath("addons/sample.theme/README.md"));
+            QVERIFY(local.open(QIODevice::Append));
+            QCOMPARE(local.write("note"), 4);
+            local.close();
+            repair(QMessageBox::Yes, script);
+            QVERIFY(!QFile::exists(entry));
+            QVERIFY(local.open(QIODevice::ReadOnly));
+            QCOMPARE(local.readAll(), readme + "note");
+            local.close();
+            QVERIFY(local.resize(readme.size()));
+            QSettings settings(settings_path, QSettings::IniFormat);
+            const auto digest = settings.value(prefix + "market_digest");
+            settings.remove(prefix + "market_digest");
+            settings.sync();
+            reload->click();
+            QTRY_VERIFY(!page->findChild<QPushButton *>("restore_plugin"));
+            settings.setValue(prefix + "market_digest", digest);
+            settings.setValue(prefix + "grants", QStringList{"catalog.tags.read"});
+            settings.sync();
+            QFile extra(profile.filePath("addons/sample.theme/notes.txt"));
+            QVERIFY(extra.open(QIODevice::WriteOnly));
+            extra.close();
+            reload->click();
+            QCoreApplication::processEvents();
+            QVERIFY(!page->findChild<QPushButton *>("restore_plugin"));
+            QVERIFY(extra.remove());
+            reload->click();
+            QTRY_VERIFY(page->findChild<QPushButton *>("restore_plugin"));
+            repair(QMessageBox::Yes, script);
+            QTRY_VERIFY(page->findChild<QPushButton *>("uninstall_plugin"));
+            QCOMPARE(foradeck::verified_plugin_entry(foradeck::scan_plugin_packages(profile.path()).first()), script);
+            settings.sync();
+            QVERIFY(!settings.contains(prefix + "grants"));
+            QVERIFY(!settings.contains(prefix + "enabled"));
+        }
         auto *remove = page->findChild<QPushButton *>("uninstall_plugin");
-        QVERIFY(remove);
-        QTimer::singleShot(0, page, [] {
-            auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-            QVERIFY(dialog);
-            dialog->button(QMessageBox::Yes)->click();
-        });
+        answer(QMessageBox::Yes);
         remove->click();
         QTRY_COMPARE(page->findChild<QListWidget *>("plugin_list")->count(), 0);
         QVERIFY(foradeck::scan_plugin_packages(profile.path()).isEmpty());
+    }
+
+    void profile_change_retries_activation_cleanup_after_restart_data() {
+        QTest::addColumn<bool>("restore");
+        QTest::newRow("reset") << false;
+        QTest::newRow("restore") << true;
+    }
+
+    void profile_change_retries_activation_cleanup_after_restart() {
+        QFETCH(bool, restore);
+        QTemporaryDir profile;
+        QTemporaryDir backups;
+        QVERIFY(profile.isValid() && backups.isValid());
+        const auto version = QCoreApplication::applicationVersion();
+        const auto restore_version = qScopeGuard([&] { QCoreApplication::setApplicationVersion(version); });
+        QCoreApplication::setApplicationVersion("1.0.0");
+        const auto database = profile.filePath("foradeck.db");
+        const auto path = profile.filePath("plugin-authorizations.ini");
+        const auto backup = backups.filePath("prior.foradeckprofile");
+        const auto unavailable = profile.filePath("previous.ini");
+        const QString prefix = "packages/sample.theme/";
+        const auto has_warning = [](const QSignalSpy &messages) {
+            return std::ranges::any_of(messages, [](const auto &args) {
+                return args.first().toString().contains("Could not clear plugin permissions");
+            });
+        };
+        {
+            QSettings settings(path, QSettings::IniFormat);
+            settings.setValue(prefix + "enabled", true);
+            settings.setValue(prefix + "digest", "old");
+            settings.setValue(prefix + "grants", QStringList{"catalog.tags.read"});
+            settings.setValue(prefix + "market_author", "Example");
+            settings.setValue(prefix + "market_digest", "installed");
+            settings.sync();
+            DesktopService service(nullptr, profile.path(), database);
+            MainWindow window(service);
+            QTRY_VERIFY(service.is_ready());
+            if (restore) {
+                QVERIFY(service.backup_profile(backup));
+                QTRY_VERIFY(!service.profile_busy() && QFile::exists(backup));
+            }
+            QVERIFY(QFile::rename(path, unavailable));
+            QVERIFY(QDir().mkdir(path));
+            QSignalSpy messages(&service, &DesktopService::message);
+            if (restore)
+                QVERIFY(service.restore_profile(backup, ProfileBackup::inspect(backup).fingerprint));
+            else
+                QVERIFY(service.reset_settings());
+            QTRY_VERIFY(!service.profile_busy() && service.restart_required());
+            QTRY_VERIFY_WITH_TIMEOUT(has_warning(messages), 1500);
+        }
+        {
+            DesktopService service(nullptr, profile.path(), database);
+            QSignalSpy messages(&service, &DesktopService::message);
+            MainWindow window(service);
+            QTRY_VERIFY_WITH_TIMEOUT(has_warning(messages), 1500);
+        }
+        QVERIFY(QDir().rmdir(path));
+        // Windows can preserve the timestamp on copy. Change the size so the
+        // in-process INI cache reloads the file as it would on a real restart.
+        QVERIFY(QFile::copy(unavailable, path));
+        QFile restored(path);
+        QVERIFY(restored.open(QIODevice::Append));
+        QCOMPARE(restored.write("\n"), 1);
+        restored.close();
+        DesktopService service(nullptr, profile.path(), database);
+        MainWindow window(service);
+        QTRY_VERIFY(service.is_ready());
+        const auto saved = profile.filePath("saved.ini");
+        QVERIFY(QFile::copy(path, saved));
+        QSettings settings(saved, QSettings::IniFormat);
+        QVERIFY(!settings.contains(prefix + "enabled"));
+        QVERIFY(!settings.contains(prefix + "digest"));
+        QVERIFY(!settings.contains(prefix + "grants"));
+        QCOMPARE(settings.value(prefix + "market_digest").toString(), "installed");
+        QCOMPARE(settings.value(prefix + "market_author").toString(), "Example");
+    }
+
+    void region_choice_requires_saved_settings_and_can_be_retried() {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        const auto path = profile.filePath("plugin-authorizations.ini");
+        const auto database = profile.filePath("foradeck.db");
+        const auto setting = QStringLiteral("appearance/regions/my_files");
+        for (bool reopened : {false, true}) {
+            DesktopService service(nullptr, profile.path(), database);
+            MainWindow window(service);
+            QTRY_VERIFY(service.is_ready());
+            auto *presentation = service.findChild<PluginPresentation *>();
+            auto *details = window.findChild<QScrollArea *>("plugin_details");
+            QVERIFY(presentation && details);
+            QWidget region;
+            auto *layout = new QVBoxLayout(&region);
+            layout->setSpacing(6);
+            presentation->apply_region("my_files", &region);
+            QVERIFY(presentation
+                        ->publish("sample", "ui.regions.publishLayout",
+                                  {{"region", "my_files"}, {"layout", QJsonObject{{"spacing", 13}}}})
+                        .contains("result"));
+            const auto selector = [details] { return details->widget()->findChild<QComboBox *>(); };
+            QTRY_VERIFY(selector());
+            QCOMPARE(selector()->accessibleName(), "my_files");
+            if (reopened) {
+                QCOMPARE(selector()->currentData().toString(), "sample");
+                QCOMPARE(layout->spacing(), 13);
+                continue;
+            }
+            QSignalSpy messages(&service, &DesktopService::message);
+            QVERIFY(QDir().mkdir(path));
+            selector()->setCurrentIndex(1);
+            emit selector() -> activated(1);
+            QCOMPARE(selector()->currentIndex(), 0);
+            QCOMPARE(layout->spacing(), 6);
+            QVERIFY(!messages.isEmpty());
+            QVERIFY(QDir().rmdir(path));
+            QVERIFY(!QSettings(path, QSettings::IniFormat).contains(setting));
+            selector()->setCurrentIndex(1);
+            emit selector() -> activated(1);
+            QCOMPARE(layout->spacing(), 13);
+            QCOMPARE(QSettings(path, QSettings::IniFormat).value(setting).toString(), "sample");
+        }
     }
 
     void permission_presets_and_manual_changes_are_staged_until_saved() {
@@ -214,6 +546,16 @@ private slots:
                 preset->setCurrentIndex(1);
                 emit preset->activated(1);
                 tabs->setCurrentIndex(1);
+                auto *scroll = dialog->findChild<QScrollArea *>();
+                QVERIFY(scroll);
+                auto *bar = scroll->verticalScrollBar();
+                QTRY_VERIFY(bar->maximum() > 0);
+                bar->setValue(bar->maximum());
+                tabs->setCurrentIndex(0);
+                QCOMPARE(bar->value(), 0);
+                QVERIFY(
+                    scroll->viewport()->rect().contains(preset->mapTo(scroll->viewport(), preset->rect().center())));
+                tabs->setCurrentIndex(1);
                 QVERIFY(read->isChecked());
                 QVERIFY(!remove->isChecked());
                 remove->setChecked(true);
@@ -239,7 +581,14 @@ private slots:
         }
     }
 
+    void remembers_external_manifest_when_reopening_profile_data() {
+        QTest::addColumn<bool>("reset");
+        QTest::newRow("reopen") << false;
+        QTest::newRow("reset-settings") << true;
+    }
+
     void remembers_external_manifest_when_reopening_profile() {
+        QFETCH(bool, reset);
         QTemporaryDir profile;
         QTemporaryDir external;
         QVERIFY(profile.isValid());
@@ -292,6 +641,10 @@ private slots:
             QVERIFY(enabled);
             QVERIFY(enabled->isEnabled());
             QVERIFY(!enabled->isChecked());
+            if (reset) {
+                QTRY_VERIFY(service.is_ready());
+                QVERIFY(service.reset_settings());
+            }
         }
         {
             DesktopService service(nullptr, profile.path(), database_path);
@@ -519,6 +872,9 @@ foradeck.ui.themes.publish({icons: {color: "#303070"}, palette: {
             settings_action->trigger();
             auto *settings = window.findChild<QDialog *>("settings");
             QVERIFY(settings);
+            auto *appearance = settings->findChild<QPushButton *>("settings_appearance_category");
+            QVERIFY(appearance);
+            appearance->click();
             auto *theme = settings->findChild<QComboBox *>("appearance_theme");
             auto *buttons = settings->findChild<QDialogButtonBox *>(QString{}, Qt::FindDirectChildrenOnly);
             QVERIFY(theme && buttons);

@@ -12,9 +12,16 @@ Windows or `plugin.so` on Linux for C++.
 Open **Plugins → Plugin market** to browse the [Fora.Deck.Plugins registry](https://github.com/ForaSource/Fora.Deck.Plugins/tree/main/plugins).
 Search by name, ID or author, filter by type, and use **GitHub** to inspect the source and permissions.
 **Refresh** reloads the catalog. Browsing uses public GitHub requests without the update checker's token.
-If the GitHub API request fails, Fora.Deck uses the file list and hashes bundled with the app.
-It still fetches files from the registry and checks their hashes. New or changed plugins may be missing
-until the API is available again. An internet connection is still required.
+If GitHub cannot supply a valid index, manifest or README, Fora.Deck tries the
+[ForaSource website](https://forasource.github.io/plugins/catalog.json). If that also fails, it keeps
+the last verified online catalog in this session or opens the bundled catalog for offline browsing.
+A valid empty GitHub index stays empty. An invalid index, failed metadata verification or timeout
+leaves the previous list read-only when the website cannot supply a replacement.
+The refresh has a one-minute deadline and a 15-second inactivity timeout per transfer.
+
+Website and bundled catalogs may be out of date. Installation requires access to the registry’s
+`main` branch on GitHub. Fora.Deck checks the manifest, README, entry file and license against
+the catalog hashes. Refresh the catalog if a package has changed.
 
 Choose **Install** to download a package to the active profile and select it under **My plugins**.
 Fora.Deck checks the files against the Git tree, validates the package and moves it into
@@ -27,14 +34,9 @@ The market reads `plugins/<id>/manifest.json` or the C++ source template `manife
 For native plugins the registry currently accepts source code only. A source-only listing links to GitHub and needs a
 compatible build before it can be added manually. Fora.Deck does not run build scripts from the registry.
 
-| Market label | Meaning |
-| --- | --- |
-| Official | The listed author is ForaSource, for either plugin type. |
-| Trusted | Other JavaScript packages in the registry. |
-| Reviewed by developers | Other C++ packages in the registry. |
-
-These labels follow the registry's author and type metadata. The author comes from `author` in the
-manifest or the README's **Author** row. Labels do not verify a digital signature or grant permissions.
+The **Plugin market** badge identifies a registry listing, not a verified author or a code review.
+**Listed author** comes from the manifest or the README's **Author** row. The execution label explains
+whether the plugin runs in isolation. Neither label grants permissions or replaces native consent.
 Local imports receive no market label. Changing an installed manifest or entry invalidates its label.
 
 ### Local packages
@@ -192,7 +194,9 @@ Fora.Deck loads the approved C++ entry bytes from a new private directory in the
 temporary location. Linux checks directory ownership and permissions along the path. Windows requires
 a local fixed volume with ACL support and checks that the staging directory and file grant access only
 to the current user. Fora.Deck skips the plugin and reports an error if it cannot prepare the directory
-and file safely. Staging protects against other accounts that can write to the profile. Fora.Deck
+and file safely. The error distinguishes unsupported TEMP drives, folder access, private folder
+creation, and file preparation. Check the indicated setting or disk space without relaxing permissions.
+Staging protects against other accounts that can write to the profile. Fora.Deck
 trusts its own account and runtime environment.
 
 The package contains one native binary. Bundle private dependencies into that binary at build time,

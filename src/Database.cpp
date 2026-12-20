@@ -750,6 +750,12 @@ void Database::save_tag(const QString &old_name, const QString &new_name, const 
     statement.next();
     update_filter_tags(old_name, new_name);
     transaction.commit();
+    // Undo restores tag names, so keep its snapshot in sync only after the rename has committed.
+    if (!old_name.isEmpty()) {
+        for (auto &record : last_removal.catalog.applications)
+            if (const auto index = record.tags.indexOf(old_name); index >= 0)
+                record.tags[index] = new_name;
+    }
 }
 
 void Database::remove_tag(const QString &name, const catalog_write_check &check) {
@@ -759,6 +765,8 @@ void Database::remove_tag(const QString &name, const catalog_write_check &check)
     statement.next();
     update_filter_tags(name, {});
     transaction.commit();
+    for (auto &record : last_removal.catalog.applications)
+        record.tags.removeAll(name);
 }
 
 qint64 Database::save_scenario(const scenario_record &record, const catalog_write_check &check) {
@@ -1229,6 +1237,30 @@ catalog_import_result Database::import_records(const QVector<app_record> &record
     return result;
 }
 
+namespace {
+#ifdef Q_OS_LINUX
+QString relocation_launch_issue(const app_record &record, const path_relocation &change) {
+    const auto &path = change.new_path;
+    const auto &directory = change.new_directory;
+    if (QFileInfo(path).suffix() != "desktop")
+        return QFileInfo(path).isExecutable()
+                   ? QString{}
+                   : QCoreApplication::translate("Fora.Deck", "The replacement file is not executable.");
+    try {
+        auto resolved = Application::resolve_application(path);
+        resolved.arguments = record.arguments;
+        resolved.working_directory = directory;
+        const auto default_directory = Application::validate_desktop_launch(resolved);
+        if (!default_directory.isEmpty() && !QFileInfo(default_directory).isDir())
+            return QCoreApplication::translate("Fora.Deck", "The replacement working directory was not found.");
+        return {};
+    } catch (const std::exception &error) {
+        return QString::fromUtf8(error.what());
+    }
+}
+#endif
+}
+
 QVector<path_relocation> Database::preview_relocation(const QString &old_root, const QString &new_root) const {
     if (!QFileInfo(old_root).isAbsolute() || !QFileInfo(new_root).isAbsolute() || !QFileInfo(new_root).isDir())
         throw std::invalid_argument(
@@ -1265,8 +1297,8 @@ QVector<path_relocation> Database::preview_relocation(const QString &old_root, c
         if (!QFileInfo(replacement).isFile())
             change.issue = QCoreApplication::translate("Fora.Deck", "The replacement file was not found.");
 #ifdef Q_OS_LINUX
-        else if (QFileInfo(replacement).suffix() != "desktop" && !QFileInfo(replacement).isExecutable())
-            change.issue = QCoreApplication::translate("Fora.Deck", "The replacement file is not executable.");
+        else
+            change.issue = relocation_launch_issue(record, change);
 #endif
         if (change.issue.isEmpty() && !change.new_directory.isEmpty() && !QFileInfo(change.new_directory).isDir())
             change.issue = QCoreApplication::translate("Fora.Deck", "The replacement working directory was not found.");
@@ -1302,9 +1334,8 @@ void Database::apply_relocation(const QVector<path_relocation> &changes) {
                 QCoreApplication::translate("Fora.Deck", "A replacement application file is unavailable.")
                     .toStdString());
 #ifdef Q_OS_LINUX
-        if (QFileInfo(change.new_path).suffix() != "desktop" && !QFileInfo(change.new_path).isExecutable())
-            throw std::invalid_argument(
-                QCoreApplication::translate("Fora.Deck", "The replacement file is not executable.").toStdString());
+        if (const auto issue = relocation_launch_issue(*record, change); !issue.isEmpty())
+            throw std::invalid_argument(issue.toStdString());
 #endif
         auto updated = *record;
         updated.path = change.new_path;

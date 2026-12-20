@@ -31,7 +31,7 @@
 #include "appearance.h"
 #include "ApplicationPaths.h"
 #include "browser_import.h"
-#include "browser_import_protocol.h"
+#include "BrowserImportProtocol.h"
 #include "PlatformIntegration.h"
 #include "UiHelpers.h"
 #include "WorkspaceTypes.h"

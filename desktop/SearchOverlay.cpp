@@ -39,6 +39,7 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
       reveal(new QVariantAnimation(this)), height_animation(new QVariantAnimation(this)),
       activation_check(new QTimer(this)) {
     setObjectName("search_overlay");
+    results->set_search_active(false);
     setWindowTitle(QCoreApplication::translate("Fora.Deck", "Quick search"));
     setAttribute(Qt::WA_TranslucentBackground);
     auto *dismiss = new QAction(this);
@@ -202,7 +203,12 @@ void SearchOverlay::update_height() {
     const int desired_height = qMin(qRound(target) + 16, available.height());
     const bool animate =
         isVisible() && desktop_platform::animations_enabled() && progress >= 1 && surface_height != target;
-    resize(width(), animate ? qMax(desired_height, height()) : desired_height);
+    auto bounds = geometry();
+    bounds.setHeight(animate ? qMax(desired_height, height()) : desired_height);
+    // Keep the search field still unless the growing results would run off the screen.
+    if (isVisible() && bounds.bottom() > available.bottom())
+        bounds.moveTop(qMax(available.top(), available.bottom() - bounds.height() + 1));
+    setGeometry(bounds);
     contents->setGeometry(inset, inset, qMax(1, width() - inset * 2), content_height);
     height_animation->stop();
     if (animate) {
@@ -315,6 +321,7 @@ void SearchOverlay::show_search() {
     dismiss_on_deactivate = isVisible() && isActiveWindow();
     progress = 0;
     input->clear();
+    results->set_search_active(true);
     position_on_screen();
     progress = desktop_platform::animations_enabled() ? 0 : 1;
     update_surface();
@@ -350,7 +357,7 @@ bool SearchOverlay::eventFilter(QObject *const object, QEvent *const event) {
 }
 
 void SearchOverlay::hideEvent(QHideEvent *const event) {
-    results->reset_launch();
+    results->set_search_active(false);
     reveal->stop();
     height_animation->stop();
     activation_check->stop();

@@ -87,6 +87,49 @@ inline QByteArray chromium_session_fixture(const QByteArray &first_url = "https:
     return bytes;
 }
 
+inline QByteArray chromium_window_fixture(const int window, const int first_tab, const QList<QByteArray> &urls,
+                                          const int type = 0) {
+    QByteArray bytes = QByteArray::fromHex("534e535303000000");
+    const auto put = [](QByteArray &data, const qint32 value) {
+        char encoded[4];
+        qToLittleEndian(value, encoded);
+        data.append(encoded, 4);
+    };
+    const auto command = [&](const quint8 id, const QByteArray &payload) {
+        char encoded[2];
+        qToLittleEndian<quint16>(payload.size() + 1, encoded);
+        bytes.append(encoded, 2);
+        bytes.append(static_cast<char>(id));
+        bytes.append(payload);
+    };
+    const auto indices = [&](const quint8 id, const int first, const int second) {
+        QByteArray payload;
+        put(payload, first);
+        put(payload, second);
+        command(id, payload);
+    };
+    indices(9, window, type);
+    for (qsizetype i = 0; i < urls.size(); ++i) {
+        const int tab = first_tab + static_cast<int>(i);
+        indices(0, window, tab);
+        indices(2, tab, static_cast<int>(i));
+        indices(7, tab, 0);
+        QByteArray pickle;
+        put(pickle, tab);
+        put(pickle, 0);
+        put(pickle, urls[i].size());
+        pickle.append(urls[i]);
+        while (pickle.size() % 4)
+            pickle.append(char{0});
+        put(pickle, 0);
+        QByteArray size;
+        put(size, pickle.size());
+        command(6, size + pickle);
+    }
+    command(255, {});
+    return bytes;
+}
+
 inline bool write_chromium_favicon_fixture(const QString &path, const QByteArray &png) {
     sqlite3 *raw = nullptr;
     const auto status =

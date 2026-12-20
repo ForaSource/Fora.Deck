@@ -137,6 +137,8 @@ Use a disposable profile and a small folder of documents, images, unsupported ex
    Disable indexing while files are selected:
    both mode controls must disappear and application search must return. Re-enable indexing and check the choice again.
    Search during scanning and keep a query open: progress and application discovery must not move its results.
+   Add a matching document and refresh the index. The new match should appear after the scan without retyping the query;
+   a still-matching selection should remain selected.
    Restart after a completed scan: the cached index must be searchable without another scan before six hours; manual refresh must bypass the interval.
 4. Save a result to My files, restart, and check persistence. Removing it from My files must keep the disk file.
    Open files to check usage ordering, then clear usage history. Restore a full profile backup and confirm saved paths and history return.

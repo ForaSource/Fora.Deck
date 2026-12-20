@@ -17,8 +17,8 @@
 
 #include "DesktopService.h"
 #include "Manager.h"
-#include "plugin_protocol.h"
 #include "PluginCatalog.h"
+#include "PluginProtocol.h"
 #include "SearchQuery.h"
 
 namespace {

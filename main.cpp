@@ -23,6 +23,7 @@
 #include "src/ProfileBackup.h"
 
 int main(int argc, char *argv[]) {
+    const QDeadlineTimer theme_deadline(2000, Qt::PreciseTimer);
 #ifdef Q_OS_LINUX
     // Capture before Qt can consume the startup token while creating native windows.
     const auto activation_token = qgetenv("XDG_ACTIVATION_TOKEN");
@@ -199,21 +200,7 @@ int main(int argc, char *argv[]) {
         const auto handle_invocation = [&window, &service](const QJsonObject &request) {
             const auto command = request.value("command").toString();
             if (command == "show" || command == "overlay") {
-#ifdef Q_OS_LINUX
-                const auto token = request.value("activation_token").toString().toUtf8();
-                qunsetenv("XDG_ACTIVATION_TOKEN");
-                if (QGuiApplication::platformName().startsWith("wayland") && !token.isEmpty() && token.size() <= 4096 &&
-                    !token.contains('\0'))
-                    qputenv("XDG_ACTIVATION_TOKEN", token);
-#endif
-                if (command == "overlay")
-                    window.show_overlay();
-                else
-                    window.show_library();
-#ifdef Q_OS_LINUX
-                // Tokens authorize one activation and must not leak to a later request or child process.
-                qunsetenv("XDG_ACTIVATION_TOKEN");
-#endif
+                window.show_requested(command == "overlay", request.value("activation_token").toString().toUtf8());
             } else if (command == "launch" || command == "scenario") {
                 bool valid = false;
                 const auto id = request.value("id").toString().toLongLong(&valid);
@@ -264,15 +251,7 @@ int main(int argc, char *argv[]) {
                 QTimer::singleShot(0, &window,
                                    [handle_invocation, request = std::move(request)] { handle_invocation(request); });
             });
-#ifdef Q_OS_LINUX
-        if (QGuiApplication::platformName().startsWith("wayland") && !activation_token.isEmpty() &&
-            activation_token.size() <= 4096 && !activation_token.contains('\0'))
-            qputenv("XDG_ACTIVATION_TOKEN", activation_token);
-#endif
-        window.start();
-#ifdef Q_OS_LINUX
-        qunsetenv("XDG_ACTIVATION_TOKEN");
-#endif
+        window.start(activation_token, theme_deadline);
         if (invocation->value("command") == "launch" || invocation->value("command") == "scenario")
             handle_invocation(*invocation);
         return application.exec();

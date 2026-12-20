@@ -19,8 +19,8 @@
 #include <QtEndian>
 #include <QTimer>
 
-#include "browser_import_protocol.h"
-#include "browser_session.h"
+#include "BrowserImportProtocol.h"
+#include "BrowserSession.h"
 #include "WorkspaceTypes.h"
 
 namespace {

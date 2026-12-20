@@ -9,8 +9,7 @@
 <p align="center"><strong>Your apps, organized your way.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/ForaSource/Fora.Deck/actions/workflows/windows-build.yml"><img src="https://github.com/ForaSource/Fora.Deck/actions/workflows/windows-build.yml/badge.svg" alt="Windows build"></a>
-  <a href="https://github.com/ForaSource/Fora.Deck/actions/workflows/linux-build.yml"><img src="https://github.com/ForaSource/Fora.Deck/actions/workflows/linux-build.yml/badge.svg" alt="Linux build"></a>
+  <a href="https://github.com/ForaSource/Fora.Deck/actions/workflows/ci.yml"><img src="https://github.com/ForaSource/Fora.Deck/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-68717C" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%2F%20Linux-68717C" alt="Platform: Windows and Linux">
 </p>

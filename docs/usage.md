@@ -8,6 +8,8 @@ The quick tour opens the first time you open the library, including for existing
 If you start in the tray or quick search, the tour waits until you open the library.
 Close the window, press **Esc** at any step, or choose **Finish** to dismiss it for this profile.
 You can take the tour again from **Settings → Quick help**.
+Both **Quick help** and **About** link to the [ForaSource website](https://forasource.github.io/) and
+the [documentation index](README.md). To report a problem, open **About → Support**.
 
 To find installed applications, add one manually, or restore a complete profile backup, open the welcome screen
 from **Settings → General**.
@@ -181,7 +183,8 @@ On Linux, source identity uses the filesystem UUID and subvolume where exposed b
 Without an exposed UUID, cached deletions are kept conservatively and source identity is limited to the current boot;
 use a manual refresh after reboot if the source is reported unavailable.
 Indexing and querying use separate background workers: the rest of the application and searches remain available.
-Index progress does not replace the visible results; discovered files appear on the next query.
+The current results stay visible during the scan. When it finishes, the open file search updates automatically.
+You do not need to type the query again.
 
 Supported formats include documents, spreadsheets, images, design files, and media. Unsupported, hidden, temporary and executable
 files remain excluded. Directory traversal does not follow symbolic links or Windows reparse points; unavailable locations and
@@ -266,6 +269,12 @@ target, an accepted open request, a reused window or verified positioning. The r
 different workspace. Progress counts the steps that Fora.Deck has processed. When the system accepts an open request
 for a file, folder or link, the actual opening remains unconfirmed. Check the per-resource status for failures and
 for any windows that Fora.Deck could verify.
+Drag the right edge of **Resource**, **Status** or **Details** to resize that column in the report.
+For a regular browser set, **Checking tabs** waits in the background for a fresh local session snapshot.
+**Tabs: 2/2** means both requested addresses were found in one new window. **Position not verified** concerns the
+saved window position only, not the tabs. If a browser does not produce a readable snapshot before the deadline,
+the accepted launch remains unconfirmed. Private tabs are not checked.
+
 When multiple windows match the same launch configuration, Fora.Deck skips the item while reuse is enabled.
 Clear the reuse option to request a fresh launch. Browsers and some application launchers can still forward the
 request to a running process. **Cancel run** stops pending work and leaves opened applications running.
@@ -288,6 +297,12 @@ Use **From browser** and choose **Read saved tabs** or **Read live tabs**, depen
 The preview opens the newest available browser window from that source. Select the links, add them to the set
 and save the workspace. **Run workspace** opens those links through
 the browser's normal launch command without an extension. This workflow also works on Wayland.
+
+For a regular browser set, **Last run** can change from **Checking tabs** to **Tabs: 2/2** after the browser
+saves a fresh snapshot with both requested links in one new window. If two windows were already open, the
+new one need not be active or last in the list. Other resources do not wait for the snapshot. When a running
+browser opens the new window, Fora.Deck may apply the saved position after it verifies the tabs and window.
+See [browser launch verification](workspaces.md#browser-launch-verification) for the limits of this check.
 
 Private tabs and non-web addresses are excluded from browser import. You can select a launch profile
 separately when saving the set.

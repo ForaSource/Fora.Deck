@@ -106,7 +106,7 @@ public:
     void save_scenario(const scenario_record &record, const catalog_write_check &check = {});
     static QStringList scenario_issues(const scenario_record &record, const QVector<app_record> &applications);
     void remove_scenario(qint64 id, const catalog_write_check &check = {});
-    void export_catalog(const QString &path);
+    void export_catalog(const QString &path, const QString &settings_path = {});
     void import_catalog(const QString &path);
     void clear_history();
     void preview_profile(const QString &path);
@@ -129,7 +129,7 @@ public:
                         bool settings_ok);
     void restore_profile(const QString &path, const QString &database_path, const QString &settings_path,
                          const QByteArray &fingerprint, bool settings_ok, quint64 library_id, bool old_autostart);
-    void export_diagnostics(const QString &path, const QByteArray &report);
+    void export_diagnostics(const QString &path, const QByteArray &report, const QString &settings_path = {});
     Manager() = default;
 };
 

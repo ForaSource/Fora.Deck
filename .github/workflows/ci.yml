@@ -1,0 +1,502 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  merge_group:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # 1. Reject formatting and configuration errors before installing Qt.
+  clang-format:
+    name: clang-format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.13'
+
+      - name: Install clang-format 18.1.8
+        run: python -m pip install clang-format==18.1.8
+
+      - name: Check formatting
+        shell: bash
+        run: |
+          clang-format --version
+          mapfile -d '' files < <(git ls-files -z -- '*.c' '*.cc' '*.cpp' '*.cxx' '*.h' '*.hh' '*.hpp' '*.hxx' '*.inl')
+          if (( ${#files[@]} == 0 )); then
+            echo 'No source files found.' >&2
+            exit 1
+          fi
+          clang-format --style=file:.clang-format --dry-run --Werror "${files[@]}"
+
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Check workflows
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl --fail --silent --show-error --location \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            --output "$archive"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+      - name: Check packaging Python syntax
+        run: python3 -m compileall -q packaging
+
+      - name: Validate CMake presets
+        run: cmake --list-presets=all
+
+      - name: Validate JSON configuration
+        run: |
+          python3 - <<'PY'
+          import json
+          import subprocess
+          from pathlib import Path
+
+          files = subprocess.check_output(["git", "ls-files", "-z", "--", "*.json"]).decode().split("\0")
+          for name in filter(None, files):
+              json.loads(Path(name).read_text(encoding="utf-8"))
+              print(f"Valid JSON: {name}")
+          PY
+
+      - name: Check PowerShell syntax
+        shell: pwsh
+        run: |
+          $failed = $false
+          foreach ($file in (git ls-files -- '*.ps1')) {
+            $tokens = $null
+            $parse_errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $file), [ref]$tokens, [ref]$parse_errors) | Out-Null
+            foreach ($parse_error in $parse_errors) {
+              Write-Output "$($file):$($parse_error.Extent.StartLineNumber): $($parse_error.Message)"
+              $failed = $true
+            }
+          }
+          if ($failed) { throw 'PowerShell syntax check failed.' }
+
+  # 2. Run the baseline once, including the mandatory plugin isolation check.
+  baseline:
+    name: ${{ matrix.preset }}${{ matrix.browser_extension == 'ON' && '-browser-extension' || '' }}
+    needs: [clang-format, actionlint]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      matrix:
+        preset: [linux-debug]
+        browser_extension: ['OFF']
+
+    env: &linux-env
+      CCACHE_DIR: ${{ github.workspace }}/../ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+
+    steps: &linux-steps
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install build and desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build clang ccache pkg-config libx11-dev libxcb-randr0-dev libxcb-res0-dev libsecret-1-dev libgl1-mesa-dev libegl1 \
+            libxkbcommon-x11-0 libxcb-cursor0 xvfb xauth dbus-x11 desktop-file-utils bubblewrap
+
+      - name: Install Clang-Tidy
+        if: matrix.preset == 'linux-clang-debug'
+        run: sudo apt-get install -y --no-install-recommends clang-tidy-20
+
+      - name: Prepare Bubblewrap on the baseline runner
+        if: matrix.preset == 'linux-debug' && matrix.browser_extension == 'OFF'
+        run: |
+          probe_bwrap() {
+            /usr/bin/bwrap --unshare-all --unshare-user --disable-userns --as-pid-1 --die-with-parent \
+              --new-session --uid 65534 --gid 65534 --ro-bind / / -- /usr/bin/true
+          }
+          if ! probe_bwrap; then
+            sudo apt-get install -y --no-install-recommends apparmor-profiles
+            sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+            probe_bwrap
+          fi
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
+        with:
+          version: '6.8.3'
+          arch: linux_gcc_64
+          cache: true
+
+      - name: Restore compiler cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ runner.os }}-${{ matrix.preset }}-${{ matrix.browser_extension }}-qt6.8.3-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'cmake/**') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-${{ matrix.preset }}-${{ matrix.browser_extension }}-qt6.8.3-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'cmake/**') }}-
+
+      - name: Configure
+        env:
+          BUILD_PRESET: ${{ matrix.preset }}
+          BROWSER_EXTENSION: ${{ matrix.browser_extension }}
+        run: |
+          ccache --max-size=200M
+          tidy_args=(-DFORADECK_ENABLE_CLANG_TIDY=OFF)
+          if [ "$BUILD_PRESET" = linux-clang-debug ]; then
+            # LLVM 20 fixes a false use-after-free in Qt's QPointer (llvm/llvm-project#85224).
+            tidy_args=(-DFORADECK_ENABLE_CLANG_TIDY=ON -DFORADECK_CLANG_TIDY=/usr/bin/clang-tidy-20)
+            clang-tidy-20 --version
+          fi
+          cmake --preset "$BUILD_PRESET" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            "${tidy_args[@]}" -DFORADECK_ENABLE_BROWSER_EXTENSION="$BROWSER_EXTENSION"
+
+      - name: Build
+        env:
+          BUILD_PRESET: ${{ matrix.preset }}
+        run: cmake --build --preset "$BUILD_PRESET" --parallel "$(nproc)"
+
+      - name: Run offline tests
+        env:
+          BUILD_PRESET: ${{ matrix.preset }}
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir "cmake-build-$BUILD_PRESET" --output-on-failure
+
+      - name: Require plugin isolation on the baseline build
+        if: matrix.preset == 'linux-debug' && matrix.browser_extension == 'OFF'
+        env:
+          FORADECK_REQUIRE_PLUGIN_SANDBOX: '1'
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          ctest --test-dir cmake-build-linux-debug -R '^plugin_runner_test$' --output-on-failure
+          timeout 30s ./cmake-build-linux-debug/foradeck --check-plugin-sandbox
+
+      - name: Check startup on X11
+        env:
+          BUILD_PRESET: ${{ matrix.preset }}
+          QT_QPA_PLATFORM: xcb
+        run: timeout 45s xvfb-run -a dbus-run-session -- "./cmake-build-$BUILD_PRESET/foradeck" --check-startup
+
+      - name: Install and check desktop entry
+        env:
+          BUILD_PRESET: ${{ matrix.preset }}
+          BROWSER_EXTENSION: ${{ matrix.browser_extension }}
+        run: |
+          install_path="$RUNNER_TEMP/Fora.Deck install"
+          cmake --install "cmake-build-$BUILD_PRESET" --prefix "$install_path"
+          desktop-file-validate "$install_path/share/applications/io.github.ForaSource.ForaDeck.desktop"
+          QT_QPA_PLATFORM=offscreen timeout 45s "$install_path/bin/foradeck" --check-startup
+          host="$install_path/bin/foradeck-browser-host"
+          extension="$install_path/share/foradeck/browser-extension"
+          if [ "$BROWSER_EXTENSION" = ON ]; then
+            test -x "$host"
+            test -f "$extension/manifest.json"
+            QT_QPA_PLATFORM=offscreen FORADECK_TEST_BROWSER_HOST="$host" timeout 45s \
+              "./cmake-build-$BUILD_PRESET/tests/desktop_motion_test" \
+              capture_tree_saves_checked_browser_tabs browser_import_requires_review
+          else
+            test ! -e "$host"
+            test ! -e "$extension"
+          fi
+
+      - name: Report compiler cache
+        if: always()
+        run: ccache --show-stats
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diagnostics-${{ matrix.preset }}-${{ matrix.browser_extension }}-${{ github.run_attempt }}
+          path: |
+            cmake-build-${{ matrix.preset }}/Testing/Temporary/LastTest.log
+            cmake-build-${{ matrix.preset }}/CMakeCache.txt
+            cmake-build-${{ matrix.preset }}/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # 3. Both matrices require a passing baseline.
+  linux-build:
+    needs: baseline
+    name: ${{ matrix.preset }}${{ matrix.browser_extension == 'ON' && '-browser-extension' || '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [linux-release, linux-clang-debug, linux-clang-release]
+        browser_extension: ['OFF']
+        include:
+          - preset: linux-debug
+            browser_extension: 'ON'
+
+    env: *linux-env
+    steps: *linux-steps
+
+  windows-build:
+    needs: baseline
+    env:
+      QT_VERSION: '6.8.3'
+    name: windows-${{ matrix.compiler }}-${{ matrix.configuration }}${{ matrix.browser_extension == 'ON' && '-browser-extension' || '' }}
+    runs-on: windows-2022
+    timeout-minutes: ${{ matrix.compiler == 'msvc' && (matrix.configuration == 'Debug' && 50 || 25) || 22 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: msvc
+            configuration: Release
+            qt_arch: win64_msvc2022_64
+            tools: ''
+            browser_extension: 'OFF'
+          - compiler: msvc
+            configuration: Debug
+            qt_arch: win64_msvc2022_64
+            tools: ''
+            browser_extension: 'OFF'
+          - compiler: mingw
+            configuration: Release
+            qt_arch: win64_mingw
+            tools: tools_mingw1310,qt.tools.win64_mingw1310
+            browser_extension: 'OFF'
+          - compiler: mingw
+            configuration: Debug
+            qt_arch: win64_mingw
+            tools: tools_mingw1310,qt.tools.win64_mingw1310
+            browser_extension: 'OFF'
+          - compiler: msvc
+            configuration: Release
+            qt_arch: win64_msvc2022_64
+            tools: ''
+            browser_extension: 'ON'
+
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up MSVC
+        if: matrix.compiler == 'msvc'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        with:
+          arch: x64
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: ${{ matrix.qt_arch }}
+          tools: ${{ matrix.tools }}
+          cache: true
+
+      - name: Configure
+        env:
+          BUILD_CONFIGURATION: ${{ matrix.configuration }}
+          BUILD_COMPILER: ${{ matrix.compiler }}
+          BROWSER_EXTENSION: ${{ matrix.browser_extension }}
+        run: |
+          $arguments = @('-S', '.', '-B', 'build', '-DFORADECK_NATIVE_CPU=OFF',
+            "-DFORADECK_ENABLE_BROWSER_EXTENSION=$env:BROWSER_EXTENSION")
+          if ($env:BUILD_COMPILER -eq 'msvc') {
+            if ($env:BUILD_CONFIGURATION -eq 'Debug') {
+              # Ninja позволяет CMake запускать clang-tidy с окружением активного MSVC.
+              $arguments += @('-G', 'Ninja', "-DCMAKE_BUILD_TYPE=$env:BUILD_CONFIGURATION")
+              # Standalone LLVM 20 fixes a Qt QPointer false positive (llvm/llvm-project#85224).
+              $tidy = Join-Path $env:ProgramFiles 'LLVM/bin/clang-tidy.exe'
+              & $tidy --version
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $arguments += @('-DFORADECK_ENABLE_CLANG_TIDY=ON', "-DFORADECK_CLANG_TIDY=$tidy")
+            } else {
+              $arguments += @('-G', 'Visual Studio 17 2022', '-A', 'x64')
+            }
+          } else {
+            $toolchain = Join-Path $env:IQTA_TOOLS 'mingw1310_64/bin'
+            $arguments += @('-G', 'Ninja', "-DCMAKE_BUILD_TYPE=$env:BUILD_CONFIGURATION",
+              "-DCMAKE_C_COMPILER=$toolchain/gcc.exe", "-DCMAKE_CXX_COMPILER=$toolchain/g++.exe")
+          }
+          cmake @arguments
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build
+        env:
+          BUILD_CONFIGURATION: ${{ matrix.configuration }}
+        run: |
+          cmake --build build --config $env:BUILD_CONFIGURATION --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run offline tests
+        env:
+          BUILD_CONFIGURATION: ${{ matrix.configuration }}
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          ctest --test-dir build -C $env:BUILD_CONFIGURATION --output-on-failure
+          if ($LASTEXITCODE -ne 0) {
+            $testExit = $LASTEXITCODE
+            Get-ChildItem build/tests -Filter '*_test.txt' |
+              Select-String -Pattern 'FAIL!|QFATAL|FATAL ERROR' -Context 0,4
+            Get-ChildItem build/tests -Filter '*_test.txt' | ForEach-Object {
+              if (-not (Select-String -Path $_.FullName -Pattern '^Totals:' -Quiet)) {
+                Write-Host "Incomplete Qt Test log: $($_.Name)"
+                Get-Content $_.FullName -Tail 10
+              }
+            }
+            exit $testExit
+          }
+
+      - name: MSVC Release install smoke test
+        if: matrix.compiler == 'msvc' && matrix.configuration == 'Release'
+        timeout-minutes: 2
+        env:
+          BROWSER_EXTENSION: ${{ matrix.browser_extension }}
+        run: |
+          $install_path = Join-Path $env:RUNNER_TEMP 'Fora.Deck установка с пробелами'
+          cmake --install build --config Release --prefix $install_path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./.github/scripts/check_install.ps1 -InstallPath $install_path
+          $browser_host = Join-Path $install_path 'foradeck-browser-host.exe'
+          $extension = Join-Path $install_path 'browser-extension'
+          if ($env:BROWSER_EXTENSION -ne 'ON') {
+            if ((Test-Path -LiteralPath $browser_host) -or (Test-Path -LiteralPath $extension)) {
+              throw 'A disabled browser extension was installed.'
+            }
+            exit 0
+          }
+          if (-not (Test-Path -LiteralPath $browser_host -PathType Leaf) -or
+              -not (Test-Path -LiteralPath (Join-Path $extension 'manifest.json') -PathType Leaf)) {
+            throw 'The native host or extension manifest is missing from the install tree.'
+          }
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:FORADECK_TEST_BROWSER_HOST = $browser_host
+          $test_log = Join-Path $PWD 'build/install-check/browser-host.log'
+          & ./build/tests/Release/desktop_motion_test.exe capture_tree_saves_checked_browser_tabs `
+            browser_import_requires_review -o "$test_log,txt"
+          $exit_code = $LASTEXITCODE
+          if (Test-Path -LiteralPath $test_log) { Get-Content -LiteralPath $test_log }
+          exit $exit_code
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diagnostics-${{ matrix.compiler }}-${{ matrix.configuration }}-${{ matrix.browser_extension }}-${{ github.run_attempt }}
+          path: |
+            build/Testing/Temporary/LastTest.log
+            build/tests/*_test.txt
+            build/CMakeCache.txt
+            build/CMakeFiles/CMakeConfigureLog.yaml
+            build/install-check/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # 4. Package only after both build matrices pass, then install the resulting DEB.
+  linux-packages:
+    needs: [linux-build, windows-build]
+    name: Build AppImage and DEB
+    runs-on: ubuntu-24.04
+    # Building on the target baseline avoids upgrading Qt and glibc in Debian 13.
+    container: debian:13
+    timeout-minutes: 18
+    steps:
+      - name: Install distribution Qt and packaging tools
+        run: |
+          sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git build-essential cmake ninja-build python3 curl file dpkg-dev pkg-config \
+            qt6-base-dev qt6-svg-dev qt6-svg-plugins qt6-declarative-dev qt6-wayland qt6-tools-dev qt6-l10n-tools libx11-dev libxcb-randr0-dev libxcb-res0-dev libsecret-1-dev desktop-file-utils xvfb xauth dbus-x11 bubblewrap
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Allow packaging to read checkout metadata
+        # Checkout sets safe.directory in a temporary HOME; the packager uses the container's regular HOME.
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Configure Release
+        run: cmake --preset linux-release -DCMAKE_PREFIX_PATH=/usr
+
+      - name: Build and verify packages
+        run: python3 packaging/build_release.py --output-path release/linux-packages
+
+      - name: Check AppImage on X11
+        run: |
+          APPIMAGE_EXTRACT_AND_RUN=1 QT_QPA_PLATFORM=xcb timeout 45s xvfb-run -a dbus-run-session -- \
+            ./release/linux-packages/Fora.Deck-*-linux-x86_64.AppImage --check-startup
+          cd release/linux-packages
+          sha256sum --check SHA256SUMS.txt
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Fora.Deck-linux-x86_64
+          path: release/linux-packages/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload package failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diagnostics-linux-packages-${{ github.run_attempt }}
+          path: |
+            cmake-build-linux-release/CMakeCache.txt
+            cmake-build-linux-release/CMakeFiles/CMakeConfigureLog.yaml
+            cmake-build-linux-release/_CPack_Packages/Linux/DEB/PreinstallOutput.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  linux-deb-runtime:
+    name: linux-DEB-runtime
+    needs: linux-packages
+    uses: ./.github/workflows/deb-runtime.yml
+    with:
+      package_artifact: Fora.Deck-linux-x86_64
+
+  # Skipped jobs satisfy GitHub's required checks, so report the entire chain explicitly.
+  package-status:
+    name: linux-AppImage-and-DEB
+    needs: [linux-build, windows-build, linux-packages, linux-deb-runtime]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require both matrices, packages and Debian runtime
+        env:
+          LINUX: ${{ needs.linux-build.result }}
+          WINDOWS: ${{ needs.windows-build.result }}
+          PACKAGES: ${{ needs.linux-packages.result }}
+          RUNTIME: ${{ needs.linux-deb-runtime.result }}
+        run: |
+          echo "Linux=$LINUX Windows=$WINDOWS packages=$PACKAGES runtime=$RUNTIME"
+          test "$LINUX $WINDOWS $PACKAGES $RUNTIME" = "success success success success"

@@ -4,6 +4,9 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <QDateTime>
+#include <QFuture>
+#include <QSet>
 #include <QSettings>
 #include <QThread>
 #include <QThreadPool>
@@ -109,6 +112,7 @@ private:
     int current_schema_version = 0;
     bool first_run = false;
     bool first_run_save_pending = false;
+    QSet<quint64> catalog_writes;
     bool restart_pending = false;
     QString library_file;
     qint64 selected_id = 0;
@@ -117,12 +121,14 @@ private:
     QString selected_file_volume_device;
     QString current_section = "library";
     QStringList current_tags;
+    void refresh_tag_filter(bool mode_changed = false);
     bool files_selected = false;
     catalog_snapshot snapshot;
     quint64 begin_operation(const QString &operation);
     void publish_result(const operation_result &result);
     quint64 enqueue(const QString &operation, std::function<void(Manager &)> task,
                     operation_error_source source = operation_error_source::sqlite, quint64 request_id = 0);
+    quint64 change_application(qint64 id, std::function<void(app_record &)> change);
     void finish_scenario(operation_state state, const operation_error &error = {});
     void next_scenario_step();
     bool begin_catalog_preview(const QString &operation, bool at_startup = false);
@@ -147,6 +153,7 @@ public:
     QString library_path() const { return library_file; }
     int schema_version() const { return current_schema_version; }
     bool is_first_run() const { return first_run && !first_run_save_pending; }
+    bool saving_catalog() const { return !catalog_writes.isEmpty(); }
     void complete_onboarding();
     void complete_first_run();
     bool profile_busy() const { return profile_status == operation_state::loading || (files && files->is_saving()); }
@@ -187,6 +194,13 @@ public:
     const app_record *selected() const { return model.find(selected_id); }
     const QString &selected_file() const { return selected_file_path; }
     void select_file(const QString &path, const QString &volume_root = {}, const QString &volume_device = {});
+    struct file_details {
+        QString type;
+        QDateTime modified;
+        qint64 size = -1;
+        bool available = false;
+    };
+    QFuture<file_details> inspect_selected_file() const;
     bool selected_file_available() const {
         return FileManager::can_open(selected_file_path, selected_file_volume_root, selected_file_volume_device);
     }
@@ -221,6 +235,8 @@ public:
     Q_INVOKABLE void select(qint64 id);
     Q_INVOKABLE void navigate(const QString &section, const QString &tag = {});
     Q_INVOKABLE quint64 save_application(app_record record);
+    quint64 set_application_favorite(qint64 id, bool favorite);
+    quint64 set_application_default_profile(qint64 id, const QString &profile);
     Q_INVOKABLE quint64 resolve_application(const QString &path);
     Q_INVOKABLE void remove_application(qint64 id);
     Q_INVOKABLE quint64 save_tag(const QString &old_name, const QString &new_name);
@@ -263,6 +279,7 @@ signals:
     void library_open_requested(quint64 request_id);
     void library_restore_requested(quint64 request_id, const QString &path);
     void catalog_changed();
+    void catalog_write_finished(bool success);
     void target_shortcuts_changed();
     void launch_profiles_changed(const QString &path);
     void selection_changed();

@@ -54,7 +54,7 @@ inline constexpr int scan_limit = 20000;
 
 inline QVector<search_entry> directory_entries(
     const QString &request, const std::shared_ptr<std::atomic<quint64>> &generation, const quint64 expected,
-    const QHash<QString, usage_record> &usage = {}, const QSet<QString> &favorites = {},
+    const QHash<QString, usage_record> &usage = {}, const QSet<QString> &saved_paths = {},
     const bool working_files_only = false, const QVariantMap &metadata = {}, const QStringList &required_tags = {},
     const bool favorites_only = false, const QHash<QString, qint64> &added_dates = {}, const int sort_mode = 0) {
     const auto cancelled = [&] { return generation->load() != expected; };
@@ -152,7 +152,7 @@ inline QVector<search_entry> directory_entries(
                                            [&](const auto &tag) { return has_tag(entry.tags, tag); })))
             continue;
         const auto history = usage.value(key);
-        entry.saved = favorites.contains(key);
+        entry.saved = saved_paths.contains(key);
         entry.use_count = history.count;
         entry.last_used = history.last_used;
         entry.rank = pattern || prefix.isEmpty() || name.compare(prefix, Qt::CaseInsensitive) == 0 ? 0 : 1;
@@ -166,7 +166,7 @@ inline QVector<search_entry> directory_entries(
     }
     if (cancelled())
         return {};
-    if (working_files_only && (sort_mode == 0 || sort_mode == 5 || sort_mode == 6))
+    if (working_files_only)
         std::sort(entries.begin(), entries.end(),
                   [&](const auto &left, const auto &right) { return ordered(left, right, false); });
     if (limited)
@@ -191,6 +191,7 @@ class SearchResults : public QTreeView {
     quint64 active_generation = 0;
     bool special = false;
     bool files_enabled = false;
+    bool search_active = true;
     int sort_mode = 0;
     QTimer file_delay;
     struct file_query {
@@ -198,7 +199,6 @@ class SearchResults : public QTreeView {
         QStringList tags;
         bool favorites_only;
         int limit;
-        int sort_mode;
         bool operator==(const file_query &) const = default;
     };
     std::optional<file_query> rendered_file_query;
@@ -226,7 +226,7 @@ public:
                   bool file_workspace = false);
     ~SearchResults() override;
     bool handles_query() const { return special; }
-    void reset_launch() { pending_launch = 0; }
+    void set_search_active(bool active);
     void activate_current();
     void show_actions();
     void toggle_favorite();

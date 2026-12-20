@@ -443,6 +443,43 @@ private slots:
         QCOMPARE(apps.front().name, QString("Existing"));
     }
 
+    void exports_preserve_active_profile_files_data() {
+        QTest::addColumn<QString>("destination");
+        QTest::addColumn<bool>("diagnostics");
+        QTest::newRow("library") << QString("profile.db") << false;
+        QTest::newRow("settings") << QString("settings.ini") << true;
+        QTest::newRow("file-index") << QString("file-index.sqlite") << false;
+        QTest::newRow("index-journal") << QString("file-index.sqlite-wal") << true;
+        QTest::newRow("plugin-approvals") << QString("plugin-authorizations.ini") << false;
+        QTest::newRow("restore-journal") << QString("profile.db.profile-restore.json") << true;
+    }
+
+    void exports_preserve_active_profile_files() {
+        QFETCH(QString, destination);
+        QFETCH(bool, diagnostics);
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto database = temporary.filePath("profile.db");
+        const auto path = temporary.filePath(destination);
+        Manager manager;
+        manager.store = std::make_unique<Database>(database);
+        manager.store->save_application(steam_card("Kept", "10"));
+        if (path != database)
+            QVERIFY(write_file(path, "keep"));
+        if (diagnostics)
+            QVERIFY_THROWS_EXCEPTION(std::exception, manager.export_diagnostics(path, "{}"));
+        else
+            QVERIFY_THROWS_EXCEPTION(std::exception, manager.export_catalog(path));
+        if (path != database) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QCOMPARE(file.readAll(), QByteArray("keep"));
+        }
+        manager.store.reset();
+        Database reopened(database);
+        QCOMPARE(reopened.read().applications.size(), 1);
+    }
+
     void export_and_preview_card_metadata() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
@@ -596,6 +633,23 @@ private slots:
         QCOMPARE(snapshot.applications.back().tags, QStringList{"added"});
         QVERIFY(!snapshot.applications.back().favorite);
         QVERIFY(!snapshot.tags.contains("lost"));
+    }
+
+    void undo_keeps_intervening_tag_changes() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        Database db(temporary.filePath("profile.db"));
+        auto removed = steam_card("Removed", "10");
+        removed.tags = {"work", "retired"};
+        const auto id = db.save_application(removed);
+        db.remove_application(id);
+        db.save_tag("work", "renamed");
+        db.remove_tag("retired");
+        db.undo_removal();
+        const auto restored = db.read();
+        QCOMPARE(restored.tags, QStringList{"renamed"});
+        QCOMPARE(restored.applications.size(), 1);
+        QCOMPARE(restored.applications.front().tags, QStringList{"renamed"});
     }
 
     void undo_restores_metadata_shortcut_and_ordered_scenario_steps() {
@@ -781,6 +835,90 @@ private slots:
         QCOMPARE(recovered.scenarios.front().steps.size(), 1);
         QCOMPARE(recovered.scenarios.front().steps.front().application_id, editor_id);
     }
+
+#ifdef Q_OS_LINUX
+    void moved_activation_only_entry_checks_launch_overrides() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto old_root = directory.filePath("old");
+        const auto new_root = directory.filePath("moved");
+        QVERIFY(QDir().mkpath(new_root));
+        Database db(directory.filePath("profile.db"));
+        app_record app;
+        app.name = "Editor";
+        app.path = QDir(old_root).filePath("org.example.Editor.desktop");
+        app.arguments = "--custom";
+        db.save_application(app);
+        const auto replacement = QDir(new_root).filePath("org.example.Editor.desktop");
+        const QByteArray header = "[Desktop Entry]\nType=Application\nName=Editor\nDBusActivatable=true\n";
+        QVERIFY(write_file(replacement, header));
+        auto preview = db.preview_relocation(old_root, new_root);
+        QCOMPARE(preview.size(), 1);
+        QVERIFY(!preview.front().issue.isEmpty());
+
+        QVERIFY(write_file(replacement,
+                           header + "Exec=\"" + QFile::encodeName(QCoreApplication::applicationFilePath()) + "\"\n"));
+        preview = db.preview_relocation(old_root, new_root);
+        QCOMPARE(preview.size(), 1);
+        QVERIFY2(preview.front().issue.isEmpty(), qPrintable(preview.front().issue));
+        QVERIFY(write_file(replacement, header));
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.apply_relocation(preview));
+        QCOMPARE(db.read().applications.front().path, app.path);
+    }
+
+    void moved_desktop_entry_requires_a_valid_replacement_data() {
+        QTest::addColumn<bool>("change_after_preview");
+        QTest::addColumn<bool>("missing_directory");
+        QTest::newRow("invalid-at-preview") << false << false;
+        QTest::newRow("invalidated-after-preview") << true << false;
+        QTest::newRow("missing-default-directory") << false << true;
+        QTest::newRow("removed-default-directory") << true << true;
+    }
+
+    void moved_desktop_entry_requires_a_valid_replacement() {
+        QFETCH(bool, change_after_preview);
+        QFETCH(bool, missing_directory);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto old_root = directory.filePath("old");
+        const auto new_root = directory.filePath("moved");
+        QVERIFY(QDir().mkpath(new_root));
+        Database db(directory.filePath("profile.db"));
+        app_record app;
+        app.name = "Editor";
+        app.path = QDir(old_root).filePath("org.example.Editor.desktop");
+        const auto id = db.save_application(app);
+
+        const auto replacement = QDir(new_root).filePath("org.example.Editor.desktop");
+        const QByteArray header = "[Desktop Entry]\nType=Application\nName=Editor\n";
+        // An entry that activates over D-Bus does not require an Exec fallback.
+        const auto valid_entry = header + "DBusActivatable=true\n";
+        const auto missing = QFile::encodeName(directory.filePath("removed"));
+        const auto broken_entry = missing_directory ? header + "Exec=\"" +
+                                                          QFile::encodeName(QCoreApplication::applicationFilePath()) +
+                                                          "\"\nPath=" + missing + "\n"
+                                                    : header + "Exec=\"" + missing + "\"\n";
+        QVERIFY(write_file(replacement, change_after_preview ? valid_entry : broken_entry));
+        const auto preview = db.preview_relocation(old_root, new_root);
+        QCOMPARE(preview.size(), 1);
+        QCOMPARE(preview.front().application_id, id);
+        if (change_after_preview) {
+            QVERIFY2(preview.front().issue.isEmpty(), qPrintable(preview.front().issue));
+            QVERIFY(write_file(replacement, broken_entry));
+            QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.apply_relocation(preview));
+        } else {
+            QVERIFY2(!preview.front().issue.isEmpty(), "An unavailable replacement was offered.");
+        }
+        QCOMPARE(db.read().applications.front().path, app.path);
+
+        QVERIFY(write_file(replacement, valid_entry + "Path=" + missing + "\n"));
+        const auto valid_preview = db.preview_relocation(old_root, new_root);
+        QCOMPARE(valid_preview.size(), 1);
+        QVERIFY2(valid_preview.front().issue.isEmpty(), qPrintable(valid_preview.front().issue));
+        db.apply_relocation(valid_preview);
+        QCOMPARE(db.read().applications.front().path, replacement);
+    }
+#endif
 
     void undo_conflicts_preserve_intervening_changes_data() {
         QTest::addColumn<bool>("edit_scenario");

@@ -857,7 +857,7 @@ QVector<app_record> Application::discover_steam(const QStringList &roots, QVecto
 #include <QStandardPaths>
 #include <QUrl>
 
-#include "browser_session.h"
+#include "BrowserSession.h"
 #include "WorkspaceTypes.h"
 
 QString Application::browser_family(const app_record &record) {
@@ -1027,6 +1027,56 @@ QVector<launch_profile> Application::launch_profiles(const app_record &record) {
     return profiles;
 }
 
+QString foradeck::firefox_workspace_profile(const app_record &browser, const QString &profile) {
+    if (Application::browser_family(browser) != "firefox")
+        return {};
+    QSet<QString> candidates;
+    for (const auto &option : Application::launch_profiles(browser)) {
+        if (!option.id.startsWith("profile:") || (!profile.isEmpty() && profile != option.id))
+            continue;
+        const auto path = QFileInfo(option.id.mid(8)).canonicalFilePath();
+        if (!path.isEmpty())
+            candidates.insert(path);
+    }
+    if (!profile.isEmpty() || candidates.size() < 2)
+        return candidates.size() == 1 ? *candidates.cbegin() : QString{};
+
+    // Do not guess which installation's default profile receives a forwarded request.
+    const QDir root(browser_data_root("firefox"));
+    QSettings settings(root.filePath("profiles.ini"), QSettings::IniFormat);
+    QString selected;
+    for (const auto &group : settings.childGroups()) {
+        if (!group.startsWith("Install"))
+            continue;
+        const auto path = settings.value(group + "/Default").toString();
+        const auto directory = QFileInfo(root.filePath(path)).canonicalFilePath();
+        if (path.isEmpty() || !candidates.contains(directory) || (!selected.isEmpty() && selected != directory))
+            return {};
+        selected = directory;
+    }
+    return selected;
+}
+
+QString foradeck::workspace_browser_profile(const app_record &browser, const QString &profile) {
+    const auto family = Application::browser_family(browser);
+    const auto requested = profile == "normal" || profile == "configured" ? QString{} : profile;
+    if (family == "firefox")
+        return firefox_workspace_profile(browser, requested);
+    const auto root = browser_data_root(family);
+    if (root.isEmpty())
+        return {};
+    QSet<QString> candidates;
+    for (const auto &option : Application::launch_profiles(browser)) {
+        if (!option.id.startsWith("profile:") || (!requested.isEmpty() && requested != option.id))
+            continue;
+        const auto candidate = QFileInfo(QDir(root).filePath(option.id.mid(8))).canonicalFilePath();
+        if (!candidate.isEmpty())
+            candidates.insert(candidate);
+    }
+    // Chromium can reopen multiple profiles; without an explicit choice, do not infer one from history.
+    return candidates.size() == 1 ? *candidates.cbegin() : QString{};
+}
+
 QVector<browser_capture_window> foradeck::saved_browser_windows(const app_record &browser, const QString &profile) {
     const auto family = Application::browser_family(browser);
     const auto root = browser_data_root(family);
@@ -1109,6 +1159,16 @@ app_record Application::with_launch_profile(const app_record &record, const QStr
     return result;
 }
 
+void Application::validate_workspace_browser_arguments(const app_record &record) {
+    static const QRegularExpression conflicting_option(
+        "(?:^|\\s)[\"']?(?:--(?:guest|app(?:-id)?|no-startup-window)|--?private|--)(?=[=\\s\"']|$)");
+    if (!record.arguments.trimmed().isEmpty() || requires_fresh_launch(record) ||
+        conflicting_option.match(configured_arguments(record)).hasMatch())
+        throw std::invalid_argument(
+            QCoreApplication::translate("BrowserSet", "Choose a browser entry without custom launch arguments.")
+                .toStdString());
+}
+
 app_record Application::with_workspace_browser_set(const app_record &record, const QString &profile,
                                                    const workspace_browser_set &set) {
     if (const auto issue = foradeck::workspace_browser_set_issue(set); !issue.isEmpty())
@@ -1117,13 +1177,7 @@ app_record Application::with_workspace_browser_set(const app_record &record, con
     if (family.isEmpty())
         throw std::invalid_argument(
             QCoreApplication::translate("Workspaces", "Choose a supported browser from the library.").toStdString());
-    static const QRegularExpression conflicting_option(
-        "(?:^|\\s)[\"']?(?:--(?:guest|app(?:-id)?|no-startup-window)|--?private|--)(?=[=\\s\"']|$)");
-    if (!record.arguments.trimmed().isEmpty() || requires_fresh_launch(record) ||
-        conflicting_option.match(configured_arguments(record)).hasMatch())
-        throw std::invalid_argument(
-            QCoreApplication::translate("BrowserSet", "Choose a browser entry without custom launch arguments.")
-                .toStdString());
+    validate_workspace_browser_arguments(record);
     auto result = with_launch_profile(record, profile);
     if (family == "firefox") {
         // Firefox forwards to the selected profile. The removed no-remote flag can consume the first link.

@@ -6,7 +6,7 @@
 #include <QJSValue>
 #include <QStringList>
 
-#include "plugin_protocol.h"
+#include "PluginProtocol.h"
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -433,4 +433,4 @@ int main(int argc, char **argv) {
     return run_worker(engine, dispatch);
 }
 
-#include "plugin_script_host.moc"
+#include "PluginScriptHost.moc"

@@ -1,13 +1,55 @@
+#include <QBuffer>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QTemporaryDir>
 #include <QtTest>
 
-#include "plugin_market.h"
+#include "PluginMarket.h"
 #include "PluginPackage.h"
 
 namespace {
+// Drive the normal request callbacks deterministically without contacting GitHub.
+class MarketReply final : public QNetworkReply {
+public:
+    MarketReply(const QNetworkRequest &request, QObject *parent) : QNetworkReply(parent) {
+        setRequest(request);
+        setUrl(request.url());
+        open(ReadOnly);
+    }
+    void finish(const QByteArray &data) {
+        response.setData(data);
+        response.open(ReadOnly);
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, data.isNull() ? 503 : 200);
+        setFinished(true);
+        emit finished();
+    }
+    void abort() override { finish({}); }
+    qint64 bytesAvailable() const override { return response.bytesAvailable() + QNetworkReply::bytesAvailable(); }
+
+private:
+    qint64 readData(char *data, qint64 length) override { return response.read(data, length); }
+    QBuffer response;
+};
+
+class MarketNetwork final : public QNetworkAccessManager {
+public:
+    QList<MarketReply *> requests;
+    void respond(const QByteArray &bytes) {
+        QVERIFY(!requests.isEmpty());
+        requests.takeFirst()->finish(bytes);
+    }
+
+private:
+    QNetworkReply *createRequest(Operation, const QNetworkRequest &request, QIODevice *) override {
+        auto *reply = new MarketReply(request, this);
+        requests.append(reply);
+        return reply;
+    }
+};
+
 bool write_file(const QString &path, const QByteArray &bytes) {
     QFile file(path);
     return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
@@ -26,13 +68,181 @@ private slots:
         QString error;
         const auto plugins = foradeck::market_index({}, error);
         QVERIFY(!plugins.isEmpty());
-        QVERIFY(!error.isEmpty());
+        QVERIFY(error.isEmpty());
+        QFile snapshot(":/assets/plugin_market.json");
+        QVERIFY(snapshot.open(QIODevice::ReadOnly));
+        const auto revision = QJsonDocument::fromJson(snapshot.readAll()).object().value("revision").toString();
+        QCOMPARE(revision.size(), 40);
         for (const auto &plugin : plugins) {
-            for (const auto *name : {"manifest.json", "README.md", "main.js", "LICENSE"})
+            QVERIFY(!plugin.read_only);
+            QVERIFY(plugin.github_url().path().contains("/tree/" + revision + "/plugins/"));
+            for (const auto *name : {"manifest.json", "README.md", "main.js", "LICENSE"}) {
                 QCOMPARE(plugin.hashes.value(name).size(), 40);
+                QCOMPARE(plugin.raw_url(name).path(),
+                         "/ForaSource/Fora.Deck.Plugins/main/plugins/" + plugin.package.id + "/" + name);
+            }
         }
         QVERIFY(foradeck::market_index(R"({"truncated":false,"tree":[]})", error).isEmpty());
         QVERIFY(error.isEmpty());
+    }
+
+    void market_tries_website_before_bundled_catalog() {
+        MarketNetwork network;
+        foradeck::PluginMarket market(nullptr, &network);
+        QFile snapshot(":/assets/plugin_market.json");
+        QVERIFY(snapshot.open(QIODevice::ReadOnly));
+        const auto catalog = snapshot.readAll();
+        auto damaged = catalog;
+        damaged.replace("Alias Inspector", "Altered");
+        for (const auto &response : {QByteArray{}, QByteArray("<html>404</html>"), damaged, catalog}) {
+            market.refresh();
+            network.respond({});
+            QCOMPARE(network.requests.size(), 1);
+            QCOMPARE(network.requests.first()->url(), QUrl("https://forasource.github.io/plugins/catalog.json"));
+            network.respond(response);
+            QVERIFY(network.requests.isEmpty());
+            QVERIFY(!market.busy());
+            QVERIFY(!market.plugins().isEmpty());
+            QVERIFY(market.error().contains(response == catalog ? "ForaSource" : "bundled"));
+            for (const auto &plugin : market.plugins()) {
+                QVERIFY(!plugin.manifest.isEmpty());
+                QVERIFY(!plugin.readme.isEmpty());
+            }
+        }
+    }
+
+    void website_recovers_missing_metadata_and_rechecks_before_install() {
+        MarketNetwork network;
+        foradeck::PluginMarket market(nullptr, &network);
+        QFile snapshot(":/assets/plugin_market.json");
+        QVERIFY(snapshot.open(QIODevice::ReadOnly));
+        const auto catalog = snapshot.readAll();
+        market.refresh();
+        network.respond(catalog);
+        while (!network.requests.isEmpty() && network.requests.first()->url().host() == "raw.githubusercontent.com")
+            network.respond({});
+        QCOMPARE(network.requests.size(), 1);
+        QCOMPARE(network.requests.first()->url().host(), QStringLiteral("forasource.github.io"));
+        network.respond(catalog);
+        QVERIFY(!market.plugins().isEmpty());
+        const auto plugin = market.plugins().first();
+        QSignalSpy downloaded(&market, &foradeck::PluginMarket::downloaded);
+        for (const bool changed : {true, false}) {
+            market.download(plugin.package.id);
+            network.respond(plugin.manifest);
+            network.respond(changed ? plugin.readme + "!" : plugin.readme);
+            if (!changed) {
+                network.respond("js");
+                network.respond("MIT");
+            }
+            QVERIFY(!market.busy());
+            QCOMPARE(downloaded.size(), 1);
+            QCOMPARE(downloaded.takeFirst().at(1).toByteArray(), changed ? QByteArray{} : QByteArray("js"));
+            QVERIFY(network.requests.isEmpty());
+        }
+    }
+
+    void distinguishes_invalid_incomplete_and_empty_market_indexes() {
+        QString error;
+        for (const auto &bytes : {QByteArray(""), QByteArray("invalid"), QByteArray("{}"),
+                                  QByteArray(R"({"truncated":false,"tree":[null]})")}) {
+            QVERIFY(foradeck::market_index(bytes, error).isEmpty());
+            QVERIFY(error.contains("invalid", Qt::CaseInsensitive));
+        }
+        QVERIFY(foradeck::market_index(R"({"truncated":true,"tree":[]})", error).isEmpty());
+        QVERIFY(error.contains("incomplete", Qt::CaseInsensitive));
+        QVERIFY(foradeck::market_index(R"({"truncated":false,"tree":[]})", error).isEmpty());
+        QVERIFY(error.isEmpty());
+    }
+
+    void market_refresh_preserves_the_last_verified_list() {
+        MarketNetwork network;
+        foradeck::PluginMarket market(nullptr, &network);
+        const QByteArray json = R"({"id":"sample.theme","name":"Theme","version":"1","api_version":1,"kind":"js"})";
+        const QByteArray readme = "# Theme";
+        QJsonArray tree;
+        const QMap<QString, QByteArray> files{
+            {"manifest.json", json}, {"README.md", readme}, {"main.js", "js"}, {"LICENSE", "MIT"}};
+        for (const auto &[file, bytes] : files.asKeyValueRange())
+            tree.append(QJsonObject{{"path", "plugins/sample.theme/" + file},
+                                    {"mode", "100644"},
+                                    {"type", "blob"},
+                                    {"sha", QString::fromLatin1(blob_id(bytes))}});
+        const auto index = QJsonDocument(QJsonObject{{"truncated", false}, {"tree", tree}}).toJson();
+        const auto complete = [&] {
+            network.respond(index);
+            network.respond(json);
+            network.respond(readme);
+            QVERIFY(!market.busy());
+            QVERIFY(market.error().isEmpty());
+            QCOMPARE(market.plugins().size(), 1);
+            QVERIFY(!market.plugins().first().read_only);
+        };
+        market.refresh();
+        complete();
+        market.refresh();
+        network.respond({});
+        network.respond({});
+        QVERIFY(!market.busy());
+        QVERIFY(!market.plugins().first().read_only);
+        QSignalSpy downloaded(&market, &foradeck::PluginMarket::downloaded);
+        market.download("sample.theme");
+        network.respond("js");
+        network.respond("MIT");
+        QCOMPARE(downloaded.size(), 1);
+        QVERIFY(!market.busy());
+        for (const auto &failure :
+             {QByteArray(""), QByteArray("{}"), QByteArray(R"({"truncated":true,"tree":[]})"), index}) {
+            market.refresh();
+            QVERIFY(market.busy());
+            QCOMPARE(market.plugins().size(), 1);
+            network.respond(failure);
+            if (failure == index) {
+                network.respond(json);
+                network.respond(readme + " updated");
+            }
+            network.respond({});
+            QVERIFY(!market.busy());
+            QVERIFY(market.error().contains("read-only"));
+            QCOMPARE(market.plugins().size(), 1);
+            QCOMPARE(market.plugins().first().readme, readme);
+            QVERIFY(market.plugins().first().read_only);
+            market.download("sample.theme");
+            QVERIFY(network.requests.isEmpty());
+        }
+        market.refresh();
+        complete();
+
+        market.refresh();
+        network.respond(index);
+        QCOMPARE(network.requests.size(), 1);
+        QSignalSpy aborted(network.requests.takeFirst(), &QNetworkReply::finished);
+        auto *deadline = market.findChild<QTimer *>(QString{}, Qt::FindDirectChildrenOnly);
+        QVERIFY(deadline);
+        QVERIFY(deadline->isActive());
+        deadline->start(1);
+        QTRY_COMPARE_WITH_TIMEOUT(network.requests.size(), 1, 1000);
+        QCOMPARE(network.requests.first()->url().host(), QStringLiteral("forasource.github.io"));
+        network.respond({});
+        QVERIFY(!market.busy());
+        QCOMPARE(aborted.size(), 1);
+        QVERIFY(network.requests.isEmpty());
+        QVERIFY(market.error().contains("timed out"));
+        QCOMPARE(market.plugins().size(), 1);
+        QVERIFY(market.plugins().first().read_only);
+
+        market.refresh();
+        network.respond(R"({"truncated":false,"tree":[]})");
+        QVERIFY(!market.busy());
+        QVERIFY(market.error().isEmpty());
+        QVERIFY(market.plugins().isEmpty());
+        market.refresh();
+        network.respond({});
+        network.respond({});
+        QVERIFY(!market.busy());
+        QVERIFY(!market.error().isEmpty());
+        QVERIFY(market.plugins().isEmpty());
+        QVERIFY(network.requests.isEmpty());
     }
 
     void market_filters_paths_and_distinguishes_source_packages() {
@@ -52,6 +262,7 @@ private slots:
         QCOMPARE(plugins.size(), 1);
         auto source = plugins.first();
         QCOMPARE(source.package.id, QStringLiteral("vendor.plugin"));
+        QVERIFY(source.raw_url("manifest.json.in").path().endsWith("/main/plugins/vendor.plugin/manifest.json.in"));
         QVERIFY(source.source_only());
         const QByteArray json =
             R"({"id":"vendor.plugin","name":"Native","version":"2","api_version":1,"kind":"cpp","abi":"@foradeck_plugin_abi@","author":"Someone"})";
@@ -60,9 +271,7 @@ private slots:
         source.hashes["README.md"] = blob_id(readme);
         QVERIFY(source.read_metadata(json, readme));
         QCOMPARE(source.author, QStringLiteral("Someone"));
-        QCOMPARE(plugin_trust(source.author, source.package.kind), market_trust::reviewed);
-        QCOMPARE(plugin_trust("ForaSource", plugin_kind::native), market_trust::official);
-        QCOMPARE(plugin_trust("Someone", plugin_kind::javascript), market_trust::trusted);
+        QCOMPARE(source.package.kind, plugin_kind::native);
         QTemporaryDir profile;
         QVERIFY(!install_market_plugin(source, "code", "license", profile.path(), {}).error.isEmpty());
         QVERIFY(scan_plugin_packages(profile.path()).isEmpty());
@@ -85,7 +294,8 @@ private slots:
         QVERIFY(!plugin.read_metadata(json + " ", readme));
         QVERIFY(!plugin.read_metadata(json, readme + " "));
         QVERIFY(plugin.read_metadata(json, readme));
-        QCOMPARE(plugin_trust(plugin.author, plugin.package.kind), market_trust::official);
+        QCOMPARE(plugin.author, QStringLiteral("ForaSource"));
+        QCOMPARE(plugin.package.kind, plugin_kind::javascript);
         QCOMPARE(plugin.description, QStringLiteral("Sample theme."));
         QVERIFY(!install_market_plugin(plugin, "changed", license, profile.path(), {}).error.isEmpty());
         QVERIFY(scan_plugin_packages(profile.path()).isEmpty());
@@ -94,6 +304,10 @@ private slots:
         QVERIFY(write_file(external.filePath("main.js"), entry));
         QVERIFY(!install_market_plugin(plugin, entry, license, profile.path(), {external.filePath("manifest.json")})
                      .error.isEmpty());
+        auto stale = plugin;
+        stale.read_only = true;
+        QVERIFY(!install_market_plugin(stale, entry, license, profile.path(), {}).error.isEmpty());
+        QVERIFY(scan_plugin_packages(profile.path()).isEmpty());
         const auto installed = install_market_plugin(plugin, entry, license, profile.path(), {});
         QVERIFY2(installed.error.isEmpty(), qPrintable(installed.error));
         const auto found = scan_plugin_packages(profile.path());

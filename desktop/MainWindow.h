@@ -2,6 +2,8 @@
 #define FORADECK_MAIN_WINDOW_H
 
 #include <memory>
+#include <optional>
+#include <QDeadlineTimer>
 #include <QJsonObject>
 #include <QMainWindow>
 #include <QSystemTrayIcon>
@@ -23,8 +25,20 @@ private:
     QSystemTrayIcon tray;
     std::unique_ptr<class PluginManager> plugin_manager;
     QJsonObject branding;
+    struct StartupView {
+        bool quick_search;
+        QByteArray activation_token;
+    };
+    std::optional<StartupView> startup_view;
+    QDeadlineTimer startup_deadline;
+    bool startup_theme_pending = false;
+    void check_startup_theme();
+
     bool quitting = false;
     bool tutorial_pending = false;
+    bool tutorial_dismissed = false;
+    bool catalog_review_pending = false;
+    void offer_catalog_review();
     void offer_tutorial();
     void show_welcome();
     void show_tutorial();
@@ -40,6 +54,7 @@ private:
     void review_add_applications(const QStringList &paths);
 
 protected:
+    void changeEvent(QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
@@ -50,7 +65,9 @@ public:
     ~MainWindow() override;
     void show_library();
     void show_overlay();
-    void start();
+    void show_requested(bool quick_search, const QByteArray &activation_token = {});
+    void start(const QByteArray &activation_token = {},
+               QDeadlineTimer deadline = QDeadlineTimer(2000, Qt::PreciseTimer));
 };
 
 #endif

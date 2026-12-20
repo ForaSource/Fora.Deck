@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -37,6 +38,27 @@ QString resource_issue(const workspace_item &item) {
             return QCoreApplication::translate("Workspaces", "Add executable targets from the application library.");
     }
     return {};
+}
+
+QVector<workspace_window> browser_windows(const workspace_desktop &desktop, const QString &family) {
+    QVector<workspace_window> result;
+    if (desktop.can_capture)
+        for (const auto &window : desktop.windows)
+            if (window.handle && window.pid > 0 && window.process_birth && workspace_browser_family(window) == family)
+                result.append(window);
+    return result;
+}
+
+// Native enumeration order changes with focus. Every old window must still be identifiable.
+bool subtract_windows(QVector<workspace_window> &windows, const QVector<workspace_window> &previous) {
+    for (const auto &old : previous) {
+        const auto match =
+            std::ranges::find_if(windows, [&](const auto &now) { return same_workspace_window(now, old); });
+        if (match == windows.end())
+            return false;
+        windows.erase(match);
+    }
+    return true;
 }
 
 bool near_frame(const QRect &actual, const QRect &expected) {
@@ -149,6 +171,8 @@ WorkspaceCoordinator::Entry WorkspaceCoordinator::preflight(workspace_item item,
         if (entry.issue.isEmpty() && !entry.item.reuse_existing && Application::file_target(*found))
             entry.issue = Application::new_instance_error(*found);
         entry.app = *found;
+        if (entry.item.browser_set && !entry.item.browser_set->private_window)
+            entry.browser_family = Application::browser_family(*found);
         entry.executable = workspace_executable(*found);
         entry.can_reuse = workspace_can_reuse(*found, profile);
     } catch (const std::exception &error) {
@@ -161,6 +185,8 @@ quint64 WorkspaceCoordinator::prepare(workspace_record workspace, QVector<app_re
     if (active() || capturing() || !foradeck::workspace_record_issue(workspace).isEmpty())
         return 0;
     const auto id = ++generation;
+    if (run_token)
+        run_token->store(0);
     run_token = std::make_shared<std::atomic<quint64>>(id);
     run_clock.start();
     run_name = workspace.name;
@@ -264,19 +290,23 @@ bool WorkspaceCoordinator::start(const quint64 id) {
     return true;
 }
 
+workspace_outcome WorkspaceCoordinator::completed_outcome() const {
+    const auto accepted = std::ranges::any_of(steps, [](const auto &step) { return step.opened || step.reused; });
+    const auto incomplete = std::ranges::any_of(steps, [](const auto &step) {
+        return step.state == workspace_step_state::failed || step.state == workspace_step_state::skipped ||
+               step.state == workspace_step_state::unverified || step.browser_tabs_unconfirmed ||
+               (step.placement_requested && !step.placement_verified);
+    });
+    return !accepted    ? workspace_outcome::failed
+           : incomplete ? workspace_outcome::partial
+                        : workspace_outcome::completed;
+}
+
 void WorkspaceCoordinator::next() {
     while (index < steps.size() && steps[index].state == workspace_step_state::disabled)
         ++index;
     if (index >= steps.size()) {
-        const auto accepted = std::ranges::any_of(steps, [](const auto &step) { return step.opened || step.reused; });
-        const auto incomplete = std::ranges::any_of(steps, [](const auto &step) {
-            return step.state == workspace_step_state::failed || step.state == workspace_step_state::skipped ||
-                   step.state == workspace_step_state::unverified ||
-                   (step.placement_requested && !step.placement_verified);
-        });
-        finish(!accepted    ? workspace_outcome::failed
-               : incomplete ? workspace_outcome::partial
-                            : workspace_outcome::completed);
+        finish(completed_outcome());
         return;
     }
     step_clock.start();
@@ -311,11 +341,25 @@ void WorkspaceCoordinator::next() {
             });
         return;
     }
-    background([backend = backend] { return backend->snapshot(); },
-               [this, id, step](workspace_desktop desktop) {
-                   if (current(id, step))
-                       resolve_app(std::move(desktop));
-               });
+    background(
+        [backend = backend, entry] {
+            auto desktop = backend->snapshot();
+            std::optional<BrowserEvidence> snapshot;
+            if (!entry.browser_family.isEmpty() && desktop.can_capture) {
+                const auto directory = foradeck::workspace_browser_profile(*entry.app, entry.item.launch_profile);
+                auto previous = browser_windows(desktop, entry.browser_family);
+                auto before = foradeck::begin_browser_tab_check(directory, entry.browser_family, previous.isEmpty());
+                if (before)
+                    snapshot = BrowserEvidence{std::move(*before), std::move(previous)};
+            }
+            return std::pair{std::move(desktop), std::move(snapshot)};
+        },
+        [this, id, step](auto result) {
+            if (current(id, step)) {
+                browser_evidence = std::move(result.second);
+                resolve_app(std::move(result.first));
+            }
+        });
 }
 
 void WorkspaceCoordinator::resolve_app(workspace_desktop desktop) {
@@ -345,6 +389,7 @@ void WorkspaceCoordinator::resolve_app(workspace_desktop desktop) {
     request_token = std::make_shared<std::atomic<quint64>>(generation);
     const auto selected =
         entry.item.launch_profile.isEmpty() ? entry.app->default_launch_profile : entry.item.launch_profile;
+    browser_launch_time = QDateTime::currentMSecsSinceEpoch();
     launch_request = launch_app(*entry.app,
                                 entry.item.browser_set ? entry.item.launch_profile
                                 : selected.isEmpty()   ? QStringLiteral("configured")
@@ -375,9 +420,11 @@ void WorkspaceCoordinator::launch_finished(const operation_result &result, const
     launched_pid = process_id;
     steps[index].opened = true;
     if (entry.item.browser_set && !entry.item.placement) {
+        complete_step(workspace_step_state::opened, {});
+    } else if (!entry.browser_family.isEmpty() &&
+               (!capabilities.can_capture || !capabilities.can_place || entry.executable.isEmpty() || !launched_pid)) {
         complete_step(workspace_step_state::opened,
-                      QCoreApplication::translate(
-                          "Workspaces", "Browser launch request accepted. Opening the links remains unconfirmed."));
+                      QCoreApplication::translate("Workspaces", "Window placement is unavailable."));
     } else if (!capabilities.can_capture) {
         complete_step(
             workspace_step_state::opened,
@@ -404,13 +451,36 @@ void WorkspaceCoordinator::wait_for_window() {
                        return;
                    auto matches = workspace_matching_windows(desktop, entries[index].executable);
                    matches.removeIf([this](const auto &window) {
-                       return window.pid != launched_pid || std::ranges::any_of(previous_windows, [&](const auto &old) {
-                                  return same_workspace_window(window, old);
-                              });
+                       return std::ranges::any_of(previous_windows,
+                                                  [&](const auto &old) { return same_workspace_window(window, old); });
                    });
+                   // A browser can hand off to an existing process. Remember the candidate now,
+                   // but defer positioning until the requested tabs have been independently confirmed.
+                   const auto elapsed = step_clock.elapsed() - readiness_started;
+                   const auto &family = entries[index].browser_family;
+                   const auto launched = [this](const auto &window) { return window.pid == launched_pid; };
+                   const auto handoff = !family.isEmpty() && matches.size() == 1 && !launched(matches.front()) &&
+                                        std::ranges::any_of(previous_windows, [&](const auto &old) {
+                                            const auto &added = matches.front();
+                                            return old.pid == added.pid && old.process_birth == added.process_birth &&
+                                                   old.executable == added.executable;
+                                        });
+                   if (handoff && browser_evidence) {
+                       auto windows = browser_windows(desktop, family);
+                       if (subtract_windows(windows, browser_evidence->previous) && windows.size() == 1 &&
+                           same_workspace_window(windows.front(), matches.front()))
+                           browser_evidence->forwarded = windows.front();
+                   }
+                   matches.removeIf([&](const auto &window) { return !launched(window); });
+                   if (!family.isEmpty() && matches.size() != 1 && (handoff || elapsed >= timeout_ms)) {
+                       complete_step(workspace_step_state::opened,
+                                     QCoreApplication::translate(
+                                         "Workspaces", "Could not identify the browser window for positioning."));
+                       return;
+                   }
                    if (matches.size() == 1) {
                        use_window(matches.front(), desktop, false);
-                   } else if (step_clock.elapsed() - readiness_started >= timeout_ms) {
+                   } else if (elapsed >= timeout_ms) {
                        complete_step(workspace_step_state::unverified,
                                      matches.size() > 1
                                          ? QCoreApplication::translate("Workspaces",
@@ -418,7 +488,7 @@ void WorkspaceCoordinator::wait_for_window() {
                                          : QCoreApplication::translate(
                                                "Workspaces", "Launch accepted. No matching window appeared in time."));
                    } else {
-                       QTimer::singleShot(300, this, [this, id, step] {
+                       QTimer::singleShot(family.isEmpty() ? 300 : 100, this, [this, id, step] {
                            if (current(id, step))
                                wait_for_window();
                        });
@@ -455,10 +525,9 @@ void WorkspaceCoordinator::use_window(const workspace_window &window, const work
             steps[index].reused = reuse;
             steps[index].placement_attempted = target_frame.isValid();
             if (result.second) {
-                placement_started = step_clock.elapsed();
                 if (!result.first)
                     placement_note += ' ' + QCoreApplication::translate("Workspaces", "Window activation was refused.");
-                verify_placement();
+                verify_placement({id, step, target_window, target_frame, placement_monitor, false});
                 return;
             }
             QString detail;
@@ -479,37 +548,47 @@ void WorkspaceCoordinator::use_window(const workspace_window &window, const work
         });
 }
 
-void WorkspaceCoordinator::verify_placement() {
-    const auto id = generation;
-    const auto step = index;
-    background([backend = backend] { return backend->snapshot(); },
-               [this, id, step](const workspace_desktop &desktop) {
-                   if (!current(id, step))
-                       return;
-                   const auto window = std::ranges::find_if(desktop.windows, [this](const auto &candidate) {
-                       return same_workspace_window(candidate, target_window) && !candidate.minimized;
-                   });
-                   const auto *monitor = workspace_find_monitor(placement_monitor, desktop.monitors);
-                   const auto maximized = entries[index].item.placement->maximized;
-                   if (window != desktop.windows.cend() && window->maximized == maximized && monitor &&
-                       monitor->id == placement_monitor &&
-                       (maximized ? monitor->work_area.contains(window->frame.center())
-                                  : near_frame(window->frame, target_frame))) {
-                       steps[index].placement_verified = true;
-                       const auto detail =
-                           QCoreApplication::translate("Workspaces", "Window positioned on %1.").arg(placement_monitor);
-                       complete_step(workspace_step_state::positioned, (detail + ' ' + placement_note).trimmed());
-                   } else if (step_clock.elapsed() - placement_started >= 2000) {
-                       complete_step(steps[index].reused ? workspace_step_state::reused : workspace_step_state::ready,
-                                     QCoreApplication::translate(
-                                         "Workspaces", "The window manager did not confirm the requested placement."));
-                   } else {
-                       QTimer::singleShot(250, this, [this, id, step] {
-                           if (current(id, step))
-                               verify_placement();
-                       });
-                   }
-               });
+void WorkspaceCoordinator::verify_placement(PlacementCheck check) {
+    if (check.id != generation || final_outcome == workspace_outcome::cancelled)
+        return;
+    background(
+        [backend = backend] { return backend->snapshot(); },
+        [this, check = std::move(check)](const workspace_desktop &desktop) {
+            if (check.id != generation || final_outcome == workspace_outcome::cancelled)
+                return;
+            const auto window = std::ranges::find_if(desktop.windows, [&](const auto &candidate) {
+                return same_workspace_window(candidate, check.window) && !candidate.minimized;
+            });
+            const auto *monitor = workspace_find_monitor(check.monitor, desktop.monitors);
+            const auto maximized = entries[check.step].item.placement->maximized;
+            const bool verified = window != desktop.windows.cend() && window->maximized == maximized && monitor &&
+                                  monitor->id == check.monitor &&
+                                  (maximized ? monitor->work_area.contains(window->frame.center())
+                                             : near_frame(window->frame, check.frame));
+            if (!verified && !check.deadline.hasExpired()) {
+                QTimer::singleShot(check.forwarded ? 100 : 250, this, [this, check] { verify_placement(check); });
+                return;
+            }
+            auto &step = steps[check.step];
+            step.placement_verified = verified;
+            const auto detail =
+                verified ? QCoreApplication::translate("Workspaces", "Window positioned on %1.").arg(check.monitor)
+                         : QCoreApplication::translate("Workspaces",
+                                                       "The window manager did not confirm the requested placement.");
+            const auto state = verified      ? workspace_step_state::positioned
+                               : step.reused ? workspace_step_state::reused
+                                             : workspace_step_state::ready;
+            if (check.forwarded) {
+                step.state = state;
+                step.checking_tabs = false;
+                step.detail += ' ' + detail;
+                if (final_outcome == workspace_outcome::partial)
+                    final_outcome = completed_outcome();
+                emit changed();
+            } else {
+                complete_step(state, verified ? (detail + ' ' + placement_note).trimmed() : detail);
+            }
+        });
 }
 
 bool WorkspaceCoordinator::current(const quint64 id, const qsizetype step) const {
@@ -522,11 +601,135 @@ void WorkspaceCoordinator::update_step(const workspace_step_state state, const Q
     emit changed();
 }
 
+std::shared_ptr<WorkspaceCoordinator::BrowserBatch>
+WorkspaceCoordinator::record_browser_launch(BrowserEvidence evidence) {
+    // A session snapshot can lag behind several launches. Only group accepted requests with
+    // the same profile and identical pre-launch evidence, never just the same executable.
+    const auto found =
+        std::ranges::find_if(browser_batches, [&](const auto &batch) { return batch->before == evidence.before; });
+    auto batch = found == browser_batches.end() ? std::make_shared<BrowserBatch>() : *found;
+    if (found == browser_batches.end()) {
+        batch->before = std::move(evidence.before);
+        batch->previous = evidence.previous;
+        browser_batches.append(batch);
+    }
+
+    // Only a sequence of single, independently observed additions establishes native identities.
+    const auto original = std::visit([](const auto &before) { return before.windows.size(); }, batch->before);
+    if (evidence.forwarded && original == batch->previous.size() && batch->forwarded.size() == batch->requests.size() &&
+        subtract_windows(evidence.previous, batch->previous) && subtract_windows(evidence.previous, batch->forwarded) &&
+        evidence.previous.isEmpty())
+        batch->forwarded.append(*evidence.forwarded);
+    batch->requests.append({entries[index].item.browser_set->urls, browser_launch_time});
+    return batch;
+}
+
+void WorkspaceCoordinator::check_browser_tabs(BrowserCheck check) {
+    if (check.id != generation || final_outcome == workspace_outcome::cancelled)
+        return;
+    const auto &entry = entries[check.step];
+    const auto batch = *check.batch;
+    background(
+        [backend = backend, family = entry.browser_family, batch, token = run_token, placement = entry.item.placement,
+         check = std::move(check)]() mutable {
+            if (check.deadline.hasExpired() || token->load() != check.id)
+                return std::pair{std::move(check), false};
+            // Browsers flush asynchronously. Avoid parsing the same file on every poll.
+            const QFileInfo file(foradeck::browser_tab_check_file(batch.before));
+            const auto modified = file.lastModified().toMSecsSinceEpoch();
+            if (file.filePath() != check.file || modified != check.modified || file.size() != check.size ||
+                check.checked_count != batch.requests.size()) {
+                check.checked_count = batch.requests.size();
+                check.file = file.filePath();
+                check.modified = modified;
+                check.size = file.size();
+                check.found = modified > 0 && foradeck::browser_tabs_found(batch.before, check.file, batch.requests);
+            }
+            if (!check.found)
+                return std::pair{std::move(check), false};
+
+            const auto desktop = backend->snapshot();
+            auto windows = browser_windows(desktop, family);
+            if (!subtract_windows(windows, batch.previous) || windows.size() != batch.requests.size())
+                return std::pair{std::move(check), false};
+
+            // A complete session can prove the tabs even when the native pairing is ambiguous.
+            if (!placement || !desktop.can_place || batch.forwarded.size() != windows.size())
+                return std::pair{std::move(check), true};
+            auto others = batch.forwarded;
+            const auto candidate = others.takeAt(check.position);
+            if (!subtract_windows(windows, others))
+                return std::pair{std::move(check), true};
+            const auto &added = windows.front();
+            // Do not move a replacement, a window the user has since moved, or a stale run's window.
+            if (same_workspace_window(added, candidate) && !added.minimized && added.frame == candidate.frame &&
+                added.maximized == candidate.maximized) {
+                const auto *monitor = workspace_find_monitor(placement->monitor_id, desktop.monitors);
+                if (monitor && !check.deadline.hasExpired() && token->load() == check.id) {
+                    const auto frame = workspace_restore_frame(*placement, monitor->work_area);
+                    check.attempted = true;
+                    if (backend->place(added, frame, placement->maximized))
+                        check.readback = PlacementCheck{check.id, check.step, added, frame, monitor->id, true};
+                    else
+                        check.placement = QCoreApplication::translate("Workspaces", "Window placement was refused.");
+                }
+            }
+            return std::pair{std::move(check), true};
+        },
+        [this](auto result) {
+            auto &check = result.first;
+            if (check.id != generation || final_outcome == workspace_outcome::cancelled)
+                return;
+            const auto expired = check.deadline.hasExpired();
+            if (!result.second && !expired) {
+                const auto delay = static_cast<int>(qMin<qint64>(100, check.deadline.remainingTime()));
+                QTimer::singleShot(delay, this, [this, check = std::move(check)] { check_browser_tabs(check); });
+                return;
+            }
+            auto &step = steps[check.step];
+            step.checking_tabs = false;
+            if (result.second && (!expired || check.attempted)) {
+                step.confirmed_tabs = entries[check.step].item.browser_set->urls.size();
+                step.browser_tabs_unconfirmed = false;
+                const auto tabs =
+                    QCoreApplication::translate("Workspaces", "All requested tabs opened in one new window.");
+                if (check.attempted)
+                    step.placement_attempted = true;
+                if (check.readback) {
+                    step.checking_tabs = true;
+                    step.detail = tabs;
+                    verify_placement(std::move(*check.readback));
+                    return;
+                }
+                step.detail = (tabs + ' ' + check.placement).trimmed();
+                if (final_outcome == workspace_outcome::partial)
+                    final_outcome = completed_outcome();
+            }
+            emit changed();
+        });
+}
+
 void WorkspaceCoordinator::complete_step(const workspace_step_state state, const QString &detail) {
     steps[index].duration_ms = step_clock.elapsed();
     const auto id = generation;
     const auto step = index;
-    update_step(state, detail);
+    auto message = detail;
+    if (entries[index].item.browser_set && steps[index].opened) {
+        steps[index].browser_tabs_unconfirmed = !entries[index].item.browser_set->private_window;
+        const auto accepted = QCoreApplication::translate(
+            "Workspaces", "Browser launch request accepted. Opening the links remains unconfirmed.");
+        message = (accepted + ' ' + detail).trimmed();
+        if (browser_evidence) {
+            steps[index].checking_tabs = true;
+            const auto batch = record_browser_launch(std::move(*browser_evidence));
+            BrowserCheck check{id, step, batch, batch->requests.size() - 1, detail};
+            browser_evidence.reset();
+            // Queue the next resource before the initial session read on our serial executor.
+            QTimer::singleShot(0, this,
+                               [this, check = std::move(check)]() mutable { check_browser_tabs(std::move(check)); });
+        }
+    }
+    update_step(state, message);
     if (!current(id, step))
         return;
     ++index;
@@ -534,15 +737,22 @@ void WorkspaceCoordinator::complete_step(const workspace_step_state state, const
 }
 
 void WorkspaceCoordinator::finish(const workspace_outcome outcome) {
+    browser_evidence.reset();
+    browser_batches.clear();
     launch_timer.stop();
     launch_request = 0;
     if (request_token)
         request_token->store(0);
     request_token.reset();
-    run_token->store(0);
+    // Background tab checks may still place a verified window. A new run or destruction invalidates them.
+    if (outcome == workspace_outcome::cancelled)
+        run_token->store(0);
     phase = Phase::idle;
     total_duration = run_clock.elapsed();
     final_outcome = outcome;
+    if (outcome == workspace_outcome::cancelled)
+        for (auto &step : steps)
+            step.checking_tabs = false;
     emit changed();
 }
 

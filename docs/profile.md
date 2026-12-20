@@ -62,3 +62,6 @@ The confirmed preference reset in settings retains the catalog, saved file paths
 
 If a plugin prevents normal startup, use [safe mode](plugins.md#safe-mode) to disable it.
 Plugin packages and the local approvals for API v1 are outside complete profile backups.
+Resetting preferences or restoring a profile keeps local installation records but clears plugin activation and permissions.
+If the authorization file cannot be updated, plugins stay disabled. Restore write access to the profile and
+restart Fora.Deck to retry the cleanup before enabling plugins again.

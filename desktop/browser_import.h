@@ -11,7 +11,7 @@
 #include <QStringView>
 #include <QVector>
 
-#include "browser_session.h"
+#include "BrowserSession.h"
 
 class QTreeWidget;
 class QTreeWidgetItem;

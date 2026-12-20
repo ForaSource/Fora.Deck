@@ -10,6 +10,7 @@
 #include <QProgressBar>
 #include <QStackedWidget>
 #include <QStyleHints>
+#include <utility>
 
 #include "appearance.h"
 #include "ApplicationPaths.h"
@@ -52,8 +53,12 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
     pages->addWidget(context.registry->create("file_workspace", context, pages));
     pages->addWidget(context.registry->create("workspaces", context, pages));
     auto *plugin_manager = context.window->findChild<PluginManager *>(QString{}, Qt::FindDirectChildrenOnly);
-    if (plugin_manager)
-        pages->addWidget(plugin_manager->create_page(pages));
+    if (plugin_manager) {
+        auto *plugins = scroll(plugin_manager->create_page(pages));
+        // QScrollArea enables auto-fill on its child, masking the themed workspace around the panels.
+        plugins->widget()->setAutoFillBackground(false);
+        pages->addWidget(plugins);
+    }
     auto *transition = new PageTransition(pages);
     body->addWidget(transition, 1);
     auto *notice = new NotificationBanner(*context.settings, 20);
@@ -160,18 +165,14 @@ MainWindow::MainWindow(DesktopService &service)
     register_editors(registry);
     setAcceptDrops(true);
     connect(&service, &DesktopService::catalog_preview_ready, this, [this] {
-        auto *tour = findChild<QDialog *>("tutorial");
-        if (tour && tour->isVisible()) {
-            connect(tour, &QDialog::finished, this, [this] { show_catalog_review(context); }, Qt::QueuedConnection);
-            return;
-        }
-        show_catalog_review(context);
+        catalog_review_pending = true;
+        offer_catalog_review();
     });
     register_library_views(registry);
     register_settings_views(registry);
     registry.add_default("shell", shell);
     create_actions();
-    plugin_manager = std::make_unique<PluginManager>(service, *this);
+    plugin_manager = std::make_unique<PluginManager>(service, *this, true);
     connect(service.findChild<PluginPresentation *>(), &PluginPresentation::changed, this, [this] {
         apply_theme_images();
         refresh_actions();
@@ -199,7 +200,12 @@ MainWindow::MainWindow(DesktopService &service)
     connect(&hotkey, &GlobalHotkey::registration_failed, &service, &DesktopService::notify);
     connect(&overlay_hotkey, &GlobalHotkey::registration_failed, &service, &DesktopService::notify);
     connect(&hotkey, &GlobalHotkey::activated, this, &MainWindow::show_library);
-    connect(&overlay_hotkey, &GlobalHotkey::activated, overlay.get(), &SearchOverlay::toggle);
+    connect(&overlay_hotkey, &GlobalHotkey::activated, this, [this] {
+        if (startup_theme_pending)
+            show_requested(true, qgetenv("XDG_ACTIVATION_TOKEN"));
+        else
+            overlay->toggle();
+    });
     connect(overlay.get(), &SearchOverlay::open_library, this, [this](const QString &query) {
         show_library();
         this->service.navigate("library");
@@ -214,6 +220,19 @@ MainWindow::MainWindow(DesktopService &service)
     connect(&service, &DesktopService::file_selection_changed, this, &MainWindow::refresh_actions);
     connect(&service, &DesktopService::catalog_changed, this, &MainWindow::refresh_actions);
     connect(&service, &DesktopService::profile_state_changed, this, &MainWindow::refresh_actions);
+    connect(&service, &DesktopService::catalog_write_finished, this, [this](bool success) {
+        if (!quitting)
+            return;
+        if (!success) {
+            quitting = false;
+            if (!isVisible() || isMinimized())
+                showNormal();
+            raise();
+            activateWindow();
+        } else if (!this->service.saving_catalog()) {
+            close();
+        }
+    });
     connect(&service, &DesktopService::catalog_changed, this, &MainWindow::offer_tutorial);
     connect(&service, &DesktopService::profile_state_changed, this, &MainWindow::offer_tutorial);
     connect(&service, &DesktopService::discovery_changed, this, &MainWindow::refresh_actions);
@@ -327,12 +346,9 @@ void MainWindow::create_actions() {
     add("favorite", QCoreApplication::translate("Fora.Deck", "Add to favorites"), "favorite", [this] {
         auto *action = context.actions.value("favorite");
         action->setProperty("favorite_request_id", {});
-        if (const auto *record = service.selected()) {
-            auto updated = *record;
-            updated.favorite = !updated.favorite;
+        if (const auto *record = service.selected())
             action->setProperty("favorite_request_id",
-                                QVariant::fromValue(service.save_application(std::move(updated))));
-        }
+                                QVariant::fromValue(service.set_application_favorite(record->id, !record->favorite)));
     });
     add("open_folder", QCoreApplication::translate("Fora.Deck", "Open folder"), "folder",
         [this] { service.open_folder(service.selection()); });
@@ -375,7 +391,6 @@ void MainWindow::create_actions() {
     add("quit", QCoreApplication::translate("Fora.Deck", "Quit"), "x", [this] {
         quitting = true;
         close();
-        qApp->quit();
     });
     auto *escape = new QAction(this);
     escape->setShortcut(QKeySequence(Qt::Key_Escape));
@@ -388,18 +403,17 @@ void MainWindow::create_actions() {
 
 void MainWindow::refresh_actions() {
     const auto *record = service.selected();
+    const auto section = service.section();
+    const bool applications_visible =
+        !service.file_search_active() && (section == "library" || section == "favorites" || section == "running");
     const bool profile_available = !service.profile_busy() && !service.restart_required();
     for (const auto &id : {"launch", "new_instance", "terminate", "edit_application", "remove_application", "favorite",
                            "open_folder", "copy_path", "copy_arguments", "details"})
-        context.actions.value(id)->setEnabled(profile_available && record != nullptr &&
-                                              (service.section() != "scenarios" && service.section() != "workspaces") &&
-                                              service.section() != "files" && !service.file_search_active());
+        context.actions.value(id)->setEnabled(profile_available && applications_visible && record != nullptr);
     if (service.file_search_active() || service.section() == "files")
         context.actions.value("details")->setEnabled(profile_available && !service.selected_file().isEmpty());
     auto *terminate = context.actions.value("terminate");
-    terminate->setVisible(record && record->running &&
-                          (service.section() != "scenarios" && service.section() != "workspaces") &&
-                          service.section() != "files" && !service.file_search_active());
+    terminate->setVisible(applications_visible && record && record->running);
     terminate->setEnabled(terminate->isEnabled() && record && record->running);
     const bool folder_supported =
         record && (Application::file_target(*record) || !record->installation_directory.isEmpty());
@@ -415,8 +429,7 @@ void MainWindow::refresh_actions() {
                                                 record->available);
     auto *new_instance = context.actions.value("new_instance");
     const bool can_start = profile_available && record && record->available && record->new_instance_error.isEmpty();
-    new_instance->setEnabled(can_start && (service.section() != "scenarios" && service.section() != "workspaces") &&
-                             service.section() != "files" && !service.file_search_active());
+    new_instance->setEnabled(can_start && applications_visible);
     new_instance->setText(QCoreApplication::translate("Fora.Deck", "Request new instance"));
     new_instance->setToolTip(
         record && !record->new_instance_error.isEmpty()
@@ -427,7 +440,7 @@ void MainWindow::refresh_actions() {
     context.actions.value("add_items")->setEnabled(can_add_items());
     context.actions.value("refresh_availability")->setEnabled(profile_available && service.is_ready());
     context.actions.value("bulk_edit")
-        ->setEnabled(profile_available && service.is_ready() && !service.file_search_active() &&
+        ->setEnabled(profile_available && service.is_ready() && applications_visible &&
                      !service.selections().isEmpty());
     context.actions.value("undo_removal")
         ->setEnabled(profile_available && service.can_undo_removal() && !service.is_scenario_active());
@@ -558,6 +571,10 @@ void MainWindow::update_layout() {
 }
 
 void MainWindow::show_library() {
+    if (startup_theme_pending) {
+        show_requested(false, qgetenv("XDG_ACTIVATION_TOKEN"));
+        return;
+    }
     overlay->hide();
     if (isMinimized())
         showNormal();
@@ -569,12 +586,30 @@ void MainWindow::show_library() {
     if (!application_paths::startup_check()) {
         tutorial_pending = true;
         QTimer::singleShot(0, this, &MainWindow::offer_tutorial);
+        QTimer::singleShot(0, this, &MainWindow::offer_catalog_review);
     }
 }
 
+void MainWindow::offer_catalog_review() {
+    if (!catalog_review_pending)
+        return;
+    if (service.is_startup_scan() && (!isVisible() || isMinimized() || overlay->isVisible()))
+        return;
+    if (auto *tour = findChild<QDialog *>("tutorial"); tour && tour->isVisible())
+        return;
+    catalog_review_pending = false;
+    show_catalog_review(context);
+}
+
 void MainWindow::offer_tutorial() {
-    if (!tutorial_pending || !isVisible() || !service.is_ready() || service.profile_busy() ||
-        service.restart_required())
+    if (!service.is_ready() || service.profile_busy() || service.restart_required())
+        return;
+    if (tutorial_dismissed) {
+        tutorial_dismissed = false;
+        service.complete_first_run();
+        service.complete_onboarding();
+    }
+    if (!tutorial_pending || !isVisible())
         return;
     tutorial_pending = false;
     if (service.is_first_run())
@@ -585,23 +620,72 @@ void MainWindow::show_overlay() {
     overlay->show_search();
 }
 
-void MainWindow::start() {
+void MainWindow::show_requested(const bool quick_search, const QByteArray &activation_token) {
+    if (startup_theme_pending) {
+        startup_view = StartupView{quick_search, activation_token};
+        check_startup_theme();
+        return;
+    }
+#ifdef Q_OS_LINUX
+    if (QGuiApplication::platformName().startsWith("wayland") && !activation_token.isEmpty() &&
+        activation_token.size() <= 4096 && !activation_token.contains('\0'))
+        qputenv("XDG_ACTIVATION_TOKEN", activation_token);
+#endif
+    if (quick_search)
+        show_overlay();
+    else
+        show_library();
+#ifdef Q_OS_LINUX
+    // An activation token belongs to this show request, not the next process or request.
+    qunsetenv("XDG_ACTIVATION_TOKEN");
+#endif
+}
+
+void MainWindow::check_startup_theme() {
+    if (!startup_theme_pending)
+        return;
+    const bool expired = startup_deadline.hasExpired();
+    const bool ready = plugin_manager->startup_theme_ready();
+    if (!expired && !ready && plugin_manager->waiting_for_startup_theme())
+        return;
+    startup_theme_pending = false;
+    plugin_manager->finish_startup_theme();
+    if (startup_view) {
+        const auto view = std::exchange(startup_view, std::nullopt);
+        show_requested(view->quick_search, view->activation_token);
+    }
+}
+
+void MainWindow::start(const QByteArray &activation_token, const QDeadlineTimer deadline) {
     const bool startup_check = application_paths::startup_check();
 #ifdef Q_OS_WIN
     if (!startup_check && !plugin_manager->has_selected_theme())
         desktop_platform::update_shortcut_icon({});
 #endif
     if (service.safe_mode() && !startup_check)
-        QTimer::singleShot(0, &service, [this] {
+        QTimer::singleShot(0, this, [this] {
             service.notify(
                 QCoreApplication::translate("Fora.Deck", "Safe mode: user plugins are disabled for this session."));
         });
     const bool background = QCoreApplication::arguments().contains("--background") ||
                             service.settings.value("behavior/startup", "show").toString() == "tray";
+    startup_deadline = deadline;
+    startup_theme_pending = !startup_check && plugin_manager->waiting_for_startup_theme();
+    if (startup_theme_pending) {
+        connect(plugin_manager.get(), &PluginManager::status_changed, this, &MainWindow::check_startup_theme,
+                Qt::QueuedConnection);
+        const auto remaining_ns = startup_deadline.remainingTimeNSecs();
+        const auto delay_ms = static_cast<int>((remaining_ns + 999'999) / 1'000'000);
+        QTimer::singleShot(delay_ms, Qt::PreciseTimer, this, &MainWindow::check_startup_theme);
+    } else {
+        plugin_manager->finish_startup_theme();
+    }
     if (!startup_check && QCoreApplication::arguments().contains("--overlay"))
-        show_overlay();
+        show_requested(true, activation_token);
     else if (startup_check || service.safe_mode() || !background || !tray.isVisible())
-        show_library();
+        show_requested(false, activation_token);
+    else
+        check_startup_theme();
     if (!startup_check) {
         QTimer::singleShot(0, this, [this] {
             if (service.updates.is_busy())
@@ -697,10 +781,11 @@ void MainWindow::show_tutorial() {
     auto *parent = QApplication::activeModalWidget();
     auto *dialog = new QDialog(parent ? parent : this);
     dialog->setObjectName("tutorial");
+    connect(dialog, &QDialog::finished, this, &MainWindow::offer_catalog_review, Qt::QueuedConnection);
     connect(dialog, &QDialog::finished, this, [this] {
         tutorial_pending = false;
-        service.complete_first_run();
-        service.complete_onboarding();
+        tutorial_dismissed = true;
+        offer_tutorial();
     });
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "A quick tour of Fora.Deck"));
@@ -838,6 +923,12 @@ void MainWindow::show_tutorial() {
     dialog->open();
 }
 
+void MainWindow::changeEvent(QEvent *const event) {
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::ActivationChange && isActiveWindow() && catalog_review_pending)
+        QTimer::singleShot(0, this, &MainWindow::offer_catalog_review);
+}
+
 void MainWindow::closeEvent(QCloseEvent *const event) {
     if (!service.profile_busy() && !service.restart_required()) {
         service.settings.setValue("window/geometry", saveGeometry());
@@ -849,6 +940,11 @@ void MainWindow::closeEvent(QCloseEvent *const event) {
         return;
     }
     quitting = true;
+    if (service.saving_catalog()) {
+        // Keep processing results so a failed save can leave the window open and show its error.
+        event->ignore();
+        return;
+    }
     event->accept();
     qApp->quit();
 }

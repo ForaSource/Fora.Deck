@@ -58,6 +58,7 @@ std::uint32_t Application::launch(const std::wstring &arguments, const std::file
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 
 #include "ApplicationPaths.h"
 #include "Heartbeat.h"
@@ -347,6 +348,18 @@ QString dbus_service(const desktop_entry &entry) {
     return service;
 }
 
+bool can_activate_dbus(const app_record &record) {
+    return record.arguments.isEmpty() && record.working_directory.isEmpty() &&
+           !Application::requires_fresh_launch(record);
+}
+
+void validate_entry_command(const desktop_entry &entry) {
+    const auto command = entry_command(entry);
+    if (executable_path(command.front()).isEmpty())
+        throw std::invalid_argument(
+            QCoreApplication::translate("Fora.Deck", "The executable specified by Exec is unavailable.").toStdString());
+}
+
 void validate_entry(const desktop_entry &entry) {
     if (entry.values.value("Type") != "Application" || entry.flag("Hidden"))
         throw std::invalid_argument(
@@ -367,13 +380,8 @@ void validate_entry(const desktop_entry &entry) {
         if (dbus_service(entry).isEmpty())
             throw std::invalid_argument(
                 QCoreApplication::translate("Fora.Deck", "Invalid D-Bus service name in .desktop.").toStdString());
-    } else {
-        const auto command = entry_command(entry);
-        if (executable_path(command.front()).isEmpty())
-            throw std::invalid_argument(
-                QCoreApplication::translate("Fora.Deck", "The executable specified by Exec is unavailable.")
-                    .toStdString());
-    }
+    } else
+        validate_entry_command(entry);
 }
 
 bool activate_dbus(const desktop_entry &entry) {
@@ -784,11 +792,30 @@ void Heartbeat::terminate_application(const app_record &application) {
         throw std::runtime_error(errors.join('\n').toStdString());
 }
 
+QString Application::validate_desktop_launch(const app_record &record) {
+    if (QFileInfo(record.path).suffix() != "desktop")
+        return {};
+    const auto entry = read_entry(record.path);
+    if (!dbus_service(entry).isEmpty()) {
+        if (can_activate_dbus(record))
+            return {};
+        // Launch overrides require Exec even when the desktop entry normally uses D-Bus.
+        validate_entry_command(entry);
+    }
+    if (entry.flag("Terminal"))
+        (void)terminal_command({});
+    return record.working_directory.isEmpty() ? entry.values.value("Path") : QString{};
+}
+
 QString Application::new_instance_error(const app_record &record) {
     if (!file_target(record))
         return QCoreApplication::translate("Fora.Deck", "This target supports activation only.");
-    if (QFileInfo(record.path).suffix() != "desktop")
+    if (QFileInfo(record.path).suffix() != "desktop") {
+        if (executable_path(record.path).isEmpty())
+            return QCoreApplication::translate("Fora.Deck",
+                                               "The application executable is unavailable or is not executable.");
         return {};
+    }
     try {
         const auto entry = read_entry(record.path);
         validate_entry(entry);
@@ -832,8 +859,7 @@ qint64 Application::launch_application(const app_record &record, const launch_mo
     if (QFileInfo(record.path).suffix() == "desktop") {
         const auto entry = read_entry(record.path);
         validate_entry(entry);
-        if (mode != launch_mode::new_instance && !requires_fresh_launch(record) && record.arguments.isEmpty() &&
-            record.working_directory.isEmpty() && activate_dbus(entry))
+        if (mode != launch_mode::new_instance && can_activate_dbus(record) && activate_dbus(entry))
             return 0;
         command = entry_command(entry);
         command.append(user_arguments(record.arguments));
@@ -1025,7 +1051,8 @@ bool Application::set_autostart(const bool enabled, QString &error) {
         error = QCoreApplication::translate("Fora.Deck", "Could not create the XDG autostart folder.");
         return false;
     }
-    QSaveFile file(directory + "/io.github.ForaSource.ForaDeck.desktop");
+    const auto current = directory + "/io.github.ForaSource.ForaDeck.desktop";
+    QSaveFile file(current);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         error = QCoreApplication::translate("Fora.Deck", "Could not open the autostart file: ") + file.errorString();
         return false;
@@ -1034,16 +1061,47 @@ bool Application::set_autostart(const bool enabled, QString &error) {
                                        " --background\nTerminal=false\n"
                                  : QString("[Desktop Entry]\nType=Application\nName=Fora.Deck\nHidden=true\n");
     const auto bytes = content.toUtf8();
-    if (file.write(bytes) != bytes.size() || !file.commit()) {
+    if (file.write(bytes) != bytes.size()) {
         error = QCoreApplication::translate("Fora.Deck", "Could not save XDG autostart: ") + file.errorString();
         return false;
     }
-    QFile previous(directory + "/io.github.LapplandJulia.XLibrary.desktop");
-    if (previous.exists() && !previous.remove()) {
-        error = QCoreApplication::translate("Fora.Deck", "Could not save XDG autostart: ") + previous.errorString();
+    const auto commit = [&] {
+        if (file.commit())
+            return true;
+        error = QCoreApplication::translate("Fora.Deck", "Could not save XDG autostart: ") + file.errorString();
+        return false;
+    };
+
+    const auto legacy = directory + "/io.github.LapplandJulia.XLibrary.desktop";
+    QFile previous(legacy);
+    if (!previous.exists())
+        return commit();
+    // Keep the legacy launcher discoverable until its enabled replacement is committed.
+    QTemporaryDir backup(directory + "/.foradeck-XXXXXX");
+    const auto saved = backup.filePath("previous");
+    const bool had_current = QFileInfo::exists(current);
+    if (!QFileInfo(previous).isFile() || !backup.isValid() ||
+        (enabled ? had_current && !QFile::copy(current, saved) : !previous.rename(saved))) {
+        error = QCoreApplication::translate("Fora.Deck", "Could not move the previous autostart entry.");
         return false;
     }
-    return true;
+    if (enabled) {
+        if (!commit())
+            return false;
+        if (previous.remove())
+            return true;
+        error = QCoreApplication::translate("Fora.Deck", "Could not move the previous autostart entry.");
+        if (QFile::remove(current) && (!had_current || QFile::rename(saved, current)))
+            return false;
+    } else {
+        if (commit())
+            return true;
+        if (previous.rename(legacy))
+            return false;
+    }
+    backup.setAutoRemove(false);
+    error += " " + QCoreApplication::translate("Fora.Deck", "Could not restore the previous autostart entry.");
+    return false;
 }
 
 QProcessEnvironment Application::environment() {

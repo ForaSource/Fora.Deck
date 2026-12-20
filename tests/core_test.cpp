@@ -8,8 +8,10 @@
 #include <QScopeGuard>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QTranslator>
 #include <QtTest>
 
+#include "Application.h"
 #include "Database.h"
 #include "LaunchIdentity.h"
 #include "Manager.h"
@@ -699,6 +701,40 @@ private slots:
         QVERIFY(Database(database_path).read().applications.isEmpty());
     }
 #ifdef Q_OS_LINUX
+    void legacy_autostart_failure_keeps_the_current_entry() {
+        QTemporaryDir config;
+        QVERIFY(config.isValid());
+        constexpr auto key = "XDG_CONFIG_HOME";
+        const auto old = qgetenv(key);
+        QVERIFY(qputenv(key, QFile::encodeName(config.path())));
+        const auto restore = qScopeGuard([&] { old.isNull() ? qunsetenv(key) : qputenv(key, old); });
+        const auto legacy = config.filePath("autostart/io.github.LapplandJulia.XLibrary.desktop");
+        const auto current = config.filePath("autostart/io.github.ForaSource.ForaDeck.desktop");
+        const auto contents = [&] {
+            QFile file(current);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+        };
+        QString error;
+        QVERIFY2(Application::set_autostart(false, error), qPrintable(error));
+        const auto disabled = contents();
+        QVERIFY(disabled.contains("Hidden=true"));
+        QVERIFY(QDir().mkdir(legacy));
+        QVERIFY(!Application::set_autostart(true, error));
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(contents(), disabled);
+        QVERIFY(QDir().rmdir(legacy));
+
+        QFile previous(legacy);
+        QVERIFY(previous.open(QIODevice::WriteOnly));
+        QVERIFY(previous.write("[Desktop Entry]\nName=XLibrary\n") > 0);
+        previous.close();
+        QVERIFY2(Application::set_autostart(true, error), qPrintable(error));
+        QVERIFY(!QFileInfo::exists(legacy));
+        QVERIFY(contents().contains(" --background"));
+        QVERIFY2(Application::set_autostart(false, error), qPrintable(error));
+        QCOMPARE(contents(), disabled);
+    }
+
     void retries_portable_migration_after_database_publication_fails() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
@@ -749,6 +785,49 @@ private slots:
         check_settings();
     }
 #endif
+    void changed_backup_uses_the_active_language() {
+        struct TestTranslator final : QTranslator {
+            bool isEmpty() const override { return false; }
+            QString translate(const char *context, const char *source, const char *, int) const override {
+                if (qstrcmp(context, "Fora.Deck") == 0 &&
+                    qstrcmp(source, "The profile backup changed after preview; inspect it again") == 0)
+                    return QStringLiteral("Translated backup message");
+                return {};
+            }
+        } translator;
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto database_path = temporary.filePath("profile.db");
+        const auto settings_path = temporary.filePath("settings.ini");
+        const auto first = temporary.filePath("first.foradeckprofile");
+        const auto replacement = temporary.filePath("replacement.foradeckprofile");
+        {
+            Database db(database_path);
+            db.save_application(record());
+        }
+        ProfileBackup::create(first, database_path, settings_path);
+        const auto preview = ProfileBackup::inspect(first);
+        {
+            QSettings settings(settings_path, QSettings::IniFormat);
+            settings.setValue("test/setting", "keep the local profile");
+            settings.sync();
+        }
+        ProfileBackup::create(replacement, database_path, settings_path);
+        QVERIFY(preview.fingerprint != ProfileBackup::inspect(replacement).fingerprint);
+
+        QVERIFY(QCoreApplication::installTranslator(&translator));
+        const auto uninstall = qScopeGuard([&] { QCoreApplication::removeTranslator(&translator); });
+        try {
+            ProfileBackup::restore(replacement, database_path, settings_path, preview.fingerprint);
+            QFAIL("A different backup must be previewed before restoring it");
+        } catch (const std::runtime_error &error) {
+            QCOMPARE(QString::fromUtf8(error.what()), QStringLiteral("Translated backup message"));
+        }
+        QCOMPARE(Database(database_path).read().applications.size(), 1);
+        QCOMPARE(QSettings(settings_path, QSettings::IniFormat).value("test/setting").toString(),
+                 QStringLiteral("keep the local profile"));
+    }
+
     void backup_roundtrip_data() {
         QTest::addColumn<bool>("previous");
         QTest::newRow("current format") << false;

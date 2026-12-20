@@ -55,6 +55,7 @@ public:
     static bool valid_launch_profile_id(const QString &profile);
     static QVector<launch_profile> launch_modes(const app_record &record);
     static QString browser_family(const app_record &record);
+    static void validate_workspace_browser_arguments(const app_record &record);
     static app_record with_workspace_browser_set(const app_record &record, const QString &profile,
                                                  const workspace_browser_set &set);
     static QVector<launch_profile> launch_profiles(const app_record &record);
@@ -73,6 +74,10 @@ public:
                                               const std::atomic_bool &cancelled,
                                               const std::function<void(const discovery_progress &)> &progress = {});
     static qint64 launch_application(const app_record &record, launch_mode mode);
+#ifdef Q_OS_LINUX
+    // Return the default working directory only when launching through Exec.
+    static QString validate_desktop_launch(const app_record &record);
+#endif
     static QString new_instance_error(const app_record &record);
     static bool is_application_file_candidate(const QFileInfo &info);
     static app_record resolve_application(const QString &path);

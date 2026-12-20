@@ -11,8 +11,8 @@
 #include <QtEndian>
 #include <tuple>
 
-#include "browser_import_protocol.h"
-#include "browser_session.h"
+#include "BrowserImportProtocol.h"
+#include "BrowserSession.h"
 #include "SqliteHelpers.h"
 #include "WorkspaceTypes.h"
 
@@ -198,7 +198,39 @@ void prune_chromium_navigation(chromium_tab &tab, const qint32 first, const qint
         tab.current = first - 1;
 }
 
-QVector<browser_capture_window> chromium_windows(const QByteArrayView bytes, const QString &family) {
+struct chromium_launch_window {
+    QSet<qint32> tabs;
+    QVector<QString> urls;
+};
+
+struct chromium_launch_state {
+    QMap<qint32, chromium_launch_window> windows;
+    QSet<qint32> tabs;
+    bool valid = false;
+};
+
+bool chromium_family(const QString &family) {
+    return family == "chrome" || family == "edge" || family == "brave" || family == "opera" || family == "opera-gx";
+}
+
+QString latest_chromium_session(const QString &directory) {
+    const QDir sessions(QDir(directory).filePath("Sessions"));
+    const auto files = sessions.entryList({"Session_*"}, QDir::Files | QDir::NoSymLinks, QDir::Unsorted);
+    QString latest;
+    qulonglong latest_timestamp = 0;
+    for (const auto &file : files) {
+        bool numeric = false;
+        const auto timestamp = QStringView(file).sliced(8).toULongLong(&numeric);
+        if (numeric && timestamp > latest_timestamp) {
+            latest = file;
+            latest_timestamp = timestamp;
+        }
+    }
+    return latest.isEmpty() ? QString{} : sessions.filePath(latest);
+}
+
+QVector<browser_capture_window> chromium_windows(const QByteArrayView bytes, const QString &family,
+                                                 chromium_launch_state *launch = nullptr) {
     // Chromium SessionService stores a log of changes, including the current history index of each tab.
     if (bytes.size() < 8 || !bytes.startsWith("SNSS") || session_int(bytes, 4) != 3)
         return {};
@@ -207,11 +239,15 @@ QVector<browser_capture_window> chromium_windows(const QByteArrayView bytes, con
     QSet<qint32> closed_windows;
     qint32 active_window = 0;
     bool initial_state = false;
-    for (qsizetype position = 8; position + 2 <= bytes.size();) {
+    qsizetype position = 8;
+    for (; position + 2 <= bytes.size();) {
         const auto size = qFromLittleEndian<quint16>(bytes.data() + position);
         position += 2;
-        if (!size || size > bytes.size() - position)
+        if (!size || size > bytes.size() - position) {
+            if (launch)
+                return {};
             break;
+        }
         const auto command = static_cast<quint8>(bytes[position]);
         const auto data = bytes.sliced(position + 1, size - 1);
         position += size;
@@ -280,8 +316,29 @@ QVector<browser_capture_window> chromium_windows(const QByteArrayView bytes, con
             break;
         }
     }
-    if (!initial_state)
+    if (!initial_state || (launch && position != bytes.size()))
         return {};
+    if (launch) {
+        for (auto window = windows.cbegin(); window != windows.cend(); ++window)
+            if (window->type == 0 && !closed_windows.contains(window.key()))
+                launch->windows.insert(window.key(), {});
+        if (launch->windows.size() > browser_import::window_limit)
+            return {};
+        for (auto tab = tabs.cbegin(); tab != tabs.cend(); ++tab) {
+            launch->tabs.insert(tab.key());
+            auto window = launch->windows.find(tab->window);
+            if (window == launch->windows.end())
+                continue;
+            window->tabs.insert(tab.key());
+            if (window->tabs.size() > browser_import::result_limit)
+                return {};
+            const auto entry = tab->entries.constFind(tab->current);
+            if (tab->position >= 0 && entry != tab->entries.cend() && foradeck::valid_workspace_url(entry->url))
+                window->urls.append(entry->url);
+        }
+        launch->valid = true;
+        return {};
+    }
     for (const auto &tab : tabs) {
         auto window = windows.find(tab.window);
         const auto entry = tab.entries.constFind(tab.current);
@@ -307,6 +364,221 @@ QVector<browser_capture_window> chromium_windows(const QByteArrayView bytes, con
     }
     return result;
 }
+
+QUrl tab_url(const QString &address) {
+    QUrl url(address, QUrl::StrictMode);
+    if (url.path().isEmpty())
+        url.setPath("/");
+    if ((url.scheme() == "https" && url.port() == 443) || (url.scheme() == "http" && url.port() == 80))
+        url.setPort(-1);
+    return url;
+}
+
+using window_tabs = QVector<std::pair<QUrl, qint64>>;
+
+// Browsers can flush several launches at once. Each set must identify a different, unique
+// new window; never infer a pairing from the order of the browser's windows.
+bool match_tab_sets(const QVector<browser_tab_request> &requests, const QVector<window_tabs> &windows) {
+    if (requests.isEmpty() || requests.size() != windows.size())
+        return false;
+    QSet<qsizetype> claimed;
+    for (const auto &request : requests) {
+        if (request.urls.isEmpty())
+            return false;
+        QHash<QUrl, int> needed;
+        for (const auto &url : request.urls)
+            ++needed[tab_url(url)];
+        qsizetype match = -1;
+        for (qsizetype i = 0; i < windows.size(); ++i) {
+            auto remaining = needed;
+            for (const auto &[url, accessed] : windows[i]) {
+                if (remaining.isEmpty())
+                    break;
+                if (accessed < request.launched)
+                    continue;
+                auto hit = remaining.find(url);
+                if (hit != remaining.end() && --hit.value() == 0)
+                    remaining.erase(hit);
+            }
+            if (!remaining.isEmpty())
+                continue;
+            if (match >= 0 || claimed.contains(i))
+                return false;
+            match = i;
+        }
+        if (match < 0)
+            return false;
+        claimed.insert(match);
+    }
+    return true;
+}
+
+// Firefox has no stable session window ID. Use current tab identities to account for every old window.
+bool read_firefox_windows(firefox_tab_check &snapshot, QVector<window_tabs> *observed = nullptr,
+                          const qint64 launched = 0) {
+    const auto state = QJsonDocument::fromJson(firefox_json(read_session_file(snapshot.recovery))).object();
+    const auto session = state.value("session").toObject();
+    snapshot.session_start = session.value("startTime").toInteger();
+    snapshot.updated = session.value("lastUpdate").toInteger();
+    const auto windows = state.value("windows").toArray();
+    if (snapshot.session_start <= 0 || snapshot.updated < snapshot.session_start || windows.isEmpty() ||
+        windows.size() > browser_import::window_limit)
+        return false;
+    QSet<QUuid> seen;
+    for (const auto &value : windows) {
+        const auto window = value.toObject();
+        if (window.value("isPrivate").toBool() || window.value("isPopup").toBool())
+            continue;
+        const auto tabs = window.value("tabs").toArray();
+        if (tabs.size() > browser_import::result_limit)
+            return false;
+        QSet<QUuid> ids;
+        window_tabs links;
+        for (const auto &tab_data : tabs) {
+            const auto tab = tab_data.toObject();
+            const auto entries = tab.value("entries").toArray();
+            const auto current = tab.value("index").toInt();
+            if (current <= 0 || current > entries.size())
+                continue;
+            const auto entry = entries.at(current - 1).toObject();
+            const QUuid id(entry.value("docshellUUID").toString());
+            if (id.isNull() || seen.contains(id))
+                return false;
+            seen.insert(id);
+            ids.insert(id);
+            const auto accessed = tab.value("lastAccessed").toInteger();
+            if (!observed || accessed < launched || accessed > snapshot.updated)
+                continue;
+            const auto address = entry.value("url").toString();
+            if (foradeck::valid_workspace_url(address))
+                links.emplaceBack(tab_url(address), accessed);
+        }
+        if (ids.isEmpty())
+            return false;
+        if (observed)
+            observed->append(std::move(links));
+        snapshot.windows.append(std::move(ids));
+    }
+    return true;
+}
+}
+
+std::optional<firefox_tab_check> foradeck::begin_firefox_tab_check(const QString &directory) {
+    if (directory.isEmpty())
+        return std::nullopt;
+    firefox_tab_check snapshot;
+    snapshot.recovery = QDir(directory).filePath("sessionstore-backups/recovery.jsonlz4");
+    if (QFileInfo::exists(snapshot.recovery) && !read_firefox_windows(snapshot))
+        return std::nullopt;
+    return snapshot;
+}
+
+bool foradeck::firefox_tabs_found(const firefox_tab_check &before, const QStringList &urls, const qint64 launched) {
+    return browser_tabs_found(before, before.recovery, {{urls, launched}});
+}
+
+namespace {
+bool firefox_tab_sets_found(const firefox_tab_check &before, const QVector<browser_tab_request> &requests) {
+    firefox_tab_check after;
+    after.recovery = before.recovery;
+    QVector<window_tabs> observed;
+    if (!read_firefox_windows(after, &observed, requests.front().launched) ||
+        after.updated < requests.back().launched || after.updated <= before.updated ||
+        after.updated > QDateTime::currentMSecsSinceEpoch() ||
+        after.windows.size() != before.windows.size() + requests.size())
+        return false;
+    if (before.session_start ? after.session_start != before.session_start
+                             : after.session_start < requests.front().launched)
+        return false;
+
+    QSet<qsizetype> retained;
+    for (const auto &previous : before.windows) {
+        qsizetype match = -1;
+        for (qsizetype i = 0; i < after.windows.size(); ++i) {
+            if (!previous.intersects(after.windows[i]))
+                continue;
+            if (match >= 0 || retained.contains(i))
+                return false;
+            match = i;
+        }
+        if (match < 0)
+            return false;
+        retained.insert(match);
+    }
+    QVector<window_tabs> added;
+    for (qsizetype i = 0; i < observed.size(); ++i)
+        if (!retained.contains(i))
+            added.append(std::move(observed[i]));
+    return match_tab_sets(requests, added);
+}
+}
+
+std::optional<browser_tab_check> foradeck::begin_browser_tab_check(const QString &directory, const QString &family,
+                                                                   const bool cold) {
+    if (family == "firefox") {
+        auto check = begin_firefox_tab_check(directory);
+        if (check)
+            return browser_tab_check{std::move(*check)};
+        return {};
+    }
+    if (directory.isEmpty() || !chromium_family(family))
+        return {};
+    const QFileInfo file(latest_chromium_session(directory));
+    chromium_tab_check check{directory, family, file.fileName(), file.lastModified().toMSecsSinceEpoch(), {}, {}, cold};
+    if (!cold) {
+        chromium_launch_state initial;
+        chromium_windows(read_session_file(file.filePath()), family, &initial);
+        if (!initial.valid || initial.windows.isEmpty())
+            return {};
+        for (auto window = initial.windows.cbegin(); window != initial.windows.cend(); ++window)
+            check.windows.insert(window.key());
+        check.tabs = std::move(initial.tabs);
+    }
+    return browser_tab_check{std::move(check)};
+}
+
+QString foradeck::browser_tab_check_file(const browser_tab_check &before) {
+    if (const auto *firefox = std::get_if<firefox_tab_check>(&before))
+        return firefox->recovery;
+    return latest_chromium_session(std::get<chromium_tab_check>(before).directory);
+}
+
+bool foradeck::browser_tabs_found(const browser_tab_check &before, const QString &path,
+                                  const QVector<browser_tab_request> &requests) {
+    if (requests.isEmpty())
+        return false;
+    if (const auto *firefox = std::get_if<firefox_tab_check>(&before))
+        return firefox_tab_sets_found(*firefox, requests);
+    const auto &check = std::get<chromium_tab_check>(before);
+    const QFileInfo file(path);
+    const auto modified = file.lastModified().toMSecsSinceEpoch();
+    const auto name = file.fileName();
+    // At cold start, a previous run's file may contain the same URLs. It is not evidence for this run.
+    const auto session_id = [](const QString &filename) {
+        return filename.startsWith("Session_") ? QStringView(filename).sliced(8).toULongLong() : 0ULL;
+    };
+    if (!file.isFile() || modified < requests.back().launched || modified < check.modified ||
+        modified > QDateTime::currentMSecsSinceEpoch() ||
+        (check.cold && session_id(name) <= session_id(check.session_name)))
+        return false;
+    chromium_launch_state after;
+    chromium_windows(read_session_file(path), check.family, &after);
+    if (!after.valid || after.windows.size() != check.windows.size() + requests.size())
+        return false;
+    for (const auto old : check.windows)
+        if (!after.windows.contains(old))
+            return false;
+    QVector<window_tabs> added;
+    for (auto window = after.windows.cbegin(); window != after.windows.cend(); ++window) {
+        if (check.windows.contains(window.key()))
+            continue;
+        if (check.tabs.intersects(window->tabs))
+            return false; // Moving existing tabs is not opening this set.
+        auto &links = added.emplaceBack();
+        for (const auto &url : window->urls)
+            links.emplaceBack(tab_url(url), modified);
+    }
+    return match_tab_sets(requests, added);
 }
 
 bool foradeck::newer_browser_window(const browser_capture_window &left, const browser_capture_window &right) {
@@ -386,24 +658,11 @@ QVector<browser_capture_window> foradeck::read_browser_session(const QString &pr
         load_browser_favicons(profile_directory, family, windows);
         return windows;
     }
-    if (family != "chrome" && family != "edge" && family != "brave" && family != "opera" && family != "opera-gx")
+    if (!chromium_family(family))
         return {};
-
-    const QDir sessions(profile_directory + "/Sessions");
-    const auto files = sessions.entryList({"Session_*"}, QDir::Files | QDir::NoSymLinks, QDir::Unsorted);
-    QString latest;
-    qulonglong latest_timestamp = 0;
-    for (const auto &file : files) {
-        bool has_timestamp = false;
-        const auto timestamp = QStringView(file).sliced(8).toULongLong(&has_timestamp);
-        if (has_timestamp && timestamp > latest_timestamp) {
-            latest = file;
-            latest_timestamp = timestamp;
-        }
-    }
-    if (latest.isEmpty())
+    const auto path = latest_chromium_session(profile_directory);
+    if (path.isEmpty())
         return {};
-    const auto path = sessions.filePath(latest);
     auto windows = chromium_windows(read_session_file(path), family);
     const auto saved_at = QFileInfo(path).lastModified().toMSecsSinceEpoch();
     for (auto &window : windows)

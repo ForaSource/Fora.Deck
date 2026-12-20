@@ -55,6 +55,9 @@ QImage file_thumbnail(const QString &path) {
 LibraryModel::LibraryModel(QObject *const parent) : QAbstractTableModel(parent) {
     icon_pool.setMaxThreadCount(2);
     icon_pool.setExpiryTimeout(5000);
+    thumbnail_update.setSingleShot(true);
+    thumbnail_update.setInterval(16);
+    connect(&thumbnail_update, &QTimer::timeout, this, &LibraryModel::icon_ready);
 }
 
 LibraryModel::~LibraryModel() {
@@ -124,23 +127,37 @@ void LibraryModel::store_icon(const QString &key, const QImage &image) {
     pending_icons.remove(key);
     // Cache failed reads without capturing a theme-dependent fallback icon.
     icons.insert(key, new QIcon(image.isNull() ? QIcon{} : QIcon(QPixmap::fromImage(image))));
-    if (key.startsWith("document:")) {
-        // Application requests may have been deferred while document thumbnails filled the queue.
+    const bool document = key.startsWith("document:");
+    if (waiting_application_icons) {
+        // A queue slot is available again. Retry only when an application request was actually deferred.
+        waiting_application_icons = false;
         if (!records.isEmpty())
             emit dataChanged(index(0, 0), index(rowCount() - 1, 0), {Qt::DecorationRole});
-    } else
+    } else if (!document)
         for (int row = 0; row < records.size(); ++row)
             if (icon_keys[row] == key)
                 emit dataChanged(index(row, 0), index(row, 0), {Qt::DecorationRole});
+
+    // Publish a burst of thumbnails together, without waiting for slow or newly requested files.
+    if (document && !pending_icons.isEmpty()) {
+        if (!thumbnail_update.isActive())
+            thumbnail_update.start();
+        return;
+    }
+    thumbnail_update.stop();
     emit icon_ready();
 }
 
 void LibraryModel::request_icon(const app_record &record, const QString &key) const {
-    if (key.startsWith("kind:") || pending_icons.contains(key) || pending_icons.size() >= 32) {
+    if (key.startsWith("kind:") || pending_icons.contains(key))
         return;
-    }
     const auto image_file = key.startsWith("image:");
     const auto document_file = key.startsWith("document:");
+    if (pending_icons.size() >= 32) {
+        if (!document_file)
+            waiting_application_icons = true;
+        return;
+    }
     const auto path = image_file ? record.icon_path : document_file ? record.path : key.mid(5);
     pending_icons.insert(key);
     auto *self = const_cast<LibraryModel *>(this);

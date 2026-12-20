@@ -19,6 +19,7 @@ Q_DECLARE_METATYPE(profile_manifest)
 
 class ProfileBackup {
 public:
+    static void validate_output_path(const QString &path, const QString &database_path, const QString &settings_path);
     static void create(const QString &backup_path, const QString &database_path, const QString &settings_path);
     static profile_manifest inspect(const QString &path);
     static QString restore(const QString &path, const QString &database_path, const QString &settings_path,

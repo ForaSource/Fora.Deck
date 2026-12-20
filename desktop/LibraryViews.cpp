@@ -11,6 +11,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QHash>
 #include <QHeaderView>
 #include <QKeyEvent>
 #include <QLayoutItem>
@@ -21,7 +22,6 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
-#include <QMimeDatabase>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -29,6 +29,7 @@
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollBar>
+#include <QSet>
 #include <QSignalBlocker>
 #include <QStackedLayout>
 #include <QStyle>
@@ -41,6 +42,7 @@
 #include <QTreeView>
 #include <QTreeWidget>
 #include <QUrl>
+#include <utility>
 
 #include "appearance.h"
 #include "Application.h"
@@ -296,8 +298,11 @@ class ApplicationDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override {
-        if (parent()->property("cards").toBool())
-            return {scaled_size(option, 240), scaled_size(option, 184)};
+        if (const auto *cards = qobject_cast<QListView *>(parent()); cards && cards->property("cards").toBool()) {
+            const int width = scaled_size(option, 240);
+            const int available = cards->viewport()->width();
+            return {available > 0 ? qMin(width, available) : width, scaled_size(option, 184)};
+        }
         return {100, qMax(scaled_size(option, 52), option.fontMetrics.height() + scaled_size(option, 20))};
     }
     bool editorEvent(QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option,
@@ -421,13 +426,11 @@ public:
             }
             painter->setPen(secondary_color);
             const auto usage = index.data(LibraryModel::process_usage_role).toString();
+            const bool folder = usage.isEmpty() && parent()->property("file_workspace").toBool();
+            const auto detail = usage.isEmpty() ? index.siblingAtColumn(folder ? 4 : 2).data().toString() : usage;
             painter->drawText(
                 status_rect, Qt::AlignVCenter,
-                option.fontMetrics.elidedText(
-                    usage.isEmpty()
-                        ? index.siblingAtColumn(parent()->property("file_workspace").toBool() ? 4 : 2).data().toString()
-                        : usage,
-                    Qt::ElideRight, status_rect.width()));
+                option.fontMetrics.elidedText(detail, folder ? Qt::ElideLeft : Qt::ElideRight, status_rect.width()));
             painter->restore();
             return;
         }
@@ -618,11 +621,13 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         item->setIcon(appearance::icon(link[2]));
         item->setProperty("appearance_icon", link[2]);
         item->setProperty("navigation_section", link[0]);
+        item->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         item->setChecked(link[0] == "library");
         if (link[0] == "library") {
             const auto update_mode = [=] {
                 item->setText(service->searching_files() ? QCoreApplication::translate("Fora.Deck", "Files")
                                                          : QCoreApplication::translate("Fora.Deck", "Library"));
+                item->setToolTip(item->text());
                 item->setIcon(appearance::icon(service->searching_files() ? "file" : "library"));
                 item->setProperty("appearance_icon", service->searching_files() ? "file" : "library");
             };
@@ -642,7 +647,10 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
     }
     layout->addSpacing(20);
     auto *tag_heading = new QHBoxLayout;
-    tag_heading->addWidget(label(QCoreApplication::translate("Fora.Deck", "My tags"), "muted"), 1);
+    auto *tag_title = label(QCoreApplication::translate("Fora.Deck", "My tags"), "muted");
+    // A wrapping label makes the scroll area use the tag list's preferred height instead of its minimum.
+    tag_title->setWordWrap(false);
+    tag_heading->addWidget(tag_title, 1);
     tag_heading->addWidget(action_button(context.actions.value("add_tag"), true, ""));
     layout->addLayout(tag_heading);
     auto *tag_search = new QLineEdit;
@@ -651,6 +659,7 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
     layout->addWidget(tag_search);
     auto *tags = new QListWidget;
     tags->setObjectName("tag_list");
+    tags->setAccessibleName(tag_title->text());
     tags->setSelectionMode(QAbstractItemView::MultiSelection);
     tags->setItemDelegate(new TagDelegate(tags));
     tags->setMouseTracking(true);
@@ -676,33 +685,45 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         const auto current = service->tags();
         tags->clear();
         auto tag_names = service->catalog().tags;
-        if (service->searching_files())
-            for (const auto &tag : service->files->tag_names())
-                if (!has_tag(tag_names, tag))
-                    tag_names.append(tag);
+        QHash<QString, qsizetype> usages;
+        for (const auto &tag : std::as_const(tag_names))
+            usages.insert(tag_name_key(tag), 0);
+        const auto count_tags = [&](const QStringList &names) {
+            // Equivalent spellings in old profiles still represent one assignment per item.
+            QSet<QString> counted;
+            for (const auto &name : names) {
+                const auto key = tag_name_key(name);
+                if (counted.contains(key))
+                    continue;
+                counted.insert(key);
+                if (!usages.contains(key))
+                    tag_names.append(name);
+                ++usages[key];
+            }
+        };
+        if (service->searching_files()) {
+            for (const auto &value : service->files->metadata_values())
+                count_tags(value.toMap().value("tags").toStringList());
+        } else {
+            for (const auto &record : service->catalog().applications)
+                count_tags(record.tags);
+        }
         tag_names.sort(Qt::CaseInsensitive);
         const auto styles = service->settings.value("appearance/tags").toMap();
         const auto choices = hues.keys();
-        qsizetype next_color = 0;
         for (const auto &tag : tag_names) {
-            qsizetype usage = 0;
-            if (service->searching_files()) {
-                for (const auto &value : service->files->metadata_values())
-                    usage += has_tag(value.toMap().value("tags").toStringList(), tag);
-            } else {
-                for (const auto &record : service->catalog().applications)
-                    usage += has_tag(record.tags, tag);
-            }
+            const auto key = tag_name_key(tag);
+            const auto usage = usages.value(key);
             auto *item = new QListWidgetItem(QString("#%1 (%2)").arg(tag, QString::number(usage)), tags);
             item->setData(Qt::UserRole, tag);
             item->setData(Qt::UserRole + 1, QString::number(usage));
-            const auto key = tag_name_key(tag);
             const auto style = styles.value(key).toMap();
             const auto symbol = style.value("icon").toString();
             const auto hue = style.value("hue", -1).toInt();
             item->setData(Qt::UserRole + 2, symbols.contains(symbol) ? symbol : QStringLiteral("tag"));
-            item->setData(Qt::UserRole + 3, hues.contains(hue) ? hue : choices.at(next_color));
-            next_color = (next_color + 1) % choices.size();
+            // Use the canonical name, not list order or a process-specific hash seed.
+            item->setData(Qt::UserRole + 3,
+                          hues.contains(hue) ? hue : choices.at(qChecksum(key.toUtf8()) % choices.size()));
             item->setToolTip(item->text());
             item->setHidden(!tag.contains(tag_search->text().trimmed(), Qt::CaseInsensitive));
             item->setSizeHint({100, appearance::scaled(*context.settings, 36)});
@@ -715,8 +736,18 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
                 !tags->item(row)->data(Qt::UserRole).toString().contains(text.trimmed(), Qt::CaseInsensitive));
     });
     QObject::connect(service, &DesktopService::catalog_changed, widget, rebuild);
-    QObject::connect(service->files, &FileManager::metadata_changed, widget, rebuild);
-    QObject::connect(service, &DesktopService::navigation_changed, widget, rebuild);
+    QObject::connect(service, &DesktopService::appearance_changed, widget, rebuild);
+    QObject::connect(service->files, &FileManager::metadata_changed, widget, [=] {
+        if (service->searching_files())
+            rebuild();
+    });
+    QObject::connect(service, &DesktopService::navigation_changed, widget,
+                     [=, files = service->searching_files()]() mutable {
+                         if (files != service->searching_files()) {
+                             files = service->searching_files();
+                             rebuild();
+                         }
+                     });
     QObject::connect(service, &DesktopService::navigation_changed, widget, [=] {
         group->setExclusive(false);
         for (auto *item : group->buttons())
@@ -802,8 +833,51 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
     layout->addWidget(action_button(context.actions.value("tutorial"), true));
     rebuild();
     apply_plugin_region(service, "navigation", widget, region_items);
-    return widget;
+    auto *area = scroll(widget);
+    QObject::connect(service, &DesktopService::navigation_changed, area, [=] {
+        if (auto *current = group->checkedButton())
+            area->ensureWidgetVisible(current, 0, 4);
+    });
+    return area;
 }
+
+// Wrapped toolbars can outgrow a short window at large text sizes. Keep the search bar fixed
+// and let the page scroll to the focused control or the keyboard-selected result.
+QScrollArea *scrollable_results(QWidget *page, QAbstractItemView *list, QAbstractItemView *cards = nullptr) {
+    auto *area = scroll(page);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setFocusPolicy(Qt::NoFocus);
+    page->setAutoFillBackground(false);
+    const auto reveal = [=](QWidget *control) {
+        if (!control || !area->verticalScrollBar()->maximum() || !control->isVisible() || !page->isAncestorOf(control))
+            return;
+        const auto center = control->mapTo(page, control->rect().center());
+        area->ensureVisible(center.x(), center.y(), 0, qMin(control->height() / 2 + 4, area->viewport()->height() / 2));
+    };
+    QObject::connect(qApp, &QApplication::focusChanged, area, [=](QWidget *, QWidget *now) { reveal(now); });
+    QObject::connect(list->selectionModel(), &QItemSelectionModel::currentChanged, area, [=](const QModelIndex &index) {
+        if (index.isValid())
+            reveal(cards && cards->isVisible() ? cards : list);
+    });
+    return area;
+}
+
+class SavedPathDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+protected:
+    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override {
+        QStyledItemDelegate::initStyleOption(option, index);
+        if (!option->rect.isValid() || option->fontMetrics.horizontalAdvance(option->text) <= option->rect.width())
+            return;
+        // The name is already in the first column. Keep its parent folder visible instead of a common path prefix.
+        const auto separator = option->text.lastIndexOf(QDir::separator());
+        if (separator >= 0)
+            option->text.truncate(separator + 1);
+        option->textElideMode = Qt::ElideLeft;
+    }
+};
 
 QWidget *my_files(const ui_context &context, QWidget *const parent) {
     auto *service = static_cast<DesktopService *>(context.service);
@@ -826,65 +900,97 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
         "muted"));
     auto *list = new QTreeWidget;
     list->setObjectName("my_files_list");
+    list->setItemDelegateForColumn(1, new SavedPathDelegate(list));
+    list->setUniformRowHeights(true);
     list->setAccessibleName(QCoreApplication::translate("Fora.Deck", "My files"));
     list->setRootIsDecorated(false);
     list->setHeaderLabels(
         {QCoreApplication::translate("Fora.Deck", "Name"), QCoreApplication::translate("Fora.Deck", "Path")});
     list->header()->setSectionResizeMode(QHeaderView::Stretch);
-    QObject::connect(list, &QTreeWidget::currentItemChanged, widget, [=](QTreeWidgetItem *item) {
+    // Ctrl-click can clear selection without moving the keyboard focus.
+    const auto selected_file = [list] {
+        const auto *item = list->selectedItems().value(0);
+        return item ? item->data(0, Qt::UserRole).toString() : QString{};
+    };
+    QObject::connect(list, &QTreeWidget::itemSelectionChanged, widget, [=] {
         if (service->section() == "files")
-            service->select_file(item ? item->data(0, Qt::UserRole).toString() : QString{});
+            service->select_file(selected_file());
     });
     layout->addWidget(list, 1);
     auto sequence = std::make_shared<quint64>(0);
     const auto reload = [=] {
         const auto request = ++*sequence;
-        service->files->saved_files(widget, [=](QVector<file_match> entries) {
-            if (request != *sequence)
+        const auto display = [=](const QVector<file_match> &entries) {
+            if (request != *sequence || service->section() != "files")
                 return;
-            std::sort(entries.begin(), entries.end(), [=](const file_match &a, const file_match &b) {
-                const auto a_usage = service->catalog().file_usage.value(normalized_path(a.path));
-                const auto b_usage = service->catalog().file_usage.value(normalized_path(b.path));
-                if (a_usage.count != b_usage.count)
-                    return a_usage.count > b_usage.count;
-                if (a_usage.last_used != b_usage.last_used)
-                    return a_usage.last_used > b_usage.last_used;
-                return a.path < b.path;
-            });
-            const auto selected_path = service->section() == "files" ? service->selected_file() : QString{};
-            list->clear();
-            for (const auto &entry : entries) {
-                auto *item = new QTreeWidgetItem(list, {entry.name, QDir::toNativeSeparators(entry.path)});
-                item->setData(0, Qt::UserRole, entry.path);
-                item->setToolTip(0, entry.path);
-                if (!selected_path.isEmpty() && entry.path == selected_path)
-                    list->setCurrentItem(item);
-                if (!entry.available) {
+            const auto selected_path = selected_file();
+            const auto update_status = [list](QTreeWidgetItem *item, const file_match &entry) {
+                item->setData(0, LibraryModel::available_role, entry.available);
+                if (entry.available) {
+                    item->setText(0, entry.name);
+                    item->setForeground(0, QBrush{});
+                } else {
                     item->setText(0, entry.name + " · " + QCoreApplication::translate("Fora.Deck", "Unavailable"));
                     item->setForeground(0, list->palette().color(QPalette::PlaceholderText));
                 }
+            };
+            bool same_paths = list->topLevelItemCount() == entries.size();
+            for (int i = 0; same_paths && i < list->topLevelItemCount(); ++i)
+                same_paths = list->topLevelItem(i)->data(0, Qt::UserRole).toString() == entries[i].path;
+            if (same_paths) {
+                // A background refresh must not reset selection or scroll when just availability changes.
+                for (int i = 0; i < list->topLevelItemCount(); ++i) {
+                    auto *item = list->topLevelItem(i);
+                    if (item->data(0, LibraryModel::available_role).toBool() != entries[i].available)
+                        update_status(item, entries[i]);
+                }
+                if (!selected_path.isEmpty())
+                    service->select_file(selected_path);
+                return;
             }
-        });
+            list->clear();
+            QList<QTreeWidgetItem *> items;
+            items.reserve(entries.size());
+            QTreeWidgetItem *selected = nullptr;
+            for (const auto &entry : entries) {
+                auto *item = new QTreeWidgetItem(QStringList{QString{}, QDir::toNativeSeparators(entry.path)});
+                item->setData(0, Qt::UserRole, entry.path);
+                update_status(item, entry);
+                item->setToolTip(0, entry.path);
+                item->setToolTip(1, item->text(1));
+                if (entry.path == selected_path)
+                    selected = item;
+                items.append(item);
+            }
+            list->addTopLevelItems(items);
+            if (selected)
+                list->setCurrentItem(selected);
+        };
+        service->files->saved_files(widget, display, service->catalog().file_usage);
     };
-    QObject::connect(service->files, &FileManager::saved_paths_changed, widget, [=] {
+    const auto refresh_visible = [=] {
         if (service->section() == "files")
             reload();
-    });
-    QObject::connect(service, &DesktopService::catalog_changed, widget, [=] {
-        if (service->section() == "files")
-            reload();
-    });
-    QObject::connect(service, &DesktopService::navigation_changed, widget, [=] {
-        if (service->section() == "files")
-            reload();
-    });
+    };
+    QObject::connect(service->files, &FileManager::saved_paths_changed, widget, refresh_visible);
+    QObject::connect(service->files, &FileManager::index_refreshed, widget, refresh_visible);
+    QObject::connect(service, &DesktopService::catalog_changed, widget, refresh_visible);
+    QObject::connect(service, &DesktopService::navigation_changed, widget, refresh_visible);
     auto *tools = new AdaptiveToolbar;
     const auto action = [=](const QString &title, const std::function<void(QString)> &callback) {
         auto *control = button(title);
         tools->addWidget(control);
+        const auto update_enabled = [=] {
+            control->setEnabled(list->selectionModel()->hasSelection() && !service->profile_busy() &&
+                                !service->restart_required());
+        };
+        QObject::connect(list, &QTreeWidget::itemSelectionChanged, control, update_enabled);
+        QObject::connect(service, &DesktopService::profile_state_changed, control, update_enabled);
+        update_enabled();
         QObject::connect(control, &QPushButton::clicked, widget, [=] {
-            if (!service->profile_busy() && !service->restart_required() && list->currentItem())
-                callback(list->currentItem()->data(0, Qt::UserRole).toString());
+            const auto path = selected_file();
+            if (!service->profile_busy() && !service->restart_required() && !path.isEmpty())
+                callback(path);
         });
     };
     const auto open = [=](const QString &path) {
@@ -907,10 +1013,11 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
             open(item->data(0, Qt::UserRole).toString());
     });
     layout->addLayout(tools);
-    reload();
+    if (service->section() == "files")
+        reload();
     apply_plugin_region(service, "my_files", widget,
                         {{"toolbar", heading}, {"entries", layout->itemAt(layout->indexOf(list))}});
-    return widget;
+    return scrollable_results(widget, list);
 }
 
 QWidget *search_bar(const ui_context &context, QWidget *const parent) {
@@ -944,9 +1051,17 @@ QWidget *search_bar(const ui_context &context, QWidget *const parent) {
         }
     });
     QObject::connect(timer, &QTimer::timeout, widget, [=] { service->filter.set_query(search->text()); });
-    QObject::connect(context.actions.value("focus_search"), &QAction::triggered, search, [=] {
-        if (service->section() == "workspaces")
+    const auto reveal_search = [service] {
+        const auto section = service->section();
+        if (section != "library" && section != "favorites" && section != "running")
             service->navigate("library");
+    };
+    QObject::connect(search, &QLineEdit::textEdited, search, [=](const QString &text) {
+        if (!text.isEmpty())
+            reveal_search();
+    });
+    QObject::connect(context.actions.value("focus_search"), &QAction::triggered, search, [=] {
+        reveal_search();
         search->setFocus();
         search->selectAll();
     });
@@ -1170,17 +1285,21 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
     }
     auto *view = new SearchResults(*service, *input, false, widget, true);
     view->setObjectName("file_list");
+    view->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Files"));
     view->setProperty("file_workspace", true);
     view->setItemDelegate(new ApplicationDelegate(view));
     view->set_sort_mode(sort->currentIndex());
     QObject::connect(view, &SearchResults::sort_requested, sort, &QComboBox::setCurrentIndex);
     auto *cards = new QListView;
     cards->setObjectName("file_cards");
+    cards->setAccessibleName(view->accessibleName());
     cards->setProperty("cards", true);
     cards->setProperty("file_workspace", true);
     cards->setModel(view->model());
     cards->setUniformItemSizes(true);
     cards->setSelectionModel(view->selectionModel());
+    view->installEventFilter(view);
+    cards->installEventFilter(view);
     cards->setItemDelegate(new ApplicationDelegate(cards));
     cards->setViewMode(QListView::IconMode);
     cards->setResizeMode(QListView::Adjust);
@@ -1250,7 +1369,7 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
     apply_plugin_region(
         service, "file_workspace", widget,
         {{"toolbar", header}, {"results", stack}, {"footer", footer}, {"status", root->itemAt(root->indexOf(status))}});
-    return widget;
+    return scrollable_results(widget, view, cards);
 }
 
 QWidget *library(const ui_context &context, QWidget *const parent) {
@@ -1281,8 +1400,13 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     QObject::connect(service, &DesktopService::appearance_changed, sort, refresh_sort_icons, Qt::QueuedConnection);
     QObject::connect(service, &DesktopService::theme_images_changed, sort, refresh_sort_icons);
     refresh_sort_icons();
-    const auto order =
-        service->settings.value("library/sort_order", 0).toInt() == 1 ? Qt::DescendingOrder : Qt::AscendingOrder;
+    const auto stored_order = [service](const QString &key) {
+        return service->settings.value(key, 0).toInt() == 1 ? Qt::DescendingOrder : Qt::AscendingOrder;
+    };
+    const auto order = stored_order("library/sort_order");
+    const auto previous_sort = std::make_shared<std::pair<int, Qt::SortOrder>>(
+        qBound(0, service->settings.value("library/sort_before_favorites", 0).toInt(), 4),
+        stored_order("library/order_before_favorites"));
     service->filter.set_sort_mode(sort->currentIndex(), order);
     QObject::connect(sort, &QComboBox::currentIndexChanged, widget,
                      [=](const int index) { service->filter.set_sort_mode(index); });
@@ -1296,16 +1420,12 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     favorites->setFixedWidth(appearance::scaled(service->settings, 44));
     favorites->setIcon(appearance::icon("favorite"));
     header->addWidget(favorites);
-    QObject::connect(favorites, &QPushButton::clicked, widget,
-                     [=, previous_mode = 0, previous_order = Qt::AscendingOrder](bool checked) mutable {
-                         if (checked) {
-                             previous_mode = service->filter.sort_mode_value();
-                             previous_order = service->filter.sortOrder();
-                             service->filter.set_sort_mode(2);
-                         } else {
-                             service->filter.set_sort_mode(previous_mode, previous_order);
-                         }
-                     });
+    QObject::connect(favorites, &QPushButton::clicked, widget, [=](bool checked) {
+        if (checked)
+            service->filter.set_sort_mode(2);
+        else
+            service->filter.set_sort_mode(previous_sort->first, previous_sort->second);
+    });
     header->addWidget(sort);
     auto *library_actions = button({}, "quiet", "more");
     library_actions->setObjectName("library_actions");
@@ -1338,6 +1458,7 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     auto *stack = new QStackedLayout(stack_widget);
     auto *view = new ApplicationList;
     view->setObjectName("application_list");
+    view->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Applications"));
     view->setModel(&service->filter);
     view->setItemDelegate(new ApplicationDelegate(view));
     view->setRootIsDecorated(false);
@@ -1356,6 +1477,8 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     view->header()->setSectionsClickable(true);
     view->header()->setHighlightSections(false);
     const auto update_indicator = [=](int mode, Qt::SortOrder direction) {
+        if (mode != 2)
+            *previous_sort = {mode, direction};
         favorites->setProperty("appearance_icon", mode == 2 ? "favorite_filled" : "favorite");
         favorites->setChecked(mode == 2);
         view->header()->setSortIndicatorShown(mode != 1 && mode != 2);
@@ -1374,20 +1497,25 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     };
     QObject::connect(view->header(), &QHeaderView::sectionClicked, widget, sort_column);
     QObject::connect(view->header(), &QHeaderView::sectionDoubleClicked, widget, sort_column);
-    QObject::connect(&service->filter, &LibraryFilter::sort_changed, widget,
-                     [=](const int mode, const Qt::SortOrder direction) {
-                         const QSignalBlocker blocker(sort);
-                         sort->setCurrentIndex(mode);
-                         update_indicator(mode, direction);
-                         if (service->profile_busy() || service->restart_required())
-                             return;
-                         service->settings.setValue("library/sort", mode);
-                         service->settings.setValue("library/sort_order", static_cast<int>(direction));
-                     });
+    QObject::connect(
+        &service->filter, &LibraryFilter::sort_changed, widget, [=](const int mode, const Qt::SortOrder direction) {
+            const QSignalBlocker blocker(sort);
+            sort->setCurrentIndex(mode);
+            update_indicator(mode, direction);
+            if (service->profile_busy() || service->restart_required())
+                return;
+            if (mode == 2) {
+                service->settings.setValue("library/sort_before_favorites", previous_sort->first);
+                service->settings.setValue("library/order_before_favorites", static_cast<int>(previous_sort->second));
+            }
+            service->settings.setValue("library/sort", mode);
+            service->settings.setValue("library/sort_order", static_cast<int>(direction));
+        });
     view->setContextMenuPolicy(Qt::CustomContextMenu);
     stack->addWidget(view);
     auto *cards = new QListView;
     cards->setObjectName("application_cards");
+    cards->setAccessibleName(view->accessibleName());
     cards->setProperty("cards", true);
     cards->setModel(&service->filter);
     cards->setSelectionModel(view->selectionModel());
@@ -1516,13 +1644,14 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
         for (const auto &index : view->selectionModel()->selectedIndexes())
             if (index.column() == 0)
                 ids.append(index.data(LibraryModel::id_role).toLongLong());
-        // Both views share one row selection, including columns hidden by the card view.
-        {
+        // Extend partial card selections without splitting Ctrl+A into one range per application.
+        QItemSelection partial;
+        for (const auto &range : view->selectionModel()->selection())
+            if (range.left() == 0 && range.width() < view->model()->columnCount())
+                partial.append(range);
+        if (!partial.isEmpty()) {
             const QSignalBlocker blocker(view->selectionModel());
-            const auto selected_indexes = view->selectionModel()->selectedIndexes();
-            for (const auto &index : selected_indexes)
-                if (index.column() == 0)
-                    view->selectionModel()->select(index, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            view->selectionModel()->select(partial, QItemSelectionModel::Select | QItemSelectionModel::Rows);
         }
         service->select_applications(ids);
         const auto current_id = view->currentIndex().data(LibraryModel::id_role).toLongLong();
@@ -1607,11 +1736,23 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
             target = service->filter.index(0, 0);
         if (*resetting) {
             const QSignalBlocker blocker(view->selectionModel());
-            for (int row = 0; row < service->filter.rowCount(); ++row) {
-                const auto index = service->filter.index(row, 0);
-                if (service->selections().contains(index.data(LibraryModel::id_role).toLongLong()))
-                    view->selectionModel()->select(index, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            const auto &ids = service->selections();
+            const QSet<qint64> selected(ids.cbegin(), ids.cend());
+            QItemSelection restored;
+            const int last_column = service->filter.columnCount() - 1;
+            const int count = selected.isEmpty() ? 0 : service->filter.rowCount();
+            int first = -1;
+            for (int row = 0; row <= count; ++row) {
+                const auto index = row < count ? service->filter.index(row, 0) : QModelIndex{};
+                if (index.isValid() && selected.contains(index.data(LibraryModel::id_role).toLongLong())) {
+                    if (first < 0)
+                        first = row;
+                } else if (first >= 0) {
+                    restored.select(service->filter.index(first, 0), service->filter.index(row - 1, last_column));
+                    first = -1;
+                }
             }
+            view->selectionModel()->select(restored, QItemSelectionModel::Select);
             *resetting = false;
         }
         if (view->currentIndex().siblingAtColumn(0) != target)
@@ -1699,12 +1840,13 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
                          {"progress", root->itemAt(root->indexOf(progress))},
                          {"results", root->itemAt(root->indexOf(library_transition))},
                          {"footer", selection_tools}});
-    return widget;
+    return scrollable_results(widget, view, cards);
 }
 
 class LaunchTargetText final : public QTextEdit {
     static constexpr char16_t soft_break = u'\u200b';
     QString target;
+    bool target_is_path = false;
     bool added_breaks = false;
 
 protected:
@@ -1719,9 +1861,10 @@ protected:
 
 public:
     void set_target(const QString &value, bool local_path) {
-        if (value == target)
+        if (value == target && local_path == target_is_path)
             return;
         target = value;
+        target_is_path = local_path;
         setToolTip(value);
         auto display = value;
         // Qt can break at a drive colon but doesn't treat backslashes as word boundaries.
@@ -1729,10 +1872,13 @@ public:
         if (added_breaks)
             display.replace(u'\\', QStringLiteral("\\\u200b"));
         setPlainText(display);
+        // QTextEdit can carry the selected filename's emphasis into the next target.
+        auto cursor = textCursor();
+        cursor.select(QTextCursor::Document);
+        cursor.setCharFormat(QTextCharFormat{});
         if (!local_path)
             return;
         const auto start = display.lastIndexOf(QDir::separator()) + 1;
-        auto cursor = textCursor();
         cursor.movePosition(QTextCursor::End);
         cursor.setPosition(static_cast<int>(start + (added_breaks && start > 0 ? 1 : 0)), QTextCursor::KeepAnchor);
         QTextCharFormat emphasis;
@@ -1948,11 +2094,8 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
                                                             : profiles->currentData().toString());
     });
     QObject::connect(default_profile, &QPushButton::clicked, contents, [=] {
-        if (const auto *record = service->selected()) {
-            auto updated = *record;
-            updated.default_launch_profile = profiles->currentData().toString();
-            service->save_application(std::move(updated));
-        }
+        if (const auto *record = service->selected())
+            service->set_application_default_profile(record->id, profiles->currentData().toString());
     });
     root->addWidget(label(QCoreApplication::translate("Fora.Deck", "Quick actions"), "subheading"));
     const auto quick_action = [=](QAction *action, const QString &title = QString{}) {
@@ -2051,6 +2194,12 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
         text->setMinimumWidth(0);
     }
     pages->addWidget(file_contents);
+    struct FileInspection : QFutureWatcher<DesktopService::file_details> {
+        using QFutureWatcher::QFutureWatcher;
+        bool current = false;
+        bool pending = false;
+    };
+    auto *inspection = new FileInspection(file_contents);
     auto *association = new QFutureWatcher<desktop_platform::file_association>(file_contents);
     const auto show_association = [=](const desktop_platform::file_association &result) {
         handler_name->setText(result.name.isEmpty()
@@ -2126,15 +2275,21 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
         load_association();
         if (!selected_path.isEmpty()) {
             const QFileInfo info(selected_path);
-            const bool available = service->selected_file_available();
-            const auto mime = QMimeDatabase{}.mimeTypeForFile(info, QMimeDatabase::MatchExtension);
+            // Coalesce rapid selection changes, and never wait for a worker or show a previous file's data.
+            if (!inspection->pending && !inspection->current) {
+                inspection->current = true;
+                inspection->pending = true;
+                inspection->setFuture(service->inspect_selected_file());
+            }
+            const bool ready = inspection->current && !inspection->pending;
+            const auto details = ready ? inspection->result() : DesktopService::file_details{};
             file_name->setText(info.fileName());
-            file_status->setText(available ? info.suffix().toUpper()
-                                           : QCoreApplication::translate("Fora.Deck", "Unavailable"));
-            file_type->setText(mime.comment().isEmpty() ? mime.name() : mime.comment());
-            file_size->setText(available ? QLocale{}.formattedDataSize(info.size()) : QString::fromUtf8("—"));
-            file_modified->setText(available ? QLocale{}.toString(info.lastModified(), QLocale::ShortFormat)
-                                             : QString::fromUtf8("—"));
+            file_status->setText(!ready || details.available ? info.suffix().toUpper()
+                                                             : QCoreApplication::translate("Fora.Deck", "Unavailable"));
+            file_type->setText(details.type);
+            file_size->setText(details.available ? QLocale{}.formattedDataSize(details.size) : QString::fromUtf8("—"));
+            file_modified->setText(details.available ? QLocale{}.toString(details.modified, QLocale::ShortFormat)
+                                                     : QString::fromUtf8("—"));
             const auto selected_tags = service->files->tags_for(selected_path);
             file_tags->setText(selected_tags.isEmpty() ? QCoreApplication::translate("Fora.Deck", "No tags")
                                                        : '#' + selected_tags.join("   #"));
@@ -2142,12 +2297,13 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
             file_path->setToolTip(file_path->text());
             const auto size = appearance::scaled(service->settings, 56);
             file_icon->setFixedSize(size, size);
-            file_icon->setPixmap(
-                service->model
-                    .file_icon(selected_path, info.lastModified().toMSecsSinceEpoch(), available ? info.size() : -1)
-                    .pixmap(size, size));
+            const auto image =
+                details.available
+                    ? service->model.file_icon(selected_path, details.modified.toMSecsSinceEpoch(), details.size)
+                    : appearance::icon("file");
+            file_icon->setPixmap(image.pixmap(size, size));
             const bool enabled = !service->profile_busy() && !service->restart_required();
-            file_open->setEnabled(enabled && available);
+            file_open->setEnabled(enabled && details.available);
             file_copy->setEnabled(enabled);
             file_folder->setEnabled(enabled);
         }
@@ -2237,7 +2393,16 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
             update();
     });
     QObject::connect(service, &DesktopService::selection_changed, contents, update);
-    QObject::connect(service, &DesktopService::file_selection_changed, contents, update);
+    const auto refresh_file = [=] {
+        inspection->current = false;
+        update();
+    };
+    QObject::connect(inspection, &FileInspection::finished, file_contents, [=] {
+        inspection->pending = false;
+        update();
+    });
+    QObject::connect(service, &DesktopService::file_selection_changed, contents, refresh_file);
+    QObject::connect(service->files, &FileManager::index_refreshed, contents, refresh_file);
     QObject::connect(service->files, &FileManager::metadata_changed, contents, update);
     QObject::connect(&service->model, &LibraryModel::icon_ready, contents, update);
     QObject::connect(service, &DesktopService::appearance_changed, contents, update, Qt::QueuedConnection);
@@ -2269,6 +2434,14 @@ QWidget *application_menu(const ui_context &context, QWidget *const parent) {
         menu->addAction(context.actions.value(id));
     auto *service = static_cast<DesktopService *>(context.service);
     const auto ids = service->selections();
+    const auto selected = service->selection();
+    const auto close_if_selection_changed = [menu, service, ids, selected] {
+        // Shared actions use the current selection, not the row that opened this menu.
+        if (service->selection() != selected || service->selections() != ids)
+            menu->close();
+    };
+    QObject::connect(service, &DesktopService::selection_changed, menu, close_if_selection_changed);
+    QObject::connect(service, &DesktopService::selections_changed, menu, close_if_selection_changed);
     if (ids.size() > 1) {
         auto *favorites =
             menu->addMenu(appearance::icon("favorite"), QCoreApplication::translate("Fora.Deck", "Favorites"));
@@ -2293,13 +2466,8 @@ QWidget *application_menu(const ui_context &context, QWidget *const parent) {
                 defaults->addAction(QCoreApplication::translate("Fora.Deck", "Configured launch arguments"));
             configured->setCheckable(true);
             configured->setChecked(record->default_launch_profile.isEmpty());
-            QObject::connect(configured, &QAction::triggered, menu, [=] {
-                if (const auto *current = service->model.find(application_id)) {
-                    auto updated = *current;
-                    updated.default_launch_profile.clear();
-                    service->save_application(std::move(updated));
-                }
-            });
+            QObject::connect(configured, &QAction::triggered, menu,
+                             [=] { service->set_application_default_profile(application_id, {}); });
             for (const auto &profile : profiles) {
                 const auto icon = profile.icon_path.isEmpty()
                                       ? appearance::icon(profile.kind == "private" ? "lock" : "app")
@@ -2311,13 +2479,8 @@ QWidget *application_menu(const ui_context &context, QWidget *const parent) {
                 auto *set_default = defaults->addAction(icon, profile.name);
                 set_default->setCheckable(true);
                 set_default->setChecked(record->default_launch_profile == profile.id);
-                QObject::connect(set_default, &QAction::triggered, menu, [=] {
-                    if (const auto *current = service->model.find(application_id)) {
-                        auto updated = *current;
-                        updated.default_launch_profile = profile.id;
-                        service->save_application(std::move(updated));
-                    }
-                });
+                QObject::connect(set_default, &QAction::triggered, menu,
+                                 [=] { service->set_application_default_profile(application_id, profile.id); });
             }
             defaults->setEnabled(!service->profile_busy() && !service->restart_required());
         }
@@ -2335,12 +2498,70 @@ QWidget *application_menu(const ui_context &context, QWidget *const parent) {
     return menu;
 }
 
+// Keep application IDs, not the temporary fallback icons returned while the library is loading.
+class ScenarioListItem final : public QListWidgetItem {
+    const LibraryModel &library;
+    const int icon_size;
+    QVector<qint64> applications;
+
+public:
+    ScenarioListItem(const LibraryModel &model, const scenario_record &record, int size)
+        : QListWidgetItem(record.name +
+                          QCoreApplication::translate("Fora.Deck", "\nApplications: %1").arg(record.steps.size())),
+          library(model), icon_size(size) {
+        for (const auto &step : record.steps) {
+            if (library.row_for_id(step.application_id) >= 0)
+                applications.append(step.application_id);
+            if (applications.size() == 3)
+                break;
+        }
+    }
+
+    QVariant data(int role) const override {
+        if (role != Qt::DecorationRole)
+            return QListWidgetItem::data(role);
+        if (applications.isEmpty())
+            return appearance::icon("scenarios");
+        QPixmap preview(icon_size * 3, icon_size);
+        preview.fill(Qt::transparent);
+        QPainter painter(&preview);
+        int offset = 0;
+        for (const auto id : applications) {
+            const auto index = library.index(library.row_for_id(id), 0);
+            const auto image = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
+            image.paint(&painter, offset, 0, icon_size, icon_size);
+            offset += icon_size;
+        }
+        painter.end();
+        return QIcon(preview);
+    }
+};
+
+class ScenarioStepItem final : public QTreeWidgetItem {
+    const LibraryModel &library;
+    const qint64 application_id;
+
+public:
+    ScenarioStepItem(const LibraryModel &model, qint64 id, const QStringList &labels)
+        : QTreeWidgetItem(labels), library(model), application_id(id) {}
+
+    QVariant data(int column, int role) const override {
+        if (column != 0 || role != Qt::DecorationRole)
+            return QTreeWidgetItem::data(column, role);
+        const auto row = library.row_for_id(application_id);
+        if (row < 0)
+            return appearance::icon("app");
+        return library.index(row, 0).data(Qt::DecorationRole);
+    }
+};
+
 QWidget *scenarios(const ui_context &context, QWidget *const parent) {
     auto *service = static_cast<DesktopService *>(context.service);
     class ScenarioWorkspace final : public QWidget {
     public:
         QBoxLayout *columns = nullptr;
         int stack_width = 0;
+        bool removing = false;
         using QWidget::QWidget;
 
     protected:
@@ -2355,7 +2576,7 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
     auto *root = new QVBoxLayout(widget);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(16);
-    auto *header = new QHBoxLayout;
+    auto *header = new AdaptiveToolbar;
     header->addWidget(label(QCoreApplication::translate("Fora.Deck", "Scenarios"), "heading"), 1);
     header->addWidget(action_button(context.actions.value("add_scenario")));
     root->addLayout(header);
@@ -2420,16 +2641,25 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
         }
     };
     steps->setItemDelegate(new StepDelegate(steps));
-    steps->setMinimumHeight(appearance::scaled(*context.settings, 150));
     detail_layout->addWidget(steps, 1);
+    QObject::connect(&service->model, &QAbstractItemModel::dataChanged, widget,
+                     [list, steps](const QModelIndex &, const QModelIndex &, const QList<int> &roles) {
+                         if (roles.contains(Qt::DecorationRole)) {
+                             list->viewport()->update();
+                             steps->viewport()->update();
+                         }
+                     });
+    const auto selection = [list] { return list->selectionModel()->selectedIndexes().value(0); };
     const auto rebuild_steps = [=] {
         steps->clear();
-        if (!list->currentItem()) {
+        const auto selected = selection();
+        if (!selected.isValid()) {
             title->setText(QCoreApplication::translate("Fora.Deck", "Select a scenario"));
+            status->hide();
             return;
         }
-        const auto id = list->currentItem()->data(Qt::UserRole).toLongLong();
-        title->setText(list->currentItem()->data(Qt::UserRole + 1).toString());
+        const auto id = selected.data(Qt::UserRole).toLongLong();
+        title->setText(selected.data(Qt::UserRole + 1).toString());
         QVector<scenario_step> records;
         const bool has_run = id == service->scenario_run_id();
         status->setVisible(has_run && !status->text().isEmpty());
@@ -2463,16 +2693,8 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
             }
             const auto description = QString::number(index + 1) + ". " + name +
                                      (information.isEmpty() ? QString{} : "\n" + information.join(" · "));
-            auto *item = new QTreeWidgetItem(steps, {description, state});
-            QIcon image = appearance::icon("app");
-            for (int row = 0; app && row < service->model.rowCount(); ++row) {
-                const auto application_index = service->model.index(row, 0);
-                if (application_index.data(LibraryModel::id_role).toLongLong() == app->id) {
-                    image = qvariant_cast<QIcon>(application_index.data(Qt::DecorationRole));
-                    break;
-                }
-            }
-            item->setIcon(0, image);
+            auto *item = new ScenarioStepItem(service->model, step.application_id, {description, state});
+            steps->addTopLevelItem(item);
             const bool current_step = has_run && service->is_scenario_active() &&
                                       (state == QCoreApplication::translate("Fora.Deck", "Delay") ||
                                        state == QCoreApplication::translate("Fora.Deck", "Launching"));
@@ -2488,8 +2710,8 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
     };
     QObject::connect(service, &DesktopService::scenario_steps_changed, widget, rebuild_steps);
     QObject::connect(service, &DesktopService::catalog_changed, widget, rebuild_steps);
-    QObject::connect(list, &QListWidget::currentRowChanged, widget, [=] { rebuild_steps(); });
-    auto *tools = new QHBoxLayout;
+    QObject::connect(list, &QListWidget::itemSelectionChanged, widget, rebuild_steps);
+    auto *tools = new AdaptiveToolbar;
     auto *run = button(QCoreApplication::translate("Fora.Deck", "Run scenario"), "primary", "play");
     auto *edit = button(QCoreApplication::translate("Fora.Deck", "Edit"), nullptr, "edit");
     auto *remove = button(QCoreApplication::translate("Fora.Deck", "Remove"), "danger", "trash");
@@ -2500,13 +2722,14 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
     auto *issues = new QPlainTextEdit;
     issues->setReadOnly(true);
     issues->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Scenario issues"));
-    issues->setMinimumHeight(appearance::scaled(*context.settings, 60));
-    issues->setMaximumHeight(appearance::scaled(*context.settings, 150));
     auto *recheck = button(QCoreApplication::translate("Fora.Deck", "Check again"), nullptr, "refresh");
     detail_layout->addWidget(issues);
     const auto check_selected = [=] {
-        const auto id = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toLongLong() : 0;
-        const bool can_check = id && !service->is_scenario_active() && service->section() == "scenarios";
+        const auto id = selection().data(Qt::UserRole).toLongLong();
+        edit->setEnabled(id != 0);
+        remove->setEnabled(id && !widget->removing);
+        const bool can_check = id && !service->is_scenario_active() && !service->profile_busy() &&
+                               !service->restart_required() && service->section() == "scenarios";
         if (can_check)
             service->check_scenario(id);
         const bool checked = service->scenario_checked(id);
@@ -2520,57 +2743,39 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
         run->setEnabled(can_check && checked && problems.isEmpty());
         recheck->setEnabled(can_check && checked);
     };
-    QObject::connect(list, &QListWidget::currentRowChanged, widget, [=] { check_selected(); });
+    QObject::connect(list, &QListWidget::itemSelectionChanged, widget, check_selected);
     QObject::connect(service, &DesktopService::navigation_changed, widget, check_selected);
+    QObject::connect(service, &DesktopService::profile_state_changed, widget, check_selected);
     QObject::connect(service, &DesktopService::scenario_check_changed, widget, [=](const qint64 id) {
-        if (!id || (list->currentItem() && list->currentItem()->data(Qt::UserRole).toLongLong() == id))
+        if (!id || selection().data(Qt::UserRole).toLongLong() == id)
             check_selected();
     });
     QObject::connect(recheck, &QPushButton::clicked, widget, [=] {
-        if (list->currentItem())
-            service->check_scenario(list->currentItem()->data(Qt::UserRole).toLongLong(), true);
+        if (const auto id = selection().data(Qt::UserRole).toLongLong())
+            service->check_scenario(id, true);
         check_selected();
     });
     tools->addWidget(run);
-    tools->addStretch();
     tools->addWidget(stop);
     detail_layout->insertLayout(1, tools);
-    auto *secondary_tools = new QHBoxLayout;
+    auto *secondary_tools = new AdaptiveToolbar;
     secondary_tools->addWidget(edit);
     secondary_tools->addWidget(remove);
-    secondary_tools->addStretch();
     secondary_tools->addWidget(recheck);
     detail_layout->addLayout(secondary_tools);
     auto rebuild = [=] {
         widget->stack_width = appearance::scaled(service->settings, 720);
+        list->setMinimumHeight(appearance::scaled(service->settings, 84));
+        steps->setMinimumHeight(appearance::scaled(service->settings, 150));
+        issues->setMinimumHeight(appearance::scaled(service->settings, 60));
+        issues->setMaximumHeight(appearance::scaled(service->settings, 150));
         columns->setDirection(widget->width() < widget->stack_width ? QBoxLayout::TopToBottom
                                                                     : QBoxLayout::LeftToRight);
-        const auto selected = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toLongLong() : 0;
+        const auto selected = selection().data(Qt::UserRole).toLongLong();
         list->clear();
         for (const auto &record : service->catalog().scenarios) {
-            const int preview_size = appearance::scaled(service->settings, 20);
-            QPixmap preview(preview_size * 3, preview_size);
-            preview.fill(Qt::transparent);
-            QPainter preview_painter(&preview);
-            int preview_count = 0;
-            for (const auto &step : record.steps) {
-                for (int row = 0; row < service->model.rowCount(); ++row) {
-                    const auto application_index = service->model.index(row, 0);
-                    if (application_index.data(LibraryModel::id_role).toLongLong() != step.application_id)
-                        continue;
-                    const auto image = qvariant_cast<QIcon>(application_index.data(Qt::DecorationRole));
-                    image.paint(&preview_painter, preview_count * preview_size, 0, preview_size, preview_size);
-                    ++preview_count;
-                    break;
-                }
-                if (preview_count == 3)
-                    break;
-            }
-            preview_painter.end();
-            auto *item = new QListWidgetItem(
-                preview_count ? QIcon(preview) : appearance::icon("scenarios"),
-                record.name + QCoreApplication::translate("Fora.Deck", "\nApplications: %1").arg(record.steps.size()),
-                list);
+            auto *item = new ScenarioListItem(service->model, record, appearance::scaled(service->settings, 20));
+            list->addItem(item);
             item->setData(Qt::UserRole, record.id);
             item->setData(Qt::UserRole + 1, record.name);
             item->setSizeHint({100, appearance::scaled(service->settings, 64)});
@@ -2581,9 +2786,6 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
         if (!list->currentItem() && list->count())
             list->setCurrentRow(0);
         const bool has = list->count() > 0;
-        run->setEnabled(has && !service->is_scenario_active());
-        edit->setEnabled(has);
-        remove->setEnabled(has);
         empty->setVisible(!has);
         detail->setVisible(has);
         stop->setEnabled(service->is_scenario_active());
@@ -2591,15 +2793,15 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
         rebuild_steps();
     };
     auto run_selected = [=] {
-        if (list->currentItem())
-            service->run_scenario(list->currentItem()->data(Qt::UserRole).toLongLong());
+        if (const auto id = selection().data(Qt::UserRole).toLongLong())
+            service->run_scenario(id);
     };
     QObject::connect(run, &QPushButton::clicked, widget, run_selected);
     QObject::connect(list, &QListWidget::itemDoubleClicked, widget, [=] { run_selected(); });
     QObject::connect(edit, &QPushButton::clicked, widget, [=] {
-        if (!list->currentItem())
+        const auto id = selection().data(Qt::UserRole).toLongLong();
+        if (!id)
             return;
-        const auto id = list->currentItem()->data(Qt::UserRole).toLongLong();
         for (const auto &record : service->catalog().scenarios)
             if (record.id == id) {
                 auto edit_context = context;
@@ -2608,19 +2810,32 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
                 break;
             }
     });
+    QObject::connect(service, &DesktopService::operation_changed, remove, [=](const operation_result &result) {
+        if (result.operation == "remove_scenario") {
+            widget->removing = result.state == operation_state::loading;
+            remove->setEnabled(!widget->removing && selection().isValid());
+        }
+    });
     QObject::connect(remove, &QPushButton::clicked, widget, [=] {
-        if (list->currentItem() && confirm(widget, QCoreApplication::translate("Fora.Deck", "Remove scenario"),
-                                           QCoreApplication::translate("Fora.Deck", "Remove the selected scenario?")))
-            service->remove_scenario(list->currentItem()->data(Qt::UserRole).toLongLong());
+        const auto selected = selection();
+        const auto id = selected.data(Qt::UserRole).toLongLong();
+        const auto name = selected.data(Qt::UserRole + 1).toString();
+        if (!id || !confirm(widget, QCoreApplication::translate("Fora.Deck", "Remove scenario"),
+                            QCoreApplication::translate("Fora.Deck", "Remove scenario “%1”?").arg(name)))
+            return;
+        // The confirmation dialog can process a catalog refresh and select a different row.
+        const auto current = selection();
+        if (remove->isEnabled() && current.data(Qt::UserRole).toLongLong() == id &&
+            current.data(Qt::UserRole + 1).toString() == name)
+            service->remove_scenario(id);
     });
     QObject::connect(stop, &QPushButton::clicked, service, &DesktopService::cancel_scenario);
     QObject::connect(service, &DesktopService::catalog_changed, widget, rebuild);
     QObject::connect(service, &DesktopService::appearance_changed, widget, rebuild, Qt::QueuedConnection);
     QObject::connect(service, &DesktopService::scenario_changed, widget, [=](const QString &text) {
         status->setText(text);
-        status->setVisible(list->currentItem() &&
-                           list->currentItem()->data(Qt::UserRole).toLongLong() == service->scenario_run_id());
-        run->setEnabled(list->count() > 0 && !service->is_scenario_active());
+        const auto id = selection().data(Qt::UserRole).toLongLong();
+        status->setVisible(id && id == service->scenario_run_id());
         stop->setEnabled(service->is_scenario_active());
         check_selected();
     });
@@ -2629,7 +2844,7 @@ QWidget *scenarios(const ui_context &context, QWidget *const parent) {
         service, "scenarios", widget,
         {{"list", columns->itemAt(columns->indexOf(master))}, {"detail", columns->itemAt(columns->indexOf(detail))}},
         columns);
-    return widget;
+    return scrollable_results(widget, list);
 }
 }
 

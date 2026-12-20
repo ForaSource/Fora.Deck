@@ -1,4 +1,5 @@
 #include <memory>
+#include <QApplication>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDialogButtonBox>
@@ -97,8 +98,14 @@ void select_root_recovery(const ui_context &context, QWidget *const parent) {
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setWordWrap(false);
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-    table->horizontalHeader()->setStretchLastSection(true);
+    table->setTextElideMode(Qt::ElideMiddle);
+    table->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    auto *header = table->horizontalHeader();
+    header->setSectionResizeMode(QHeaderView::Interactive);
+    const int base_width = appearance::scaled(service->settings, 160);
+    for (int column = 0; column < table->columnCount(); ++column)
+        header->resizeSection(column, qMax(base_width, header->sectionSizeHint(column)));
+    header->setStretchLastSection(true);
     table->verticalHeader()->hide();
     layout->addWidget(table, 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
@@ -281,30 +288,24 @@ QWidget *profile_view(const ui_context &context, QWidget *const parent) {
     auto *export_button =
         button(QCoreApplication::translate("Fora.Deck", "Export safe diagnostics…"), nullptr, "export");
     layout->addWidget(export_button, 0, Qt::AlignLeft);
-    layout->addWidget(
-        label(QCoreApplication::translate(
-                  "Fora.Deck",
-                  "The diagnostic export contains service versions, mode, and error codes. It excludes the application "
-                  "catalog, arguments, settings contents, and tokens."),
-              "muted"));
+    layout->addWidget(label(QCoreApplication::translate(
+                                "Fora.Deck", "The report includes local profile paths. Check them before sharing it."),
+                            "caption"));
     settings_section(layout, QCoreApplication::translate("Fora.Deck", "Complete profile backup"));
-    layout->addWidget(
-        label(QCoreApplication::translate(
-                  "Fora.Deck",
-                  "A profile backup includes applications, all tags, scenarios, history, and settings. It contains "
-                  "private paths and arguments. Native module files and system-stored tokens are not included."),
-              "muted"));
+    layout->addWidget(label(
+        QCoreApplication::translate(
+            "Fora.Deck", "Backups include the library, scenarios, workspaces, history and settings, including private "
+                         "paths and arguments. Copy documents and plugins separately. Tokens are excluded."),
+        "muted"));
     auto *backup = button(QCoreApplication::translate("Fora.Deck", "Back up profile…"), nullptr, "export");
     auto *restore = button(QCoreApplication::translate("Fora.Deck", "Restore profile…"), nullptr, "import");
     settings_actions(layout, {backup, restore});
     settings_section(layout, QCoreApplication::translate("Fora.Deck", "Recover application paths"));
     layout->addWidget(
         label(QCoreApplication::translate(
-                  "Fora.Deck",
-                  "After moving a folder, preview replacement paths for missing applications. To replace one target, "
-                  "select its missing application in the library."),
+                  "Fora.Deck", "If you moved a folder, review the new application paths before applying them."),
               "muted"));
-    auto *recover = button(QCoreApplication::translate("Fora.Deck", "Recover moved folder…"));
+    auto *recover = button(QCoreApplication::translate("Fora.Deck", "Recover moved folder…"), nullptr, "folder");
     layout->addWidget(recover, 0, Qt::AlignLeft);
     auto *restart_hint =
         label(QCoreApplication::translate(
@@ -312,9 +313,7 @@ QWidget *profile_view(const ui_context &context, QWidget *const parent) {
                   "The profile was restored. Restart Fora.Deck to apply its settings before making further changes."),
               "muted");
     layout->addWidget(restart_hint);
-    auto *restart = button(QCoreApplication::translate("Fora.Deck", "Restart Fora.Deck"), "primary");
-    layout->addWidget(restart, 0, Qt::AlignLeft);
-    layout->addStretch();
+    layout->addStretch(1);
     const auto update = [=] {
         const auto text = service->diagnostics_text();
         if (diagnostics->toPlainText() != text)
@@ -326,8 +325,6 @@ QWidget *profile_view(const ui_context &context, QWidget *const parent) {
         restore->setEnabled(replace_allowed);
         recover->setEnabled(replace_allowed && service->is_ready());
         restart_hint->setVisible(service->restart_required());
-        restart->setVisible(service->restart_required());
-        restart->setEnabled(!service->profile_busy());
     };
     QObject::connect(service, &DesktopService::profile_state_changed, widget, update);
     QObject::connect(service, &DesktopService::catalog_changed, widget, update);
@@ -353,7 +350,6 @@ QWidget *profile_view(const ui_context &context, QWidget *const parent) {
         if (!path.isEmpty())
             service->export_diagnostics(path);
     });
-    QObject::connect(restart, &QPushButton::clicked, service, &DesktopService::restart_application);
     update();
     return widget;
 }
@@ -372,7 +368,10 @@ void show_library_health(const ui_context &context) {
     dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "Library health"));
     dialog->setObjectName("library_health");
     prepare_dialog(dialog, context, {920, 640}, {640, 420});
-    auto *layout = new QVBoxLayout(dialog);
+    auto *root = new QVBoxLayout(dialog);
+    auto *contents = new QWidget;
+    auto *layout = new QVBoxLayout(contents);
+    layout->setContentsMargins(0, 0, 0, 0);
     auto *summary = label({});
     auto *last_error = label({}, "muted");
     layout->addWidget(summary);
@@ -380,6 +379,8 @@ void show_library_health(const ui_context &context) {
     auto *tabs = new QTabWidget;
     auto *table = new QTableWidget(0, 3);
     table->setObjectName("library_health_applications");
+    table->setTabKeyNavigation(false);
+    table->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     table->setHorizontalHeaderLabels({QCoreApplication::translate("Fora.Deck", "Name"),
                                       QCoreApplication::translate("Fora.Deck", "Problem"),
                                       QCoreApplication::translate("Fora.Deck", "Target")});
@@ -396,8 +397,9 @@ void show_library_health(const ui_context &context) {
     tabs->addTab(table, QCoreApplication::translate("Fora.Deck", "Applications"));
     tabs->addTab(files, QCoreApplication::translate("Fora.Deck", "File index diagnostics"));
     tabs->addTab(report, QCoreApplication::translate("Fora.Deck", "Scan report"));
+    tabs->setMinimumHeight(appearance::scaled(service->settings, 170));
     layout->addWidget(tabs, 1);
-    auto *actions = new QHBoxLayout;
+    auto *actions = new AdaptiveToolbar;
     auto *availability = action_button(context.actions.value("refresh_availability"));
     auto *locate = button(QCoreApplication::translate("Fora.Deck", "Locate application…"));
     auto *recover = button(QCoreApplication::translate("Fora.Deck", "Recover moved folder…"));
@@ -407,17 +409,27 @@ void show_library_health(const ui_context &context) {
     actions->addWidget(recover);
     actions->addWidget(refresh_files);
     layout->addLayout(actions);
+    auto *area = scroll(contents);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setFocusPolicy(Qt::NoFocus);
+    contents->setAutoFillBackground(false);
+    QObject::connect(qApp, &QApplication::focusChanged, area, [=](QWidget *, QWidget *now) {
+        if (now && now->parentWidget() == contents)
+            area->ensureWidgetVisible(now, 0, 4);
+    });
+    root->addWidget(area, 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
-    layout->addWidget(buttons);
+    root->addWidget(buttons);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     const auto selected_record = [=]() -> const app_record * {
-        const auto *item = table->item(table->currentRow(), 0);
-        return item ? service->model.find(item->data(Qt::UserRole).toLongLong()) : nullptr;
+        const auto selected = table->selectionModel()->selectedRows().value(0);
+        return selected.isValid() ? service->model.find(selected.data(Qt::UserRole).toLongLong()) : nullptr;
     };
     const auto update_actions = [=] {
         const bool idle = service->is_ready() && !service->profile_busy() && !service->restart_required();
         const auto *record = selected_record();
-        locate->setEnabled(idle && record && !record->available && Application::file_target(*record));
+        locate->setEnabled(idle && tabs->currentWidget() == table && record && !record->available &&
+                           Application::file_target(*record));
         recover->setEnabled(idle && !service->is_discovering() && !service->is_scenario_active());
         refresh_files->setEnabled(idle && service->files->is_enabled());
     };
@@ -480,6 +492,7 @@ void show_library_health(const ui_context &context) {
         update_actions();
     };
     QObject::connect(table, &QTableWidget::itemSelectionChanged, dialog, update_actions);
+    QObject::connect(tabs, &QTabWidget::currentChanged, dialog, update_actions);
     QObject::connect(locate, &QPushButton::clicked, dialog, [=] {
         if (const auto *record = selected_record(); record && locate->isEnabled())
             select_application_replacement(service, *record, dialog);

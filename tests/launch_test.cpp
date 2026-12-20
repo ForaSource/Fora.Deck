@@ -9,8 +9,8 @@
 #include <QtTest>
 #include <QUuid>
 
-#include "browser_session.h"
 #include "browser_session_fixture.h"
+#include "BrowserSession.h"
 #include "LaunchArguments.h"
 #include "Manager.h"
 
@@ -362,6 +362,31 @@ private slots:
         QCOMPARE(windows.front().profile_id, "profile:.");
     }
 
+#ifdef Q_OS_LINUX
+    void new_instance_requires_executable_permission() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QFile script(directory.filePath("script"));
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        QVERIFY(script.write("#!/bin/sh\nexit 0\n") > 0);
+        script.close();
+        constexpr auto executable = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner;
+        QVERIFY(script.setPermissions(executable));
+        const auto app = Application::resolve_application(script.fileName());
+        QVERIFY(Application::new_instance_error(app).isEmpty());
+
+        QVERIFY(script.setPermissions(executable & ~QFileDevice::ExeOwner));
+        QVERIFY(QFileInfo(script).isFile());
+        QVERIFY(!QFileInfo(script).isExecutable());
+        // Losing execute permission must not make discovery treat the file as missing.
+        QVERIFY(Application::target_available(app));
+        QVERIFY(!Application::new_instance_error(app).isEmpty());
+
+        QVERIFY(script.setPermissions(executable));
+        QVERIFY(Application::new_instance_error(app).isEmpty());
+    }
+#endif
+
     void reads_firefox_session_tabs() {
         QTemporaryDir profile;
         QVERIFY(profile.isValid());
@@ -486,6 +511,80 @@ private slots:
         scenario.steps = {{app.id, 0, false, {}}};
         QVERIFY(!Manager::scenario_issues(scenario, {app}).isEmpty());
     }
+
+#ifdef Q_OS_LINUX
+    void scenario_preflight_checks_activation_only_overrides() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QFile file(directory.filePath("org.example.Editor.desktop"));
+        const QByteArray header = "[Desktop Entry]\nType=Application\nName=Editor\nDBusActivatable=true\n";
+        const auto write_entry = [&](const QByteArray &body) {
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                return false;
+            const auto written = file.write(body);
+            file.close();
+            return written == body.size();
+        };
+        QVERIFY(write_entry(header));
+        auto app = Application::resolve_application(file.fileName());
+        app.id = 1;
+        scenario_record scenario;
+        scenario.steps = {{ app.id, 0, true, {} }};
+        QVERIFY(Manager::scenario_issues(scenario, {app}).isEmpty());
+        QVERIFY(write_entry(header + "Path=" + QFile::encodeName(directory.filePath("removed")) + "\n"));
+        QVERIFY(Manager::scenario_issues(scenario, {app}).isEmpty());
+        app.arguments = "--custom";
+        QCOMPARE(Manager::scenario_issues(scenario, {app}).size(), 1);
+        app.arguments.clear();
+        app.working_directory = directory.path();
+        QCOMPARE(Manager::scenario_issues(scenario, {app}).size(), 1);
+        QVERIFY(write_entry(header + "Exec=\"" + QFile::encodeName(QCoreApplication::applicationFilePath()) + "\"\n"));
+        QVERIFY(Manager::scenario_issues(scenario, {app}).isEmpty());
+    }
+
+    void scenario_preflight_checks_terminal_availability() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto old_path = qgetenv("PATH");
+        const auto old_terminal = qgetenv("TERMINAL");
+        const auto restore_env = qScopeGuard([&] {
+            if (old_path.isNull())
+                qunsetenv("PATH");
+            else
+                qputenv("PATH", old_path);
+            if (old_terminal.isNull())
+                qunsetenv("TERMINAL");
+            else
+                qputenv("TERMINAL", old_terminal);
+        });
+        QVERIFY(qputenv("PATH", QFile::encodeName(directory.path())));
+        QVERIFY(qunsetenv("TERMINAL"));
+        const auto executable = QCoreApplication::applicationFilePath();
+        QVERIFY(!executable.contains('"'));
+        const auto fixture = [&](const QString &name, const bool terminal) {
+            QFile file(directory.filePath(name + ".desktop"));
+            if (!file.open(QIODevice::WriteOnly))
+                return QString{};
+            const auto body = QString("[Desktop Entry]\nType=Application\nName=Fixture\nExec=\"%1\"\nTerminal=%2\n")
+                                  .arg(executable, terminal ? "true" : "false")
+                                  .toUtf8();
+            return file.write(body) == body.size() ? file.fileName() : QString{};
+        };
+        auto app = Application::resolve_application(fixture("terminal", true));
+        app.id = 1;
+        scenario_record scenario;
+        scenario.steps = {{ app.id, 0, true, {} }};
+        const auto issues = Manager::scenario_issues(scenario, {app});
+        QCOMPARE(issues.size(), 1);
+        QVERIFY(issues.front().contains("requires a terminal"));
+        QVERIFY(qputenv("TERMINAL", '"' + QFile::encodeName(executable) + '"'));
+        QVERIFY(Manager::scenario_issues(scenario, {app}).isEmpty());
+        QVERIFY(qunsetenv("TERMINAL"));
+        app.path = fixture("windowed", false);
+        QVERIFY(!app.path.isEmpty());
+        QVERIFY(Manager::scenario_issues(scenario, {app}).isEmpty());
+    }
+#endif
 
     void monitoring_switches_keep_running_detection() {
         Manager manager({}, std::make_shared<std::atomic<quint64>>(0));

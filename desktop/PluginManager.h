@@ -5,8 +5,8 @@
 #include <memory>
 #include <QSettings>
 
-#include "plugin_market.h"
 #include "PluginCatalog.h"
+#include "PluginMarket.h"
 #include "PluginPackage.h"
 #include "PluginPresentation.h"
 
@@ -16,9 +16,12 @@ class QWidget;
 class PluginManager final : public QObject {
     Q_OBJECT
 public:
-    PluginManager(DesktopService &service, QWidget &window);
+    PluginManager(DesktopService &service, QWidget &window, bool startup_theme = false);
     ~PluginManager() override;
     bool has_selected_theme() const;
+    bool waiting_for_startup_theme() const;
+    bool startup_theme_ready() const;
+    void finish_startup_theme();
     QString selected_theme() const;
     QList<QPair<QString, QString>> available_themes() const;
     QWidget *create_page(QWidget *parent);
@@ -26,9 +29,13 @@ public:
 private:
     struct Session;
     using Completion = std::function<void(const QJsonObject &)>;
+    void clear_profile_approvals();
     void refresh();
     bool can_install() const;
     void install(const foradeck::market_plugin &plugin, const QByteArray &entry, const QByteArray &license);
+    bool can_restore(const foradeck::plugin_package &package) const;
+    bool restore_entry(const foradeck::plugin_package &package, const foradeck::market_plugin &plugin,
+                       const QByteArray &entry, const QByteArray &license);
     void uninstall(const foradeck::plugin_package &package);
     void add_external_manifest(const QString &path);
     bool save_external_manifests(const QStringList &paths);
@@ -58,6 +65,7 @@ private:
     QHash<QString, QString> errors;
     QSet<QString> attempted_native;
     std::map<QString, std::shared_ptr<Session>> sessions;
+    bool prioritize_startup_theme = false;
     bool profile_invalidated = false;
     bool profile_suspended = false;
 
