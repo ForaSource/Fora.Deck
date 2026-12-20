@@ -3277,6 +3277,8 @@ private slots:
                         .isEmpty();
         };
         for (int pass = 0; pass < 2; ++pass) {
+            // A cancelled query from the visible overlay deletes its watcher only after the worker finishes.
+            QTRY_VERIFY(quick->findChildren<QFutureWatcherBase *>().isEmpty());
             files->click();
             QVERIFY(quick->findChildren<QFutureWatcherBase *>().isEmpty());
             QTRY_VERIFY(has_report(library));
@@ -3284,7 +3286,6 @@ private slots:
             QTRY_VERIFY(has_report(quick));
             overlay->hide();
             applications->click();
-            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         }
     }
 
