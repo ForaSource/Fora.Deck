@@ -792,18 +792,19 @@ void Heartbeat::terminate_application(const app_record &application) {
         throw std::runtime_error(errors.join('\n').toStdString());
 }
 
-void Application::validate_desktop_launch(const app_record &record) {
+QString Application::validate_desktop_launch(const app_record &record) {
     if (QFileInfo(record.path).suffix() != "desktop")
-        return;
+        return {};
     const auto entry = read_entry(record.path);
     if (!dbus_service(entry).isEmpty()) {
         if (can_activate_dbus(record))
-            return;
+            return {};
         // Launch overrides require Exec even when the desktop entry normally uses D-Bus.
         validate_entry_command(entry);
     }
     if (entry.flag("Terminal"))
         (void)terminal_command({});
+    return record.working_directory.isEmpty() ? entry.values.value("Path") : QString{};
 }
 
 QString Application::new_instance_error(const app_record &record) {
@@ -1050,7 +1051,8 @@ bool Application::set_autostart(const bool enabled, QString &error) {
         error = QCoreApplication::translate("Fora.Deck", "Could not create the XDG autostart folder.");
         return false;
     }
-    QSaveFile file(directory + "/io.github.ForaSource.ForaDeck.desktop");
+    const auto current = directory + "/io.github.ForaSource.ForaDeck.desktop";
+    QSaveFile file(current);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         error = QCoreApplication::translate("Fora.Deck", "Could not open the autostart file: ") + file.errorString();
         return false;
@@ -1070,23 +1072,35 @@ bool Application::set_autostart(const bool enabled, QString &error) {
         return false;
     };
 
-    // Take the old entry out of XDG's search path before publishing the new one.
-    // Keep it in the same directory tree so a failed commit can put it back.
     const auto legacy = directory + "/io.github.LapplandJulia.XLibrary.desktop";
     QFile previous(legacy);
     if (!previous.exists())
         return commit();
+    // Keep the legacy launcher discoverable until its enabled replacement is committed.
     QTemporaryDir backup(directory + "/.foradeck-XXXXXX");
-    if (!QFileInfo(previous).isFile() || !backup.isValid() || !previous.rename(backup.filePath("previous"))) {
+    const auto saved = backup.filePath("previous");
+    const bool had_current = QFileInfo::exists(current);
+    if (!QFileInfo(previous).isFile() || !backup.isValid() ||
+        (enabled ? had_current && !QFile::copy(current, saved) : !previous.rename(saved))) {
         error = QCoreApplication::translate("Fora.Deck", "Could not move the previous autostart entry.");
         return false;
     }
-    if (commit())
-        return true;
-    if (!previous.rename(legacy)) {
-        backup.setAutoRemove(false);
-        error += " " + QCoreApplication::translate("Fora.Deck", "Could not restore the previous autostart entry.");
+    if (enabled) {
+        if (!commit())
+            return false;
+        if (previous.remove())
+            return true;
+        error = QCoreApplication::translate("Fora.Deck", "Could not move the previous autostart entry.");
+        if (QFile::remove(current) && (!had_current || QFile::rename(saved, current)))
+            return false;
+    } else {
+        if (commit())
+            return true;
+        if (previous.rename(legacy))
+            return false;
     }
+    backup.setAutoRemove(false);
+    error += " " + QCoreApplication::translate("Fora.Deck", "Could not restore the previous autostart entry.");
     return false;
 }
 

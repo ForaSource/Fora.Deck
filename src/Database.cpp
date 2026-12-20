@@ -1248,12 +1248,11 @@ QString relocation_launch_issue(const app_record &record, const path_relocation 
                    : QCoreApplication::translate("Fora.Deck", "The replacement file is not executable.");
     try {
         auto resolved = Application::resolve_application(path);
-        if (directory.isEmpty() && !resolved.working_directory.isEmpty() &&
-            !QFileInfo(resolved.working_directory).isDir())
-            return QCoreApplication::translate("Fora.Deck", "The replacement working directory was not found.");
         resolved.arguments = record.arguments;
         resolved.working_directory = directory;
-        Application::validate_desktop_launch(resolved);
+        const auto default_directory = Application::validate_desktop_launch(resolved);
+        if (!default_directory.isEmpty() && !QFileInfo(default_directory).isDir())
+            return QCoreApplication::translate("Fora.Deck", "The replacement working directory was not found.");
         return {};
     } catch (const std::exception &error) {
         return QString::fromUtf8(error.what());

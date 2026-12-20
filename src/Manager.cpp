@@ -604,10 +604,9 @@ QStringList Manager::scenario_issues(const scenario_record &record, const QVecto
                     QCoreApplication::translate("Fora.Deck", "The working directory is unavailable.").toStdString());
 #ifdef Q_OS_LINUX
             if (Application::file_target(app)) {
-                const auto resolved = Application::resolve_application(app.path);
-                Application::validate_desktop_launch(app);
-                if (app.working_directory.isEmpty() && !resolved.working_directory.isEmpty() &&
-                    !QFileInfo(resolved.working_directory).isDir())
+                (void)Application::resolve_application(app.path);
+                const auto default_directory = Application::validate_desktop_launch(app);
+                if (!default_directory.isEmpty() && !QFileInfo(default_directory).isDir())
                     throw std::invalid_argument(
                         QCoreApplication::translate("Fora.Deck", "The working directory is unavailable.")
                             .toStdString());

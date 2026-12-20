@@ -802,10 +802,10 @@ bool PluginManager::restore_entry(const plugin_package &package, const foradeck:
         !unchanged("LICENSE", license))
         return false;
     // Clear grants before the entry becomes discoverable. Rename never overwrites an existing file.
+    QVariantMap revoked;
     for (const auto *key : {"enabled", "digest", "grants"})
-        approvals.remove(setting_key(package, key));
-    approvals.sync();
-    return approvals.status() == QSettings::NoError && can_restore(package) &&
+        revoked.insert(setting_key(package, key), QVariant{});
+    return save_approvals(approvals, revoked) && can_restore(package) &&
            QFile::rename(QFileInfo(verified.manifest_path).dir().filePath("main.js"), folder.filePath("main.js"));
 }
 

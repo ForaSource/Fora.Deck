@@ -18,6 +18,7 @@
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QProgressBar>
+#include <QPropertyAnimation>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScrollArea>
@@ -254,6 +255,9 @@ void PluginPresentationTest::red_palette_themes_library_chrome() {
     QVERIFY(notice);
     auto *progress = notice->findChild<QProgressBar *>("notification_progress");
     QVERIFY(progress);
+    for (auto *animation : notice->findChildren<QPropertyAnimation *>())
+        if (animation->targetObject() == progress && animation->propertyName() == "value")
+            animation->stop();
     progress->show();
     progress->setValue(3500);
     QCoreApplication::processEvents();

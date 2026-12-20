@@ -458,30 +458,28 @@ void WorkspaceCoordinator::wait_for_window() {
                    // but defer positioning until the requested tabs have been independently confirmed.
                    const auto elapsed = step_clock.elapsed() - readiness_started;
                    const auto &family = entries[index].browser_family;
-                   auto windows = !family.isEmpty() && browser_evidence ? browser_windows(desktop, family)
-                                                                        : QVector<workspace_window>{};
-                   const auto forwarded =
-                       browser_evidence && windows.size() > browser_evidence->previous.size() &&
-                       std::ranges::none_of(matches, [this](const auto &window) { return window.pid == launched_pid; });
-                   if (!family.isEmpty() && (forwarded || matches.size() > 1 ||
-                                             (matches.size() == 1 && matches.front().pid != launched_pid) ||
-                                             (matches.isEmpty() && elapsed >= timeout_ms))) {
-                       if (forwarded && matches.size() == 1 && subtract_windows(windows, browser_evidence->previous) &&
-                           windows.size() == 1) {
+                   const auto launched = [this](const auto &window) { return window.pid == launched_pid; };
+                   if (!family.isEmpty() && browser_evidence && matches.size() == 1 && !launched(matches.front())) {
+                       auto windows = browser_windows(desktop, family);
+                       const auto &previous = browser_evidence->previous;
+                       if (subtract_windows(windows, previous) && windows.size() == 1) {
                            const auto &added = windows.front();
                            if (same_workspace_window(added, matches.front()) &&
-                               std::ranges::any_of(browser_evidence->previous, [&](const auto &old) {
+                               std::ranges::any_of(previous, [&](const auto &old) {
                                    return old.pid == added.pid && old.process_birth == added.process_birth &&
                                           old.executable == added.executable;
                                }))
                                browser_evidence->forwarded = added;
                        }
+                   }
+                   matches.removeIf([&](const auto &window) { return !launched(window); });
+                   if (!family.isEmpty() && matches.size() != 1 &&
+                       ((browser_evidence && browser_evidence->forwarded) || elapsed >= timeout_ms)) {
                        complete_step(workspace_step_state::opened,
                                      QCoreApplication::translate(
                                          "Workspaces", "Could not identify the browser window for positioning."));
                        return;
                    }
-                   matches.removeIf([this](const auto &window) { return window.pid != launched_pid; });
                    if (matches.size() == 1) {
                        use_window(matches.front(), desktop, false);
                    } else if (elapsed >= timeout_ms) {

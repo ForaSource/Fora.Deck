@@ -202,7 +202,7 @@ MainWindow::MainWindow(DesktopService &service)
     connect(&hotkey, &GlobalHotkey::activated, this, &MainWindow::show_library);
     connect(&overlay_hotkey, &GlobalHotkey::activated, this, [this] {
         if (startup_theme_pending)
-            show_requested(true);
+            show_requested(true, qgetenv("XDG_ACTIVATION_TOKEN"));
         else
             overlay->toggle();
     });
@@ -572,7 +572,7 @@ void MainWindow::update_layout() {
 
 void MainWindow::show_library() {
     if (startup_theme_pending) {
-        show_requested(false);
+        show_requested(false, qgetenv("XDG_ACTIVATION_TOKEN"));
         return;
     }
     overlay->hide();

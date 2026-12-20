@@ -517,7 +517,8 @@ private slots:
             [&](const auto &) {
                 ++other;
                 return mode != "mixed";
-            });
+            },
+            cold ? 12000 : 600);
         auto item = app_item();
         item.reuse_existing = false;
         item.browser_set =
@@ -535,8 +536,10 @@ private slots:
         forwarded.handle = 2;
         if (cold) {
             runs.launch_finished({16, "workspace_launch", operation_state::completed, {}}, forwarded.pid);
+            ++extra.pid;
+            controlled->windows({extra});
             QTest::qWait(1600);
-            controlled->windows({forwarded});
+            controlled->windows({extra, forwarded});
             QTRY_COMPARE(other, 1);
             QVERIFY(runs.report().front().placement_verified);
             QCOMPARE(runs.report().front().state, workspace_step_state::positioned);

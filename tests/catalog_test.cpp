@@ -911,7 +911,7 @@ private slots:
         }
         QCOMPARE(db.read().applications.front().path, app.path);
 
-        QVERIFY(write_file(replacement, valid_entry));
+        QVERIFY(write_file(replacement, valid_entry + "Path=" + missing + "\n"));
         const auto valid_preview = db.preview_relocation(old_root, new_root);
         QCOMPARE(valid_preview.size(), 1);
         QVERIFY2(valid_preview.front().issue.isEmpty(), qPrintable(valid_preview.front().issue));

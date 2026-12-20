@@ -531,6 +531,8 @@ private slots:
         scenario_record scenario;
         scenario.steps = {{ app.id, 0, true, {} }};
         QVERIFY(Manager::scenario_issues(scenario, {app}).isEmpty());
+        QVERIFY(write_entry(header + "Path=" + QFile::encodeName(directory.filePath("removed")) + "\n"));
+        QVERIFY(Manager::scenario_issues(scenario, {app}).isEmpty());
         app.arguments = "--custom";
         QCOMPARE(Manager::scenario_issues(scenario, {app}).size(), 1);
         app.arguments.clear();
@@ -575,7 +577,7 @@ private slots:
         const auto issues = Manager::scenario_issues(scenario, {app});
         QCOMPARE(issues.size(), 1);
         QVERIFY(issues.front().contains("requires a terminal"));
-        QVERIFY(qputenv("TERMINAL", QFile::encodeName(executable)));
+        QVERIFY(qputenv("TERMINAL", '"' + QFile::encodeName(executable) + '"'));
         QVERIFY(Manager::scenario_issues(scenario, {app}).isEmpty());
         QVERIFY(qunsetenv("TERMINAL"));
         app.path = fixture("windowed", false);
