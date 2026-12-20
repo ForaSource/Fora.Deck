@@ -4,22 +4,31 @@ This guide describes the checked-in workflow definitions. Actual GitHub runs and
 
 ## Events and coverage
 
-Ordinary workflows run for pull requests targeting `main`, `merge_group` and manual `workflow_dispatch`. They do not run on push, so merging a checked PR does not trigger a duplicate push build. Draft PRs are checked. A newer run cancels an older run for the same workflow/event/PR or ref; PR, manual and merge-queue runs have separate concurrency keys.
+The [CI workflow](../.github/workflows/ci.yml) runs for pull requests targeting `main`, `merge_group` and manual `workflow_dispatch`. It does not run on push, so merging a checked PR does not trigger a duplicate push build. Draft PRs are checked. A newer run cancels an older run for the same workflow/event/PR or ref; PR, manual and merge-queue runs have separate concurrency keys.
 
 PR events are the default `opened`, `synchronize` and `reopened`. Title/description edits do not trigger a run. If an existing PR's base is changed to main, reopen it or add a commit to trigger checks. Merge queue checks the combined source tree before merging.
 
-| Workflow | Coverage |
+## Stages
+
+1. Run clang-format alongside actionlint, Python and PowerShell syntax checks, preset validation and JSON parsing.
+2. Build Linux GCC Debug with the browser extension off. Run CTest, plugin isolation and startup checks.
+3. Run the four remaining Linux configurations and all five Windows configurations in parallel. Each matrix collects all failures.
+4. Build AppImage and DEB after both matrices pass. Install and test the resulting DEB in a fresh container.
+
+A failed stage skips downstream jobs. Manual CI runs use the same dependencies. Release workflows remain separate.
+
+| Check | Coverage |
 | --- | --- |
-| [Windows Build](../.github/workflows/windows-build.yml) | Windows 2022 x64, Qt 6.8.3. MSVC Debug/Release and MinGW 13.1 Debug/Release with the browser extension `OFF`, plus MSVC Release with it `ON`. CTest runs in each configuration. |
+| Windows Build | Windows 2022 x64, Qt 6.8.3. MSVC Debug/Release and MinGW 13.1 Debug/Release with the browser extension `OFF`, plus MSVC Release with it `ON`. CTest runs in each configuration. |
 | Windows MSVC Debug | Standalone LLVM 20 clang-tidy during compilation with Ninja/MSVC environment |
-| Windows MSVC Release | PowerShell syntax in the `OFF` job. CMake install, Qt DLL/plugin checks and isolated startup in both jobs. The `ON` job exercises the installed native host from the Unicode/space install path. |
+| Windows MSVC Release | CMake install, Qt DLL/plugin checks and isolated startup in both jobs. The `ON` job exercises the installed native host from the Unicode/space install path. |
 | [Windows Release Packages](../.github/workflows/windows-release-packages.yml) | Disposable Windows 2022 runner packages and checks MinGW ZIP/setup, then exercises migration, restart and uninstall. Runs manually for the selected ref and also gates Draft assembly. |
-| [Linux Build](../.github/workflows/linux-build.yml) | Ubuntu 24.04 with Qt SDK 6.8.3. GCC/Clang Debug/Release with the extension `OFF`, plus GCC Debug with it `ON`. CTest, X11/Xvfb startup and installed offscreen startup run in each configuration. The `ON` job exercises the installed native host. |
+| Linux Build | Ubuntu 24.04 with Qt SDK 6.8.3. GCC/Clang Debug/Release with the extension `OFF`, plus GCC Debug with it `ON`. CTest, X11/Xvfb startup and installed offscreen startup run in each configuration. The `ON` job exercises the installed native host. |
 | Linux Clang Debug | Clang-Tidy 20 during compilation |
 | Linux package job | Debian 13 build container with system Qt 6.8.2. Builds AppImage and DEB, checks package checksums and starts the AppImage offscreen and on X11/Xvfb. |
 | [Debian runtime](../.github/workflows/deb-runtime.yml) | Fresh Debian 13 container installs the packaged DEB with its runtime dependencies, starts it offscreen and then on X11/Xvfb and Wayland/Weston, and verifies removal. Runs for ordinary CI and gates Draft assembly. |
-| [Workflow Lint](../.github/workflows/workflow-lint.yml) | Hash-verified actionlint, packaging Python syntax, CMake presets and tracked JSON parsing |
-| [Clang Format](../.github/workflows/clang-format.yml) | All tracked C/C++ files with clang-format 18.1.8 |
+| Workflow Lint | Hash-verified actionlint, packaging Python syntax, CMake presets and tracked JSON parsing |
+| Clang Format | All tracked C/C++ files with clang-format 18.1.8 |
 | [Prepare Release Draft](../.github/workflows/release.yml) | Separate manual main-only release packaging, metadata/hash checks and unpublished Draft; see [releasing](releasing.md#github-release-draft) |
 
 Ordinary CI creates no tags, release Drafts or deployments. Its Linux packages are retained for **14 days** as `Fora.Deck-linux-x86_64` artifacts.
