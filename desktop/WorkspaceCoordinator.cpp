@@ -459,22 +459,20 @@ void WorkspaceCoordinator::wait_for_window() {
                    const auto elapsed = step_clock.elapsed() - readiness_started;
                    const auto &family = entries[index].browser_family;
                    const auto launched = [this](const auto &window) { return window.pid == launched_pid; };
-                   if (!family.isEmpty() && browser_evidence && matches.size() == 1 && !launched(matches.front())) {
+                   const auto handoff = !family.isEmpty() && matches.size() == 1 && !launched(matches.front()) &&
+                                        std::ranges::any_of(previous_windows, [&](const auto &old) {
+                                            const auto &added = matches.front();
+                                            return old.pid == added.pid && old.process_birth == added.process_birth &&
+                                                   old.executable == added.executable;
+                                        });
+                   if (handoff && browser_evidence) {
                        auto windows = browser_windows(desktop, family);
-                       const auto &previous = browser_evidence->previous;
-                       if (subtract_windows(windows, previous) && windows.size() == 1) {
-                           const auto &added = windows.front();
-                           if (same_workspace_window(added, matches.front()) &&
-                               std::ranges::any_of(previous, [&](const auto &old) {
-                                   return old.pid == added.pid && old.process_birth == added.process_birth &&
-                                          old.executable == added.executable;
-                               }))
-                               browser_evidence->forwarded = added;
-                       }
+                       if (subtract_windows(windows, browser_evidence->previous) && windows.size() == 1 &&
+                           same_workspace_window(windows.front(), matches.front()))
+                           browser_evidence->forwarded = windows.front();
                    }
                    matches.removeIf([&](const auto &window) { return !launched(window); });
-                   if (!family.isEmpty() && matches.size() != 1 &&
-                       ((browser_evidence && browser_evidence->forwarded) || elapsed >= timeout_ms)) {
+                   if (!family.isEmpty() && matches.size() != 1 && (handoff || elapsed >= timeout_ms)) {
                        complete_step(workspace_step_state::opened,
                                      QCoreApplication::translate(
                                          "Workspaces", "Could not identify the browser window for positioning."));
