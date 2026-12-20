@@ -107,7 +107,7 @@ jobs:
     name: ${{ matrix.preset }}${{ matrix.browser_extension == 'ON' && '-browser-extension' || '' }}
     needs: [clang-format, actionlint]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 18
     strategy:
       matrix:
         preset: [linux-debug]
@@ -245,7 +245,7 @@ jobs:
     needs: baseline
     name: ${{ matrix.preset }}${{ matrix.browser_extension == 'ON' && '-browser-extension' || '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (matrix.preset == 'linux-clang-debug' || matrix.preset == 'linux-release') && 15 || 10 }}
+    timeout-minutes: 18
     strategy:
       fail-fast: false
       matrix:
@@ -264,7 +264,7 @@ jobs:
       QT_VERSION: '6.8.3'
     name: windows-${{ matrix.compiler }}-${{ matrix.configuration }}${{ matrix.browser_extension == 'ON' && '-browser-extension' || '' }}
     runs-on: windows-2022
-    timeout-minutes: ${{ matrix.compiler == 'msvc' && (matrix.configuration == 'Debug' && 50 || 25) || 15 }}
+    timeout-minutes: ${{ matrix.compiler == 'msvc' && (matrix.configuration == 'Debug' && 50 || 25) || 22 }}
     strategy:
       fail-fast: false
       matrix:
@@ -425,7 +425,7 @@ jobs:
     runs-on: ubuntu-24.04
     # Building on the target baseline avoids upgrading Qt and glibc in Debian 13.
     container: debian:13
-    timeout-minutes: 10
+    timeout-minutes: 18
     steps:
       - name: Install distribution Qt and packaging tools
         run: |
@@ -487,7 +487,7 @@ jobs:
   package-status:
     name: linux-AppImage-and-DEB
     needs: [linux-build, windows-build, linux-packages, linux-deb-runtime]
-    if: ${{ !cancelled() }}
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

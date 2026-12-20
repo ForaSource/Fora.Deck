@@ -38,8 +38,9 @@ Ordinary CI creates no tags, release Drafts or deployments. Its Linux packages a
 ## Diagnostics and limits
 
 MSVC Debug has a **50-minute** timeout for the build with clang-tidy and the serial Qt Debug tests.
-Both MSVC Release jobs have **25 minutes**. MinGW, `linux-release` and `linux-clang-debug` have **15 minutes**.
-The other Linux build and package jobs have **10 minutes**.
+Both MSVC Release jobs have **25 minutes** and MinGW jobs have **22 minutes**.
+Linux builds and packaging have **18 minutes** each. Debian runtime verification has **10 minutes**.
+The final status check has **2 minutes**.
 Lint and format jobs have **5 minutes**. Release workflow limits are 5 minutes for validation, 45 for each platform
 and 15 for Draft assembly.
 
