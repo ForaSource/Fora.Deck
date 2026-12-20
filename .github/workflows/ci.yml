@@ -104,7 +104,7 @@ jobs:
 
   # 2. Run the baseline once, including the mandatory plugin isolation check.
   baseline:
-    name: linux-debug
+    name: ${{ matrix.preset }}${{ matrix.browser_extension == 'ON' && '-browser-extension' || '' }}
     needs: [clang-format, actionlint]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
