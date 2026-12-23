@@ -1,0 +1,8 @@
+{
+  "id": "example.counter-js",
+  "name": "Session counter",
+  "name_ru": "Счётчик за сеанс",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "js"
+}

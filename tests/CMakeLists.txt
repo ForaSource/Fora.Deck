@@ -63,6 +63,7 @@ else()
 endif()
 
 if(IS_DIRECTORY "${PROJECT_SOURCE_DIR}/examples/plugins/javascript" AND
+   IS_DIRECTORY "${PROJECT_SOURCE_DIR}/examples/plugins/javascript-pages" AND
    IS_DIRECTORY "${PROJECT_SOURCE_DIR}/examples/plugins/javascript-violet-theme")
     foradeck_add_test(plugin_javascript_test plugin_javascript_test.cpp)
     target_link_libraries(plugin_javascript_test PRIVATE foradeck_desktop)

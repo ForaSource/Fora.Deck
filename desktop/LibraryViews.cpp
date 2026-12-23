@@ -659,6 +659,19 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
     layout->addSpacing(16);
     auto *group = new QButtonGroup(widget);
     group->setExclusive(true);
+    auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly);
+    const auto section_button = [=](const QString &section, const QString &title, const QString &icon) {
+        auto *item = new SelectionButton(title, widget);
+        item->setIcon(appearance::icon(icon));
+        item->setProperty("appearance_icon", icon);
+        item->setProperty("navigation_section", section);
+        item->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        item->setMinimumHeight(appearance::scaled(service->settings, 40));
+        item->setChecked(section == service->section() && service->tag().isEmpty());
+        group->addButton(item);
+        QObject::connect(item, &QPushButton::clicked, widget, [=] { service->navigate(section); });
+        return item;
+    };
     QList<PluginPresentation::RegionSlot> region_items;
     const QList<QStringList> links{
         {"library", QCoreApplication::translate("Fora.Deck", "Library"), "library"},
@@ -671,12 +684,7 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
     for (const auto &link : links) {
         if (link[0] == "scenarios")
             layout->addSpacing(12);
-        auto *item = new SelectionButton(link[1]);
-        item->setIcon(appearance::icon(link[2]));
-        item->setProperty("appearance_icon", link[2]);
-        item->setProperty("navigation_section", link[0]);
-        item->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-        item->setChecked(link[0] == "library");
+        auto *item = section_button(link[0], link[1], link[2]);
         if (link[0] == "library") {
             const auto update_mode = [=] {
                 item->setText(service->searching_files() ? QCoreApplication::translate("Fora.Deck", "Files")
@@ -689,15 +697,55 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
             QObject::connect(service, &DesktopService::navigation_changed, widget, update_mode);
             update_mode();
         }
-        item->setMinimumHeight(appearance::scaled(service->settings, 40));
-        group->addButton(item);
         layout->addWidget(item);
-        if (link[0] == "plugins")
-            if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
-                presentation->apply_palette(item);
+        if (link[0] == "plugins" && presentation)
+            presentation->apply_palette(item);
         if (link[0] != "plugins")
             region_items.append({link[0], layout->itemAt(layout->count() - 1)});
-        QObject::connect(item, &QPushButton::clicked, widget, [=] { service->navigate(link[0]); });
+    }
+    if (presentation) {
+        // Keep plugin links outside the reorderable built-in slots and preserve focus on unchanged links.
+        const auto first_page = layout->count();
+        auto *plugins_button = group->buttons().last();
+        const auto sync_pages = [=] {
+            const auto pages = presentation->pages();
+            QMap<QString, QAbstractButton *> existing;
+            for (auto *item : group->buttons()) {
+                if (!item->property("plugin_page").toBool())
+                    continue;
+                const auto section = item->property("navigation_section").toString();
+                if (pages.contains(section)) {
+                    existing.insert(section, item);
+                } else {
+                    group->removeButton(item);
+                    layout->removeWidget(item);
+                    item->hide();
+                    item->deleteLater();
+                }
+            }
+            int position = first_page;
+            auto *previous = plugins_button;
+            for (auto it = pages.begin(); it != pages.end(); ++it) {
+                auto *item = existing.value(it.key());
+                if (!item) {
+                    item = section_button(it.key(), {}, "plugin");
+                    item->setIconSize(previous->iconSize());
+                    item->setProperty("plugin_page", true);
+                    layout->insertWidget(position, item);
+                    presentation->apply_palette(item);
+                    item->show();
+                }
+                auto title = it->title;
+                item->setText(title.replace('&', "&&"));
+                item->setAccessibleName(it->title);
+                item->setToolTip(it->title.toHtmlEscaped() + " (" + it->plugin.toHtmlEscaped() + ")");
+                QWidget::setTabOrder(previous, item);
+                previous = item;
+                ++position;
+            }
+        };
+        QObject::connect(presentation, &PluginPresentation::pages_changed, widget, sync_pages);
+        sync_pages();
     }
     layout->addSpacing(20);
     auto *tag_heading = new QHBoxLayout;

@@ -120,6 +120,8 @@ private slots:
         const auto data = [&](int index) { return result(replies[index]).value("structuredContent").toObject(); };
         QVERIFY(!data(2).contains("grants"));
         QVERIFY(data(2).value("regions").toObject().contains("library"));
+        QVERIFY(data(2).value("features").toArray().contains("ui.pages"));
+        QCOMPARE(data(2).value("limits").toObject().value("pages").toInt(), 8);
         QVERIFY(result(replies[3]).value("isError").toBool());
         QCOMPARE(data(3).value("path").toString(), "panel.elements[0]");
         QVERIFY(data(4).value("valid").toBool());
@@ -135,6 +137,44 @@ private slots:
         QVERIFY(result(replies[10]).value("isError").toBool());
         QCOMPARE(error_code(replies[11]), -32602);
         QCOMPARE(error_code(replies[12]), -32601);
+    }
+
+    void sidebar_pages_in_validation_and_starters() {
+        const QJsonObject manifest{
+            {"id", "sample.test"}, {"version", "1"}, {"name", "Example"}, {"kind", "js"}, {"api_version", 1}};
+        const QJsonObject button{{"type", "button"}, {"id", "refresh"}, {"text", "Refresh"}};
+        const QJsonObject page{{"title", "Tasks"}, {"elements", QJsonArray{button}}};
+        const QJsonObject changes{{"panel", page}, {"pages", QJsonObject{{"tasks", page}, {"old", QJsonValue::Null}}}};
+        QJsonObject replacement;
+        QJsonObject too_many;
+        QJsonObject too_many_removals;
+        for (int i = 0; i < 8; ++i) {
+            const auto added = "new-" + QString::number(i);
+            const auto removed = "old-" + QString::number(i);
+            replacement.insert(added, page);
+            replacement.insert(removed, QJsonValue::Null);
+            too_many.insert(added, page);
+            too_many_removals.insert(removed, QJsonValue::Null);
+        }
+        too_many.insert("extra", page);
+        too_many_removals.insert("extra", QJsonValue::Null);
+        const auto validate = [&](int id, const QJsonObject &pages) {
+            return call(id, "foradeck_validate_ui", {{"changes", QJsonObject{{"panel", page}, {"pages", pages}}}});
+        };
+        auto duplicate = page;
+        duplicate["elements"] = QJsonArray{button, button};
+        exchange(initialize() + call(2, "foradeck_create_plugin", {{"manifest", manifest}, {"changes", changes}}) +
+                 validate(3, replacement) + validate(4, too_many) + validate(5, too_many_removals) + validate(6, {}) +
+                 validate(7, {{"bad/id", QJsonValue::Null}}) + validate(8, {{"tasks", duplicate}}));
+        QCOMPARE(replies.size(), 8);
+        const auto data = [&](int index) { return result(replies[index]).value("structuredContent").toObject(); };
+        const auto script = data(1).value("files").toObject().value("main.js").toString().toUtf8();
+        QCOMPARE(script, "foradeck.ui.publish(" + QJsonDocument(changes).toJson(QJsonDocument::Compact) + ");\n");
+        QVERIFY(data(2).value("valid").toBool());
+        for (int i = 3; i <= 7; ++i) {
+            QVERIFY(result(replies[i]).value("isError").toBool());
+            QCOMPARE(data(i).value("path").toString(), i == 7 ? "pages.tasks.elements[1]" : "pages");
+        }
     }
 
     void rejects_bad_frames_and_recovers_on_the_next_line() {

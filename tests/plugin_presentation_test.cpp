@@ -36,6 +36,7 @@
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolTip>
+#include <QTranslator>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -67,6 +68,8 @@ private slots:
     void atomic_publication_and_per_side_margins();
     void bounded_panel_controls_emit_only_current_interactions();
     void live_panel_updates_preserve_focus_and_ignore_bad_batches();
+    void sidebar_pages_are_scoped_and_atomic();
+    void sidebar_navigation_tracks_active_page();
     void invalid_controls_preserve_panel();
     void custom_palette_roles_and_corners();
     void theme_overrides_only_the_registered_region();
@@ -166,6 +169,152 @@ void PluginPresentationTest::live_panel_updates_preserve_focus_and_ignore_bad_ba
     QVERIFY(rebuilds.isEmpty());
     button->click();
     QCOMPARE(events.size(), 1);
+}
+
+void PluginPresentationTest::sidebar_pages_are_scoped_and_atomic() {
+    PluginPresentation presentation;
+    const QJsonObject control{{"type", "checkbox"}, {"id", "enabled"}, {"text", "Enabled"}, {"value", false}};
+    const QJsonObject panel{{"title", "Settings"}, {"elements", QJsonArray{control}}};
+    QJsonObject pages;
+    for (int i = 0; i < 8; ++i)
+        pages.insert(QString::number(i), panel);
+    const auto publish = [&](const QString &owner, const QJsonObject &changes) {
+        return presentation.publish(owner, "ui.publish", {{"changes", changes}});
+    };
+    QVERIFY(publish("first", {{"pages", pages}, {"panel", panel}}).contains("result"));
+    QVERIFY(publish("second", {{"pages", QJsonObject{{"0", panel}}}}).contains("result"));
+    QCOMPARE(presentation.pages().size(), 9);
+    const QJsonObject extra{{"pages", QJsonObject{{"extra", panel}}}, {"panel", QJsonValue::Null}};
+    QVERIFY(presentation.publish("first", "ui.validate", {{"changes", extra}}).contains("error"));
+    QVERIFY(publish("first", extra).contains("error"));
+    QVERIFY(publish("first", {{"pages", QJsonObject{{"0", QJsonValue::Null}, {"extra", panel}}}}).contains("result"));
+    QCOMPARE(presentation.pages().size(), 9);
+
+    QWidget root;
+    QVERIFY(!presentation.create_panel("first", &root, "0"));
+    const auto box = [&](const QString &owner, const QString &id) {
+        auto *widget = presentation.create_panel(owner, &root, id);
+        return widget ? widget->findChild<QCheckBox *>() : nullptr;
+    };
+    auto *details = box("first", {});
+    auto *page = box("first", "extra");
+    auto *neighbor = box("first", "1");
+    auto *other = box("second", "0");
+    QVERIFY(details && page && neighbor && other);
+    const QJsonObject patch{{"enabled", QJsonObject{{"value", true}}}};
+    const auto update = [&](const QString &id) {
+        return presentation.publish("first", "ui.pages.update", {{"id", id}, {"patch", patch}});
+    };
+    QSignalSpy events(&presentation, &PluginPresentation::interaction);
+    QVERIFY(update({}).contains("error"));
+    QVERIFY(update("0").contains("error"));
+    QVERIFY(update("extra").contains("result"));
+    QVERIFY(page->isChecked() && !details->isChecked() && !neighbor->isChecked() && !other->isChecked());
+    QVERIFY(events.isEmpty());
+    page->click();
+    QCOMPARE(events.size(), 1);
+    QCOMPARE(events.first().first().toString(), "first");
+    QCOMPARE(events.first().last().toJsonObject().value("page").toString(), "extra");
+    details->click();
+    QCOMPARE(events.size(), 2);
+    QVERIFY(!events.last().last().toJsonObject().contains("page"));
+    presentation.remove("first");
+    QCOMPARE(presentation.pages().size(), 1);
+    QVERIFY(!page->isEnabled() && !details->isEnabled() && other->isEnabled());
+}
+
+void PluginPresentationTest::sidebar_navigation_tracks_active_page() {
+    QTemporaryDir profile;
+    QVERIFY(profile.isValid());
+    const auto translation = qEnvironmentVariable("FORADECK_TEST_TRANSLATION");
+    QTranslator translator;
+    if (!translation.isEmpty()) {
+        QVERIFY(translator.load(translation));
+        qApp->installTranslator(&translator);
+    }
+    DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+    service.settings.setValue("appearance/animations", false);
+    service.settings.setValue("appearance/theme", translation.isEmpty() ? "light" : "dark");
+    service.settings.setValue("onboarding/completed", true);
+    service.settings.setValue("shortcuts/global", QString{});
+    service.settings.setValue("shortcuts/overlay", QString{});
+    MainWindow window(service);
+    window.resize(980, 680);
+    window.show();
+    QTRY_VERIFY(service.is_ready());
+    auto *presentation = service.findChild<PluginPresentation *>();
+    auto *navigation = window.findChild<QScrollArea *>("navigation");
+    auto *search = window.findChild<QWidget *>("search_bar");
+    auto *details = window.findChild<QWidget *>("details");
+    QVERIFY(presentation && navigation && search && details);
+    const auto link = [&](const QString &section) -> QPushButton * {
+        for (auto *button : navigation->findChildren<QPushButton *>())
+            if (button->property("navigation_section").toString() == section && button->isVisible())
+                return button;
+        return nullptr;
+    };
+    auto *plugins = link("plugins");
+    QVERIFY(plugins);
+    const bool ru = !translation.isEmpty();
+    const QJsonObject box{
+        {"type", "checkbox"}, {"id", "focus"}, {"value", false}, {"text", ru ? "Режим фокусировки" : "Focus mode"}};
+    const QJsonObject page{{"title", ru ? "Моя панель" : "My dashboard"}, {"elements", QJsonArray{box}}};
+    const auto publish = [&](const QJsonObject &pages) {
+        return presentation->publish("sample.tools", "ui.publish", {{"changes", QJsonObject{{"pages", pages}}}});
+    };
+    QVERIFY(publish({{"home", page}}).contains("result"));
+    const auto home = presentation->pages().firstKey();
+    QTRY_VERIFY(link(home) && link(home)->y() > plugins->y());
+    auto *button = link(home);
+    QCOMPARE(button->text(), page.value("title").toString());
+    QCOMPARE(button->iconSize(), plugins->iconSize());
+    plugins->click();
+    // Qt tabs between groups and uses arrow keys inside an exclusive button group.
+    QCOMPARE(plugins->nextInFocusChain(), button);
+    plugins->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(plugins, Qt::Key_Down);
+    QTRY_COMPARE(window.focusWidget(), button);
+    QTest::keyClick(button, Qt::Key_Space);
+    QCOMPARE(service.section(), home);
+    QVERIFY(button->isChecked() && !plugins->isChecked() && !search->isVisible() && !details->isVisible());
+    const auto visible_box = [&]() -> QCheckBox * {
+        for (auto *panel : window.findChildren<QWidget *>("plugin_panel"))
+            if (panel->isVisible())
+                return panel->findChild<QCheckBox *>();
+        return nullptr;
+    };
+    QTRY_VERIFY(visible_box());
+    auto *original = visible_box();
+    original->click();
+    original->setFocus();
+    auto second = page;
+    second.insert("title", ru ? "Задачи" : "Tasks");
+    QVERIFY(publish({{"tasks", second}}).contains("result"));
+    QCOMPARE(window.focusWidget(), original);
+    QCOMPARE(visible_box(), original);
+    const auto tasks = presentation->pages().lastKey();
+    QTRY_VERIFY(link(tasks));
+    const auto directory = qEnvironmentVariable("FORADECK_TEST_CAPTURES");
+    if (!directory.isEmpty())
+        QVERIFY(window.grab().save(QDir(directory).filePath(ru ? "sidebar-ru.png" : "sidebar-en.png")));
+    link(tasks)->click();
+    QVERIFY(visible_box() && !visible_box()->isChecked());
+    link(home)->click();
+    QVERIFY(visible_box() && visible_box()->isChecked());
+    second["title"] = "A&B <Tools>";
+    QVERIFY(publish({{"home", second}}).contains("result"));
+    QCOMPARE(link(home), button);
+    QVERIFY(button->isChecked() && button->shortcut().isEmpty() && !visible_box()->isChecked());
+    QVERIFY(button->toolTip().contains("&lt;Tools&gt;"));
+    QVERIFY(publish({{"home", QJsonValue::Null}}).contains("result"));
+    QCOMPARE(service.section(), "plugins");
+    QVERIFY(plugins->isChecked() && !link(home) && link(tasks));
+    link(tasks)->click();
+    presentation->remove("sample.tools");
+    QCOMPARE(service.section(), "plugins");
+    QVERIFY(!link(tasks) && plugins->isChecked());
+    link("library")->click();
+    QVERIFY(search->isVisible());
 }
 
 void PluginPresentationTest::wallpaper_is_bounded_and_scoped_data() {

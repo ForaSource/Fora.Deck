@@ -90,6 +90,24 @@ public:
         PluginHost &host;
     };
 
+    class Pages {
+    public:
+        Reply publish(const QString &id, const QJsonObject &page) const {
+            return host.request("ui.pages.publish", {{"id", id}, {"page", page}});
+        }
+        Reply update(const QString &id, const QJsonObject &patch) const {
+            return host.request("ui.pages.update", {{"id", id}, {"patch", patch}});
+        }
+        Unsubscribe on_interaction(Handler handler) const {
+            return host.subscribe("ui.pages.interaction", std::move(handler));
+        }
+
+    private:
+        friend class PluginHost;
+        explicit Pages(PluginHost &host) : host(host) {}
+        PluginHost &host;
+    };
+
     class Ui {
     public:
         Reply validate(const QJsonObject &changes) const { return host.request("ui.validate", {{"changes", changes}}); }
@@ -97,6 +115,7 @@ public:
         Themes themes() const { return Themes(host); }
         Regions regions() const { return Regions(host); }
         Panels panels() const { return Panels(host); }
+        Pages pages() const { return Pages(host); }
 
     private:
         friend class PluginHost;

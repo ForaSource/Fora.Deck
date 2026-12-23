@@ -30,6 +30,41 @@
 namespace {
 using namespace ui_helpers;
 
+bool is_plugin_section(const QString &section) {
+    return section == "plugins" || section.startsWith("plugin:");
+}
+
+// Build controls only for the open page. The presentation retains values between visits.
+class PluginPageView final : public QScrollArea {
+    quint64 revision = 0;
+
+public:
+    PluginPageView() { setWidgetResizable(true); }
+
+    void clear() {
+        // A native handler may replace its own page inside a control's signal.
+        if (auto *old = takeWidget()) {
+            revision = 0;
+            old->hide();
+            old->setParent(this);
+            old->setEnabled(false);
+            old->deleteLater();
+        }
+    }
+
+    void display(PluginPresentation &presentation, const PluginPresentation::Page &page) {
+        if (revision == page.revision)
+            return;
+        clear();
+        auto *content = presentation.create_panel(page.plugin, viewport(), page.id);
+        if (!content)
+            return;
+        revision = page.revision;
+        setWidget(content);
+        content->setAutoFillBackground(false);
+    }
+};
+
 QWidget *shell(const ui_context &context, QWidget *const parent) {
     auto *service = static_cast<DesktopService *>(context.service);
     auto *widget = new QFrame(parent);
@@ -53,11 +88,15 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
     pages->addWidget(context.registry->create("file_workspace", context, pages));
     pages->addWidget(context.registry->create("workspaces", context, pages));
     auto *plugin_manager = context.window->findChild<PluginManager *>(QString{}, Qt::FindDirectChildrenOnly);
+    auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly);
+    PluginPageView *plugin_page = nullptr;
     if (plugin_manager) {
         auto *plugins = scroll(plugin_manager->create_page(pages));
         // QScrollArea enables auto-fill on its child, masking the themed workspace around the panels.
         plugins->widget()->setAutoFillBackground(false);
         pages->addWidget(plugins);
+        plugin_page = new PluginPageView;
+        pages->addWidget(plugin_page);
     }
     auto *transition = new PageTransition(pages);
     body->addWidget(transition, 1);
@@ -111,16 +150,35 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
         new LibrarySplitter(*context.settings, navigation, center, context.registry->create("details", context, widget),
                             widget, [service] { return !service->profile_busy() && !service->restart_required(); });
     root->addWidget(splitter);
-    if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
+    if (presentation)
         presentation->apply_region(
             "shell", widget,
             {{"search", body->itemAt(body->indexOf(search_bar))}, {"pages", body->itemAt(body->indexOf(transition))}},
             body);
-    QObject::connect(service, &DesktopService::navigation_changed, widget, [=] {
+    const auto show_section = [=] {
         const auto section = service->section();
-        const bool show_search = section != "workspaces" && section != "plugins";
+        const bool show_search = section != "workspaces" && !is_plugin_section(section);
         if (search_bar->isHidden() == show_search)
             search_bar->setVisible(show_search);
+        if (plugin_page && section.startsWith("plugin:")) {
+            const auto available = presentation->pages();
+            const auto page = available.constFind(section);
+            if (page == available.constEnd()) {
+                service->navigate("plugins");
+                return;
+            }
+            if (pages->currentWidget() == plugin_page) {
+                plugin_page->display(*presentation, *page);
+            } else {
+                transition->transition_to(
+                    [&] {
+                        plugin_page->display(*presentation, *page);
+                        pages->setCurrentWidget(plugin_page);
+                    },
+                    0, true);
+            }
+            return;
+        }
         const int next = service->file_search_active()                ? 3
                          : section == "scenarios"                     ? 1
                          : section == "files"                         ? 2
@@ -130,8 +188,17 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
         if (next == pages->currentIndex())
             return;
         const int direction = next == 3 ? 1 : pages->currentIndex() == 3 ? -1 : 0;
-        transition->transition_to([=] { pages->setCurrentIndex(next); }, direction, next == 3);
-    });
+        transition->transition_to(
+            [=] {
+                pages->setCurrentIndex(next);
+                if (plugin_page)
+                    plugin_page->clear();
+            },
+            direction, next == 3);
+    };
+    QObject::connect(service, &DesktopService::navigation_changed, widget, show_section);
+    if (presentation)
+        QObject::connect(presentation, &PluginPresentation::pages_changed, widget, show_section);
     return widget;
 }
 }
@@ -567,7 +634,7 @@ void MainWindow::update_layout() {
         for (auto *splitter : centralWidget()->findChildren<QSplitter *>("library_splitter"))
             if (auto *library = dynamic_cast<LibrarySplitter *>(splitter))
                 library->update_layout(service.section() != "scenarios" && service.section() != "workspaces" &&
-                                       service.section() != "plugins");
+                                       !is_plugin_section(service.section()));
 }
 
 void MainWindow::show_library() {

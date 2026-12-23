@@ -27,6 +27,7 @@
 #include <QStyleOptionButton>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <utility>
 
 #include "appearance.h"
 #include "NotificationBanner.h"
@@ -529,7 +530,8 @@ struct PluginPresentation::State {
 
     QHash<QString, QJsonObject> themes;
     QHash<QString, QHash<QString, QJsonObject>> layouts;
-    QHash<QString, Panel> panels;
+    // The empty page ID is reserved for the panel in the plugin's details.
+    QMap<QPair<QString, QString>, Panel> panels;
     QHash<QString, QString> chosen_regions;
     QString chosen_theme;
     QString image_owner;
@@ -699,14 +701,25 @@ QJsonObject PluginPresentation::publish(const QString &plugin, const QString &me
         if (params.size() != 1 || !params.value(key).isObject())
             return error("invalid_input");
         changes = params;
-    } else if (method == "ui.panels.update") {
-        const auto current = state->panels.constFind(plugin);
+    } else if (method == "ui.pages.publish") {
+        if (params.size() != 2 || !params.contains("page"))
+            return error("invalid_input");
+        changes.insert("pages", QJsonObject{{params.value("id").toString(), params.value("page")}});
+    } else if (method == "ui.panels.update" || method == "ui.pages.update") {
+        const bool page = method == "ui.pages.update";
+        const auto id = page ? params.value("id").toString() : QString{};
+        if (params.size() != (page ? 2 : 1) || (page && id.isEmpty()))
+            return error("invalid_input");
+        const auto current = state->panels.constFind({plugin, id});
         if (current == state->panels.constEnd())
             return error("not_found");
         const auto panel = patched_panel(current->description, params.value("patch").toObject());
-        if (params.size() != 1 || panel.isEmpty())
+        if (panel.isEmpty())
             return error("invalid_input");
-        changes.insert("panel", panel);
+        if (page)
+            changes.insert("pages", QJsonObject{{id, panel}});
+        else
+            changes.insert("panel", panel);
     } else if (method == "ui.regions.publishLayout") {
         const auto region = params.value("region").toString();
         if (!region_items().contains(region))
@@ -719,7 +732,14 @@ QJsonObject PluginPresentation::publish(const QString &plugin, const QString &me
     }
 
     // Validate before touching state. A bad panel must not partially replace a theme or layout.
-    const auto issue = foradeck::plugin_api::validate_ui(changes);
+    const auto pages = changes.value("pages").toObject();
+    QStringList active_pages;
+    if (!pages.isEmpty()) {
+        const auto &panels = state->panels;
+        for (auto it = panels.upperBound({plugin, {}}); it != panels.end() && it.key().first == plugin; ++it)
+            active_pages.append(it.key().second);
+    }
+    const auto issue = foradeck::plugin_api::validate_ui(changes, active_pages);
     if (!issue.isEmpty())
         return {{"error", issue}};
     if (method == "ui.validate")
@@ -740,25 +760,34 @@ QJsonObject PluginPresentation::publish(const QString &plugin, const QString &me
     const auto layouts = changes.value("layouts").toObject();
     for (auto it = layouts.constBegin(); it != layouts.constEnd(); ++it)
         apply(state->layouts[it.key()], it.value());
-    if (changes.contains("panel")) {
-        const auto panel = changes.value("panel");
-        if (panel.isNull()) {
-            if (state->panels.remove(plugin))
-                updated = true;
-        } else {
-            auto current = state->panels.find(plugin);
-            if (current == state->panels.end() || current->description != panel.toObject()) {
-                if (!updated && current != state->panels.end() &&
-                    same_panel_structure(current->description, panel.toObject())) {
-                    current->description = panel.toObject();
-                    emit panel_updated(plugin, panel.toObject().value("elements").toArray());
-                } else {
-                    state->panels.insert(plugin, {++state->next_id, panel.toObject()});
-                    updated = true;
-                }
+    // Commit the whole batch before notifying any widget, including live control updates.
+    QList<QPair<quint64, QJsonArray>> patches;
+    const auto apply_panel = [&](const QString &id, const QJsonValue &value) {
+        const auto key = qMakePair(plugin, id);
+        if (value.isNull())
+            return state->panels.remove(key) > 0;
+        const auto panel = value.toObject();
+        auto current = state->panels.find(key);
+        if (current != state->panels.end() && same_panel_structure(current->description, panel)) {
+            if (current->description != panel) {
+                current->description = panel;
+                patches.append({current->revision, panel.value("elements").toArray()});
             }
+            return false;
         }
-    }
+        state->panels.insert(key, {++state->next_id, panel});
+        return true;
+    };
+    if (changes.contains("panel") && apply_panel({}, changes.value("panel")))
+        updated = true;
+    bool pages_updated = false;
+    for (auto it = pages.begin(); it != pages.end(); ++it)
+        if (apply_panel(it.key(), it.value()))
+            pages_updated = true;
+    for (const auto &[revision, rows] : std::as_const(patches))
+        emit panel_updated(revision, rows);
+    if (pages_updated)
+        emit pages_changed();
     if (updated) {
         refresh();
         emit changed();
@@ -770,7 +799,10 @@ void PluginPresentation::remove(const QString &plugin) {
     if (state->image_owner == plugin)
         set_background_image({}, {});
     bool updated = state->themes.remove(plugin) > 0;
-    updated = (state->panels.remove(plugin) > 0) || updated;
+    updated = (state->panels.remove({plugin, {}}) > 0) || updated;
+    const auto removed_pages = state->panels.removeIf([&](auto it) { return it.key().first == plugin; });
+    if (removed_pages)
+        emit pages_changed();
     for (auto &layouts : state->layouts)
         updated = (layouts.remove(plugin) > 0) || updated;
     if (state->chosen_theme == plugin) {
@@ -892,26 +924,50 @@ QJsonObject PluginPresentation::widget_palette(const QWidget &widget) {
     return widget.property(palette_property).toJsonObject();
 }
 
-QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent) const {
-    const auto current = state->panels.constFind(plugin);
+QMap<QString, PluginPresentation::Page> PluginPresentation::pages() const {
+    QMap<QString, Page> result;
+    for (auto it = state->panels.constBegin(); it != state->panels.constEnd(); ++it) {
+        const auto &[plugin, id] = it.key();
+        if (!id.isEmpty())
+            result.insert("plugin:" + plugin + ':' + id,
+                          {plugin, id, it->description.value("title").toString(), it->revision});
+    }
+    return result;
+}
+
+QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent, const QString &page) const {
+    const auto key = qMakePair(plugin, page);
+    const auto current = state->panels.constFind(key);
     if (current == state->panels.constEnd() || !parent)
         return nullptr;
     const State::Panel panel = *current;
     auto *result = new QWidget(parent);
     auto *layout = new QVBoxLayout(result);
     auto *title = panel_label(panel.description.value("title").toString(), result);
-    title->setProperty("subheading", true);
+    title->setProperty(page.isEmpty() ? "subheading" : "heading", true);
     layout->addWidget(title);
-    const auto is_current = [this, plugin, revision = panel.revision] {
-        const auto entry = state->panels.constFind(plugin);
+    if (!page.isEmpty()) {
+        auto *owner = panel_label(plugin, result);
+        owner->setProperty("muted", true);
+        layout->addWidget(owner);
+        layout->addSpacing(12);
+    }
+    const auto is_current = [this, key, revision = panel.revision] {
+        const auto entry = state->panels.constFind(key);
         return entry != state->panels.constEnd() && entry->revision == revision;
     };
-    connect(this, &PluginPresentation::changed, result, [result, is_current] {
-        if (!is_current()) {
-            result->setEnabled(false);
-            result->hide();
-        }
-    });
+    connect(this, page.isEmpty() ? &PluginPresentation::changed : &PluginPresentation::pages_changed, result,
+            [result, is_current] {
+                if (!is_current()) {
+                    result->setEnabled(false);
+                    result->hide();
+                }
+            });
+    const auto send = [this, plugin, page](QJsonObject event) {
+        if (!page.isEmpty())
+            event.insert("page", page);
+        emit interaction(plugin, event);
+    };
     result->setObjectName("plugin_panel");
     const auto elements = panel.description.value("elements").toArray();
     for (qsizetype index = 0; index < elements.size(); ++index) {
@@ -926,8 +982,8 @@ QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent
                 label->setProperty("muted", true);
             layout->addWidget(label);
             connect(this, &PluginPresentation::panel_updated, label,
-                    [label, plugin, index, is_current](const QString &owner, const QJsonArray &rows) {
-                        if (owner == plugin && is_current())
+                    [label, revision = panel.revision, index, is_current](quint64 changed, const QJsonArray &rows) {
+                        if (changed == revision && is_current())
                             label->setText(rows.at(index).toObject().value("text").toString());
                     });
             continue;
@@ -941,11 +997,11 @@ QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent
         }
         const auto id = element.value("id").toString();
         const auto initial = element.value("value");
-        const auto change = [this, plugin, id, index, is_current](const QJsonValue &selected) {
+        const auto change = [this, key, id, index, is_current, send](const QJsonValue &selected) {
             if (!is_current())
                 return;
             // The management page can rebuild without a new publication. Preserve only this session's UI state.
-            auto &description = state->panels[plugin].description;
+            auto &description = state->panels[key].description;
             auto rows = description.value("elements").toArray();
             auto updated = rows.at(index).toObject();
             if (updated.value("value") == selected)
@@ -953,7 +1009,7 @@ QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent
             updated.insert("value", selected);
             rows[index] = updated;
             description.insert("elements", rows);
-            emit interaction(plugin, {{"id", id}, {"type", "change"}, {"value", selected}});
+            send({{"id", id}, {"type", "change"}, {"value", selected}});
         };
         QWidget *control = nullptr;
         QLabel *caption_label = nullptr;
@@ -961,9 +1017,9 @@ QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent
             if (type == "button") {
                 auto *button = new PanelAction<QPushButton>(caption, result);
                 button->setAutoDefault(false);
-                connect(button, &QPushButton::clicked, this, [this, plugin, id, is_current] {
+                connect(button, &QPushButton::clicked, this, [send, id, is_current] {
                     if (is_current())
-                        emit interaction(plugin, {{"id", id}, {"type", "click"}});
+                        send({{"id", id}, {"type", "click"}});
                 });
                 control = button;
             } else {
@@ -1007,26 +1063,30 @@ QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent
         control->setEnabled(element.value("enabled").toBool(true));
         layout->addWidget(control);
         // A live update keeps the widget, focus, scroll position and any in-progress edit intact.
-        connect(this, &PluginPresentation::panel_updated, control, [=](const QString &owner, const QJsonArray &rows) {
-            if (owner != plugin || !is_current())
-                return;
-            const auto row = rows.at(index).toObject();
-            const auto next = row.value("value");
-            const QSignalBlocker block(control);
-            control->setEnabled(row.value("enabled").toBool(true));
-            if (auto *progress = qobject_cast<QProgressBar *>(control)) {
-                caption_label->setText(progress_caption(row));
-                progress->setAccessibleName(row.value("text").toString());
-                progress->setValue(next.toInt());
-            } else if (auto *box = qobject_cast<QCheckBox *>(control)) {
-                box->setChecked(next.toBool());
-            } else if (auto *combo = qobject_cast<QComboBox *>(control)) {
-                combo->setCurrentIndex(combo->findData(next.toString()));
-            } else if (auto *number = qobject_cast<QSpinBox *>(control); number && number->value() != next.toInt()) {
-                number->setValue(next.toInt());
-            }
-        });
+        connect(this, &PluginPresentation::panel_updated, control,
+                [=, revision = panel.revision](quint64 changed, const QJsonArray &rows) {
+                    if (changed != revision || !is_current())
+                        return;
+                    const auto row = rows.at(index).toObject();
+                    const auto next = row.value("value");
+                    const QSignalBlocker block(control);
+                    control->setEnabled(row.value("enabled").toBool(true));
+                    if (auto *progress = qobject_cast<QProgressBar *>(control)) {
+                        caption_label->setText(progress_caption(row));
+                        progress->setAccessibleName(row.value("text").toString());
+                        progress->setValue(next.toInt());
+                    } else if (auto *box = qobject_cast<QCheckBox *>(control)) {
+                        box->setChecked(next.toBool());
+                    } else if (auto *combo = qobject_cast<QComboBox *>(control)) {
+                        combo->setCurrentIndex(combo->findData(next.toString()));
+                    } else if (auto *number = qobject_cast<QSpinBox *>(control);
+                               number && number->value() != next.toInt()) {
+                        number->setValue(next.toInt());
+                    }
+                });
     }
+    if (!page.isEmpty())
+        layout->addStretch();
     return result;
 }
 

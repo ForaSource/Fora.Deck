@@ -26,6 +26,7 @@ No catalog permissions are needed. Never attach your actual photo, settings, pro
 | A personal picture | `theme.wallpaper.image` with positioning only | Choose the picture under **Plugins → My plugins** in the enabled theme's details. |
 | Rearrange existing controls | `layouts` keyed by region | Select the region provider in **Plugins**. Theme selection is independent. |
 | Own options, progress and actions | `panel` and `ui.panels.onInteraction` | Open the plugin's details. Changes last for the current session. |
+| A dedicated page in the main window | [`ui.pages.publish` and `ui.pages.onInteraction`](#sidebar-pages) | Select the page title below **Plugins** in the sidebar. |
 
 Section 5 explains the exact shapes. To get a fresh copy of this guide use **Plugins → Create with AI… → Save guide…**.
 The same dialog shows the optional local MCP configuration. Share the Markdown file, keeping the
@@ -62,9 +63,9 @@ when they affect the solution. Never ask for a database, access token or real pr
 | Goal | Choice and reason |
 | --- | --- |
 | Theme, icon tint, gradient, user picture, spacing, existing slot order | JavaScript. No catalog access needed. |
-| A small panel with counts, browsing or user-confirmed edits | JavaScript. The host supplies the UI, data and confirmation. |
+| A panel or sidebar page with counts, browsing or user-confirmed edits | JavaScript. The host supplies the UI, data and confirmation. |
 | Reuse an audited C++ calculation library or do substantial local computation | Consider C++ only after explaining full process access and confirming the user accepts it and can match the host build. |
-| Custom pages, text input widgets, tray commands, hotkeys, launch actions, persistent plugin storage or web requests | No such public API v1 method. Offer a supported subset, such as preset buttons. State the gap if it changes the idea. |
+| Standalone windows, custom widgets, text inputs, tray commands, hotkeys, launch actions, persistent plugin storage or web requests | No such public API v1 method. Offer a supported subset, such as preset buttons. State the gap if it changes the idea. |
 
 JavaScript runs in an isolated Qt JavaScript worker. C++ runs inside Fora.Deck and can access the user's
 files, profile and system or crash the app. It has the same documented presentation API. Do not switch
@@ -181,7 +182,7 @@ Rely on the outcome of each operation even if a grant was present earlier.
 
 Use **Plugins → Permissions… → Manual** after approving a JS plugin. Select the collection, check only
 the operations needed and choose **Save**. Presets can grant access across several collections.
-Themes, layouts and panels themselves need no catalog grants. Native sessions have all catalog
+Themes, layouts, panels and sidebar pages need no catalog grants. Native sessions have all catalog
 capabilities. Still read only necessary fields and use the proposal flow for changes.
 
 Every returned record includes string `id` and opaque `revision`. Numeric IDs are decimal strings.
@@ -210,7 +211,7 @@ Do not interpret missing fields as empty data or overwrite them.
   Catch rejected Promises and inspect `error.code`. Use JSON-compatible parameters only.
 - `const off = collection.onChanged(handler)` gives an invalidation signal. Reread permitted data,
   reset pagination and coalesce concurrent refreshes. Call `off()` when replacing the subscription.
-  Never submit an edit from this event. `panels.onInteraction` uses the same unsubscribe pattern.
+  Never submit an edit from this event. `panels.onInteraction` and `pages.onInteraction` use the same unsubscribe pattern.
 - JS limits include 32 pending requests, 128 subscriptions, 512 KiB per request and 2 MiB per frame.
   Each direction shares 64 messages and 4 MiB per second across traffic. Avoid polling, unbounded
   Promise batches, busy loops and rapid publication. Excess traffic can terminate the session.
@@ -218,8 +219,8 @@ Do not interpret missing fields as empty data or overwrite them.
 ## 4. Proposing a change
 
 Each change goes through Fora.Deck's preview and confirmation. Explain the affected record and
-linked data in advance. For JS, one click on the plugin's own panel button opens a five-second window
-for one proposal attempt. Prepare the record before the click. Submit immediately in the handler.
+linked data in advance. In JS, a click on a button in the plugin's panel or sidebar page allows one
+proposal attempt within five seconds. Prepare the record before the click. Submit immediately in the handler.
 A failed attempt can consume the click. The user can take time to review the dialog.
 
 | Method on the collection | Required JS grants on that collection |
@@ -324,9 +325,9 @@ Use `foradeck.ui.publish(changes)` to validate again and apply it in one step. E
 `error.code` and, when available, `error.path` and `error.reason`, for example `panel.elements[1]` or
 `theme.regions.library.palette.accent`. Array positions start at zero.
 
-The object contains one or more of `theme`, `panel` and `layouts`. Each supplied theme, panel or named
-layout replaces that entire description. Omit a key to keep it. Use `null` to withdraw your own
-theme, panel or individual region layout. Other providers and the user's choices stay independent.
+The object contains one or more of `theme`, `panel`, `pages` and `layouts`. Each supplied theme, panel,
+named page or region layout replaces its entire description. Omit a key to keep it. Use `null` to withdraw
+your own theme, panel, individual page or region layout. Other providers and the user's choices stay independent.
 For example, the following is a **changes object**, with no manifest or executable code.
 
 ```json
@@ -393,6 +394,44 @@ whole request. Only the following fields may change in a patch.
 Republish the complete panel to change titles, button captions, bounds, choices, IDs or order.
 Keep a reference to your own current options. The host can rebuild a panel when the plugin list
 changes. Disabling the package discards its in-memory control values.
+
+### Sidebar pages
+
+Use `foradeck.ui.pages.publish(id, {title, elements})` to add a page below **Plugins** and above **My tags**.
+The title labels the sidebar button. Selecting it opens the page in the main window with the library search
+and details hidden. The plugin can still publish a separate panel in its details. Check for `"ui.pages"`
+in the `features` array from `foradeck.describe()` when targeting older hosts.
+
+Page IDs follow the control ID rules and belong to the plugin. Each page has its own control IDs.
+Use the [panel elements](#panels) and [patch fields](#update-controls-in-place) above.
+`ui.pages.onInteraction` receives the usual click and change events with an extra `page` field.
+Use `event.page` to identify the page and `event.id` to identify its control.
+
+For a counter that needs no catalog access, replace `main.js` in section 2 with this script.
+
+```js
+const pages = foradeck.ui.pages;
+let count = 0;
+pages.onInteraction(event => {
+    if (event.page === "counter" && event.type === "click" && event.id === "add") {
+        ++count;
+        pages.update("counter", {total: {text: String(count)}});
+    }
+});
+pages.publish("counter", {
+    title: "Click counter",
+    elements: [
+        {type: "label", id: "total", text: "0"},
+        {type: "button", id: "add", text: "Add one"}
+    ]
+});
+```
+
+Republish the same ID to rename a page or replace its controls. To change several pages together, pass
+a nonempty `pages` object to `ui.publish`. For example, `foradeck.ui.publish({pages: {counter: null}})`
+removes the counter alone. Each request can publish up to eight pages and remove up to eight.
+A plugin can have up to eight pages at once (`limits.pages`). Stopping the plugin removes its pages.
+If the active page disappears, Fora.Deck returns to **Plugins**.
 
 ### Theme
 
@@ -645,6 +684,10 @@ or system dependencies. Avoid writable library search paths. Never replace the a
   `host.describe()`, `host.ui().validate(changes)`, `host.ui().publish(changes)` and
   `host.ui().panels().update(patch)` also return futures.
   On an older host, handle `unknown_method` before using extension features.
+- To put the native counter in the sidebar, subscribe with `host.ui().pages().on_interaction`
+  and check `event.value("page") == "counter"` in the handler. Publish the rows with
+  `current_host->ui().pages().publish("counter", {{"title", "Counter"}, {"elements", rows}})`.
+  Use `host.ui().pages().update("counter", patch)` to change controls with IDs in place.
 - Use the host and views only on the GUI thread between `start` and `stop`. Unsubscribe, stop work
   and invalidate pending callbacks on shutdown. Do not let exceptions cross the plugin boundary.
   Never block the GUI waiting for a future. Use a QObject context and guard lifetime and session
@@ -682,7 +725,9 @@ another panel replaces the counter panel.
    JS starts and stops immediately when isolation works. For trusted C++ choose **Enable after restart**,
    confirm trust and fully restart. Look for **Running** and the selected plugin's details.
 4. Verify the intended result. For the page viewer try denied read, empty data, 11 workspaces, Next
-   and First. For the counter try Add one, Reset and restart. For a theme or layout select it,
+   and First. For the native counter try Add one, Reset and restart. For the JS counter select
+   **Click counter** below **Plugins**, click **Add one** and verify the count survives switching
+   pages. Stop the plugin and check that the sidebar entry disappears. For a theme or layout select it,
    check readability and switch back. For proposals cancel first and verify nothing changed.
    Approve one harmless change in test data, then verify it survives restart.
 5. Disable before replacing files. Fully exit before changing native code. Retain the old pair outside
@@ -817,6 +862,24 @@ public:
         PluginHost &host;
     };
 
+    class Pages {
+    public:
+        Reply publish(const QString &id, const QJsonObject &page) const {
+            return host.request("ui.pages.publish", {{"id", id}, {"page", page}});
+        }
+        Reply update(const QString &id, const QJsonObject &patch) const {
+            return host.request("ui.pages.update", {{"id", id}, {"patch", patch}});
+        }
+        Unsubscribe on_interaction(Handler handler) const {
+            return host.subscribe("ui.pages.interaction", std::move(handler));
+        }
+
+    private:
+        friend class PluginHost;
+        explicit Pages(PluginHost &host) : host(host) {}
+        PluginHost &host;
+    };
+
     class Ui {
     public:
         Reply validate(const QJsonObject &changes) const { return host.request("ui.validate", {{"changes", changes}}); }
@@ -824,6 +887,7 @@ public:
         Themes themes() const { return Themes(host); }
         Regions regions() const { return Regions(host); }
         Panels panels() const { return Panels(host); }
+        Pages pages() const { return Pages(host); }
 
     private:
         friend class PluginHost;

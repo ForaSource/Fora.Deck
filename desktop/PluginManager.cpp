@@ -668,7 +668,7 @@ PluginManager::PluginManager(DesktopService &service, QWidget &window, const boo
         if (const auto session = sessions.find(id); session != sessions.end()) {
             // Only an explicit button press can authorize one proposal, never a setting change.
             session->second->interaction = data.value("type") == "click" ? QDeadlineTimer(5000) : QDeadlineTimer();
-            send_event(session->second, "ui.panels.interaction", data);
+            send_event(session->second, data.contains("page") ? "ui.pages.interaction" : "ui.panels.interaction", data);
         }
     });
     prioritize_startup_theme = startup_theme && !application_paths::startup_check();

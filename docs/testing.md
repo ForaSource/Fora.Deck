@@ -4,7 +4,7 @@ These are existing checks and release scenarios. Run the relevant checks for the
 
 ## Existing automated checks
 
-The application builds without `examples/`. CMake registers `plugin_native_test` when the native example is present and `plugin_javascript_test` when both the JavaScript workspace and Violet Mark examples are present.
+The application builds without `examples/`. CMake registers `plugin_native_test` when the native example is present and `plugin_javascript_test` when the JavaScript workspace, session counter and Violet Mark examples are present.
 
 CTest is enabled by default with `BUILD_TESTING=ON` and requires Qt Test matching the application Qt. Tests use temporary profiles/local fixtures; they do not require real GitHub/Steam access or the user's catalog. Linux portal testing runs inside its own `dbus-run-session`.
 
@@ -178,7 +178,10 @@ Multi-config Windows builds place the executable under `tests/<configuration>/`.
 
 - On the Plugins page, save the authoring guide and compare it with the embedded MCP resource.
   Check the local server with the [MCP configuration](plugins.md#local-mcp-server) from the installed build.
-  Confirm that a malformed UI batch leaves the previous layout, theme and panel unchanged.
+  Confirm that a malformed UI batch leaves the previous layout, theme, pages and panel unchanged.
+- Enable the [session counter](../examples/plugins/javascript-pages), select **Counter** below **Plugins**
+  and click **Add one**. Switch to the library and back, check the count, then disable the plugin and
+  verify the sidebar entry disappears.
 - Test large text, narrow windows, keyboard navigation and a panel update during editing.
   For backgrounds, try PNG and JPEG, a corrupt file, extreme aspect ratios, both themes, list and
   card views, replacement, removal, disabling and a changed package digest. Keep original files intact.

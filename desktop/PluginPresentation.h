@@ -5,6 +5,7 @@
 #include <QColor>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QMap>
 #include <QObject>
 #include <QStringList>
 
@@ -32,6 +33,13 @@ public:
         QLayoutItem *item;
     };
 
+    struct Page {
+        QString plugin;
+        QString id;
+        QString title;
+        quint64 revision;
+    };
+
     explicit PluginPresentation(QObject *parent = nullptr);
     ~PluginPresentation() override;
 
@@ -52,7 +60,8 @@ public:
     bool has_background(const QString &region) const;
     void paint_background(QWidget &target, const QString &region) const;
     static QJsonObject widget_palette(const QWidget &widget);
-    QWidget *create_panel(const QString &plugin, QWidget *parent) const;
+    QMap<QString, Page> pages() const;
+    QWidget *create_panel(const QString &plugin, QWidget *parent, const QString &page = {}) const;
 
     // The host chooses each root, box layout and movable item. A null box uses the root layout.
     void apply_region(const QString &region, QWidget *widget, const QList<RegionSlot> &items = {},
@@ -60,7 +69,8 @@ public:
 
 signals:
     void changed();
-    void panel_updated(const QString &plugin, const QJsonArray &elements);
+    void pages_changed();
+    void panel_updated(quint64 revision, const QJsonArray &elements);
     void background_changed();
     void interaction(const QString &plugin, const QJsonObject &data) const;
 };

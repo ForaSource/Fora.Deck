@@ -138,6 +138,11 @@ constexpr auto bootstrap = R"JS(
                 publish: (panel) => request('ui.panels.publish', {panel}),
                 update: (patch) => request('ui.panels.update', {patch}),
                 onInteraction: (handler) => subscribe('ui.panels.interaction', handler)
+            }),
+            pages: freeze({
+                publish: (id, page) => request('ui.pages.publish', {id, page}),
+                update: (id, patch) => request('ui.pages.update', {id, patch}),
+                onInteraction: (handler) => subscribe('ui.pages.interaction', handler)
             })
         })
     })});

@@ -14,6 +14,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProcess>
 #include <QPushButton>
 #include <QScopeGuard>
@@ -331,6 +332,84 @@ private slots:
         QTRY_VERIFY(current_panel("click permission_denied"));
         QVERIFY(!window.findChild<QDialog *>());
         QVERIFY(service.catalog().tags.isEmpty());
+    }
+
+    void sidebar_page_handles_interactions_until_disabled() {
+        if (!can_run_javascript())
+            QSKIP("This environment cannot create the required bubblewrap namespaces");
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        const QDir root(profile.path());
+        QVERIFY(root.mkpath("addons/pages"));
+        const QDir target(root.filePath("addons/pages"));
+        const QDir source(QString::fromUtf8(SAMPLE_JS_DIR) + "/../javascript-pages");
+        for (const auto *name : {"manifest.json", "main.js"})
+            QVERIFY(QFile::copy(source.filePath(name), target.filePath(name)));
+
+        const auto translation = qEnvironmentVariable("FORADECK_TEST_TRANSLATION");
+        const bool ru = !translation.isEmpty();
+        QTranslator translator;
+        if (ru) {
+            QVERIFY(translator.load(translation));
+            qApp->installTranslator(&translator);
+        }
+        DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+        service.settings.setValue("interface/language", ru ? "ru" : "en");
+        service.settings.setValue("appearance/theme", ru ? "dark" : "light");
+        service.settings.setValue("appearance/animations", false);
+        service.settings.setValue("onboarding/completed", true);
+        service.settings.setValue("shortcuts/global", QString{});
+        service.settings.setValue("shortcuts/overlay", QString{});
+        MainWindow window(service);
+        window.resize(1152, 840);
+        window.show();
+        QTRY_VERIFY(service.is_ready());
+        auto *navigation = window.findChild<QScrollArea *>("navigation");
+        auto *details = window.findChild<QScrollArea *>("plugin_details");
+        QVERIFY(navigation && details);
+        QPushButton *plugins = nullptr;
+        for (auto *button : navigation->findChildren<QPushButton *>())
+            if (button->property("navigation_section").toString() == "plugins")
+                plugins = button;
+        QVERIFY(plugins);
+        const auto page_button = [navigation, ru]() -> QPushButton * {
+            for (auto *button : navigation->findChildren<QPushButton *>())
+                if (button->property("navigation_section").isValid() && button->text() == (ru ? "Счётчик" : "Counter"))
+                    return button;
+            return nullptr;
+        };
+        const auto toggle = [details] { return details->widget()->findChild<QCheckBox *>(); };
+        plugins->click();
+        QTRY_VERIFY(toggle() && toggle()->isVisible() && !toggle()->isChecked());
+        QVERIFY(!page_button());
+        toggle()->click();
+        QTRY_VERIFY(page_button() && page_button()->isVisible() &&
+                    page_button()->mapTo(navigation, QPoint()).y() > plugins->mapTo(navigation, QPoint()).y());
+        page_button()->click();
+        QTRY_VERIFY(page_button() && page_button()->isChecked() && !details->isVisible());
+        auto *panel = window.findChild<QWidget *>("plugin_panel");
+        QVERIFY(panel && panel->isVisible());
+        QPointer<QLabel> status;
+        for (auto *label : panel->findChildren<QLabel *>())
+            if (label->text() == "0")
+                status = label;
+        const auto actions = panel->findChildren<QPushButton *>();
+        QCOMPARE(actions.size(), 2);
+        QVERIFY(status && !actions.last()->isEnabled());
+        actions.first()->click();
+        QTRY_VERIFY(status && status->text() == "1");
+        QVERIFY(actions.last()->isEnabled());
+        const auto directory = qEnvironmentVariable("FORADECK_TEST_CAPTURES");
+        if (!directory.isEmpty())
+            QVERIFY(window.grab().save(QDir(directory).filePath(ru ? "counter-ru.png" : "counter-en.png")));
+        actions.last()->click();
+        QTRY_VERIFY(status && status->text() == "0");
+        QVERIFY(!actions.last()->isEnabled());
+
+        plugins->click();
+        QTRY_VERIFY(toggle() && toggle()->isVisible() && toggle()->isChecked());
+        toggle()->click();
+        QTRY_VERIFY(!page_button());
     }
 
     void startup_theme_first_frame_data() {

@@ -54,6 +54,11 @@ The details pane labels JavaScript packages as isolated and C++ API v1 packages 
 Enable the package from **Plugins**. JavaScript starts or stops immediately. C++ changes take effect
 after restarting Fora.Deck. A changed package requires approval again.
 
+If the plugin publishes [sidebar pages](plugin-authoring.md#sidebar-pages), their titles appear below
+**Plugins** and above **My tags**. Select a title to open its page in the main window. The plugin's
+details and permissions remain under **Plugins**. Stopping the plugin removes its pages. If the page
+you were viewing disappears, Fora.Deck returns to **Plugins**.
+
 A JavaScript plugin can change presentation without reading personal data. Open **Permissions…** for an approved
 plugin. **Presets** offers no catalog access, basic read access, and basic read access with permission to propose
 additions and edits. **Manual** lets you select a collection and adjust its permissions individually, including
@@ -79,8 +84,9 @@ Use the guide from the target build. API v1 remains compatible with older plugin
 hosts may lack newer methods and fields. For example, check `typeof foradeck.describe === "function"`
 before requesting the capabilities, language and permission keys of the current session.
 
-Start from the [JavaScript example](../examples/plugins/javascript) or the
-[C++ example](../examples/plugins/native). The manifest contains `id`, `name`, `version`, `api_version: 1`
+Try the [session counter](../examples/plugins/javascript-pages) for a sidebar page that needs no
+catalog access. For a workspace list in the plugin's details, see the [JavaScript example](../examples/plugins/javascript)
+or the [C++ example](../examples/plugins/native). The manifest contains `id`, `name`, `version`, `api_version: 1`
 and `kind: "js"` or `kind: "cpp"`. Identifiers use lowercase ASCII letters, digits, dots and hyphens.
 Use `name` for the default plugin name and optionally add `name_ru` for Russian. For a package that publishes a
 theme, `theme_name` and `theme_name_ru` supply labels for the theme selector. Russian uses `theme_name_ru` if
@@ -111,7 +117,7 @@ Numeric IDs are decimal strings, and tag IDs are names.
 `onChanged(handler)` signals that the collection should be reread and returns a function to unsubscribe.
 
 `proposeCreate(draft)`, `proposeUpdate(target, patch)` and `proposeRemove(target)` submit proposals.
-From JavaScript, submit one proposal within five seconds of an explicit click on your panel's button.
+From JavaScript, submit one proposal within five seconds of a button click in your panel or sidebar page.
 Changing a setting or receiving a collection event cannot authorize a proposal.
 Updating or removing an existing record also requires the collection's basic read permission.
 Each proposal resolves once, with `status: "applied"` after persistence or `status: "cancelled"` on cancellation.
@@ -140,16 +146,21 @@ If a request reports `resource_limit`, reduce concurrency and avoid an immediate
 
 The [presentation recipes](plugin-authoring.md#5-presentation-recipes) specify all fields and limits.
 No catalog permission is needed for presentation. Start with `foradeck.describe()` for the region and
-slot names supported by this build. Check a proposal with `ui.validate({theme, panel, layouts})`.
+slot names supported by this build. Check a proposal with `ui.validate({theme, panel, pages, layouts})`.
 `ui.publish` accepts the same object and applies all changes together. An error includes a code
 and, for descriptor errors, the location and reason. A failed request preserves the last working UI.
-Omit unchanged descriptions and use `null` to withdraw your own theme, panel or individual named layout.
+Omit unchanged descriptions and use `null` to withdraw your own theme, panel, individual page or region layout.
 
 `ui.panels.publish({title, elements})` supports labels, headings, separators, progress indicators,
 buttons, checkboxes, bounded numbers and single-choice lists. `ui.panels.onInteraction(handler)`
 receives a `click` with a button ID or a `change` with the control ID and value. Use
 [`ui.panels.update`](plugin-authoring.md#update-controls-in-place) to change values, text or enabled
 state in place by ID. Panel values live in the current session. A complete replacement supplies its own values.
+
+`ui.pages.publish(id, {title, elements})` creates a [sidebar page](plugin-authoring.md#sidebar-pages)
+with the same controls. Use `ui.pages.update(id, patch)` for in-place changes and
+`ui.pages.onInteraction(handler)` for events. The event includes both the page ID (`page`) and the control ID (`id`).
+
 `ui.themes.publish(theme)` provides bounded
 palette and font roles. `ui.regions.publishLayout(region, layout)` provides margins, spacing and the order
 of supported built-in slots. Select a published theme in **Settings → Appearance → Theme**. Select region

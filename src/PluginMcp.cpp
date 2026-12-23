@@ -65,7 +65,7 @@ const QList<tool> tools{
     {"foradeck_describe", "List API features, UI regions, slots, controls and limits. No profile data.", {}},
     {"foradeck_guide", "Read the standalone plugin authoring manual with examples and the C++ SDK.", {}},
     {"foradeck_validate_ui",
-     "Check a ui.publish changes object (theme, layouts, panel) without applying it.",
+     "Check a ui.publish changes object (theme, layouts, panel, pages) without applying it.",
      {"changes"}},
     {"foradeck_validate_manifest",
      "Check an API v1 manifest against this host. No loading or installation.",
