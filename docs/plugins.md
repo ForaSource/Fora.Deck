@@ -216,7 +216,7 @@ An empty entry, such as `menus: {}`, opts into styling that surface with the top
 | Entry | Applies to |
 | --- | --- |
 | `main` | The main window and its regions. |
-| `popups` | Fora.Deck dialogs, including routine confirmation and input dialogs, and the Quick Search window. |
+| `popups` | Fora.Deck dialogs, including **Plugins → Create with AI…**, routine confirmation and input dialogs, and the Quick Search window. |
 | `menus` | Context menus, submenus, and Qt dropdown lists. |
 | `tooltips` | Qt tooltips shown from Fora.Deck controls. |
 

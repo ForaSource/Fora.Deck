@@ -123,8 +123,10 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "QWidget%1[card=\"true\"], QWidget%1[panel=\"true\"], QAbstractItemView%1, QLineEdit%1, QComboBox%1, "
                 "QAbstractSpinBox%1, QKeySequenceEdit%1, QTextEdit%1, QPlainTextEdit%1, QWidget%1#page_transition, "
                 "QScrollArea%1, QWidget%1#settings_categories { background-color: %3; }\n"
-                "QScrollArea%1 > QWidget%1, QScrollArea%1 > QWidget%1 > QWidget%1, QScrollArea%1#settings_navigation "
-                "{ background-color: transparent; }\n"
+                "QScrollArea%1 > QWidget%1, QScrollArea%1 > QWidget%1 > QWidget%1, QScrollArea%1#settings_navigation, "
+                "QScrollArea%1#plugin_authoring_content { background-color: transparent; }\n"
+                "QPlainTextEdit%1#plugin_mcp_config { border-color: %9; }\n"
+                "QPlainTextEdit%1#plugin_mcp_config:focus { border-color: %4; }\n"
                 "QPlainTextEdit%1[rounded_surface=\"true\"] { background-color: %6; border: 1px solid %2; }\n"
                 "QListWidget%1#plugin_list, QScrollArea%1#plugin_details { background-color: %6; border-color: %9; }\n"
                 "QWidget#plugins_page QLabel%1#plugin_icon, QWidget#plugins_page QLabel%1#plugin_origin { "
@@ -274,7 +276,8 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                          .arg(scope, outline);
         if (palette.contains("focus"))
             style += QStringLiteral("QLineEdit%1:focus, QComboBox%1:focus, QAbstractSpinBox%1:focus, "
-                                    "QPlainTextEdit%1:focus, QTextEdit%1:focus, QCheckBox%1:focus, "
+                                    "QPlainTextEdit%1:focus, QPlainTextEdit%1#plugin_mcp_config:focus, "
+                                    "QTextEdit%1:focus, QCheckBox%1:focus, "
                                     "QPushButton%1:focus:!checked, QToolButton%1:focus "
                                     "{ border-color: %2; }\n")
                          .arg(scope, palette.value("focus").toString());

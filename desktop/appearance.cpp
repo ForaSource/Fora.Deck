@@ -568,6 +568,9 @@ void appearance::apply(const QSettings &settings) {
         QListWidget#plugin_list { padding: 4px; }
         QAbstractScrollArea[rounded_surface="true"], QDialog#application_tags_dialog QScrollArea { border-radius: 12px; }
         QPlainTextEdit[rounded_surface="true"] { padding: 6px; }
+        QPlainTextEdit#plugin_mcp_config { background: %3; border: 1px solid %6; border-radius: 8px; padding: 8px;
+            font-family: "Consolas", "DejaVu Sans Mono", "@fixed_font@"; selection-background-color: %7; selection-color: %1; }
+        QPlainTextEdit#plugin_mcp_config:focus { border-color: %16; }
         QScrollBar:vertical { background: transparent; border: none; width: 12px; margin: 6px 3px; }
         QScrollBar::handle:vertical { background: %18; border: none; min-height: 32px; border-radius: 3px; }
         QScrollBar::handle:vertical:hover { background: %19; }
@@ -640,6 +643,7 @@ void appearance::apply(const QSettings &settings) {
                       QString::number(scaled(settings, 12)), dark ? "#ED9398" : "#B73548", selection_border.name(),
                       selection_top.name(), dark ? "#555960" : "#B3BAC4", dark ? "#7B8491" : "#8994A3");
     style.replace("@font_family@", font.family());
+    style.replace("@fixed_font@", QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
     style.replace("@inspector@", dark ? "#242930" : "#F7F8FA");
     style.replace("@input_border@", palette.color(QPalette::Dark).name());
     style.replace("@success@", dark ? "#7CCDA6" : "#237A55");

@@ -252,13 +252,20 @@ void show_authoring_tools(DesktopService &service, QWidget *parent) {
     auto *dialog = new QDialog(parent);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setObjectName("plugin_authoring_dialog");
-    dialog->setProperty("foradeckPluginProtected", true);
     dialog->setWindowTitle(message("Create a plugin with AI"));
+    const int gap = appearance::scaled(service.settings, 12);
+    const int margin = appearance::scaled(service.settings, 20);
     auto *layout = new QVBoxLayout(dialog);
+    layout->setContentsMargins(margin, margin, margin, margin);
+    layout->setSpacing(gap);
     auto *body = new QWidget;
-    auto *sections = ui_helpers::settings_layout(body, message("Plugin authoring guide"));
-    sections->addWidget(label(message(
-        "Attach the guide to a chat and describe your idea. It includes the API, examples and installation steps.")));
+    auto *sections = new QVBoxLayout(body);
+    sections->setContentsMargins(0, 0, 0, 0);
+    sections->setSpacing(gap);
+    sections->addWidget(label(message("Plugin authoring guide"), "application_title"));
+    sections->addWidget(label(message("Attach the guide to a chat and describe your idea. It includes the API, "
+                                      "examples and installation steps."),
+                              "muted"));
     auto *save = ui_helpers::button(message("Save guide…"), "primary", "download");
     save->setObjectName("save_plugin_guide");
     sections->addWidget(save, 0, Qt::AlignLeft);
@@ -281,9 +288,10 @@ void show_authoring_tools(DesktopService &service, QWidget *parent) {
     });
 
     ui_helpers::settings_section(sections, message("Local MCP server"));
-    sections->addWidget(
-        label(message("For compatible clients, add this entry to your MCP configuration. The server checks plugin "
-                      "designs without opening your library. Keep the local path private.")));
+    sections->addWidget(label(message("If your client supports MCP, add this configuration to check plugin designs "
+                                      "without opening your library."),
+                              "muted"));
+    auto *actions = new QHBoxLayout;
     try {
         const auto image = application_paths::appimage_file();
         const auto executable = image.isEmpty() ? QCoreApplication::applicationFilePath() : image;
@@ -294,10 +302,16 @@ void show_authoring_tools(DesktopService &service, QWidget *parent) {
         config->setAccessibleName(message("MCP configuration"));
         config->setReadOnly(true);
         config->setTabChangesFocus(true);
-        config->setMinimumHeight(config->fontMetrics().lineSpacing() * 6);
+        config->setMinimumHeight(config->fontMetrics().lineSpacing() * 6 + 2 * gap);
         sections->addWidget(config, 1);
+        auto *privacy = new QHBoxLayout;
+        privacy->setSpacing(gap / 2);
+        privacy->addWidget(plugin_icon("lock", 2 * gap));
+        privacy->addWidget(label(message("Keep this configuration private. It contains a local path."), "caption"), 1);
+        sections->addLayout(privacy);
         auto *copy = ui_helpers::button(message("Copy configuration"), nullptr, "copy");
-        sections->addWidget(copy, 0, Qt::AlignLeft);
+        copy->setObjectName("copy_plugin_config");
+        actions->addWidget(copy);
         QObject::connect(copy, &QPushButton::clicked, dialog, [config] {
             config->selectAll();
             config->copy();
@@ -306,12 +320,17 @@ void show_authoring_tools(DesktopService &service, QWidget *parent) {
     } catch (const std::exception &) {
         sections->addWidget(label(message("The application path is unavailable. Restart Fora.Deck to try again.")));
     }
-    layout->addWidget(ui_helpers::scroll(body));
+    auto *area = ui_helpers::scroll(body);
+    area->setObjectName("plugin_authoring_content");
+    body->setAutoFillBackground(false);
+    layout->addWidget(area, 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-    layout->addWidget(buttons);
+    actions->addStretch();
+    actions->addWidget(buttons);
+    layout->addLayout(actions);
     const auto available = dialog->screen()->availableGeometry().size() - QSize(32, 64);
-    dialog->resize(QSize(appearance::scaled(service.settings, 610), appearance::scaled(service.settings, 570))
+    dialog->resize(QSize(appearance::scaled(service.settings, 640), appearance::scaled(service.settings, 590))
                        .boundedTo(available));
     dialog->open();
 }

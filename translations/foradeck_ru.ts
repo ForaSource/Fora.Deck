@@ -4054,8 +4054,12 @@ Qt: %4
         <translation>Локальный MCP-сервер</translation>
     </message>
     <message>
-        <source>For compatible clients, add this entry to your MCP configuration. The server checks plugin designs without opening your library. Keep the local path private.</source>
-        <translation>Если ваш клиент поддерживает MCP, добавьте эту запись в его настройки. Сервер проверяет оформление плагина без доступа к библиотеке. Не публикуйте локальный путь.</translation>
+        <source>If your client supports MCP, add this configuration to check plugin designs without opening your library.</source>
+        <translation>Если клиент поддерживает MCP, добавьте эти настройки. Сервер проверит оформление плагина без доступа к библиотеке.</translation>
+    </message>
+    <message>
+        <source>Keep this configuration private. It contains a local path.</source>
+        <translation>Не публикуйте эти настройки. В них указан локальный путь.</translation>
     </message>
     <message>
         <source>MCP configuration</source>

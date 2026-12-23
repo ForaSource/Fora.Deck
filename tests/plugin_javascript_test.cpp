@@ -190,14 +190,16 @@ private slots:
         });
         QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
         DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
-        service.settings.setValue("appearance/theme", translation.isEmpty() ? "dark" : "light");
+        service.settings.setValue(
+            "appearance/theme", qEnvironmentVariable("FORADECK_TEST_THEME", translation.isEmpty() ? "dark" : "light"));
+        service.settings.setValue("appearance/text_scale", qEnvironmentVariable("FORADECK_TEST_SCALE", "100").toInt());
         appearance::apply(service.settings);
         QWidget host;
         PluginManager manager(service, host);
         auto *page = manager.create_page(&host);
         auto *open = page->findChild<QPushButton *>("plugin_authoring");
         QVERIFY(open);
-        page->resize(540, 720);
+        page->resize(appearance::scaled(service.settings, 540), appearance::scaled(service.settings, 720));
         page->show();
         host.resize(page->size());
         host.show();
@@ -207,7 +209,7 @@ private slots:
             QCOMPARE(open->text(), QStringLiteral("Создать с ИИ…"));
         open->click();
         auto *dialog = page->findChild<QDialog *>("plugin_authoring_dialog");
-        QVERIFY(dialog && dialog->property("foradeckPluginProtected").toBool());
+        QVERIFY(dialog && dialog->isVisible());
         auto *config = dialog->findChild<QPlainTextEdit *>("plugin_mcp_config");
         QVERIFY(config && config->isReadOnly());
         const auto settings = QJsonDocument::fromJson(config->toPlainText().toUtf8()).object();
@@ -216,8 +218,6 @@ private slots:
         QCOMPARE(QDir::fromNativeSeparators(server.value("command").toString()),
                  QCoreApplication::applicationFilePath());
         QCOMPARE(server.size(), 2);
-        auto *save = dialog->findChild<QPushButton *>("save_plugin_guide");
-        QVERIFY(save);
         const auto captures = qEnvironmentVariable("FORADECK_TEST_CAPTURES");
         if (!captures.isEmpty()) {
             QCoreApplication::processEvents();
@@ -225,14 +225,64 @@ private slots:
             QVERIFY(dialog->grab().save(QDir(captures).filePath(QStringLiteral("authoring-%1.png").arg(language))));
             QVERIFY(page->grab().save(QDir(captures).filePath(QStringLiteral("plugins-%1.png").arg(language))));
         }
+        const auto original_text = config->palette().color(QPalette::Text);
+        QTest::keyClick(dialog, Qt::Key_Escape);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(!page->findChild<QDialog *>("plugin_authoring_dialog"));
+
+        auto *presentation = service.findChild<PluginPresentation *>();
+        QVERIFY(presentation);
+        const QJsonObject palette{{"background", "#1c1526"},
+                                  {"surface", "#2d223a"},
+                                  {"text", "#f3ecfa"},
+                                  {"accent", "#bc94eb"},
+                                  {"accentText", "#251535"}};
+        const QJsonObject surfaces{{"popups", QJsonObject{{"palette", palette}}}};
+        QVERIFY(presentation->publish("custom", "ui.themes.publish", {{"theme", QJsonObject{{"surfaces", surfaces}}}})
+                    .contains("result"));
+        service.settings.setValue("appearance/plugin_theme", "custom");
+        emit service.appearance_changed();
+        open->click();
+        QCoreApplication::processEvents();
+        dialog = page->findChild<QDialog *>("plugin_authoring_dialog");
+        QVERIFY(dialog && dialog->isVisible());
+        config = dialog->findChild<QPlainTextEdit *>("plugin_mcp_config");
+        auto *save = dialog->findChild<QPushButton *>("save_plugin_guide");
+        QVERIFY(save && config && config->isReadOnly());
+        QCOMPARE(dialog->property("foradeckPluginCaptionColor").value<QColor>(), QColor("#1c1526"));
+        QCOMPARE(config->palette().color(QPalette::Text), QColor("#f3ecfa"));
+        QCOMPARE(save->palette().color(QPalette::Button), QColor("#bc94eb"));
+        if (!captures.isEmpty())
+            QVERIFY(dialog->grab().save(QDir(captures).filePath("authoring-themed.png")));
+        auto *copy = dialog->findChild<QPushButton *>("copy_plugin_config");
+        auto *area = dialog->findChild<QScrollArea *>("plugin_authoring_content");
+        QVERIFY(copy && area);
+        dialog->resize(380, 330);
+        QCoreApplication::processEvents();
+        QCOMPARE(area->horizontalScrollBar()->maximum(), 0);
+        QVERIFY(dialog->rect().contains(copy->geometry()));
+        config->setFocus();
+        QTest::keyClick(config, Qt::Key_Tab);
+        QVERIFY(copy->hasFocus());
+        if (QGuiApplication::platformName() == "offscreen") {
+            QTest::keyClick(copy, Qt::Key_Space);
+            QCOMPARE(QApplication::clipboard()->text(), config->toPlainText());
+        }
+        if (!captures.isEmpty())
+            QVERIFY(dialog->grab().save(QDir(captures).filePath("authoring-narrow.png")));
         const auto path = profile.filePath("Example guide.md");
         save->click();
         auto *picker = dialog->findChild<QFileDialog *>();
         QVERIFY(picker);
+        QVERIFY(dialog->property("foradeckPluginThemeScope").isValid());
+        QVERIFY(!picker->property("foradeckPluginThemeScope").isValid());
         picker->reject();
         QVERIFY(dialog->isVisible());
         QVERIFY(!QFileInfo::exists(path));
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        presentation->remove("custom");
+        QCOMPARE(config->palette().color(QPalette::Text), original_text);
+        QVERIFY(!dialog->property("foradeckPluginCaptionColor").isValid());
         save->click();
         picker = dialog->findChild<QFileDialog *>();
         QVERIFY(picker);
