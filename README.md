@@ -17,6 +17,7 @@
 <p align="center">
   <a href="#features">Features</a> ·
   <a href="#get-foradeck">Download</a> ·
+  <a href="https://youtu.be/V-z24bTVl7s">Watch the 32-second demo</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
@@ -30,6 +31,49 @@ Organize them with tags, find them from a compact launcher, and open everything 
 
 Give your browser both `#work` and `#personal`, keep development tools under `#dev`, and find a document without leaving search.
 Your catalog and settings stay on your computer. The interface supports English and Russian.
+
+<table align="center">
+  <tr>
+    <th width="50%">App library</th>
+    <th width="50%">Launch scenarios</th>
+  </tr>
+  <tr>
+    <td align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/library_dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/library_light.png">
+        <img src="assets/screenshots/library_light.png" alt="App cards with favorites, tags and launch options" width="300">
+      </picture>
+    </td>
+    <td align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/scenarios_dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/scenarios_light.png">
+        <img src="assets/screenshots/scenarios_light.png" alt="Four apps set to launch in order with delays" width="300">
+      </picture>
+    </td>
+  </tr>
+  <tr>
+    <th width="50%">Quick search</th>
+    <th width="50%">Workspaces</th>
+  </tr>
+  <tr>
+    <td align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/quick_search_dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/quick_search_light.png">
+        <img src="assets/screenshots/quick_search_light.png" alt="Quick search results for the #design tag" width="300">
+      </picture>
+    </td>
+    <td align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/workspaces_dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/workspaces_light.png">
+        <img src="assets/screenshots/workspaces_light.png" alt="Website workspace with three apps, a folder, a PDF and a link" width="300">
+      </picture>
+    </td>
+  </tr>
+</table>
 
 ## Features
 
