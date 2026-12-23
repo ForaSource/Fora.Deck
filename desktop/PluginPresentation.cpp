@@ -4,6 +4,8 @@
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QBoxLayout>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -16,15 +18,20 @@
 #include <QMenu>
 #include <QPainter>
 #include <QPointer>
+#include <QProgressBar>
 #include <QPushButton>
-#include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QSet>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QStyleOptionButton>
 #include <QTemporaryDir>
 #include <QTimer>
 
 #include "appearance.h"
 #include "NotificationBanner.h"
+#include "plugin_background.h"
+#include "PluginApi.h"
 #include "PluginPresentation.h"
 
 namespace {
@@ -32,68 +39,12 @@ constexpr auto scope_property = "foradeckPluginThemeScope";
 constexpr auto root_property = "foradeckPluginThemeRoot";
 constexpr auto protected_property = "foradeckPluginProtected";
 constexpr auto palette_property = "foradeckPluginPalette";
-const QRegularExpression hex_color(QStringLiteral("\\A#[0-9A-Fa-f]{6}\\z"));
-
-const QHash<QString, QStringList> &region_items() {
-    static const QHash<QString, QStringList> items{
-        {"shell", {"search", "pages"}},
-        {"navigation", {"library", "favorites", "running", "scenarios", "workspaces", "files"}},
-        {"search_bar", {"toolbar", "results", "tools"}},
-        {"library", {"toolbar", "progress", "results", "footer"}},
-        {"my_files", {"toolbar", "entries"}},
-        {"file_workspace", {"toolbar", "results", "footer", "status"}},
-        {"details", {"identity", "actions", "metadata"}},
-        {"scenarios", {"list", "detail"}},
-        {"workspaces", {"list", "actions", "details"}},
-        {"quick_search", {"search", "mode", "results", "shortcuts"}},
-        {"settings", {"categories", "pages"}},
-        {"editors", {"body", "actions"}},
-    };
-    return items;
-}
+using foradeck::plugin_api::contrast;
+using foradeck::plugin_api::luminance;
+using foradeck::plugin_api::region_items;
 
 QJsonObject error(const QString &code) {
     return {{"error", QJsonObject{{"code", code}}}};
-}
-
-bool only_keys(const QJsonObject &object, std::initializer_list<QString> allowed) {
-    for (auto iter = object.constBegin(); iter != object.constEnd(); ++iter)
-        if (std::ranges::find(allowed, iter.key()) == allowed.end())
-            return false;
-    return true;
-}
-
-bool integer_in_range(const QJsonValue &value, const int minimum, const int maximum) {
-    if (!value.isDouble())
-        return false;
-    const auto number = value.toDouble();
-    return number >= minimum && number <= maximum && std::trunc(number) == number;
-}
-
-bool valid_text(const QJsonValue &value, const qsizetype limit, const bool multiline = false) {
-    if (!value.isString())
-        return false;
-    const auto text = value.toString();
-    if (text.size() > limit || text.trimmed().isEmpty() || (multiline && text.count('\n') > 8))
-        return false;
-    return std::ranges::none_of(text, [multiline](const QChar character) {
-        return character.category() == QChar::Other_Format ||
-               (character.category() == QChar::Other_Control && !(multiline && character == '\n'));
-    });
-}
-
-double luminance(const QColor &color) {
-    const auto linear = [](const double component) {
-        return component <= 0.04045 ? component / 12.92 : std::pow((component + 0.055) / 1.055, 2.4);
-    };
-    return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF()) + 0.0722 * linear(color.blueF());
-}
-
-double contrast(const QColor &first, const QColor &second) {
-    const auto first_luminance = luminance(first);
-    const auto second_luminance = luminance(second);
-    const auto [low, high] = std::minmax(first_luminance, second_luminance);
-    return (high + 0.05) / (low + 0.05);
 }
 
 QColor mix_color(const QColor &first, const QColor &second, const double amount) {
@@ -102,161 +53,18 @@ QColor mix_color(const QColor &first, const QColor &second, const double amount)
                             first.blueF() + (second.blueF() - first.blueF()) * amount);
 }
 
-bool valid_theme_style(const QJsonObject &theme) {
-    if (theme.isEmpty() || !only_keys(theme, {"palette", "font"}))
-        return false;
-    if (theme.contains("palette")) {
-        const auto palette = theme.value("palette").toObject();
-        const QStringList roles{"background", "surface", "text", "accent", "accentText"};
-        if (!only_keys(palette,
-                       {"background", "surface", "text", "accent", "accentText", "selectionMarker", "favorite"}))
-            return false;
-        for (const auto &role : roles)
-            if (!hex_color.match(palette.value(role).toString()).hasMatch())
-                return false;
-        const QColor background(palette.value("background").toString());
-        const QColor surface(palette.value("surface").toString());
-        const QColor text(palette.value("text").toString());
-        const QColor accent(palette.value("accent").toString());
-        const QColor accent_text(palette.value("accentText").toString());
-        if (contrast(text, background) < 4.5 || contrast(text, surface) < 4.5 || contrast(accent, accent_text) < 4.5 ||
-            contrast(accent, background) < 3 || contrast(accent, surface) < 3)
-            return false;
-        if (palette.contains("selectionMarker")) {
-            const auto marker = palette.value("selectionMarker").toString();
-            if (!hex_color.match(marker).hasMatch() || contrast(QColor(marker), accent) < 3)
-                return false;
-        }
-        if (palette.contains("favorite")) {
-            const auto value = palette.value("favorite").toString();
-            const QColor favorite(value);
-            if (!hex_color.match(value).hasMatch() || contrast(favorite, background) < 3 ||
-                contrast(favorite, surface) < 3)
-                return false;
-        }
-    }
-    if (theme.contains("font")) {
-        const auto font = theme.value("font").toObject();
-        if (font.isEmpty() || !only_keys(font, {"family", "size"}))
-            return false;
-        static const QStringList families{"system", "sans-serif", "serif", "monospace"};
-        if (font.contains("family") && !families.contains(font.value("family").toString()))
-            return false;
-        if (font.contains("size") && !integer_in_range(font.value("size"), 12, 22))
-            return false;
-    }
-    return true;
-}
-
-bool valid_icon_colors(const QJsonObject &colors) {
-    static const QRegularExpression icon_name(QStringLiteral("\\A[a-z][a-z0-9_]{0,31}\\z"));
-    if (colors.isEmpty() || colors.size() > 96)
-        return false;
-    for (auto iter = colors.constBegin(); iter != colors.constEnd(); ++iter)
-        if (!icon_name.match(iter.key()).hasMatch() || !hex_color.match(iter.value().toString()).hasMatch())
-            return false;
-    return true;
-}
-
-bool valid_image_style(const QJsonValue &value, const bool branding) {
-    const auto style = value.toObject();
-    if (style.isEmpty() || (branding ? !only_keys(style, {"mark", "color", "wordmarkTextColor", "wordmarkDotColor"})
-                                     : !only_keys(style, {"color", "selectedColor", "colors"})))
-        return false;
-    for (auto iter = style.constBegin(); iter != style.constEnd(); ++iter) {
-        if (iter.key() == "mark") {
-            const auto mark = iter.value().toString();
-            if (mark != "fora-deck" && mark != "forasource")
-                return false;
-        } else if (iter.key() == "colors") {
-            if (!valid_icon_colors(iter.value().toObject()))
-                return false;
-        } else if (!hex_color.match(iter.value().toString()).hasMatch()) {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool valid_theme(const QJsonObject &theme) {
-    if (theme.isEmpty() || !only_keys(theme, {"palette", "font", "surfaces", "icons", "branding"}))
-        return false;
-    auto defaults = theme;
-    const auto surfaces = defaults.take("surfaces");
-    const auto icons = defaults.take("icons");
-    const auto branding = defaults.take("branding");
-    if ((!icons.isUndefined() && !valid_image_style(icons, false)) ||
-        (!branding.isUndefined() && !valid_image_style(branding, true)))
-        return false;
-    if (!defaults.isEmpty() && !valid_theme_style(defaults))
-        return false;
-    if (surfaces.isUndefined())
-        return true;
-    const auto overrides = surfaces.toObject();
-    if (overrides.isEmpty() || !only_keys(overrides, {"main", "popups", "menus", "tooltips"}))
-        return false;
-    for (const auto &style : overrides)
-        if (!style.isObject() || (!style.toObject().isEmpty() && !valid_theme_style(style.toObject())))
-            return false;
-    return true;
-}
-
-QJsonObject surface_style(const QJsonObject &theme, const QString &surface) {
+QJsonObject surface_style(const QJsonObject &theme, const QString &surface, const QString &region = {}) {
     auto style = theme;
     style.remove("icons");
     style.remove("branding");
-    const auto overrides = style.take("surfaces").toObject().value(surface).toObject();
-    for (auto iter = overrides.constBegin(); iter != overrides.constEnd(); ++iter)
-        style.insert(iter.key(), iter.value());
+    style.remove("wallpaper");
+    const auto surface_defaults = style.take("surfaces").toObject().value(surface).toObject();
+    const auto overrides = style.take("regions").toObject().value(region).toObject();
+    // Replace complete role groups to keep contrast checks valid after inheritance.
+    for (const auto &group : {surface_defaults, overrides})
+        for (auto it = group.constBegin(); it != group.constEnd(); ++it)
+            style.insert(it.key(), it.value());
     return style;
-}
-
-bool valid_layout(const QString &region, const QJsonObject &layout) {
-    if (layout.isEmpty() || !only_keys(layout, {"spacing", "margin", "order"}))
-        return false;
-    for (const auto *key : {"spacing", "margin"})
-        if (layout.contains(key) && !integer_in_range(layout.value(key), 0, 24))
-            return false;
-    if (layout.contains("order")) {
-        const auto expected = region_items().value(region);
-        const auto order = layout.value("order").toArray();
-        if (expected.isEmpty() || order.size() != expected.size())
-            return false;
-        QSet<QString> seen;
-        for (const auto &item : order) {
-            const auto id = item.toString();
-            if (!expected.contains(id) || seen.contains(id))
-                return false;
-            seen.insert(id);
-        }
-    }
-    return true;
-}
-
-bool valid_panel(const QJsonObject &panel) {
-    static const QRegularExpression element_id(QStringLiteral("\\A[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}\\z"));
-    const auto elements = panel.value("elements").toArray();
-    if (!only_keys(panel, {"title", "elements"}) || !valid_text(panel.value("title"), 80) || elements.isEmpty() ||
-        elements.size() > 24)
-        return false;
-    QSet<QString> button_ids;
-    for (const auto &value : elements) {
-        const auto element = value.toObject();
-        const auto type = element.value("type").toString();
-        if (type == "label") {
-            if (!only_keys(element, {"type", "text"}) || !valid_text(element.value("text"), 500, true))
-                return false;
-        } else if (type == "button") {
-            const auto id = element.value("id").toString();
-            if (!only_keys(element, {"type", "text", "id"}) || !valid_text(element.value("text"), 80) ||
-                !element_id.match(id).hasMatch() || button_ids.contains(id))
-                return false;
-            button_ids.insert(id);
-        } else {
-            return false;
-        }
-    }
-    return true;
 }
 
 bool protected_widget(const QWidget &widget) {
@@ -294,8 +102,10 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
         const auto foreground = QColor(palette.value("text").toString()).name();
         const auto accent = QColor(palette.value("accent").toString()).name();
         const auto accent_text = QColor(palette.value("accentText").toString()).name();
-        const auto muted = mix_color(QColor(surface), QColor(foreground), 0.55).name();
-        const auto outline = mix_color(QColor(surface), QColor(foreground), 0.30).name();
+        const auto muted =
+            palette.value("mutedText").toString(mix_color(QColor(surface), QColor(foreground), 0.55).name());
+        const auto outline =
+            palette.value("outline").toString(mix_color(QColor(surface), QColor(foreground), 0.30).name());
         // The bundled checkbox glyph is dark. Use the lighter color from the validated accent pair.
         const auto check_fill = luminance(QColor(accent)) >= luminance(QColor(accent_text)) ? accent : accent_text;
         style +=
@@ -437,6 +247,20 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                                 "QFrame%1#inspector_separator, QFrame%1#settings_divider { background-color: %7; }\n")
                      .arg(scope, pressed_fill, accent_text, muted, progress_fill, surface, outline);
 
+        if (palette.contains("mutedText"))
+            style += QStringLiteral("QLabel%1[muted=\"true\"], QLabel%1[caption=\"true\"] { color: %2; }\n")
+                         .arg(scope, muted);
+        if (palette.contains("outline"))
+            style += QStringLiteral("QLineEdit%1, QComboBox%1, QAbstractSpinBox%1, QPlainTextEdit%1, "
+                                    "QTextEdit%1, QPushButton%1:enabled:!hover:!pressed:!checked:!focus "
+                                    "{ border-color: %2; }\n")
+                         .arg(scope, outline);
+        if (palette.contains("focus"))
+            style += QStringLiteral("QLineEdit%1:focus, QComboBox%1:focus, QAbstractSpinBox%1:focus, "
+                                    "QPlainTextEdit%1:focus, QTextEdit%1:focus, QCheckBox%1:focus, "
+                                    "QPushButton%1:focus:!checked, QToolButton%1:focus "
+                                    "{ border-color: %2; }\n")
+                         .arg(scope, palette.value("focus").toString());
         if (!chevron.isEmpty())
             style += QStringLiteral("QComboBox%1::down-arrow { image: url(\"%2\"); }\n").arg(scope, chevron);
         if (region == "shell")
@@ -444,7 +268,7 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                                     "QSplitter%1#library_splitter { background-color: %3; }\n")
                          .arg(scope, surface, background);
         if (region == "shell" || region == "navigation" || region == "settings" || region == "editors" ||
-            region == "main_window" || region == "popups")
+            region == "main_window" || region == "popups" || theme.contains("regionBackground"))
             style += QStringLiteral("QWidget%1 { background-color: %2; }\n").arg(root, background);
         if (region == "host_palette")
             style += QStringLiteral("QDialog%1 { background-color: %2; }\n").arg(root, background);
@@ -460,6 +284,16 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
         if (region == "details")
             style += QStringLiteral("QScrollArea%1#details { background-color: %2; }\n").arg(root, surface);
     }
+    const auto corners = theme.value("corners").toObject();
+    if (corners.contains("controls"))
+        style += QStringLiteral("QPushButton%1, QLineEdit%1, QComboBox%1, QAbstractSpinBox%1, "
+                                "QPlainTextEdit%1, QTextEdit%1 { border-radius: %2px; }\n")
+                     .arg(scope)
+                     .arg(corners.value("controls").toInt());
+    if (corners.contains("cards"))
+        style += QStringLiteral("QWidget%1[card=\"true\"], QWidget%1[panel=\"true\"] { border-radius: %2px; }\n")
+                     .arg(scope)
+                     .arg(corners.value("cards").toInt());
     if (font.contains("family")) {
         const auto family = font.value("family").toString();
         if (family != "system")
@@ -543,7 +377,11 @@ void refresh_layout(RegionScope &scope, const QJsonObject &layout) {
         const auto margin = layout.value("margin").toInt();
         box->setContentsMargins(margin, margin, margin, margin);
     } else {
-        box->setContentsMargins(defaults.margins);
+        const auto margins = layout.value("margins").toObject();
+        box->setContentsMargins(margins.value("left").toInt(defaults.margins.left()),
+                                margins.value("top").toInt(defaults.margins.top()),
+                                margins.value("right").toInt(defaults.margins.right()),
+                                margins.value("bottom").toInt(defaults.margins.bottom()));
     }
     auto order = defaults.order;
     const auto custom = layout.value("order").toArray();
@@ -557,14 +395,130 @@ void refresh_layout(RegionScope &scope, const QJsonObject &layout) {
         scope.defaults.reset();
 }
 
+// A single long token must wrap inside the details pane, including at a large text scale.
+class PanelLabel final : public QLabel {
+    static constexpr int wrap = Qt::TextWordWrap | Qt::TextWrapAnywhere;
+
+public:
+    using QLabel::QLabel;
+
+    int heightForWidth(int width) const override {
+        return std::max(
+            QLabel::heightForWidth(width),
+            fontMetrics().boundingRect(QRect(0, 0, std::max(1, width), QWIDGETSIZE_MAX), wrap, text()).height());
+    }
+
+protected:
+    void paintEvent(QPaintEvent *event) override {
+        if (minimumSizeHint().width() <= width()) {
+            QLabel::paintEvent(event);
+            return;
+        }
+        QPainter painter(this);
+        painter.setPen(palette().color(foregroundRole()));
+        painter.drawText(contentsRect(), wrap | Qt::AlignVCenter, text());
+    }
+};
+
+bool updatable_field(const QString &type, const QString &key) {
+    if (key == "text")
+        return type == "label" || type == "heading" || type == "progress";
+    if (key == "value")
+        return type == "number" || type == "checkbox" || type == "select" || type == "progress";
+    return key == "enabled" && (type == "number" || type == "checkbox" || type == "select" || type == "button");
+}
+
+QJsonObject fixed_fields(QJsonObject element) {
+    const auto type = element.value("type").toString();
+    for (const auto *key : {"text", "value", "enabled"})
+        if (updatable_field(type, key))
+            element.remove(key);
+    return element;
+}
+
+bool same_panel_structure(const QJsonObject &before, const QJsonObject &after) {
+    const auto old_rows = before.value("elements").toArray();
+    const auto new_rows = after.value("elements").toArray();
+    if (before.value("title") != after.value("title") || old_rows.size() != new_rows.size())
+        return false;
+    for (qsizetype i = 0; i < old_rows.size(); ++i)
+        if (fixed_fields(old_rows.at(i).toObject()) != fixed_fields(new_rows.at(i).toObject()))
+            return false;
+    return true;
+}
+
+QJsonObject patched_panel(QJsonObject panel, QJsonObject patch) {
+    auto rows = panel.value("elements").toArray();
+    if (patch.isEmpty() || patch.size() > rows.size())
+        return {};
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        auto row = rows.at(i).toObject();
+        const auto id = row.value("id").toString();
+        if (id.isEmpty() || !patch.contains(id))
+            continue;
+        const auto fields = patch.take(id).toObject();
+        if (fields.isEmpty())
+            return {};
+        for (auto it = fields.begin(); it != fields.end(); ++it) {
+            if (!updatable_field(row.value("type").toString(), it.key()))
+                return {};
+            row.insert(it.key(), it.value());
+        }
+        rows[i] = row;
+    }
+    if (!patch.isEmpty())
+        return {};
+    panel.insert("elements", rows);
+    return panel;
+}
+
+QString progress_caption(const QJsonObject &row) {
+    return row.value("text").toString() + QStringLiteral("  %1%").arg(row.value("value").toInt());
+}
+
 QLabel *panel_label(const QString &text, QWidget *parent) {
-    auto *label = new QLabel(parent);
+    auto *label = new PanelLabel(parent);
     label->setTextFormat(Qt::PlainText);
     label->setTextInteractionFlags(Qt::NoTextInteraction);
+    label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     label->setWordWrap(true);
     label->setText(text);
     return label;
 }
+
+template <typename Button> class PanelAction final : public Button {
+    const QString caption;
+
+    void update_caption() {
+        QStyleOptionButton option;
+        this->initStyleOption(&option);
+        constexpr auto part =
+            std::is_same_v<Button, QCheckBox> ? QStyle::SE_CheckBoxContents : QStyle::SE_PushButtonContents;
+        const auto bounds = this->style()->subElementRect(part, &option, this);
+        auto visible = this->fontMetrics().elidedText(caption, Qt::ElideRight, std::max(0, bounds.width() - 4));
+        this->setToolTip(visible == caption ? QString{} : caption.toHtmlEscaped());
+        this->setText(visible.replace('&', "&&"));
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        Button::resizeEvent(event);
+        update_caption();
+    }
+
+    void changeEvent(QEvent *event) override {
+        Button::changeEvent(event);
+        if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange)
+            update_caption();
+    }
+
+public:
+    PanelAction(const QString &text, QWidget *parent) : Button(parent), caption(text) {
+        this->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        auto initial = caption;
+        this->setText(initial.replace('&', "&&"));
+    }
+};
 }
 
 struct PluginPresentation::State {
@@ -578,6 +532,8 @@ struct PluginPresentation::State {
     QHash<QString, Panel> panels;
     QHash<QString, QString> chosen_regions;
     QString chosen_theme;
+    QString image_owner;
+    QImage background_image;
     QHash<QWidget *, RegionScope> scopes;
     QPointer<QWidget> tooltip_owner;
     quint64 next_id = 0;
@@ -650,6 +606,14 @@ struct PluginPresentation::State {
             widget->setProperty(scope_property, id.isEmpty() ? QVariant{} : QVariant{id});
         const auto palette = scope ? scope->active_theme.value("palette").toObject() : QJsonObject{};
         auto *view = qobject_cast<QAbstractItemView *>(widget);
+        if (view && view->property("cards").toBool()) {
+            const auto radius =
+                scope ? scope->active_theme.value("corners").toObject().value("cards").toVariant() : QVariant{};
+            if (view->property("foradeckCardRadius") != radius) {
+                view->setProperty("foradeckCardRadius", radius);
+                view->viewport()->update();
+            }
+        }
         if (view || widget->property("appearance_icon").isValid() || widget->property("navigation").toBool() ||
             widget->property("plugin_painted_control").toBool() || widget->objectName() == "file_drop_zone" ||
             widget->objectName() == "inspector_favorite") {
@@ -711,6 +675,7 @@ struct PluginPresentation::State {
 };
 
 PluginPresentation::PluginPresentation(QObject *parent) : QObject(parent), state(std::make_unique<State>()) {
+    connect(this, &PluginPresentation::changed, this, &PluginPresentation::background_changed);
 }
 
 PluginPresentation::~PluginPresentation() {
@@ -724,38 +689,75 @@ PluginPresentation::~PluginPresentation() {
 QJsonObject PluginPresentation::publish(const QString &plugin, const QString &method, const QJsonObject &params) {
     if (plugin.isEmpty())
         return error("invalid_input");
-    bool updated = false;
-    if (method == "ui.themes.publish") {
-        const auto theme = params.value("theme").toObject();
-        if (!only_keys(params, {"theme"}) || !valid_theme(theme))
+    QJsonObject changes;
+    if (method == "ui.publish" || method == "ui.validate") {
+        if (params.size() != 1)
             return error("invalid_input");
-        if (state->themes.value(plugin) != theme) {
-            state->themes.insert(plugin, theme);
-            updated = true;
-        }
+        changes = params.value("changes").toObject();
+    } else if (method == "ui.themes.publish" || method == "ui.panels.publish") {
+        const auto key = method == "ui.themes.publish" ? QStringLiteral("theme") : QStringLiteral("panel");
+        if (params.size() != 1 || !params.value(key).isObject())
+            return error("invalid_input");
+        changes = params;
+    } else if (method == "ui.panels.update") {
+        const auto current = state->panels.constFind(plugin);
+        if (current == state->panels.constEnd())
+            return error("not_found");
+        const auto panel = patched_panel(current->description, params.value("patch").toObject());
+        if (params.size() != 1 || panel.isEmpty())
+            return error("invalid_input");
+        changes.insert("panel", panel);
     } else if (method == "ui.regions.publishLayout") {
         const auto region = params.value("region").toString();
-        const auto layout = params.value("layout").toObject();
         if (!region_items().contains(region))
             return error("unknown_region");
-        if (!only_keys(params, {"region", "layout"}) || !valid_layout(region, layout))
+        if (params.size() != 2 || !params.value("layout").isObject())
             return error("invalid_input");
-        auto &providers = state->layouts[region];
-        if (providers.value(plugin) != layout) {
-            providers.insert(plugin, layout);
-            updated = true;
-        }
-    } else if (method == "ui.panels.publish") {
-        const auto panel = params.value("panel").toObject();
-        if (!only_keys(params, {"panel"}) || !valid_panel(panel))
-            return error("invalid_input");
-        const auto existing = state->panels.constFind(plugin);
-        if (existing == state->panels.cend() || existing->description != panel) {
-            state->panels.insert(plugin, {++state->next_id, panel});
-            updated = true;
-        }
+        changes.insert("layouts", QJsonObject{{region, params.value("layout")}});
     } else {
         return error("unknown_method");
+    }
+
+    // Validate before touching state. A bad panel must not partially replace a theme or layout.
+    const auto issue = foradeck::plugin_api::validate_ui(changes);
+    if (!issue.isEmpty())
+        return {{"error", issue}};
+    if (method == "ui.validate")
+        return {{"result", true}};
+
+    bool updated = false;
+    const auto apply = [&](QHash<QString, QJsonObject> &providers, const QJsonValue &value) {
+        if (value.isNull()) {
+            if (providers.remove(plugin))
+                updated = true;
+        } else if (providers.value(plugin) != value.toObject()) {
+            providers.insert(plugin, value.toObject());
+            updated = true;
+        }
+    };
+    if (changes.contains("theme"))
+        apply(state->themes, changes.value("theme"));
+    const auto layouts = changes.value("layouts").toObject();
+    for (auto it = layouts.constBegin(); it != layouts.constEnd(); ++it)
+        apply(state->layouts[it.key()], it.value());
+    if (changes.contains("panel")) {
+        const auto panel = changes.value("panel");
+        if (panel.isNull()) {
+            if (state->panels.remove(plugin))
+                updated = true;
+        } else {
+            auto current = state->panels.find(plugin);
+            if (current == state->panels.end() || current->description != panel.toObject()) {
+                if (!updated && current != state->panels.end() &&
+                    same_panel_structure(current->description, panel.toObject())) {
+                    current->description = panel.toObject();
+                    emit panel_updated(plugin, panel.toObject().value("elements").toArray());
+                } else {
+                    state->panels.insert(plugin, {++state->next_id, panel.toObject()});
+                    updated = true;
+                }
+            }
+        }
     }
     if (updated) {
         refresh();
@@ -765,6 +767,8 @@ QJsonObject PluginPresentation::publish(const QString &plugin, const QString &me
 }
 
 void PluginPresentation::remove(const QString &plugin) {
+    if (state->image_owner == plugin)
+        set_background_image({}, {});
     bool updated = state->themes.remove(plugin) > 0;
     updated = (state->panels.remove(plugin) > 0) || updated;
     for (auto &layouts : state->layouts)
@@ -852,6 +856,38 @@ QJsonObject PluginPresentation::image_theme() const {
     return {{"icons", theme.value("icons").toObject()}, {"branding", theme.value("branding").toObject()}};
 }
 
+bool PluginPresentation::accepts_background(const QString &plugin) const {
+    return state->themes.value(plugin).value("wallpaper").toObject().contains("image");
+}
+
+void PluginPresentation::set_background_image(const QString &plugin, const QImage &image) {
+    state->image_owner = plugin;
+    state->background_image = image;
+    emit background_changed();
+}
+
+bool PluginPresentation::has_background(const QString &region) const {
+    if (region != "library" && region != "navigation")
+        return false;
+    const auto wallpaper = state->themes.value(state->chosen_theme).value("wallpaper").toObject();
+    if (wallpaper.isEmpty())
+        return false;
+    const auto area = wallpaper.value("area").toString("library");
+    return (area == "both" || area == region) &&
+           (wallpaper.contains("gradient") ||
+            (wallpaper.contains("image") && state->image_owner == state->chosen_theme &&
+             !state->background_image.isNull()));
+}
+
+void PluginPresentation::paint_background(QWidget &target, const QString &region) const {
+    if (!has_background(region) || protected_subtree(&target))
+        return;
+    const auto theme = state->themes.value(state->chosen_theme);
+    const auto colors = surface_style(theme, "main", region).value("palette").toObject();
+    const auto image = state->image_owner == state->chosen_theme ? state->background_image : QImage{};
+    plugin_background::paint(target, theme.value("wallpaper").toObject(), colors, image, region == "navigation");
+}
+
 QJsonObject PluginPresentation::widget_palette(const QWidget &widget) {
     return widget.property(palette_property).toJsonObject();
 }
@@ -876,25 +912,120 @@ QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent
             result->hide();
         }
     });
+    result->setObjectName("plugin_panel");
     const auto elements = panel.description.value("elements").toArray();
-    for (const auto &value : elements) {
-        const auto element = value.toObject();
+    for (qsizetype index = 0; index < elements.size(); ++index) {
+        const auto element = elements.at(index).toObject();
         const auto caption = element.value("text").toString();
-        if (element.value("type").toString() == "label") {
-            layout->addWidget(panel_label(caption, result));
-        } else {
-            auto text = caption;
-            text.replace('&', "&&");
-            auto *button = new QPushButton(text, result);
-            button->setAccessibleName(caption);
-            button->setAutoDefault(false);
-            layout->addWidget(button);
-            connect(button, &QPushButton::clicked, this,
-                    [this, plugin, id = element.value("id").toString(), is_current] {
-                        if (is_current())
-                            emit interaction(plugin, {{"id", id}, {"type", "click"}});
+        const auto type = element.value("type").toString();
+        if (type == "label" || type == "heading") {
+            auto *label = panel_label(caption, result);
+            if (type == "heading")
+                label->setProperty("subheading", true);
+            if (element.value("muted").toBool())
+                label->setProperty("muted", true);
+            layout->addWidget(label);
+            connect(this, &PluginPresentation::panel_updated, label,
+                    [label, plugin, index, is_current](const QString &owner, const QJsonArray &rows) {
+                        if (owner == plugin && is_current())
+                            label->setText(rows.at(index).toObject().value("text").toString());
                     });
+            continue;
         }
+        if (type == "separator") {
+            auto *line = new QFrame(result);
+            line->setFrameShape(QFrame::HLine);
+            line->setFrameShadow(QFrame::Plain);
+            layout->addWidget(line);
+            continue;
+        }
+        const auto id = element.value("id").toString();
+        const auto initial = element.value("value");
+        const auto change = [this, plugin, id, index, is_current](const QJsonValue &selected) {
+            if (!is_current())
+                return;
+            // The management page can rebuild without a new publication. Preserve only this session's UI state.
+            auto &description = state->panels[plugin].description;
+            auto rows = description.value("elements").toArray();
+            auto updated = rows.at(index).toObject();
+            if (updated.value("value") == selected)
+                return;
+            updated.insert("value", selected);
+            rows[index] = updated;
+            description.insert("elements", rows);
+            emit interaction(plugin, {{"id", id}, {"type", "change"}, {"value", selected}});
+        };
+        QWidget *control = nullptr;
+        QLabel *caption_label = nullptr;
+        if (type == "button" || type == "checkbox") {
+            if (type == "button") {
+                auto *button = new PanelAction<QPushButton>(caption, result);
+                button->setAutoDefault(false);
+                connect(button, &QPushButton::clicked, this, [this, plugin, id, is_current] {
+                    if (is_current())
+                        emit interaction(plugin, {{"id", id}, {"type", "click"}});
+                });
+                control = button;
+            } else {
+                auto *box = new PanelAction<QCheckBox>(caption, result);
+                box->setChecked(initial.toBool());
+                connect(box, &QCheckBox::clicked, this, [change](bool checked) { change(checked); });
+                control = box;
+            }
+        } else {
+            caption_label = panel_label(type == "progress" ? progress_caption(element) : caption, result);
+            layout->addWidget(caption_label);
+            if (type == "select") {
+                auto *combo = new QComboBox(result);
+                const auto options = element.value("options").toArray();
+                for (const auto &entry : options) {
+                    const auto option = entry.toObject();
+                    combo->addItem(option.value("text").toString(), option.value("id").toString());
+                }
+                combo->setCurrentIndex(combo->findData(initial.toString()));
+                combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+                combo->setMinimumContentsLength(4);
+                connect(combo, &QComboBox::activated, this,
+                        [combo, change](int index) { change(combo->itemData(index).toString()); });
+                control = combo;
+            } else if (type == "number") {
+                auto *number = new QSpinBox(result);
+                number->setRange(element.value("min").toInt(), element.value("max").toInt());
+                number->setValue(initial.toInt());
+                number->setKeyboardTracking(false);
+                connect(number, &QSpinBox::valueChanged, this, [change](int next) { change(next); });
+                control = number;
+            } else {
+                auto *progress = new QProgressBar(result);
+                progress->setRange(0, 100);
+                progress->setValue(initial.toInt());
+                progress->setTextVisible(false);
+                control = progress;
+            }
+        }
+        control->setAccessibleName(caption);
+        control->setEnabled(element.value("enabled").toBool(true));
+        layout->addWidget(control);
+        // A live update keeps the widget, focus, scroll position and any in-progress edit intact.
+        connect(this, &PluginPresentation::panel_updated, control, [=](const QString &owner, const QJsonArray &rows) {
+            if (owner != plugin || !is_current())
+                return;
+            const auto row = rows.at(index).toObject();
+            const auto next = row.value("value");
+            const QSignalBlocker block(control);
+            control->setEnabled(row.value("enabled").toBool(true));
+            if (auto *progress = qobject_cast<QProgressBar *>(control)) {
+                caption_label->setText(progress_caption(row));
+                progress->setAccessibleName(row.value("text").toString());
+                progress->setValue(next.toInt());
+            } else if (auto *box = qobject_cast<QCheckBox *>(control)) {
+                box->setChecked(next.toBool());
+            } else if (auto *combo = qobject_cast<QComboBox *>(control)) {
+                combo->setCurrentIndex(combo->findData(next.toString()));
+            } else if (auto *number = qobject_cast<QSpinBox *>(control); number && number->value() != next.toInt()) {
+                number->setValue(next.toInt());
+            }
+        });
     }
     return result;
 }
@@ -989,10 +1120,14 @@ void PluginPresentation::refresh_theme(QWidget *widget) {
     const bool opted_in = selected.value("surfaces").toObject().contains(surface);
     const bool allowed = !protected_subtree(widget) && (!scope.automatic || state->owns(state->popup_owner(widget)));
     auto theme = allowed && (opted_in || (!scope.automatic && scope.region != "main_window"))
-                     ? surface_style(selected, surface)
+                     ? surface_style(selected, surface, scope.region)
                      : QJsonObject{};
-    if (scope.region == "host_palette")
+    if (allowed && selected.value("regions").toObject().value(scope.region).toObject().contains("palette"))
+        theme.insert("regionBackground", true);
+    if (scope.region == "host_palette") {
         theme.remove("font");
+        theme.remove("corners");
+    }
     if (scope.region == "main_window" || qobject_cast<QDialog *>(widget)) {
         const auto colors = theme.value("palette").toObject();
         const QColor caption(colors.value("background").toString());

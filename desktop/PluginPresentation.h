@@ -3,11 +3,13 @@
 
 #include <memory>
 #include <QColor>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QStringList>
 
 class QBoxLayout;
+class QImage;
 class QLayoutItem;
 class QPalette;
 class QWidget;
@@ -45,6 +47,10 @@ public:
     QPalette popup_palette(const QPalette &fallback) const;
     QColor favorite_color() const;
     QJsonObject image_theme() const;
+    bool accepts_background(const QString &plugin) const;
+    void set_background_image(const QString &plugin, const QImage &image);
+    bool has_background(const QString &region) const;
+    void paint_background(QWidget &target, const QString &region) const;
     static QJsonObject widget_palette(const QWidget &widget);
     QWidget *create_panel(const QString &plugin, QWidget *parent) const;
 
@@ -54,6 +60,8 @@ public:
 
 signals:
     void changed();
+    void panel_updated(const QString &plugin, const QJsonArray &elements);
+    void background_changed();
     void interaction(const QString &plugin, const QJsonObject &data) const;
 };
 

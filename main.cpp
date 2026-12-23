@@ -8,6 +8,7 @@
 #include <QMessageBox>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <string_view>
 #include <utility>
 
 #include "Database.h"
@@ -20,9 +21,20 @@
 #include "src/ApplicationPaths.h"
 #include "src/LaunchArguments.h"
 #include "src/PathHelpers.h"
+#include "src/PluginMcp.h"
 #include "src/ProfileBackup.h"
 
 int main(int argc, char *argv[]) {
+    // Handle stdio before Qt parses desktop flags, opens a profile or contacts a running instance.
+    for (int i = 1; i < argc; ++i) {
+        if (std::string_view(argv[i]) == "--mcp") {
+            if (argc != 2)
+                return 2;
+            QCoreApplication server(argc, argv);
+            server.setApplicationVersion(FORADECK_VERSION);
+            return foradeck::run_plugin_mcp();
+        }
+    }
     const QDeadlineTimer theme_deadline(2000, Qt::PreciseTimer);
 #ifdef Q_OS_LINUX
     // Capture before Qt can consume the startup token while creating native windows.

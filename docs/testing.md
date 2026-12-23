@@ -35,6 +35,7 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 | `update_checker_test` | Offline release selection, update errors and cancellation. |
 | `plugin_package_test`, `plugin_catalog_test`, `plugin_presentation_test`, `plugin_javascript_test`, and `plugin_runner_test` | Verified package bytes, catalog permissions and confirmations, scoped presentation, the JavaScript examples including Violet Mark in the library, isolation and protocol behavior. |
 | `plugin_native_test` | C++ approval and loading with a shared profile staging fixture, ignoring original UI modules, and rejecting an unsafe temporary directory on Linux. |
+| `mcp_test` | Runs the actual `--mcp` process with isolated data directories. Checks handshake and discovery, descriptors, resource access, SDK parity, frame bounds and error recovery. |
 
 The interactive checks below cover OS integrations such as installers, mounted drives and desktop sessions.
 
@@ -174,6 +175,13 @@ QT_LOGGING_RULES=foradeck.poll.debug=true ./cmake-build-linux-debug/foradeck
 Multi-config Windows builds place the executable under `tests/<configuration>/`. Do not run profiling when the task excludes benchmarks.
 
 ## Plugin release checks
+
+- On the Plugins page, save the authoring guide and compare it with the embedded MCP resource.
+  Check the local server with the [MCP configuration](plugins.md#local-mcp-server) from the installed build.
+  Confirm that a malformed UI batch leaves the previous layout, theme and panel unchanged.
+- Test large text, narrow windows, keyboard navigation and a panel update during editing.
+  For backgrounds, try PNG and JPEG, a corrupt file, extreme aspect ratios, both themes, list and
+  card views, replacement, removal, disabling and a changed package digest. Keep original files intact.
 
 - On baseline Linux CI, `FORADECK_REQUIRE_PLUGIN_SANDBOX=1` makes missing Bubblewrap namespaces a failing
   check for the runner suite. Normal local runs retain an explicit skip for the positive runner cases when

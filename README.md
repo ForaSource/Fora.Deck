@@ -85,7 +85,8 @@ Your catalog and settings stay on your computer. The interface supports English 
 | **Files and calculations** | Search supported documents and media by filename, save them to My files, browse folders, or calculate an expression. |
 | **Launch scenarios** | Open a group of apps in a defined order, with optional delays and browser profiles. |
 | **[Workspaces](docs/usage.md#workspaces)** | Open apps, files, folders and browser tabs together. Restore window positions on Windows and compatible X11 desktops. |
-| **[Plugins](docs/plugins.md)** | Browse the plugin market, install themes and choose which catalog data JavaScript plugins can access. |
+| **[Plugins](docs/plugins.md)** | Customize themes, layouts and panels, choose a personal background for a compatible theme and control JavaScript access to the catalog. |
+| **[Create with AI](docs/plugin-authoring.md)** | Save a standalone API guide or connect a [local MCP client](docs/plugins.md#local-mcp-server) to check a plugin design. |
 | **Desktop integration** | Assign shortcuts, switch to running apps where supported, or launch a new instance. |
 | **Make it yours** | Choose a light, dark, or system theme, adjust text size, and use English or Russian. |
 | **Keep your library** | Transfer application entries as JSON or create a complete profile backup. |

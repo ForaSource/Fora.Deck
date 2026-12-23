@@ -116,6 +116,8 @@ add_library(foradeck_core STATIC
         src/WorkspaceTypes.h src/WorkspaceTypes.cpp
         src/CatalogTypes.h
         src/OperationTypes.h
+        src/PluginApi.h src/PluginApi.cpp
+        src/PluginMcp.h src/PluginMcp.cpp
         src/PluginPackage.h src/PluginPackage.cpp
         src/PluginMarket.h src/PluginMarket.cpp
         src/PathHelpers.h
@@ -191,6 +193,7 @@ add_library(foradeck_desktop STATIC
         desktop/PluginManager.h desktop/PluginManager.cpp
         desktop/NativePluginImage.h desktop/NativePluginImage.cpp
         desktop/PluginPresentation.h desktop/PluginPresentation.cpp
+        desktop/plugin_background.h desktop/plugin_background.cpp
         desktop/PluginRunner.h desktop/PluginRunner.cpp
         sdk/foradeck/plugin_v1.h
         desktop/CatalogReview.h desktop/CatalogReview.cpp
@@ -221,6 +224,10 @@ add_library(foradeck_desktop STATIC
 )
 set_target_properties(foradeck_desktop PROPERTIES AUTOMOC ON)
 qt_add_executable(foradeck WIN32 main.cpp)
+qt_add_resources(foradeck_desktop plugin_authoring
+        PREFIX "/authoring"
+        FILES docs/plugin-authoring.md sdk/foradeck/plugin_v1.h
+)
 qt_add_executable(foradeck-plugin-host WIN32 src/PluginScriptHost.cpp src/PluginProtocol.h)
 set_target_properties(foradeck-plugin-host PROPERTIES AUTOMOC ON)
 target_link_libraries(foradeck-plugin-host PRIVATE Qt6::Core Qt6::Qml)
@@ -408,6 +415,8 @@ if(WIN32)
     install(FILES LICENSE DESTINATION .)
     install(FILES docs/plugin-authoring.md DESTINATION . RENAME AI-PLUGIN-GENERATION-MANUAL.md)
 else()
+    install(FILES docs/plugin-authoring.md DESTINATION ${CMAKE_INSTALL_DATADIR}/foradeck
+            RENAME AI-PLUGIN-GENERATION-MANUAL.md)
     install(FILES packaging/io.github.ForaSource.ForaDeck.desktop
             DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
     install(FILES assets/github_avatar_256.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps

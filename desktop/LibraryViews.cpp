@@ -25,6 +25,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QResizeEvent>
@@ -207,6 +208,50 @@ protected:
     }
 };
 
+class BackgroundFrame final : public QFrame {
+    QPointer<PluginPresentation> presentation;
+    const QString region;
+
+protected:
+    void paintEvent(QPaintEvent *event) override {
+        QFrame::paintEvent(event);
+        if (presentation)
+            presentation->paint_background(*this, region);
+    }
+
+public:
+    BackgroundFrame(DesktopService *service, const QString &region, QWidget *parent = nullptr)
+        : QFrame(parent), presentation(service->findChild<PluginPresentation *>()), region(region) {
+        if (presentation)
+            connect(presentation, &PluginPresentation::background_changed, this, qOverload<>(&QWidget::update));
+    }
+};
+
+template <typename View> class BackgroundView final : public View {
+    QPointer<PluginPresentation> presentation;
+
+protected:
+    void paintEvent(QPaintEvent *event) override {
+        if (presentation)
+            presentation->paint_background(*this->viewport(), "library");
+        View::paintEvent(event);
+    }
+
+    void scrollContentsBy(int dx, int dy) override {
+        View::scrollContentsBy(dx, dy);
+        // Qt blits the previous viewport on scroll. Keep the wallpaper anchored behind the rows.
+        if (presentation && presentation->has_background("library"))
+            this->viewport()->update();
+    }
+
+public:
+    explicit BackgroundView(DesktopService *service) : presentation(service->findChild<PluginPresentation *>()) {
+        if (presentation)
+            this->connect(presentation, &PluginPresentation::background_changed, this->viewport(),
+                          qOverload<>(&QWidget::update));
+    }
+};
+
 class ApplicationList : public QTreeView {
     void update_columns() {
         if (!model() || model()->columnCount() < 3)
@@ -334,15 +379,22 @@ public:
         const bool selected = option.state & QStyle::State_Selected;
         const auto text_color =
             option.palette.color(plugin_themed && selected ? QPalette::HighlightedText : QPalette::Text);
-        const auto secondary_color = plugin_themed ? text_color : option.palette.color(QPalette::PlaceholderText);
-        const auto focus_color = option.palette.color(plugin_themed ? QPalette::Highlight : QPalette::Link);
+        const QColor muted(colors.value("mutedText").toString());
+        const auto secondary_color = !selected && muted.isValid() ? muted
+                                     : plugin_themed              ? text_color
+                                                                  : option.palette.color(QPalette::PlaceholderText);
+        const QColor focus(colors.value("focus").toString());
+        const auto focus_color =
+            focus.isValid() ? focus : option.palette.color(plugin_themed ? QPalette::Highlight : QPalette::Link);
         auto selection_palette = option.palette;
         if (plugin_themed && selected)
             selection_palette.setColor(QPalette::Link, text_color);
         const QColor favorite_color(colors.value("favorite").toString());
         const auto star_icon = [&] {
             const bool favorite = index.data(LibraryModel::favorite_role).toBool();
-            const auto filled_color = favorite_color.isValid() ? favorite_color : focus_color;
+            const auto filled_color = favorite_color.isValid()
+                                          ? favorite_color
+                                          : option.palette.color(plugin_themed ? QPalette::Highlight : QPalette::Link);
             const auto color = favorite && !(plugin_themed && selected) ? filled_color : secondary_color;
             return appearance::icon(favorite ? "favorite_filled" : "favorite", color);
         };
@@ -361,14 +413,16 @@ public:
             painter->setPen(Qt::NoPen);
             painter->setBrush(option.palette.color(option.state & QStyle::State_MouseOver ? QPalette::AlternateBase
                                                                                           : QPalette::Button));
-            painter->drawRoundedRect(rect, 10, 10);
+            const auto custom_radius = parent()->property("foradeckCardRadius");
+            const auto radius = custom_radius.isValid() ? custom_radius.toInt() : 10;
+            painter->drawRoundedRect(rect, radius, radius);
             if (option.state & QStyle::State_Selected)
-                appearance::paint_selection(*painter, QRectF(rect).adjusted(.5, .5, -.5, -.5), selection_palette, 10,
-                                            option.state & QStyle::State_HasFocus);
+                appearance::paint_selection(*painter, QRectF(rect).adjusted(.5, .5, -.5, -.5), selection_palette,
+                                            radius, option.state & QStyle::State_HasFocus);
             else if (option.state & QStyle::State_HasFocus) {
                 painter->setBrush(Qt::NoBrush);
                 painter->setPen(QPen(focus_color, 2));
-                painter->drawRoundedRect(QRectF(rect).adjusted(1, 1, -1, -1), 10, 10);
+                painter->drawRoundedRect(QRectF(rect).adjusted(1, 1, -1, -1), radius, radius);
             }
             const int icon_size = scaled_size(option, 42);
             auto icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
@@ -570,7 +624,7 @@ public:
 
 QWidget *navigation(const ui_context &context, QWidget *const parent) {
     auto *service = static_cast<DesktopService *>(context.service);
-    auto *widget = new QFrame(parent);
+    auto *widget = new BackgroundFrame(service, "navigation", parent);
     widget->setProperty("panel", true);
     auto *layout = new QVBoxLayout(widget);
     layout->setContentsMargins(12, 20, 12, 16);
@@ -1456,7 +1510,7 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     QObject::connect(report, &QAction::triggered, widget, [=] { show_scan_report(context, widget); });
     auto *stack_widget = new QWidget;
     auto *stack = new QStackedLayout(stack_widget);
-    auto *view = new ApplicationList;
+    auto *view = new BackgroundView<ApplicationList>(service);
     view->setObjectName("application_list");
     view->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Applications"));
     view->setModel(&service->filter);
@@ -1513,7 +1567,7 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
         });
     view->setContextMenuPolicy(Qt::CustomContextMenu);
     stack->addWidget(view);
-    auto *cards = new QListView;
+    auto *cards = new BackgroundView<QListView>(service);
     cards->setObjectName("application_cards");
     cards->setAccessibleName(view->accessibleName());
     cards->setProperty("cards", true);
@@ -1530,7 +1584,7 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     cards->setContextMenuPolicy(Qt::CustomContextMenu);
     cards->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     stack->addWidget(cards);
-    auto *empty = new QWidget;
+    auto *empty = new BackgroundFrame(service, "library");
     auto *empty_layout = new QVBoxLayout(empty);
     empty_layout->addStretch();
     auto *empty_title = label(QCoreApplication::translate("Fora.Deck", "Loading the library…"), "subheading");

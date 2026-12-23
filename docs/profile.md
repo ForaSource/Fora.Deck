@@ -29,7 +29,8 @@ and whether you have dismissed the [quick tour](usage.md#first-launch).
 This transfers more than the [JSON catalog format](catalog.md#json-import-and-export).
 
 Backups contain private paths and arguments. They retain saved paths rather than the documents at those paths;
-copy documents separately when moving computers. Native plugin binaries and OS-stored GitHub tokens are not included.
+copy documents separately when moving computers. Native plugin binaries, local [theme background copies](plugins.md#personal-backgrounds)
+and OS-stored GitHub tokens are not included.
 See [updating portable copies](updates.md#upgrading-to-100) before replacing a ZIP or AppImage.
 
 ## Restoring a profile

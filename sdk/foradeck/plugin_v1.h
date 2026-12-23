@@ -21,6 +21,7 @@ public:
     class Collection {
     public:
         Reply list(const QJsonObject &options = {}) const { return call(".list", {{"options", options}}); }
+        Reply count(const QJsonObject &options = {}) const { return call(".count", {{"options", options}}); }
         Reply get(const QString &id) const { return call(".get", {{"id", id}}); }
         Reply propose_create(const QJsonObject &draft) const { return call(".proposeCreate", {{"draft", draft}}); }
         Reply propose_update(const QJsonValue &target, const QJsonObject &patch) const {
@@ -78,6 +79,7 @@ public:
     class Panels {
     public:
         Reply publish(const QJsonObject &panel) const { return host.request("ui.panels.publish", {{"panel", panel}}); }
+        Reply update(const QJsonObject &patch) const { return host.request("ui.panels.update", {{"patch", patch}}); }
         Unsubscribe on_interaction(Handler handler) const {
             return host.subscribe("ui.panels.interaction", std::move(handler));
         }
@@ -90,6 +92,8 @@ public:
 
     class Ui {
     public:
+        Reply validate(const QJsonObject &changes) const { return host.request("ui.validate", {{"changes", changes}}); }
+        Reply publish(const QJsonObject &changes) const { return host.request("ui.publish", {{"changes", changes}}); }
         Themes themes() const { return Themes(host); }
         Regions regions() const { return Regions(host); }
         Panels panels() const { return Panels(host); }
@@ -101,6 +105,7 @@ public:
     };
 
     virtual ~PluginHost() = default;
+    Reply describe() { return request("describe", {}); }
     Catalog catalog() { return Catalog(*this); }
     Collection workspaces() { return Collection(*this, "workspaces"); }
     Collection scenarios() { return Collection(*this, "scenarios"); }

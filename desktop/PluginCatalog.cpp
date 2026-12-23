@@ -25,7 +25,7 @@ namespace {
 using namespace Qt::Literals::StringLiterals;
 
 enum class collection { applications, tags, filters, workspaces, scenarios };
-enum class action { list, get, create, update, remove };
+enum class action { list, count, get, create, update, remove };
 using record = std::variant<std::monostate, app_record, QString, saved_filter, workspace_record, scenario_record>;
 
 struct api_error : std::exception {
@@ -63,7 +63,7 @@ std::pair<collection, action> parse_method(const QString &method) {
     const auto found = std::ranges::find(collection_names, name);
     if (separator < 0 || found == std::end(collection_names))
         throw api_error("unknown_method");
-    const QString actions[]{"list", "get", "proposeCreate", "proposeUpdate", "proposeRemove"};
+    const QString actions[]{"list", "count", "get", "proposeCreate", "proposeUpdate", "proposeRemove"};
     const auto operation = std::ranges::find(actions, method.mid(separator + 1));
     if (operation == std::end(actions))
         throw api_error("unknown_method");
@@ -370,11 +370,37 @@ QString decode_cursor(const QJsonValue &value, const collection kind, const quin
 }
 
 template <typename T>
-QJsonObject list_records(const QVector<T> &values, const QJsonObject &options, const bool sensitive,
-                         const collection kind, const quint64 profile, const QByteArray &key) {
-    check_keys(options, {"limit"_L1, "cursor"_L1});
+QJsonValue query_records(const QVector<T> &values, const QJsonObject &options, const bool sensitive,
+                         const collection kind, const quint64 profile, const QByteArray &key, const action operation) {
+    if (operation == action::count)
+        check_keys(options, {"query"_L1, "favorite"_L1});
+    else
+        check_keys(options, {"limit"_L1, "cursor"_L1, "query"_L1, "favorite"_L1});
+    const auto query = options.contains("query") ? string_value(options.value("query"), 128).trimmed() : QString{};
+    const auto favorite = options.value("favorite");
+    if (!favorite.isUndefined() && (kind != collection::applications || !favorite.isBool()))
+        throw api_error("invalid_input");
+    const auto contains = [&](const QString &text) { return text.contains(query, Qt::CaseInsensitive); };
+    const auto matches = [&](const T &value) {
+        if constexpr (std::is_same_v<T, app_record>) {
+            if (!favorite.isUndefined() && favorite.toBool() != value.favorite)
+                return false;
+            return query.isEmpty() || contains(value.name) || std::ranges::any_of(value.aliases, contains);
+        } else if constexpr (std::is_same_v<T, QString>)
+            return query.isEmpty() || contains(value);
+        else
+            return query.isEmpty() || contains(value.name);
+    };
+    if (operation == action::count)
+        return static_cast<qint64>(std::ranges::count_if(values, matches));
+
+    // Bind filtered cursors to their options without exposing the query or increasing the frame size.
+    const auto cursor_key =
+        query.isEmpty() && favorite.isUndefined()
+            ? key
+            : signature(key, QJsonDocument(QJsonArray{"cursor", query, favorite}).toJson(QJsonDocument::Compact));
     const auto limit = options.contains("limit") ? int_value(options.value("limit"), 1, 100) : 25;
-    const auto cursor = decode_cursor(options.value("cursor"), kind, profile, key);
+    const auto cursor = decode_cursor(options.value("cursor"), kind, profile, cursor_key);
     const auto after = [&] {
         if constexpr (std::is_same_v<T, QString>)
             return cursor;
@@ -390,7 +416,7 @@ QJsonObject list_records(const QVector<T> &values, const QJsonObject &options, c
     QVector<const T *> matching;
     matching.reserve(values.size());
     for (const auto &value : values)
-        if (value_key(value) > after)
+        if (value_key(value) > after && matches(value))
             matching.append(&value);
     const auto selected = std::min<qsizetype>(matching.size(), limit);
     std::ranges::partial_sort(matching, matching.begin() + selected, std::less<>{},
@@ -412,24 +438,29 @@ QJsonObject list_records(const QVector<T> &values, const QJsonObject &options, c
         items.append(item);
         last_id = record_id(*value);
     }
-    return {{"items", items},
-            {"nextCursor", items.size() < matching.size() ? QJsonValue(encode_cursor(last_id, kind, profile, key))
-                                                          : QJsonValue::Null}};
+    return QJsonObject{{"items", items},
+                       {"nextCursor", items.size() < matching.size()
+                                          ? QJsonValue(encode_cursor(last_id, kind, profile, cursor_key))
+                                          : QJsonValue::Null}};
 }
 
-QJsonObject list(const catalog_snapshot &snapshot, const QJsonObject &options, const bool sensitive,
-                 const collection kind, const quint64 profile, const QByteArray &key) {
+QJsonValue query_collection(const catalog_snapshot &snapshot, const QJsonObject &options, const bool sensitive,
+                            const collection kind, const quint64 profile, const QByteArray &key,
+                            const action operation) {
+    const auto query = [&](const auto &values) {
+        return query_records(values, options, sensitive, kind, profile, key, operation);
+    };
     switch (kind) {
     case collection::applications:
-        return list_records(snapshot.applications, options, sensitive, kind, profile, key);
+        return query(snapshot.applications);
     case collection::tags:
-        return list_records(snapshot.tags, options, sensitive, kind, profile, key);
+        return query(snapshot.tags);
     case collection::filters:
-        return list_records(snapshot.filters, options, sensitive, kind, profile, key);
+        return query(snapshot.filters);
     case collection::workspaces:
-        return list_records(snapshot.workspaces, options, sensitive, kind, profile, key);
+        return query(snapshot.workspaces);
     case collection::scenarios:
-        return list_records(snapshot.scenarios, options, sensitive, kind, profile, key);
+        return query(snapshot.scenarios);
     }
     throw api_error("unknown_method");
 }
@@ -888,8 +919,7 @@ void PluginCatalog::call(const QString &method, const QJsonObject &params, const
         const auto &name = collection_name(kind);
         const auto read = grants.contains(name + ".read");
         const auto sensitive = read && grants.contains(name + ".readSensitive");
-        const auto reading = operation == action::get || operation == action::list;
-        if (!active || !active->load() || (!read && (reading || operation != action::create)) ||
+        if (!active || !active->load() || (!read && operation != action::create) ||
             (operation == action::remove && !grants.contains(name + ".remove")) ||
             ((operation == action::create || operation == action::update) && !grants.contains(name + ".edit")))
             throw api_error("permission_denied");
@@ -898,10 +928,10 @@ void PluginCatalog::call(const QString &method, const QJsonObject &params, const
 
         const auto profile = service.catalog_profile_revision->load();
         const auto &snapshot = service.catalog();
-        if (operation == action::list) {
+        if (operation == action::list || operation == action::count) {
             check_keys(params, {"options"_L1});
             const auto options = params.contains("options") ? object_value(params.value("options")) : QJsonObject{};
-            complete(result(list(snapshot, options, sensitive, kind, profile, revision_key)));
+            complete(result(query_collection(snapshot, options, sensitive, kind, profile, revision_key, operation)));
             return;
         }
         if (operation == action::get) {

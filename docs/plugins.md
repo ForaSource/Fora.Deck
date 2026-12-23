@@ -71,10 +71,13 @@ you trust its author. Its compiler, architecture, Qt and runtime ABI must be com
 
 ## Authoring API v1 packages
 
-To generate a plugin from an idea, attach the [standalone authoring guide](plugin-authoring.md)
-to your AI assistant. It includes the API reference, complete examples and native SDK files.
-On Windows, `AI-PLUGIN-GENERATION-MANUAL.md` is next to `foradeck.exe` in both the installed
-and portable versions.
+Open **Plugins → Create with AI… → Save guide…** and attach the resulting
+`AI-PLUGIN-GENERATION-MANUAL.md` to a chat. The [standalone guide](plugin-authoring.md) includes
+the API reference, visual recipes, complete examples and native SDK. The file is also next to
+`foradeck.exe` on Windows and under `share/foradeck/` in a standard Linux installation.
+Use the guide from the target build. API v1 remains compatible with older plugins, but earlier
+hosts may lack newer methods and fields. For example, check `typeof foradeck.describe === "function"`
+before requesting the capabilities, language and permission keys of the current session.
 
 Start from the [JavaScript example](../examples/plugins/javascript) or the
 [C++ example](../examples/plugins/native). The manifest contains `id`, `name`, `version`, `api_version: 1`
@@ -100,12 +103,16 @@ Find the exact release build details in the metadata shipped with the release; d
 MSVC binaries or assume identical `api_version` implies binary compatibility. Its public interface is in the [SDK header](../sdk/foradeck/plugin_v1.h).
 
 JavaScript receives `foradeck`. Collections are `catalog.applications`, `catalog.tags`, `catalog.savedFilters`,
-`workspaces` and `scenarios`. Use `list({limit, cursor})` for pages with `items` and `nextCursor`
-and `get(id)` for one record. Numeric IDs are decimal strings, and tag IDs are names.
+`workspaces` and `scenarios`. Use `list({limit, cursor})` for pages with `items` and `nextCursor`,
+`count()` for the number of matches and `get(id)` for one record. Both list and count accept
+`query` to match visible names and application aliases. Applications also accept the boolean
+`favorite` filter. Keep filters unchanged across pages. All three methods require basic read.
+Numeric IDs are decimal strings, and tag IDs are names.
 `onChanged(handler)` signals that the collection should be reread and returns a function to unsubscribe.
 
 `proposeCreate(draft)`, `proposeUpdate(target, patch)` and `proposeRemove(target)` submit proposals.
-From JavaScript, submit a proposal after an interaction with one of your panel's buttons.
+From JavaScript, submit one proposal within five seconds of an explicit click on your panel's button.
+Changing a setting or receiving a collection event cannot authorize a proposal.
 Updating or removing an existing record also requires the collection's basic read permission.
 Each proposal resolves once, with `status: "applied"` after persistence or `status: "cancelled"` on cancellation.
 Errors carry a machine-readable `code`. JavaScript permits up to 32 outstanding requests and the worker channel
@@ -129,22 +136,37 @@ async function listWorkspaceNames() {
 If a request reports `resource_limit`, reduce concurrency and avoid an immediate retry loop. The C++ SDK returns a `QFuture<QJsonObject>` containing either
 `result` or `error`. C++ uses the corresponding snake_case method names.
 
-`ui.panels.publish({title, elements})` publishes text labels and buttons. Buttons have an `id`, and
-`ui.panels.onInteraction(handler)` receives that ID on a click. `ui.themes.publish(theme)` provides bounded
+## Visual customization
+
+The [presentation recipes](plugin-authoring.md#5-presentation-recipes) specify all fields and limits.
+No catalog permission is needed for presentation. Start with `foradeck.describe()` for the region and
+slot names supported by this build. Check a proposal with `ui.validate({theme, panel, layouts})`.
+`ui.publish` accepts the same object and applies all changes together. An error includes a code
+and, for descriptor errors, the location and reason. A failed request preserves the last working UI.
+Omit unchanged descriptions and use `null` to withdraw your own theme, panel or individual named layout.
+
+`ui.panels.publish({title, elements})` supports labels, headings, separators, progress indicators,
+buttons, checkboxes, bounded numbers and single-choice lists. `ui.panels.onInteraction(handler)`
+receives a `click` with a button ID or a `change` with the control ID and value. Use
+[`ui.panels.update`](plugin-authoring.md#update-controls-in-place) to change values, text or enabled
+state in place by ID. Panel values live in the current session. A complete replacement supplies its own values.
+`ui.themes.publish(theme)` provides bounded
 palette and font roles. `ui.regions.publishLayout(region, layout)` provides margins, spacing and the order
 of supported built-in slots. Select a published theme in **Settings → Appearance → Theme**. Select region
 providers on the Plugins page.
 The host uses `background` around the rounded panes, `surface` for the library pane, and both roles for controls
 and notification banners. The accent colors identify selections and the notification countdown.
 
-Two optional palette colors use the same `#RRGGBB` format as the required colors:
+Optional palette colors use the same `#RRGGBB` format as the required colors.
 
 - `selectionMarker` colors the stripe on the selected navigation button. It must contrast with `accent`
   by at least 3:1.
 - `favorite` colors filled stars in the library and inspector. It must contrast with both `background`
   and `surface` by at least 3:1. Selected library rows and cards use `accentText` for their stars.
+- `mutedText` controls secondary labels and needs 4.5:1 contrast against both background colors.
+  `outline` and `focus` control borders and focus indicators and need at least 3:1 against both.
 
-Omitting either color preserves its previous appearance. File drop zones use `surface` and `text` at rest
+Omitting optional roles keeps the previous defaults. File drop zones use `surface` and `text` at rest
 and `accent` and `accentText` while a valid drag is over the zone.
 
 A theme can set `icons.color` for built-in glyphs that use the default icon color and for inactive
@@ -160,7 +182,7 @@ All color fields accept `#RRGGBB`. Each field is optional. On Windows, shortcuts
 installer use a multi-resolution ICO regenerated when the app identity changes. The executable's embedded
 icon and the installed Linux launcher icon are supplied by the package.
 
-A theme can also provide `surfaces`. Each entry accepts its own `palette` and `font`. A supplied palette must
+A theme can also provide `surfaces`. Each entry accepts its own `palette`, `font` and `corners`. A supplied palette must
 include the five required color roles (`background`, `surface`, `text`, `accent`, `accentText`) and pass the same
 contrast checks as the default palette. A missing `palette` or `font` inherits the corresponding top-level setting.
 An empty entry, such as `menus: {}`, opts into styling that surface with the top-level defaults.
@@ -171,6 +193,10 @@ An empty entry, such as `menus: {}`, opts into styling that surface with the top
 | `popups` | Fora.Deck dialogs, including routine confirmation and input dialogs, and the Quick Search window. |
 | `menus` | Context menus, submenus, and Qt dropdown lists. |
 | `tooltips` | Qt tooltips shown from Fora.Deck controls. |
+
+Within a surface, `theme.regions` can override style groups per registered region. For example,
+`regions.navigation.font` changes the sidebar font. Each override replaces a whole group. Layout
+providers can set independent `margins` for individual sides or one uniform `margin`.
 
 Themes without `surfaces` use the shared palette and font on registered areas. System dialogs, plugin trust and catalog proposal
 confirmations, and protected controls retain their built-in or system appearance.
@@ -187,6 +213,50 @@ pairs a violet Fora.Deck mark with dark plum surfaces, lavender selections, and 
 Its dialogs, menus, and tooltips use lighter plum shades. Both examples are source-tree fixtures available
 through their manifests.
 Fora.Deck renders the built-in widgets, supplies their data and owns all confirmations and plugin controls.
+
+### Personal backgrounds
+
+An enabled theme can publish a [wallpaper](plugin-authoring.md#backgrounds) for the application
+library, navigation or both. A gradient works without a picture. For themes with an image slot,
+open **Plugins → My plugins**, select the plugin and choose **Choose picture…**. Select the theme
+in **Settings → Appearance**. **Change picture…** replaces the local copy. **Remove copy** restores
+the gradient or the ordinary background and leaves the original picture intact.
+
+The plugin controls placement and requested opacity. Fora.Deck reduces opacity when needed to
+preserve text contrast. Only the host chooses and decodes the PNG or JPEG. The picture, its path
+and the action of selecting it are unavailable to JavaScript. A normalized copy is stored under
+`plugin-backgrounds/` in this profile. Each ID has one slot bound to the approved package digest.
+Changing the manifest or entry requires selecting the picture again. You can still remove or
+replace a previous version's copy. Uninstalling a market package asks to remove its copy too.
+The [native trust model](#native-binaries-and-dependencies) still applies.
+
+## Local MCP server
+
+Use **Plugins → Create with AI… → Copy configuration** for clients that accept a JSON `mcpServers`
+object. Merge the `foradeck` entry with your existing servers. Keep this configuration local as it
+contains the application path. For other clients choose the stdio transport, the absolute path to
+the Fora.Deck executable as the command and `--mcp` as its only argument. With an AppImage use the
+image path. Restart the client if needed and call `foradeck_describe` to check the connection.
+
+The client starts a separate process. The server opens no network listener, loads no plugin,
+does not open a profile or contact the desktop instance, and cannot install packages, read catalog
+records, inspect arbitrary files or execute supplied code. Only send public plugin descriptors.
+The connected assistant may still transmit the text it receives to its provider.
+
+| Tool | Input and result |
+| --- | --- |
+| `foradeck_describe` | No arguments. Returns supported features, region slots, control types and limits. |
+| `foradeck_guide` | No arguments. Returns the complete standalone guide. |
+| `foradeck_validate_manifest` | Supply a `manifest` object. Checks the manifest against this build, including the native ABI. Does not verify entry bytes. |
+| `foradeck_validate_ui` | Supply a `changes` object as for `ui.publish`. Returns validation results without applying changes. |
+| `foradeck_create_plugin` | Supply `manifest` and `changes`. Returns static JS starter files as text. Interactive behavior still needs handlers. Nothing is written to disk. |
+
+Clients can also read the fixed resources `foradeck://plugins/guide`, `foradeck://plugins/sdk`
+and `foradeck://plugins/api`. The process accepts a single UTF-8 JSON-RPC message per line up to
+512 KiB, flushes replies on stdout and exits on EOF. It supports
+[per-request MCP metadata](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
+for `2026-07-28` and the [initialize handshake](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)
+for `2025-11-25` and `2025-06-18`.
 
 ## Native binaries and dependencies
 

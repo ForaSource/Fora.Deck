@@ -52,6 +52,8 @@ class PluginCatalogTest : public QObject {
 
 private slots:
     void read_permission_and_pagination();
+    void filter_and_count_visible_names();
+    void filtered_application_pages();
     void cancelled_unresolved_target_never_writes();
     void confirmed_edits_recheck_records_and_revocation();
     void tag_rename_preview_includes_saved_filters();
@@ -101,6 +103,93 @@ void PluginCatalogTest::read_permission_and_pagination() {
     QCOMPARE(items.at(0).toObject().value("id").toString(), "9007199254740993");
     QCOMPARE(items.at(0).toObject().value("path").toString(), "200");
     QVERIFY(page.value("nextCursor").isNull());
+}
+
+void PluginCatalogTest::filter_and_count_visible_names() {
+    fixture test;
+    auto app = steam_app("My Tool", "948372");
+    app.tags = {"Tools"};
+    const auto id = test.db.save_application(app);
+    test.db.save_filter({0, "Tool filter", "948372", "library", "Tools"});
+    test.db.save_scenario({0, "Tool scenario", {{id, 250, true, {}}}});
+    workspace_item item;
+    item.application_id = id;
+    test.db.save_workspace({0, "Tool workspace", {item}});
+    DesktopService service(nullptr, test.profile, test.path);
+    QTRY_VERIFY(service.is_ready());
+    PluginCatalog catalog(service, &test.window);
+    for (const QString &name :
+         QStringList{"catalog.applications", "catalog.tags", "catalog.savedFilters", "workspaces", "scenarios"}) {
+        QJsonObject reply;
+        const auto complete = [&](const QJsonObject &result) { reply = result; };
+        catalog.call(name + ".count", {}, {name + ".readSensitive"}, test.active, complete);
+        QCOMPARE(error_code(reply), "permission_denied");
+        const auto call = [&](const QString &method, const QJsonObject &options) {
+            reply = {};
+            catalog.call(name + method, {{"options", options}}, {name + ".read"}, test.active, complete);
+            return reply.value("result");
+        };
+        const QJsonObject query{{"query", "  OoL "}};
+        QCOMPARE(call(".count", query).toInt(-1), 1);
+        QCOMPARE(call(".list", query).toObject().value("items").toArray().size(), 1);
+        QCOMPARE(call(".count", {{"query", "948372"}}).toInt(-1), 0);
+        QCOMPARE(call(".count", {{"query", QString(128, ' ')}}).toInt(-1), 1);
+        for (const QString &method : QStringList{".count", ".list"}) {
+            call(method, {{"query", QString(129, ' ')}});
+            QCOMPARE(error_code(reply), "invalid_input");
+            call(method, {{"query", 42}});
+            QCOMPARE(error_code(reply), "invalid_input");
+            call(method, {{"favorite", 1}});
+            QCOMPARE(error_code(reply), "invalid_input");
+            if (name != "catalog.applications") {
+                call(method, {{"favorite", false}});
+                QCOMPARE(error_code(reply), "invalid_input");
+            }
+        }
+        call(".count", {{"limit", 10}});
+        QCOMPARE(error_code(reply), "invalid_input");
+        call(".count", {{"cursor", QJsonValue::Null}});
+        QCOMPARE(error_code(reply), "invalid_input");
+    }
+}
+
+void PluginCatalogTest::filtered_application_pages() {
+    fixture test;
+    test.db.save_application(steam_app("Game one", "100"));
+    auto app = steam_app("Two", "200");
+    app.aliases = {"My Game"};
+    app.favorite = true;
+    test.db.save_application(app);
+    app = steam_app("Game three", "300");
+    app.favorite = true;
+    test.db.save_application(app);
+    DesktopService service(nullptr, test.profile, test.path);
+    QTRY_VERIFY(service.is_ready());
+    PluginCatalog catalog(service, &test.window);
+    const auto call = [&](const QString &method, const QJsonObject &options) {
+        QJsonObject reply;
+        catalog.call("catalog.applications." + method, {{"options", options}}, {"catalog.applications.read"},
+                     test.active, [&](const QJsonObject &result) { reply = result; });
+        return reply;
+    };
+    QJsonObject options{{"query", "game"}, {"favorite", true}};
+    QCOMPARE(call("count", {}).value("result").toInt(-1), 3);
+    QCOMPARE(call("count", {{"favorite", false}}).value("result").toInt(-1), 1);
+    QCOMPARE(call("count", options).value("result").toInt(-1), 2);
+    options.insert("limit", 1);
+    auto page = call("list", options).value("result").toObject();
+    QCOMPARE(page.value("items").toArray().at(0).toObject().value("name").toString(), "Two");
+    QVERIFY(!page.value("nextCursor").toString().isEmpty());
+    options.insert("cursor", page.value("nextCursor"));
+    options.insert("limit", 10);
+    page = call("list", options).value("result").toObject();
+    QCOMPARE(page.value("items").toArray().at(0).toObject().value("name").toString(), "Game three");
+    QVERIFY(page.value("nextCursor").isNull());
+    options.insert("query", "three");
+    QCOMPARE(error_code(call("list", options)), "invalid_input");
+    options.insert("query", "game");
+    options.remove("favorite");
+    QCOMPARE(error_code(call("list", options)), "invalid_input");
 }
 
 void PluginCatalogTest::cancelled_unresolved_target_never_writes() {

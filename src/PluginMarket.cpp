@@ -35,11 +35,7 @@ bool matches(const QByteArray &bytes, const QByteArray &expected) {
 
 QString display_text(QString text, qsizetype limit) {
     text = text.simplified();
-    if (text.size() > limit || std::ranges::any_of(text, [](QChar c) {
-            return c.category() == QChar::Other_Control || c.category() == QChar::Other_Format;
-        }))
-        return {};
-    return text;
+    return valid_plugin_text(text, limit) ? text : QString{};
 }
 
 QString addons_path(const QString &profile_directory, bool create) {

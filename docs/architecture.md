@@ -94,10 +94,15 @@ Plugin permissions and approved package digests belong to the local profile.
 [PluginMarket](../src/PluginMarket.cpp) reads the GitHub registry on demand. It checks Git blob IDs and stages
 downloads outside the discovery directory. [PluginManager](../desktop/PluginManager.cpp) records market provenance
 separately from execution approval and refreshes the normal package list after installation or removal.
-[PluginPresentation](../desktop/PluginPresentation.cpp) validates theme descriptors and applies them to hosted Qt
+[PluginApi](../src/PluginApi.cpp) validates declarative UI changes for both the application and the
+[local MCP server](plugins.md#local-mcp-server). The `--mcp` path runs with Qt Core before desktop initialization,
+serving fixed embedded resources and processing JSON descriptors over stdio. It has no desktop session.
+[PluginPresentation](../desktop/PluginPresentation.cpp) applies validated changes to hosted Qt
 widget scopes. It resolves the style for the main window, popups, menus, and tooltips at the surface that owns
 the widgets. Separate Qt windows are tracked as they appear so changing or disabling a theme also updates
 surfaces that are already open. Protected controls and trusted confirmations stay outside this path.
+The [theme background renderer](../desktop/plugin_background.cpp) accepts a local picture through a
+host-owned picker. It keeps a bounded copy tied to the package and paints only the permitted areas.
 
 [`UiRegistry.h`](../desktop/UiRegistry.h) owns built-in widget factories. C++ plugins use `PluginV1`,
 run in the application process, and require a matching compiler, runtime and ABI.

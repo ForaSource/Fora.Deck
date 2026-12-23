@@ -46,6 +46,9 @@ private:
     void send_event(std::shared_ptr<Session> session, const QString &event, const QJsonObject &data);
     void stop_native(Session &session);
     void update_presentation();
+    void choose_background(const foradeck::plugin_package &package);
+    void clear_background(const foradeck::plugin_package &package);
+    QByteArray loaded_background;
     bool approved(const foradeck::plugin_package &package) const;
     QString setting_key(const foradeck::plugin_package &package, const QString &key) const;
     QSet<QString> grants(const foradeck::plugin_package &package) const;

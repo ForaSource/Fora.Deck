@@ -11,15 +11,19 @@
 #include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonValue>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPluginLoader>
 #include <QPointer>
 #include <QPromise>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QScopeGuard>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -35,6 +39,8 @@
 #include "ApplicationPaths.h"
 #include "DesktopService.h"
 #include "NativePluginImage.h"
+#include "plugin_background.h"
+#include "PluginApi.h"
 #include "PluginManager.h"
 #include "PluginRunner.h"
 #include "ProfileSettings.h"
@@ -162,10 +168,12 @@ public:
         reload->setObjectName("refresh_plugins");
         reload->setToolTip(message("Refresh plugins"));
         reload->setAccessibleName(message("Refresh plugins"));
+        authoring->setObjectName("plugin_authoring");
         add->setObjectName("add_plugin_manifest");
         add->setToolTip(message("Add plugin manifest…"));
         add->setAccessibleName(message("Add plugin manifest…"));
         actions->addWidget(reload);
+        actions->addWidget(authoring);
         actions->addWidget(add);
         header->addWidget(heading, 1);
         header->addLayout(actions);
@@ -186,6 +194,7 @@ public:
 
     QVBoxLayout *const content = new QVBoxLayout(this);
     QPushButton *const reload = ui_helpers::button(message("Refresh"), "quiet", "refresh");
+    QPushButton *const authoring = ui_helpers::button(message("Create with AI…"), "quiet", "file");
     QPushButton *const add = ui_helpers::button(message("Add manifest…"), nullptr, "add");
     QPushButton *const browse = ui_helpers::button(message("Browse plugins"), "primary", "grid");
     QTabBar *const tabs = new QTabBar;
@@ -212,10 +221,9 @@ protected:
         QWidget::resizeEvent(event);
         const auto margins = content->contentsMargins();
         const int available = width() - margins.left() - margins.right();
-        const int actions_width = reload->sizeHint().width() + actions->spacing() + add->sizeHint().width();
+        const int actions_width = actions->sizeHint().width();
         const int header_width = heading->sizeHint().width() + header->spacing() + actions_width;
         header->setDirection(available >= header_width ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
-        actions->setDirection(available >= actions_width ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
         const auto direction = available >= comparison_width ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
         cards->setDirection(direction);
         body->setDirection(direction);
@@ -225,10 +233,78 @@ protected:
 private:
     QLabel *const heading = plain_label(message("Plugins"), this);
     QBoxLayout *const header = new QHBoxLayout;
-    QBoxLayout *const actions = new QHBoxLayout;
+    ui_helpers::AdaptiveToolbar *const actions = new ui_helpers::AdaptiveToolbar;
     QStackedWidget *const pages = new QStackedWidget;
     const int comparison_width;
 };
+
+void show_authoring_tools(DesktopService &service, QWidget *parent) {
+    auto *dialog = new QDialog(parent);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setObjectName("plugin_authoring_dialog");
+    dialog->setProperty("foradeckPluginProtected", true);
+    dialog->setWindowTitle(message("Create a plugin with AI"));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *body = new QWidget;
+    auto *sections = ui_helpers::settings_layout(body, message("Plugin authoring guide"));
+    sections->addWidget(label(message(
+        "Attach the guide to a chat and describe your idea. It includes the API, examples and installation steps.")));
+    auto *save = ui_helpers::button(message("Save guide…"), "primary", "download");
+    save->setObjectName("save_plugin_guide");
+    sections->addWidget(save, 0, Qt::AlignLeft);
+    QObject::connect(save, &QPushButton::clicked, dialog, [dialog, &service] {
+        auto *picker = new QFileDialog(dialog, message("Save plugin authoring guide"), "AI-PLUGIN-GENERATION-MANUAL.md",
+                                       message("Markdown files (*.md)"));
+        picker->setAttribute(Qt::WA_DeleteOnClose);
+        picker->setAcceptMode(QFileDialog::AcceptSave);
+        picker->setDefaultSuffix("md");
+        QObject::connect(picker, &QFileDialog::fileSelected, dialog, [dialog, &service](const QString &path) {
+            QFile guide(":/authoring/docs/plugin-authoring.md");
+            const auto bytes = guide.open(QIODevice::ReadOnly) ? guide.readAll() : QByteArray{};
+            QSaveFile file(path);
+            const auto saved = !bytes.isEmpty() && file.open(QIODevice::WriteOnly) &&
+                               file.write(bytes) == bytes.size() && file.commit();
+            dialog->accept();
+            service.notify(saved ? message("Plugin guide saved.") : message("Could not save the plugin guide."));
+        });
+        picker->open();
+    });
+
+    ui_helpers::settings_section(sections, message("Local MCP server"));
+    sections->addWidget(
+        label(message("For compatible clients, add this entry to your MCP configuration. The server checks plugin "
+                      "designs without opening your library. Keep the local path private.")));
+    try {
+        const auto image = application_paths::appimage_file();
+        const auto executable = image.isEmpty() ? QCoreApplication::applicationFilePath() : image;
+        const QJsonObject entry{{"command", QDir::toNativeSeparators(executable)}, {"args", QJsonArray{"--mcp"}}};
+        const QJsonObject configuration{{"mcpServers", QJsonObject{{"foradeck", entry}}}};
+        auto *config = new QPlainTextEdit(QString::fromUtf8(QJsonDocument(configuration).toJson()).trimmed());
+        config->setObjectName("plugin_mcp_config");
+        config->setAccessibleName(message("MCP configuration"));
+        config->setReadOnly(true);
+        config->setTabChangesFocus(true);
+        config->setMinimumHeight(config->fontMetrics().lineSpacing() * 6);
+        sections->addWidget(config, 1);
+        auto *copy = ui_helpers::button(message("Copy configuration"), nullptr, "copy");
+        sections->addWidget(copy, 0, Qt::AlignLeft);
+        QObject::connect(copy, &QPushButton::clicked, dialog, [config] {
+            config->selectAll();
+            config->copy();
+            config->setFocus();
+        });
+    } catch (const std::exception &) {
+        sections->addWidget(label(message("The application path is unavailable. Restart Fora.Deck to try again.")));
+    }
+    layout->addWidget(ui_helpers::scroll(body));
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    const auto available = dialog->screen()->availableGeometry().size() - QSize(32, 64);
+    dialog->resize(QSize(appearance::scaled(service.settings, 610), appearance::scaled(service.settings, 570))
+                       .boundedTo(available));
+    dialog->open();
+}
 
 QScrollArea *plugin_type_comparison(const QSettings &settings, PluginPage *page) {
     auto *area = new QScrollArea(page);
@@ -590,7 +666,8 @@ PluginManager::PluginManager(DesktopService &service, QWidget &window, const boo
     });
     connect(&presentation, &PluginPresentation::interaction, this, [this](const QString &id, const QJsonObject &data) {
         if (const auto session = sessions.find(id); session != sessions.end()) {
-            session->second->interaction = QDeadlineTimer(5000);
+            // Only an explicit button press can authorize one proposal, never a setting change.
+            session->second->interaction = data.value("type") == "click" ? QDeadlineTimer(5000) : QDeadlineTimer();
             send_event(session->second, "ui.panels.interaction", data);
         }
     });
@@ -810,11 +887,13 @@ bool PluginManager::restore_entry(const plugin_package &package, const foradeck:
 }
 
 void PluginManager::uninstall(const plugin_package &package) {
+    const auto copy = plugin_background::copy_path(profile_directory, package.id);
+    const bool has_image = !copy.isEmpty() && QFileInfo::exists(copy);
+    const auto prompt = has_image ? message("Remove %1, its files and its saved background copy from this profile?")
+                                  : message("Remove %1 and its files from this profile?");
     if (!can_install() ||
-        !ui_helpers::confirm(
-            &window, message("Uninstall plugin"),
-            message("Remove %1 and its files from this profile?").arg(package.display_name(interface_language)),
-            message("Uninstall")) ||
+        !ui_helpers::confirm(&window, message("Uninstall plugin"), prompt.arg(package.display_name(interface_language)),
+                             message("Uninstall")) ||
         !can_install())
         return;
     if (package.digest.isEmpty() ||
@@ -823,6 +902,9 @@ void PluginManager::uninstall(const plugin_package &package) {
         service.notify(message("Could not uninstall the plugin. Check its files and refresh."));
         return;
     }
+    if (has_image &&
+        (copy != plugin_background::copy_path(profile_directory, package.id) || !plugin_background::remove_copy(copy)))
+        service.notify(message("Could not remove the background copy."));
     approvals.remove("packages/" + package.id);
     approvals.sync();
     errors.remove(package.id);
@@ -1002,6 +1084,8 @@ void PluginManager::stop(const QString &id) {
     auto session = std::move(position->second);
     sessions.erase(position);
     *session->active = false;
+    if (loaded_background == session->package.digest)
+        loaded_background.clear();
     catalog.cancel_inactive();
     if (session->runner)
         session->runner->stop();
@@ -1057,6 +1141,24 @@ void PluginManager::request(const QString &id, const QString &method, const QJso
         return;
     }
     auto &session = *position->second;
+    if (method == "describe") {
+        if (!params.isEmpty()) {
+            complete(error_reply("invalid_input"));
+            return;
+        }
+        auto info = foradeck::plugin_api::describe();
+        QStringList granted;
+        for (const auto &collection : collections)
+            for (const auto &capability : capabilities) {
+                const auto key = collection + "." + capability.first;
+                if (supports_capability(collection, capability.first) && session.grants.contains(key))
+                    granted.append(key);
+            }
+        info.insert("grants", QJsonArray::fromStringList(granted));
+        info.insert("language", interface_language);
+        complete({{"result", info}});
+        return;
+    }
     if (method.startsWith("ui.")) {
         const auto result = presentation.publish(id, method, params);
         complete(result);
@@ -1259,9 +1361,68 @@ void PluginManager::set_grants(const plugin_package &package, const QSet<QString
 }
 
 void PluginManager::update_presentation() {
-    presentation.choose_theme(selected_theme());
+    const auto selected = selected_theme();
+    presentation.choose_theme(selected);
+    const auto session = sessions.find(selected);
+    const auto digest = session != sessions.end() && presentation.accepts_background(selected) && !service.safe_mode()
+                            ? session->second->package.digest
+                            : QByteArray{};
+    if (loaded_background != digest) {
+        loaded_background = digest;
+        const auto path = digest.isEmpty() ? QString{} : plugin_background::copy_path(profile_directory, selected);
+        presentation.set_background_image(selected, plugin_background::read_image(path, digest));
+    }
     for (const auto &region : presentation.regions())
         presentation.choose_region(region, approvals.value("appearance/regions/" + region).toString());
+}
+
+void PluginManager::choose_background(const plugin_package &package) {
+    const auto current = sessions.find(package.id);
+    if (!can_install() || current == sessions.end() || current->second->package.digest != package.digest ||
+        !presentation.accepts_background(package.id) || !approved(package))
+        return;
+    auto *picker =
+        new QFileDialog(&window, message("Choose a theme background"), {}, message("Pictures (*.png *.jpg *.jpeg)"));
+    picker->setProperty("foradeckPluginProtected", true);
+    picker->setAttribute(Qt::WA_DeleteOnClose);
+    picker->setFileMode(QFileDialog::ExistingFile);
+    connect(picker, &QFileDialog::fileSelected, this,
+            [this, package, active = current->second->active](const QString &path) {
+                if (!*active || !can_install() || !approved(package) || !presentation.accepts_background(package.id))
+                    return;
+                const auto image = plugin_background::read_image(path);
+                if (image.isNull()) {
+                    service.notify(
+                        message("Choose a valid PNG or JPEG up to 16 MiB, 8192 pixels per side and 24 megapixels."));
+                    return;
+                }
+                const auto copy = plugin_background::copy_path(profile_directory, package.id, true);
+                if (QFileInfo(copy) == QFileInfo(path) || !plugin_background::save_image(copy, image, package.digest)) {
+                    service.notify(message("Could not save the background. Check the profile folder and free space."));
+                    return;
+                }
+                if (selected_theme() == package.id) {
+                    loaded_background = package.digest;
+                    presentation.set_background_image(package.id, image);
+                }
+                emit status_changed();
+                service.notify(message("Theme background saved."));
+            });
+    picker->open();
+}
+
+void PluginManager::clear_background(const plugin_package &package) {
+    if (!can_install())
+        return;
+    const auto path = plugin_background::copy_path(profile_directory, package.id);
+    if (!plugin_background::remove_copy(path)) {
+        service.notify(message("Could not remove the background copy."));
+        return;
+    }
+    if (loaded_background == package.digest)
+        presentation.set_background_image({}, {});
+    emit status_changed();
+    service.notify(message("Background copy removed. The original picture is unchanged."));
 }
 
 QWidget *PluginManager::create_page(QWidget *parent) {
@@ -1271,6 +1432,7 @@ QWidget *PluginManager::create_page(QWidget *parent) {
     const int gap = appearance::scaled(service.settings, 12);
     auto *reload = page->reload;
     auto *add = page->add;
+    connect(page->authoring, &QPushButton::clicked, this, [this, page] { show_authoring_tools(service, page); });
     connect(reload, &QPushButton::clicked, page, [this, page] {
         refresh();
         if (page->tabs->currentIndex() == 1)
@@ -1379,7 +1541,8 @@ QWidget *PluginManager::create_page(QWidget *parent) {
                     warning->setProperty("status_kind", "warning");
                     content->addWidget(warning);
                 }
-                if (!package.theme_name.isEmpty() && current_error.isEmpty() && selected_theme() != id)
+                if ((!package.theme_name.isEmpty() || presentation.themes().contains(id)) && current_error.isEmpty() &&
+                    selected_theme() != id)
                     content->addWidget(
                         label(enabled ? message("Select this theme in Settings → Appearance.")
                                       : message("After enabling, select the theme in Settings → Appearance."),
@@ -1391,6 +1554,33 @@ QWidget *PluginManager::create_page(QWidget *parent) {
                     connect(permissions, &QPushButton::clicked, this,
                             [this, package, page] { edit_permissions(package, page); });
                     content->addWidget(permissions, 0, Qt::AlignLeft);
+                }
+                const bool accepts_image = running && presentation.accepts_background(id) && approved(package);
+                const auto copy = plugin_background::copy_path(profile_directory, package.id);
+                const bool has_image = !copy.isEmpty() && QFileInfo::exists(copy);
+                if (accepts_image || has_image) {
+                    content->addWidget(divider());
+                    content->addWidget(label(message("Theme background"), "subheading"));
+                    content->addWidget(label(message("Fora.Deck stores a local copy for this version of the plugin. "
+                                                     "JavaScript cannot read the picture or its path."),
+                                             "muted"));
+                    auto *controls = new ui_helpers::AdaptiveToolbar;
+                    if (accepts_image) {
+                        auto *choose = ui_helpers::button(
+                            has_image ? message("Change picture…") : message("Choose picture…"), nullptr, "file");
+                        choose->setObjectName("choose_plugin_background");
+                        choose->setEnabled(can_install());
+                        connect(choose, &QPushButton::clicked, this, [this, package] { choose_background(package); });
+                        controls->addWidget(choose);
+                    }
+                    if (has_image) {
+                        auto *clear = ui_helpers::button(message("Remove copy"), "quiet", "trash");
+                        clear->setObjectName("clear_plugin_background");
+                        clear->setEnabled(can_install());
+                        connect(clear, &QPushButton::clicked, this, [this, package] { clear_background(package); });
+                        controls->addWidget(clear);
+                    }
+                    content->addLayout(controls);
                 }
                 if (auto *panel = presentation.create_panel(id, details))
                     content->addWidget(panel);

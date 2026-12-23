@@ -13,6 +13,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
 #include <QScopeGuard>
@@ -22,6 +23,7 @@
 #include <QTemporaryDir>
 #include <QTextEdit>
 #include <QTimer>
+#include <QTranslator>
 #include <QTreeView>
 #include <QtTest>
 
@@ -29,6 +31,7 @@
 #include "Database.h"
 #include "DesktopService.h"
 #include "MainWindow.h"
+#include "plugin_background.h"
 #include "PluginManager.h"
 #include "PluginMarket.h"
 #include "PluginPackage.h"
@@ -48,6 +51,288 @@ class PluginJavaScriptTest : public QObject {
     }
 
 private slots:
+    void theme_background_is_chosen_locally_and_resettable() {
+        if (!can_run_javascript())
+            QSKIP("This environment cannot create the required bubblewrap namespaces");
+        QTemporaryDir profile;
+        QTemporaryDir source;
+        QVERIFY(profile.isValid() && source.isValid());
+        const auto restore = qScopeGuard([was_disabled = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs)] {
+            QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, was_disabled);
+        });
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+        const QDir root(profile.path());
+        QVERIFY(root.mkpath("addons/test"));
+        const QDir target(root.filePath("addons/test"));
+        for (const auto *name : {"manifest.json", "main.js"})
+            QVERIFY(QFile::copy(QDir(QString::fromUtf8(SAMPLE_JS_DIR)).filePath(name), target.filePath(name)));
+        const auto package = foradeck::read_plugin_package(target.filePath("manifest.json"));
+        QVERIFY(package.error.isEmpty());
+        QSettings approvals(profile.filePath("plugin-authorizations.ini"), QSettings::IniFormat);
+        const auto prefix = "packages/" + package.id + "/";
+        approvals.setValue(prefix + "digest", package.digest.toHex());
+        approvals.setValue(prefix + "enabled", true);
+        approvals.sync();
+        const auto path = source.filePath("private image.png");
+        QImage photo(84, 84, QImage::Format_RGB32);
+        photo.fill(Qt::white);
+        photo.setText("Description", "do-not-export");
+        QVERIFY(photo.save(path));
+        QFile invalid(source.filePath("invalid.png"));
+        QVERIFY(invalid.open(QIODevice::WriteOnly));
+        QVERIFY(invalid.write("<svg xmlns=\"http://www.w3.org/2000/svg\"/>") > 0);
+        invalid.close();
+        const auto db = profile.filePath("foradeck.db");
+        {
+            Database database(db);
+            app_record app;
+            app.name = "Foreground text";
+            app.path = QCoreApplication::applicationFilePath();
+            database.save_application(app);
+        }
+        for (bool reopened : {false, true}) {
+            DesktopService service(nullptr, profile.path(), db);
+            service.settings.setValue("appearance/theme", "dark");
+            service.settings.setValue("appearance/plugin_theme", package.id);
+            service.settings.setValue("appearance/animations", false);
+            service.settings.setValue("onboarding/completed", true);
+            MainWindow window(service);
+            // This fixture publishes a panel, so waiting for a startup theme would always hit the deadline.
+            window.show();
+            auto *presentation = service.findChild<PluginPresentation *>();
+            auto *list = window.findChild<QTreeView *>("application_list");
+            auto *page = window.findChild<QWidget *>("plugins_page");
+            QVERIFY(presentation && page && list);
+            QTRY_VERIFY(service.is_ready() && list->isVisible());
+            const auto background = [&] {
+                const auto image = list->viewport()->grab().toImage();
+                return image.pixelColor(image.width() / 2, image.height() - 8);
+            };
+            const auto original = background();
+            const QJsonObject theme{{"wallpaper", QJsonObject{{"image", QJsonObject{}}, {"opacity", 60}}}};
+            QVERIFY(presentation->publish(package.id, "ui.themes.publish", {{"theme", theme}}).contains("result"));
+            const auto choose = [&] { return page->findChild<QPushButton *>("choose_plugin_background"); };
+            QTRY_VERIFY(choose());
+            const auto apply_image = [&](const QString &file) {
+                choose()->click();
+                auto *picker = window.findChild<QFileDialog *>();
+                QVERIFY(picker);
+                picker->selectFile(file);
+                QVERIFY(QMetaObject::invokeMethod(picker, "accept"));
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            };
+            if (!reopened) {
+                QCOMPARE(background(), original);
+                apply_image(path);
+            }
+            QTRY_VERIFY(background() != original);
+            const auto applied = background();
+            QVERIFY(applied.red() > original.red());
+            QVERIFY(applied.red() < 100);
+            QVERIFY(!presentation->image_theme().contains("wallpaper"));
+            QVERIFY(!approvals.contains(prefix + "grants"));
+            const auto copies = QDir(root.filePath("plugin-backgrounds")).entryInfoList(QDir::Files);
+            QCOMPARE(copies.size(), 1);
+            QVERIFY(QImage(copies.first().filePath()).text("Description").isEmpty());
+            if (!reopened) {
+                QSignalSpy messages(&service, &DesktopService::message);
+                apply_image(invalid.fileName());
+                QTRY_VERIFY(!messages.isEmpty());
+                QCOMPARE(background(), applied);
+                presentation->remove(package.id);
+                QCOMPARE(background(), original);
+            }
+        }
+        // A changed package cannot use the old private picture, but its owner can still remove the copy.
+        QFile manifest(target.filePath("manifest.json"));
+        QVERIFY(manifest.open(QIODevice::Append));
+        QCOMPARE(manifest.write(" "), 1);
+        manifest.close();
+        const auto replacement = foradeck::read_plugin_package(manifest.fileName());
+        QVERIFY(!replacement.digest.isEmpty() && replacement.digest != package.digest);
+        approvals.setValue(prefix + "digest", replacement.digest.toHex());
+        approvals.sync();
+        DesktopService service(nullptr, profile.path(), db);
+        MainWindow window(service);
+        window.show();
+        auto *page = window.findChild<QWidget *>("plugins_page");
+        auto *list = window.findChild<QTreeView *>("application_list");
+        auto *presentation = service.findChild<PluginPresentation *>();
+        QVERIFY(page && list && presentation);
+        QTRY_VERIFY(service.is_ready());
+        QTRY_VERIFY(list->isVisible());
+        const QJsonObject theme{{"wallpaper", QJsonObject{{"image", QJsonObject{}}}}};
+        QVERIFY(presentation->publish(package.id, "ui.themes.publish", {{"theme", theme}}).contains("result"));
+        QTRY_VERIFY(page->findChild<QPushButton *>("choose_plugin_background"));
+        QVERIFY(!presentation->has_background("library"));
+        auto *clear = page->findChild<QPushButton *>("clear_plugin_background");
+        QVERIFY(clear && clear->isEnabled());
+        clear->click();
+        QTRY_VERIFY(QDir(root.filePath("plugin-backgrounds")).entryList(QDir::Files).isEmpty());
+        QVERIFY(QFileInfo::exists(path));
+    }
+
+    void authoring_tools_export_the_embedded_guide_without_touching_permissions() {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        QTranslator translator;
+        QTranslator widgets;
+        const auto translation = qEnvironmentVariable("FORADECK_TEST_TRANSLATION");
+        if (!translation.isEmpty()) {
+            QVERIFY(translator.load(translation));
+            QVERIFY(widgets.load(QFileInfo(translation).dir().filePath("qt_widgets_ru.qm")));
+            qApp->installTranslator(&translator);
+            qApp->installTranslator(&widgets);
+        }
+        const auto restore = qScopeGuard([was_disabled = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs)] {
+            QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, was_disabled);
+        });
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+        DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+        service.settings.setValue("appearance/theme", translation.isEmpty() ? "dark" : "light");
+        appearance::apply(service.settings);
+        QWidget host;
+        PluginManager manager(service, host);
+        auto *page = manager.create_page(&host);
+        auto *open = page->findChild<QPushButton *>("plugin_authoring");
+        QVERIFY(open);
+        page->resize(540, 720);
+        page->show();
+        host.resize(page->size());
+        host.show();
+        QCoreApplication::processEvents();
+        QVERIFY(page->rect().contains(open->geometry()));
+        if (!translation.isEmpty())
+            QCOMPARE(open->text(), QStringLiteral("Создать с ИИ…"));
+        open->click();
+        auto *dialog = page->findChild<QDialog *>("plugin_authoring_dialog");
+        QVERIFY(dialog && dialog->property("foradeckPluginProtected").toBool());
+        auto *config = dialog->findChild<QPlainTextEdit *>("plugin_mcp_config");
+        QVERIFY(config && config->isReadOnly());
+        const auto settings = QJsonDocument::fromJson(config->toPlainText().toUtf8()).object();
+        const auto server = settings.value("mcpServers").toObject().value("foradeck").toObject();
+        QCOMPARE(server.value("args").toArray(), QJsonArray{"--mcp"});
+        QCOMPARE(QDir::fromNativeSeparators(server.value("command").toString()),
+                 QCoreApplication::applicationFilePath());
+        QCOMPARE(server.size(), 2);
+        auto *save = dialog->findChild<QPushButton *>("save_plugin_guide");
+        QVERIFY(save);
+        const auto captures = qEnvironmentVariable("FORADECK_TEST_CAPTURES");
+        if (!captures.isEmpty()) {
+            QCoreApplication::processEvents();
+            const auto language = translation.isEmpty() ? "en" : "ru";
+            QVERIFY(dialog->grab().save(QDir(captures).filePath(QStringLiteral("authoring-%1.png").arg(language))));
+            QVERIFY(page->grab().save(QDir(captures).filePath(QStringLiteral("plugins-%1.png").arg(language))));
+        }
+        const auto path = profile.filePath("Example guide.md");
+        save->click();
+        auto *picker = dialog->findChild<QFileDialog *>();
+        QVERIFY(picker);
+        picker->reject();
+        QVERIFY(dialog->isVisible());
+        QVERIFY(!QFileInfo::exists(path));
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        save->click();
+        picker = dialog->findChild<QFileDialog *>();
+        QVERIFY(picker);
+        picker->selectFile(path);
+        QVERIFY(QMetaObject::invokeMethod(picker, "accept"));
+        QTRY_VERIFY(QFileInfo::exists(path));
+        QFile saved(path);
+        QFile embedded(":/authoring/docs/plugin-authoring.md");
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QVERIFY(embedded.open(QIODevice::ReadOnly));
+        const auto manual = saved.readAll();
+        QCOMPARE(manual, embedded.readAll());
+        QVERIFY(!manual.isEmpty());
+        QVERIFY(!manual.contains(profile.path().toUtf8()));
+        QVERIFY(foradeck::scan_plugin_packages(profile.path()).isEmpty());
+        QVERIFY(!QFileInfo::exists(profile.filePath("plugin-authorizations.ini")));
+    }
+
+    void extended_api_limits_data_and_requires_a_button_for_proposals() {
+        if (!can_run_javascript())
+            QSKIP("This environment cannot create the required bubblewrap namespaces");
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        const QDir root(profile.path());
+        QVERIFY(root.mkpath("addons/panel"));
+        const QDir target(root.filePath("addons/panel"));
+        QFile manifest(target.filePath("manifest.json"));
+        QVERIFY(manifest.open(QIODevice::WriteOnly));
+        QVERIFY(manifest.write(R"({"id":"test.panel","name":"Panel","kind":"js","api_version":1,"version":"1"})") > 0);
+        manifest.close();
+        QFile script(target.filePath("main.js"));
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        const QByteArray source = R"JS(
+            const ui = foradeck.ui;
+            function show(title) {
+                return ui.publish({panel: {title, elements: [
+                    {type: "checkbox", id: "mode", text: "Mode", value: false},
+                    {type: "button", id: "submit", text: "Submit", enabled: false}
+                ]}});
+            }
+            foradeck.describe().then(info => {
+                if (info.grants.join(",") !== "workspaces.read" || info.language !== "ru" ||
+                    !info.regions.library || info.apiVersion !== 1 || !Object.isFrozen(ui))
+                    throw new Error("Unexpected capabilities");
+                return foradeck.workspaces.count({query: "demo"});
+            }).then(count => {
+                if (count !== 0) throw new Error("Expected an empty catalog");
+                return foradeck.catalog.applications.count().then(() => {}, error => {
+                    if (error.code === "permission_denied")
+                        return ui.validate({panel: {title: "Bad", elements: [{type: "html"}]}}).catch(problem => {
+                            if (problem.code === "invalid_input" && problem.path === "panel.elements[0]" && problem.reason)
+                                return show("Ready for changes");
+                        });
+                });
+            });
+            ui.panels.onInteraction(event => {
+                if (event.type === "change" && event.value !== true) return;
+                foradeck.catalog.tags.proposeCreate({name: "New"}).catch(error => {
+                    show(event.type + " " + error.code).then(() => ui.panels.update({submit: {enabled: true}}));
+                });
+            });
+        )JS";
+        QCOMPARE(script.write(source), source.size());
+        script.close();
+        const auto package = foradeck::read_plugin_package(manifest.fileName());
+        QVERIFY(package.error.isEmpty());
+        QSettings approvals(profile.filePath("plugin-authorizations.ini"), QSettings::IniFormat);
+        approvals.setValue("packages/test.panel/digest", package.digest.toHex());
+        approvals.setValue("packages/test.panel/grants", QStringList{"workspaces.read"});
+        approvals.setValue("packages/test.panel/enabled", true);
+        approvals.sync();
+        DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+        service.settings.setValue("interface/language", "ru");
+        QWidget window;
+        PluginManager manager(service, window);
+        auto *page = manager.create_page(&window);
+        auto *details = page->findChild<QScrollArea *>("plugin_details");
+        QVERIFY(details);
+        const auto current_panel = [&](const QString &title) -> QWidget * {
+            auto *panel = details->widget()->findChild<QWidget *>("plugin_panel");
+            if (panel)
+                for (auto *label : panel->findChildren<QLabel *>())
+                    if (label->text() == title)
+                        return panel;
+            return nullptr;
+        };
+        QTRY_VERIFY(service.is_ready());
+        QTRY_VERIFY(current_panel("Ready for changes"));
+        auto *box = current_panel("Ready for changes")->findChild<QCheckBox *>();
+        QVERIFY(box);
+        box->click();
+        QTRY_VERIFY(current_panel("change interaction_required"));
+        auto *button = current_panel("change interaction_required")->findChild<QPushButton *>();
+        QVERIFY(button);
+        QTRY_VERIFY(button->isEnabled());
+        button->click();
+        QTRY_VERIFY(current_panel("click permission_denied"));
+        QVERIFY(!window.findChild<QDialog *>());
+        QVERIFY(service.catalog().tags.isEmpty());
+    }
+
     void startup_theme_first_frame_data() {
         QTest::addColumn<QString>("mode");
         for (const auto *mode : {"built-in", "published", "expired", "disabled", "missing", "worker-failure", "violet"})
@@ -354,10 +639,19 @@ private slots:
             QVERIFY(!settings.contains(prefix + "enabled"));
         }
         auto *remove = page->findChild<QPushButton *>("uninstall_plugin");
+        const auto copy = plugin_background::copy_path(profile.path(), plugin.package.id, true);
+        QImage photo(8, 8, QImage::Format_RGB32);
+        photo.fill(Qt::red);
+        QVERIFY(
+            plugin_background::save_image(copy, photo, foradeck::scan_plugin_packages(profile.path()).first().digest));
+        answer(QMessageBox::Cancel);
+        remove->click();
+        QVERIFY(QFileInfo::exists(copy));
         answer(QMessageBox::Yes);
         remove->click();
         QTRY_COMPARE(page->findChild<QListWidget *>("plugin_list")->count(), 0);
         QVERIFY(foradeck::scan_plugin_packages(profile.path()).isEmpty());
+        QVERIFY(!QFileInfo::exists(copy));
     }
 
     void profile_change_retries_activation_cleanup_after_restart_data() {

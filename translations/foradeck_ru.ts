@@ -4014,6 +4014,114 @@ Qt: %4
         <translation>Не удалось установить плагин. Проверьте папку профиля и свободное место на диске.</translation>
     </message>
     <message>
+        <source>Create with AI…</source>
+        <translation>Создать с ИИ…</translation>
+    </message>
+    <message>
+        <source>Create a plugin with AI</source>
+        <translation>Создание плагина с ИИ</translation>
+    </message>
+    <message>
+        <source>Plugin authoring guide</source>
+        <translation>Руководство по созданию плагинов</translation>
+    </message>
+    <message>
+        <source>Attach the guide to a chat and describe your idea. It includes the API, examples and installation steps.</source>
+        <translation>Прикрепите руководство к чату и опишите свою идею. В файле есть описание API, примеры и порядок установки.</translation>
+    </message>
+    <message>
+        <source>Save guide…</source>
+        <translation>Сохранить руководство…</translation>
+    </message>
+    <message>
+        <source>Save plugin authoring guide</source>
+        <translation>Сохранение руководства по созданию плагинов</translation>
+    </message>
+    <message>
+        <source>Markdown files (*.md)</source>
+        <translation>Файлы Markdown (*.md)</translation>
+    </message>
+    <message>
+        <source>Plugin guide saved.</source>
+        <translation>Руководство по созданию плагинов сохранено.</translation>
+    </message>
+    <message>
+        <source>Could not save the plugin guide.</source>
+        <translation>Не удалось сохранить руководство по созданию плагинов.</translation>
+    </message>
+    <message>
+        <source>Local MCP server</source>
+        <translation>Локальный MCP-сервер</translation>
+    </message>
+    <message>
+        <source>For compatible clients, add this entry to your MCP configuration. The server checks plugin designs without opening your library. Keep the local path private.</source>
+        <translation>Если ваш клиент поддерживает MCP, добавьте эту запись в его настройки. Сервер проверяет оформление плагина без доступа к библиотеке. Не публикуйте локальный путь.</translation>
+    </message>
+    <message>
+        <source>MCP configuration</source>
+        <translation>Настройки MCP</translation>
+    </message>
+    <message>
+        <source>Copy configuration</source>
+        <translation>Копировать настройки</translation>
+    </message>
+    <message>
+        <source>The application path is unavailable. Restart Fora.Deck to try again.</source>
+        <translation>Путь к приложению недоступен. Перезапустите Fora.Deck и попробуйте снова.</translation>
+    </message>
+    <message>
+        <source>Choose a theme background</source>
+        <translation>Выбор фона темы</translation>
+    </message>
+    <message>
+        <source>Pictures (*.png *.jpg *.jpeg)</source>
+        <translation>Изображения (*.png *.jpg *.jpeg)</translation>
+    </message>
+    <message>
+        <source>Choose a valid PNG or JPEG up to 16 MiB, 8192 pixels per side and 24 megapixels.</source>
+        <translation>Выберите PNG или JPEG размером до 16 МиБ, до 8192 пикселей по каждой стороне и до 24 мегапикселей.</translation>
+    </message>
+    <message>
+        <source>Could not save the background. Check the profile folder and free space.</source>
+        <translation>Не удалось сохранить фон. Проверьте доступ к папке профиля и свободное место.</translation>
+    </message>
+    <message>
+        <source>Theme background saved.</source>
+        <translation>Фон темы сохранён.</translation>
+    </message>
+    <message>
+        <source>Could not remove the background copy.</source>
+        <translation>Не удалось удалить копию фонового изображения.</translation>
+    </message>
+    <message>
+        <source>Background copy removed. The original picture is unchanged.</source>
+        <translation>Копия фона удалена. Исходное изображение сохранено.</translation>
+    </message>
+    <message>
+        <source>Theme background</source>
+        <translation>Фон темы</translation>
+    </message>
+    <message>
+        <source>Fora.Deck stores a local copy for this version of the plugin. JavaScript cannot read the picture or its path.</source>
+        <translation>Fora.Deck хранит локальную копию для этой версии плагина. JavaScript не получает изображение и путь к нему.</translation>
+    </message>
+    <message>
+        <source>Change picture…</source>
+        <translation>Заменить изображение…</translation>
+    </message>
+    <message>
+        <source>Choose picture…</source>
+        <translation>Выбрать изображение…</translation>
+    </message>
+    <message>
+        <source>Remove copy</source>
+        <translation>Удалить копию</translation>
+    </message>
+    <message>
+        <source>Remove %1, its files and its saved background copy from this profile?</source>
+        <translation>Удалить %1, его файлы и сохранённую копию фона из этого профиля?</translation>
+    </message>
+    <message>
         <source>Refresh plugins</source>
         <translation>Обновить список плагинов</translation>
     </message>

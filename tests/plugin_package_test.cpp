@@ -347,6 +347,18 @@ private slots:
         QCOMPARE(legacy.theme_display_name("ru"), QStringLiteral("Example"));
     }
 
+    void format_controls_in_supplementary_planes_are_not_visible_names() {
+        QJsonObject manifest{{"id", "example"},
+                             {"name", QStringLiteral("Пример \U0001F345")},
+                             {"version", "1"},
+                             {"api_version", 1},
+                             {"kind", "js"}};
+        const auto check = [&] { return foradeck::parse_plugin_manifest(QJsonDocument(manifest).toJson()).error; };
+        QVERIFY(check().isEmpty());
+        manifest["name_ru"] = QStringLiteral("Test\U000E0001");
+        QVERIFY(!check().isEmpty());
+    }
+
     void accepts_only_declared_entry_bytes() {
         QTemporaryDir profile;
         const QDir root(profile.path());

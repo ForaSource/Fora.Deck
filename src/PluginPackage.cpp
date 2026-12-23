@@ -22,12 +22,6 @@ QString message(const char *text) {
     return QCoreApplication::translate("Fora.Deck", text);
 }
 
-bool valid_display_text(const QString &text, const qsizetype limit) {
-    return !text.isEmpty() && text.size() <= limit && std::ranges::none_of(text, [](const QChar character) {
-        return character.category() == QChar::Other_Control || character.category() == QChar::Other_Format;
-    });
-}
-
 QByteArray package_file(const QDir &directory, const QString &name, const qint64 limit) {
     const QFileInfo entry(directory.filePath(name));
     if (entry.isSymLink() || !entry.isFile() || entry.canonicalPath() != directory.absolutePath())
@@ -48,15 +42,31 @@ bool foradeck::valid_plugin_id(const QString &id) {
     return id.size() <= 80 && pattern.match(id).hasMatch();
 }
 
+bool foradeck::valid_plugin_text(const QString &text, const qsizetype limit, const bool multiline) {
+    if (text.size() > limit || !text.isValidUtf16() || text.trimmed().isEmpty() || (multiline && text.count('\n') > 8))
+        return false;
+    // Lengths use UTF-16 units, but format controls can be supplementary Unicode characters.
+    return std::ranges::none_of(text.toUcs4(), [multiline](char32_t codepoint) {
+        const auto category = QChar::category(codepoint);
+        return category == QChar::Other_Format || category == QChar::Separator_Line ||
+               category == QChar::Separator_Paragraph ||
+               (category == QChar::Other_Control && !(multiline && codepoint == U'\n'));
+    });
+}
+
 foradeck::plugin_package foradeck::parse_plugin_manifest(const QByteArray &manifest_bytes, bool source_template) {
     plugin_package result;
+    if (manifest_bytes.size() > manifest_limit || !manifest_bytes.isValidUtf8()) {
+        result.error = message("Invalid plugin manifest.");
+        return result;
+    }
     const auto manifest = QJsonDocument::fromJson(manifest_bytes).object();
     result.id = manifest.value("id").toString();
     result.name = manifest.value("name").toString().trimmed();
     result.version = manifest.value("version").toString().trimmed();
     const auto kind = manifest.value("kind").toString();
-    if (!valid_plugin_id(result.id) || !valid_display_text(result.name, 120) ||
-        !valid_display_text(result.version, 32) || (kind != "js" && kind != "cpp")) {
+    if (!valid_plugin_id(result.id) || !valid_plugin_text(result.name, 120) || !valid_plugin_text(result.version, 32) ||
+        (kind != "js" && kind != "cpp")) {
         result.error = message("Invalid plugin manifest.");
         return result;
     }
@@ -67,7 +77,7 @@ foradeck::plugin_package foradeck::parse_plugin_manifest(const QByteArray &manif
         if (value.isUndefined())
             continue;
         const auto name = value.toString().trimmed();
-        if (!valid_display_text(name, 120)) {
+        if (!valid_plugin_text(name, 120)) {
             result.error = message("Invalid plugin manifest.");
             return result;
         }

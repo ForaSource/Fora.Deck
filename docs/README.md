@@ -11,8 +11,8 @@ for your first search. If you already use a release candidate, see [upgrading to
 | [Catalog management](catalog.md) | Discovery, import/export, duplicate handling, bulk editing, and removal. |
 | [Profiles and recovery](profile.md) | Storage modes, complete backups, moved applications, and diagnostics. |
 | [Updates](updates.md) | Stable/Preview channels, installers, portable upgrades, and optional GitHub tokens. |
-| [Plugins](plugins.md) | [Plugin market](plugins.md#plugin-market), local installation, JavaScript permissions, native module trust, API v1 and safe mode. |
-| [Create a plugin with AI](plugin-authoring.md) | Attach this single file to a chat for JavaScript and C++ examples, the embedded SDK and installation steps. |
+| [Plugins](plugins.md) | [Plugin market](plugins.md#plugin-market), permissions, native module trust, [visual customization](plugins.md#visual-customization), [local MCP](plugins.md#local-mcp-server) and safe mode. |
+| [Create a plugin with AI](plugin-authoring.md) | Attach this single file to a chat for a visual API walkthrough, JavaScript and C++ examples, embedded SDK and installation steps. |
 
 ## Developing and maintaining Fora.Deck
 
