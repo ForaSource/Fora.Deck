@@ -630,7 +630,7 @@ to demonstrate lifecycle and events without reading the catalog. JS can also do 
 A C++ project needs a matching compiler, C++ runtime, Qt development kit with Core and moc, CMake
 3.21 or newer, C++23 support and a build tool. The commands below use Ninja.
 Qt 6.5 is the source minimum. Match the **exact** host Qt build, compiler family and version,
-architecture, pointer size, OS and build configuration. Check the release build information first.
+architecture, pointer size, OS and build configuration. Check the release workflow and build logs first.
 Published Windows x64 builds use MinGW x64. Debian 13 x86-64 packages use system Qt 6.8.2 and GCC.
 For a custom host use its actual kit. If details are missing, do not guess an ABI.
 

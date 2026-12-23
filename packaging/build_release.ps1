@@ -149,7 +149,6 @@ try {
     if ((Read-Cache 'FORADECK_NATIVE_CPU') -ne 'OFF') { throw 'Distribution requires FORADECK_NATIVE_CPU=OFF.' }
     $qt_version = $config.qt_version
     $version = $config.version
-    $channel = if ($config.prerelease -eq 'TRUE') { 'pre-release' } else { 'stable' }
     $source_manifest = Get-Content -LiteralPath (Resolve-RepositoryPath $QtSourceManifest) -Raw |
         ConvertFrom-Json -AsHashtable
     if (-not $source_manifest.ContainsKey($qt_version)) {
@@ -305,24 +304,6 @@ try {
         $notices.Add('Microsoft Visual C++ runtime: https://visualstudio.microsoft.com/license-terms/ ; redistribution requires the applicable Visual Studio license.')
     }
     $notices | Set-Content -LiteralPath "$package/THIRD_PARTY_NOTICES.txt" -Encoding utf8
-
-    $commit = git -C $repository rev-parse HEAD
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot identify the source commit.' }
-    $changes = @(git -C $repository status --short)
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot identify source changes.' }
-    @{
-        version = $version
-        channel = $channel
-        architecture = 'x64'
-        configuration = 'Release'
-        qt_version = $qt_version
-        compiler = $compiler
-        compiler_version = $config.compiler_version
-        source_commit = $commit
-        source_dirty = $changes.Count -gt 0
-        source_changes = $changes
-        built_at_utc = [DateTime]::UtcNow.ToString('o')
-    } | ConvertTo-Json | Set-Content -LiteralPath "$package/build-info.json" -Encoding utf8
 
     New-Item -ItemType File -Path "$package/portable.flag" | Out-Null
     @"

@@ -31,17 +31,21 @@ def read_version(path):
     return version, bool(prerelease)
 
 
-def check_info(info, version, commit, platform):
-    expected = {"version": version, "source_commit": commit, "source_dirty": False,
-                "configuration": "Release"}
+def check_build(platform, version, prerelease, commit):
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    if head != commit or subprocess.check_output(["git", "status", "--porcelain"]):
+        raise ValueError(f"{platform}: expected a clean checkout at {commit}")
+    expected = {"version": version, "pointer_size": "8"}
     if platform == "windows":
-        expected.update(architecture="x64", compiler="mingw", qt_version="6.8.3",
-                        channel="pre-release" if read_version(Path("VERSION"))[1] else "stable")
+        config = Path("build/release-mingw/packaging-config.json")
+        expected.update(compiler_id="GNU", qt_version="6.8.3", prerelease="TRUE" if prerelease else "FALSE")
     else:
-        expected.update(architecture="x86_64", system="Linux", qt_version="6.8.2", format="all")
+        config = Path("cmake-build-linux-release/linux-packaging-config.json")
+        expected.update(system_name="Linux", qt_version="6.8.2", debian_version=read_debian_version())
+    values = json.loads(config.read_text(encoding="utf-8"))
     for key, value in expected.items():
-        if key not in info or type(info[key]) is not type(value) or info[key] != value:
-            raise ValueError(f"{platform}: unexpected {key}: {info.get(key)!r}; expected {value!r}")
+        if values.get(key) != value:
+            raise ValueError(f"{platform}: unexpected {key}: {values.get(key)!r}, expected {value!r}")
 
 
 def digest(path):
@@ -83,14 +87,7 @@ def assemble(artifacts, output, version, commit):
         raise ValueError("Expected a full source commit SHA")
     windows = artifacts / "windows"
     linux = artifacts / "linux"
-    info = {platform: json.loads((directory / "build-info.json").read_text(encoding="utf-8-sig"))
-            for platform, directory in (("windows", windows), ("linux", linux))}
-    for platform, metadata in info.items():
-        check_info(metadata, version, commit, platform)
     debian_version = read_debian_version()
-    # The encoded Debian version comes from cmake/version.cmake, not a second SemVer mapping.
-    if info["linux"]["debian_version"] != debian_version:
-        raise ValueError("Linux metadata Debian version differs from VERSION/CMake")
     windows_names = [f"Fora.Deck-{version}-windows-x64-mingw-{suffix}"
                      for suffix in ("portable.zip", "setup.exe")]
     linux_names = [f"Fora.Deck-{version}-linux-x86_64.AppImage", f"foradeck_{debian_version}_amd64.deb"]
@@ -100,9 +97,10 @@ def assemble(artifacts, output, version, commit):
     with zipfile.ZipFile(windows / windows_names[0]) as archive:
         if any(name.lower().endswith((".pdb", ".ilk", ".obj")) for name in archive.namelist()):
             raise ValueError("Debug/intermediate files in portable ZIP")
-        embedded = json.loads(archive.read(f"{root}/build-info.json").decode("utf-8-sig"))
-        if embedded != info["windows"]:
-            raise ValueError("Portable metadata differs from the verified installer metadata")
+        if f"{root}/foradeck.exe" not in archive.namelist():
+            raise ValueError("Missing portable executable")
+        if any(Path(name).name.lower() == "build-info.json" for name in archive.namelist()):
+            raise ValueError("Unexpected build-info.json in portable ZIP")
     deb = linux / linux_names[1]
     for field, expected in (("Package", "foradeck"), ("Version", debian_version), ("Architecture", "amd64")):
         actual = subprocess.check_output(["dpkg-deb", "--field", str(deb), field], text=True).strip()
@@ -112,18 +110,16 @@ def assemble(artifacts, output, version, commit):
     for directory, names in ((windows, windows_names), (linux, linux_names)):
         for name in names:
             shutil.copyfile(directory / name, output / name)
-    for platform, metadata in info.items():
-        (output / f"build-info-{platform}.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
-    files = sorted(output.iterdir())
+    names = sorted(windows_names + linux_names)
     (output / "SHA256SUMS.txt").write_text(
-        "".join(f"{digest(path)}  {path.name}\n" for path in files), encoding="ascii")
-    check_sums(output, [path.name for path in files])
+        "".join(f"{digest(output / name)}  {name}\n" for name in names), encoding="ascii")
+    check_sums(output, names)
     print(f"Verified four packages from {commit}; upload directory: {output}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("version", "assemble"))
+    parser.add_argument("command", choices=("version", "windows", "linux", "assemble"))
     parser.add_argument("--artifacts", type=Path, default=Path("artifacts"))
     parser.add_argument("--output", type=Path, default=Path("release-upload"))
     options = parser.parse_args()
@@ -134,6 +130,8 @@ def main():
         if "GITHUB_OUTPUT" in os.environ:
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
                 stream.write(outputs)
+    elif options.command in ("windows", "linux"):
+        check_build(options.command, version, prerelease, os.environ["SOURCE_SHA"])
     else:
         assemble(options.artifacts, options.output, version, os.environ["SOURCE_SHA"])
 

@@ -77,7 +77,7 @@ Use the [Windows packager](releasing.md#windows-packages), unpack its entire ZIP
 Get-FileHash 'path/to/package.zip' -Algorithm SHA256
 ```
 
-For MSVC use `-Compiler msvc`. Compare hashes with the output's `SHA256SUMS.txt`. The script checks dependencies, metadata, licenses and compiler runtime, then starts a copy with Qt/toolchain paths removed, from another working directory. It checks portable/installed startup modes and preservation of sentinel profile files; the original unpacked package is not modified. Logs go to `build/package-check/`.
+For MSVC use `-Compiler msvc`. Compare hashes with the output's `SHA256SUMS.txt`. The script checks dependencies, matching Qt sources, licenses and compiler runtime, then starts a copy with Qt/toolchain paths removed, from another working directory. It checks portable/installed startup modes and preservation of sentinel profile files; the original unpacked package is not modified. Logs go to `build/package-check/`.
 
 Before public distribution, use a clean Windows system without Qt or the compiler toolchain and a backed-up/test profile:
 

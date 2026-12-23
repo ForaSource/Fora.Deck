@@ -150,7 +150,7 @@ matrix and pilot are required for release readiness.
 ### Release acceptance
 
 Use the candidate SHA and the packages built from that SHA. Compare package hashes with `SHA256SUMS.txt`
-and source metadata with `build-info.json`. Check the candidate ref, PR head and hosted workflow runs
+and verify the source SHA in the packaging workflow run. Check the candidate ref, PR head and hosted workflow runs
 before accepting their results. Record the source or artifact and its hash, OS and desktop session,
 compiler and Qt version, fixture, scenario, expected result and actual result for each check.
 Report build, CTest, startup, installation and interactive checks separately. Mark unavailable checks as pending.

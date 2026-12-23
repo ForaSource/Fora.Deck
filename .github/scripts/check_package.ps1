@@ -11,7 +11,7 @@ Set-StrictMode -Version Latest
 $package = (Resolve-Path -LiteralPath $PackagePath).Path
 $required_files = @('foradeck.exe', 'qt.conf', 'Qt6Core.dll', 'Qt6Gui.dll',
     'Qt6Widgets.dll', 'Qt6Network.dll', 'Qt6Concurrent.dll', 'plugins/platforms/qwindows.dll',
-    'LICENSE', 'THIRD_PARTY_NOTICES.txt', 'build-info.json', 'portable.flag',
+    'LICENSE', 'THIRD_PARTY_NOTICES.txt', 'portable.flag',
     'licenses/qtbase/LGPL-3.0-only.txt', 'licenses/qtbase/GPL-3.0-only.txt')
 if ($Compiler -eq 'msvc') {
     $required_files += @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
@@ -29,12 +29,10 @@ foreach ($file in $required_files) {
         throw "Missing package dependency: $file"
     }
 }
-$info = Get-Content -LiteralPath "$package/build-info.json" -Raw | ConvertFrom-Json
-if ($info.compiler -ne $Compiler -or $info.configuration -ne 'Release' -or $info.architecture -ne 'x64' -or
-    $info.source_commit -notmatch '^[0-9a-f]{40}$' -or $info.qt_version -notmatch '^6\.\d+\.\d+$') {
-    throw 'Invalid release build-info.json.'
-}
-if (-not (Test-Path -LiteralPath "$package/sources/qtbase-everywhere-src-$($info.qt_version).tar.xz" -PathType Leaf)) {
+if (Test-Path -LiteralPath "$package/build-info.json") { throw 'Unexpected build-info.json in portable package.' }
+$qt_version = (Get-Item -LiteralPath "$package/Qt6Core.dll").VersionInfo
+$qt_release = "$($qt_version.FileMajorPart).$($qt_version.FileMinorPart).$($qt_version.FileBuildPart)"
+if (-not (Test-Path -LiteralPath "$package/sources/qtbase-everywhere-src-$qt_release.tar.xz" -PathType Leaf)) {
     throw 'Corresponding Qt source is missing.'
 }
 if ($Compiler -eq 'mingw') {
@@ -112,7 +110,7 @@ try {
             throw 'Startup check changed the portable user profile.'
         }
     }
-    Write-Output 'Dependencies, metadata, licenses, Unicode paths and isolated startup checks passed.'
+    Write-Output 'Dependencies, Qt sources, licenses, Unicode paths and isolated startup checks passed.'
 } finally {
     Remove-Item -LiteralPath $scratch -Recurse -Force
 }

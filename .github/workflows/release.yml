@@ -82,7 +82,7 @@ jobs:
       - name: Build and verify AppImage and DEB
         run: python3 packaging/build_release.py --output-path release/linux
 
-      - name: Check AppImage on X11 and embedded metadata
+      - name: Check AppImage on X11 and verify build inputs
         env:
           SOURCE_SHA: ${{ needs.validation.outputs.source_sha }}
         run: |
@@ -90,19 +90,7 @@ jobs:
           test "${#images[@]}" -eq 1
           image=$(realpath "${images[0]}")
           APPIMAGE_EXTRACT_AND_RUN=1 QT_QPA_PLATFORM=xcb timeout 45s xvfb-run -a dbus-run-session -- "$image" --check-startup
-          scratch=$(mktemp -d)
-          (cd "$scratch" && "$image" --appimage-extract usr/share/Fora.Deck/build-info.json)
-          cmp "$scratch/squashfs-root/usr/share/Fora.Deck/build-info.json" release/linux/build-info.json
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          import sys
-          sys.path.insert(0, '.github/scripts')
-          from release import check_info, read_version
-          info = json.loads(Path('release/linux/build-info.json').read_text())
-          check_info(info, read_version(Path('VERSION'))[0], os.environ['SOURCE_SHA'], 'linux')
-          PY
+          python3 .github/scripts/release.py linux
           cd release/linux
           sha256sum --check SHA256SUMS.txt
 
@@ -114,7 +102,6 @@ jobs:
             release/linux/*.AppImage
             release/linux/*.deb
             release/linux/SHA256SUMS.txt
-            release/linux/build-info.json
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -171,7 +158,7 @@ jobs:
 
           Windows x64: MinGW portable ZIP and Inno Setup installer. Back up the profile and exit Fora.Deck before upgrading. Portable profiles are separate from installed profiles.
 
-          Linux x86_64: AppImage and DEB, built on Debian 13 with system Qt 6.8.2 / glibc 2.41. SHA256SUMS.txt includes all four packages and both build metadata files. Binaries are unsigned.
+          Linux x86_64: AppImage and DEB, built on Debian 13 with system Qt 6.8.2 / glibc 2.41. SHA256SUMS.txt covers all four packages. Binaries are unsigned.
           NOTES
 
       - name: Create source tag and Draft only

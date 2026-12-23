@@ -2,7 +2,6 @@
 param(
     [Parameter(Mandatory)][string]$PackageDirectory,
     [Parameter(Mandatory)][string]$Version,
-    [Parameter(Mandatory)][string]$SourceCommit,
     [string]$LegacyInstaller,
     [string]$ForaDeckInstaller,
     [string]$ScratchRoot = [IO.Path]::GetTempPath()
@@ -202,7 +201,8 @@ function install_upgrade([string]$previous_setup, [string]$setup, [string]$insta
     # Clear the task selection so a desktop shortcut must be preserved by the upgrade itself.
     invoke_installer $setup "$silent /MERGETASKS=!desktopicon /LOG=`"$scratch/$label-upgrade.log`""
     if (Test-Path -LiteralPath "$install_path/XLibrary.exe") { throw "${label}: Upgrade left XLibrary.exe installed." }
-    if ((Get-FileHash -LiteralPath "$install_path/build-info.json").Hash -cne $candidate_metadata_hash) {
+    if (Test-Path -LiteralPath "$install_path/build-info.json") { throw "Stale build-info.json after upgrade." }
+    if ((Get-FileHash -LiteralPath "$install_path/foradeck.exe").Hash -cne $candidate_exe_hash) {
         throw "${label}: Upgraded installation does not match the candidate package."
     }
     $target = Join-Path $install_path 'foradeck.exe'
@@ -312,12 +312,6 @@ try {
     Expand-Archive -LiteralPath "$directory/$base-portable.zip" -DestinationPath "$scratch/portable"
     $portable = "$scratch/portable/$base-portable"
     & "$PSScriptRoot/check_package.ps1" -PackagePath $portable -Compiler mingw
-    $metadata = Get-Content -LiteralPath "$portable/build-info.json" -Raw | ConvertFrom-Json
-    if ($metadata.version -cne $Version -or $metadata.source_commit -cne $SourceCommit -or
-        $metadata.source_dirty -isnot [bool] -or $metadata.source_dirty -or $metadata.qt_version -cne '6.8.3') {
-        $actual_metadata = $metadata | ConvertTo-Json -Depth 4 -Compress
-        throw "Windows package version/source does not match the validated checkout. Expected version=$Version, source_commit=$SourceCommit, source_dirty=false, qt_version=6.8.3. Actual metadata: $actual_metadata"
-    }
     $setup = "$directory/$base-setup.exe"
     # Inno Setup pads the textual PE version field with spaces.
     $installer_product_version = ([string](Get-Item -LiteralPath $setup).VersionInfo.ProductVersion).TrimEnd(' ')
@@ -328,9 +322,10 @@ try {
     if (Test-Path -LiteralPath "$installed/portable.flag") { throw 'Installer enabled portable mode.' }
     check_shortcut $menu_link (Join-Path $installed 'foradeck.exe')
     require_absent_shortcuts (@($desktop_link) + $legacy_links)
-    $candidate_metadata_hash = (Get-FileHash -LiteralPath "$portable/build-info.json").Hash
-    if ((Get-FileHash -LiteralPath "$installed/build-info.json").Hash -cne $candidate_metadata_hash) {
-        throw 'Installer and portable contain different build metadata.'
+    if (Test-Path -LiteralPath "$installed/build-info.json") { throw 'Unexpected build-info.json in setup.' }
+    $candidate_exe_hash = (Get-FileHash -LiteralPath "$portable/foradeck.exe").Hash
+    if ((Get-FileHash -LiteralPath "$installed/foradeck.exe").Hash -cne $candidate_exe_hash) {
+        throw 'Installer and portable contain different executables.'
     }
     $manual_name = 'AI-PLUGIN-GENERATION-MANUAL.md'
     $manual_hash = (Get-FileHash -LiteralPath "$PSScriptRoot/../../docs/plugin-authoring.md").Hash
@@ -344,8 +339,7 @@ try {
     $catalog_fixture = prepare_catalog_fixture
     uninstall_candidate $installed 'fresh'
     check_legacy_upgrade $setup $catalog_fixture
-    Copy-Item -LiteralPath "$portable/build-info.json" -Destination "$directory/build-info.json"
-    Write-Output 'Windows ZIP, installer, metadata, checksums, startup and uninstall verified.'
+    Write-Output 'Windows ZIP, installer, executables, checksums, startup and uninstall verified.'
 } finally {
     # Preserve logs and the test install after failure for diagnosis on the runner.
     Write-Output "Windows release check directory: $scratch"

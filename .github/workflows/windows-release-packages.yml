@@ -65,8 +65,10 @@ jobs:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
           SOURCE_SHA: ${{ github.sha }}
         run: |
+          python .github/scripts/release.py windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./.github/scripts/check_release_windows.ps1 -PackageDirectory release/windows `
-            -Version $env:RELEASE_VERSION -SourceCommit $env:SOURCE_SHA -ScratchRoot $env:RUNNER_TEMP
+            -Version $env:RELEASE_VERSION -ScratchRoot $env:RUNNER_TEMP
 
       - name: Upload Windows packaging and migration diagnostics
         if: failure()
@@ -88,7 +90,6 @@ jobs:
             release/windows/*-portable.zip
             release/windows/*-setup.exe
             release/windows/SHA256SUMS.txt
-            release/windows/build-info.json
           if-no-files-found: error
           compression-level: 0
           overwrite: true
