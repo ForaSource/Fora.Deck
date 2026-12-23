@@ -36,7 +36,7 @@ variables and `CamelCase` for classes. Keep public guides in English.
 | Change | What to check |
 | --- | --- |
 | Documentation | Preview the Markdown, follow relative links and anchors, and compare commands and UI labels with their sources. |
-| C++ | Build the affected targets, run the relevant [CTest checks](docs/testing.md#existing-automated-checks) and check changed files with the [CI formatter](.github/workflows/clang-format.yml). Include a regression test for a bug fix when practical. |
+| C++ | Build the affected targets, run the relevant [CTest checks](docs/testing.md#existing-automated-checks) and check changed files with the [CI formatter](.github/workflows/ci.yml). Include a regression test for a bug fix when practical. |
 | Desktop UI | Try the affected workflow in English and Russian, with light and dark themes. Check keyboard navigation and narrow windows. |
 | Profile or package handling | Use disposable profiles and follow the relevant [manual checks](docs/testing.md). Keep your everyday catalog separate. |
 
