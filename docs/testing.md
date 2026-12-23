@@ -36,6 +36,7 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 | `plugin_package_test`, `plugin_catalog_test`, `plugin_presentation_test`, `plugin_javascript_test`, and `plugin_runner_test` | Verified package bytes, catalog permissions and confirmations, scoped presentation, the JavaScript examples including Violet Mark in the library, isolation and protocol behavior. |
 | `plugin_native_test` | C++ approval and loading with a shared profile staging fixture, ignoring original UI modules, and rejecting an unsafe temporary directory on Linux. |
 | `mcp_test` | Runs the actual `--mcp` process with isolated data directories. Checks handshake and discovery, descriptors, resource access, SDK parity, frame bounds and error recovery. |
+| `plugin_manual_test` (Windows) | Compares the manual beside `foradeck.exe` byte for byte with the [plugin authoring guide](plugin-authoring.md). |
 
 The interactive checks below cover OS integrations such as installers, mounted drives and desktop sessions.
 

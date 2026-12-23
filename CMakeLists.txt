@@ -225,6 +225,7 @@ add_library(foradeck_desktop STATIC
 )
 set_target_properties(foradeck_desktop PROPERTIES AUTOMOC ON)
 qt_add_executable(foradeck WIN32 main.cpp)
+set(plugin_manual_name AI-PLUGIN-GENERATION-MANUAL.md)
 qt_add_resources(foradeck_desktop plugin_authoring
         PREFIX "/authoring"
         FILES docs/plugin-authoring.md sdk/foradeck/plugin_v1.h
@@ -234,6 +235,14 @@ set_target_properties(foradeck-plugin-host PROPERTIES AUTOMOC ON)
 target_link_libraries(foradeck-plugin-host PRIVATE Qt6::Core Qt6::Qml)
 add_dependencies(foradeck foradeck-plugin-host)
 if(WIN32)
+    # Restore a missing or outdated guide even when the executable does not need relinking.
+    add_custom_target(foradeck_plugin_manual
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:foradeck>"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/docs/plugin-authoring.md"
+                    "$<TARGET_FILE_DIR:foradeck>/${plugin_manual_name}"
+            VERBATIM)
+    add_dependencies(foradeck foradeck_plugin_manual)
+
     target_link_libraries(foradeck-plugin-host PRIVATE advapi32)
     target_link_libraries(foradeck_desktop PRIVATE userenv)
 endif()
@@ -414,10 +423,10 @@ if(WIN32)
             NO_TRANSLATIONS NO_COMPILER_RUNTIME)
     install(SCRIPT "${foradeck_deploy_script}")
     install(FILES LICENSE DESTINATION .)
-    install(FILES docs/plugin-authoring.md DESTINATION . RENAME AI-PLUGIN-GENERATION-MANUAL.md)
+    install(FILES docs/plugin-authoring.md DESTINATION . RENAME ${plugin_manual_name})
 else()
     install(FILES docs/plugin-authoring.md DESTINATION ${CMAKE_INSTALL_DATADIR}/foradeck
-            RENAME AI-PLUGIN-GENERATION-MANUAL.md)
+            RENAME ${plugin_manual_name})
     install(FILES packaging/io.github.ForaSource.ForaDeck.desktop
             DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
     install(FILES assets/github_avatar_256.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps

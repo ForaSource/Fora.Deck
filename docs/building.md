@@ -57,6 +57,9 @@ cmake --build build-msvc --config Debug --parallel 4
 cmake --build build-msvc --config Release --parallel 4
 ```
 
+Every Windows build of `foradeck` checks `AI-PLUGIN-GENERATION-MANUAL.md` beside `foradeck.exe` and
+copies the [plugin authoring guide](plugin-authoring.md) there if the file is missing or differs.
+
 Development launches use Qt/compiler DLLs from the environment. Build does not deploy DLLs, run `windeployqt` or create an installer. Use the [packager](releasing.md#windows-packages) for a transferable application.
 
 ## Linux

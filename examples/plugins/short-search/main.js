@@ -7,10 +7,11 @@ foradeck.describe().then(info => {
     const tr = (ru, en) => info.language === "ru" ? ru : en;
     const title = tr("Короткий поиск", "Short search");
     const styled = info.features.includes("ui.pages.layout");
-    const missing = tr("Нет уникального начала слова", "No unique word prefix");
+    const missing = tr("Нет короткой подсказки", "No short hint");
     const tones = ["accent", "#83BCFF", "#FF938F", "#74D4B0"];
     const size = 6;
     let rows = [];
+    const titleCounts = new Map();
     let corpus = "";
     let cursor = null;
     let offset = 0;
@@ -21,7 +22,11 @@ foradeck.describe().then(info => {
         const fields = [app.name].concat(app.aliases).join("\n").toLowerCase();
         const start = corpus.length;
         corpus += fields + "\n";
-        rows.push({app, fields, start, end: corpus.length});
+        const name = app.name.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, " ").trim();
+        const label = name.length > 150 ? name.slice(0, 149).replace(/[\ud800-\udbff]$/, "") + "…" : name;
+        const key = label.toLowerCase();
+        titleCounts.set(key, (titleCounts.get(key) || 0) + 1);
+        rows.push({id: app.id, label, fields, start, end: corpus.length});
     }
 
     function suggest(row) {
@@ -42,10 +47,8 @@ foradeck.describe().then(info => {
     function render(message) {
         const elements = [];
         const page = {title, elements};
-        if (styled) {
-            page.subtitle = tr("Введите подсказку в строку поиска библиотеки.", "Type a hint into library search.");
+        if (styled)
             page.layout = {columns: 3, minColumnWidth: 250, maxWidth: 1280, gap: 16};
-        }
         function button(id, text, icon, variant) {
             elements.push(styled ? {type: "button", id, text, icon, variant} : {type: "button", id, text});
         }
@@ -62,15 +65,17 @@ foradeck.describe().then(info => {
         } else {
             const end = Math.min(offset + size, rows.length);
             const range = (offset + 1) + "–" + end + tr(" из ", " of ") + rows.length;
-            if (styled)
+            if (styled) {
                 page.badge = range;
-            else
+                page.subtitle = tr("Введите выделенные символы в поиске библиотеки.",
+                                   "Type the highlighted characters into library search.");
+            } else {
                 elements.push({type: "heading", text: range});
+            }
             for (const row of rows.slice(offset, end)) {
-                const name = row.app.name.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, " ");
-                const label = name.length > 150 ? name.slice(0, 149).replace(/[\ud800-\udbff]$/, "") + "…" : name;
+                const label = row.label;
                 const hint = suggest(row);
-                const badge = "#" + row.app.id;
+                const badge = "#" + row.id;
                 if (!styled) {
                     elements.push({type: "label", text: label + "  ·  " + badge + "\n→  " + (hint || missing)});
                     continue;
@@ -79,7 +84,9 @@ foradeck.describe().then(info => {
                 const capitals = (nameParts[0] || "").match(/[A-ZА-ЯЁ]/g) || [];
                 const initials = capitals.length > 1 ? capitals.slice(0, 2).join("")
                     : nameParts.slice(0, 2).map(part => part[0]).join("").toUpperCase();
-                const card = {type: "card", title: label.trim() || badge, badge};
+                const card = {type: "card", title: label || badge};
+                if (label && titleCounts.get(label.toLowerCase()) > 1)
+                    card.badge = badge;
                 if (initials)
                     card.monogram = initials;
                 else
@@ -94,20 +101,22 @@ foradeck.describe().then(info => {
                 }
                 elements.push(card);
             }
-            notice(tr("Учитываются названия и псевдонимы. Поиск по файлам или в другой раскладке может дать дополнительные совпадения.",
-                      "Hints use names and aliases. File search and other keyboard layouts may return additional matches."),
-                   "info", "neutral");
             if (offset > 0)
                 button("prev", tr("Назад", "Previous"), "chevron_left", "secondary");
             if (end < rows.length)
                 button("next", tr("Дальше", "Next"), "chevron_right", "primary");
         }
-        button("refresh", tr("Обновить", "Refresh"), "refresh", "quiet");
+        button("refresh", tr("Обновить", "Refresh"), "refresh", message ? "primary" : "quiet");
+        if (!message && !cursor && rows.length)
+            notice(tr("Подсказки учитывают названия и псевдонимы. Имена файлов и другая раскладка могут дать дополнительные совпадения.",
+                      "Hints use names and aliases. File names and alternate keyboard layouts may add matches."),
+                   "info", "neutral");
         return pages.publish("short-search", page);
     }
 
     function reset() {
         rows = [];
+        titleCounts.clear();
         corpus = "";
         cursor = null;
         offset = 0;

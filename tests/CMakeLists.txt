@@ -30,6 +30,11 @@ target_link_libraries(plugin_catalog_test PRIVATE foradeck_desktop)
 foradeck_add_test(mcp_test mcp_test.cpp)
 target_compile_definitions(mcp_test PRIVATE FORADECK_BINARY="$<TARGET_FILE:foradeck>")
 add_dependencies(mcp_test foradeck)
+if(WIN32)
+    add_test(NAME plugin_manual_test
+            COMMAND ${CMAKE_COMMAND} -E compare_files "${PROJECT_SOURCE_DIR}/docs/plugin-authoring.md"
+                    "$<TARGET_FILE_DIR:foradeck>/${plugin_manual_name}")
+endif()
 foradeck_add_test(plugin_presentation_test plugin_presentation_test.cpp)
 target_link_libraries(plugin_presentation_test PRIVATE foradeck_desktop)
 # The GUI suites take longer on hosted runners with MSVC Debug.
