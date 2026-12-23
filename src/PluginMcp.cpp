@@ -145,7 +145,7 @@ QJsonObject call_tool(const tool &entry, const QJsonObject &args) {
                             {"native", package.kind == plugin_kind::native}});
     if (package.kind != plugin_kind::javascript)
         return tool_error("Only JavaScript starter files can be generated.");
-    static const QStringList keys{"id",         "kind",          "name",    "name_ru",
+    static const QStringList keys{"id",         "kind",          "name",    "name_ru",    "icon",
                                   "theme_name", "theme_name_ru", "version", "api_version"};
     for (auto it = manifest.begin(); it != manifest.end(); ++it)
         if (!keys.contains(it.key()))

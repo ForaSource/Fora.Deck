@@ -352,7 +352,7 @@ QJsonObject check_panel(const QJsonObject &panel, const QString &path) {
     return {};
 }
 
-QJsonObject check_pages(const QJsonObject &pages, const QStringList &active_pages) {
+QJsonObject check_pages(const QJsonObject &pages, const QStringList &active_pages, QHash<QString, QImage> *page_icons) {
     if (pages.isEmpty())
         return invalid("pages", "Provide one or more named pages.");
     // A single publication can withdraw all current pages and replace them with new IDs.
@@ -368,7 +368,18 @@ QJsonObject check_pages(const QJsonObject &pages, const QStringList &active_page
         }
         if (++published > max_pages)
             return invalid("pages", QStringLiteral("Publish at most %1 pages.").arg(max_pages));
-        const auto issue = check_panel(it.value().toObject(), "pages." + it.key());
+        const auto path = "pages." + it.key();
+        auto page = it.value().toObject();
+        const auto icon = page.take("icon");
+        if (!icon.isUndefined()) {
+            const auto image = plugin_icon_image(icon.toString());
+            if (image.isNull())
+                return invalid(path + ".icon",
+                               "Use a static data:image/png;base64, icon up to 32 KiB and 256 px per side.");
+            if (page_icons)
+                page_icons->insert(it.key(), image);
+        }
+        const auto issue = check_panel(page, path);
         if (!issue.isEmpty())
             return issue;
     }
@@ -376,7 +387,10 @@ QJsonObject check_pages(const QJsonObject &pages, const QStringList &active_page
 }
 }
 
-QJsonObject validate_ui(const QJsonObject &changes, const QStringList &active_pages) {
+QJsonObject validate_ui(const QJsonObject &changes, const QStringList &active_pages,
+                        QHash<QString, QImage> *page_icons) {
+    if (page_icons)
+        page_icons->clear();
     if (changes.isEmpty() || !only_keys(changes, {"theme", "panel", "layouts", "pages"}))
         return invalid("changes", "Specify theme, panel, layouts or pages.");
     if (changes.contains("theme") && !changes.value("theme").isNull()) {
@@ -402,7 +416,7 @@ QJsonObject validate_ui(const QJsonObject &changes, const QStringList &active_pa
             return issue;
     }
     if (changes.contains("pages"))
-        return check_pages(changes.value("pages").toObject(), active_pages);
+        return check_pages(changes.value("pages").toObject(), active_pages, page_icons);
     return {};
 }
 
@@ -415,9 +429,9 @@ QJsonObject describe() {
         {"apiVersion", plugin_api_version},
         {"collections",
          QJsonArray{"catalog.applications", "catalog.tags", "catalog.savedFilters", "workspaces", "scenarios"}},
-        {"features",
-         QJsonArray{"count", "query", "applications.favorite", "ui.publish", "ui.validate", "ui.panels.update",
-                    "ui.pages", "margins", "corners", "theme.regions", "theme.wallpaper"}},
+        {"features", QJsonArray{"count", "query", "applications.favorite", "ui.publish", "ui.validate",
+                                "ui.panels.update", "ui.pages", "ui.pages.icon", "manifest.icon", "margins", "corners",
+                                "theme.regions", "theme.wallpaper"}},
         {"wallpaper", QJsonObject{{"areas", QJsonArray::fromStringList(wallpaper_areas)},
                                   {"fit", QJsonArray::fromStringList(image_fits)},
                                   {"position", QJsonArray::fromStringList(image_positions)},
@@ -426,6 +440,8 @@ QJsonObject describe() {
         {"regions", regions},
         {"elements", QJsonArray{"label", "heading", "separator", "progress", "button", "checkbox", "select", "number"}},
         {"limits", QJsonObject{{"pages", max_pages},
+                               {"iconBytes", plugin_icon_bytes},
+                               {"iconSize", plugin_icon_size},
                                {"elements", max_elements},
                                {"options", max_options},
                                {"numberMagnitude", max_number},

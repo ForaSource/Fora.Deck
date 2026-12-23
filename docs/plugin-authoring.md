@@ -22,7 +22,8 @@ No catalog permissions are needed. Never attach your actual photo, settings, pro
 
 | What the user wants | API to use | How the user activates it |
 | --- | --- | --- |
-| Colors, typography, corners, icons or a background | `theme`, optionally with `regions` and `wallpaper` | Select the theme under **Settings → Appearance**. |
+| Colors, typography, corners, built-in icon colors or a background | `theme`, optionally with `regions` and `wallpaper` | Select the theme under **Settings → Appearance**. |
+| A custom plugin or sidebar icon | [`icon` in the manifest or page](#plugin-and-page-icons) | View the package in **My plugins** or enable it to see its pages. |
 | A personal picture | `theme.wallpaper.image` with positioning only | Choose the picture under **Plugins → My plugins** in the enabled theme's details. |
 | Rearrange existing controls | `layouts` keyed by region | Select the region provider in **Plugins**. Theme selection is independent. |
 | Own options, progress and actions | `panel` and `ui.panels.onInteraction` | Open the plugin's details. Changes last for the current session. |
@@ -166,6 +167,41 @@ in either UI language. The manifest localizes the plugin name separately.
 - Keep all JS in one script evaluated at startup. Use the global `foradeck` object and Promise chains.
   No npm, imports, Node.js, DOM, browser timers, fetch, localStorage or assumed console. Register
   handlers once, then publish the initial UI. Subscriptions return an unsubscribe function.
+
+### Plugin and page icons
+
+The optional `icon` field works in both JavaScript and C++ packages. In the manifest it supplies the
+image for **My plugins**, the details card and the plugin market, even before activation. Each
+[sidebar page](#sidebar-pages) can supply its own `icon`. A page without one uses the manifest icon.
+If both are absent, it uses the built-in plugin symbol. The details `panel` does not accept `icon`.
+
+Use a static PNG up to 32 KiB before encoding. Width and height must each be 1–256 pixels. The value
+is a single string beginning with `data:image/png;base64,` followed by standard Base64 without line
+breaks. File paths and web URLs are invalid. The whole manifest including the encoded icon must
+still fit in 64 KiB.
+
+Run one of these commands in the directory containing `icon.png` to print the complete JSON field.
+
+**PowerShell**
+
+```powershell
+$png = [IO.File]::ReadAllBytes((Resolve-Path .\icon.png).Path)
+'"icon": "data:image/png;base64,' + [Convert]::ToBase64String($png) + '"'
+```
+
+**Linux with GNU coreutils**
+
+```sh
+printf '"icon": "data:image/png;base64,%s"\n' "$(base64 -w 0 icon.png)"
+```
+
+Paste the printed field before `"name"` in `manifest.json` (or `manifest.json.in` for C++) and add
+a comma after it. For a different page icon, repeat with another PNG and insert the field followed by
+a comma before `elements` in the JS page object. In C++ assign the quoted data URL to a `QString page_icon` and add
+`{"icon", page_icon}` alongside `{"title", "Counter"}` in the page object.
+
+Check `manifest.icon` and `ui.pages.icon` in the host's `features` array for support. The corresponding
+size limits are `limits.iconBytes` and `limits.iconSize`.
 
 ## 3. Reading data and asking for permissions
 
@@ -427,7 +463,8 @@ pages.publish("counter", {
 });
 ```
 
-Republish the same ID to rename a page or replace its controls. To change several pages together, pass
+Republish the same ID to rename a page, change its [icon](#plugin-and-page-icons) or replace controls.
+To restore the default icon, publish the page again without `icon`. To change several pages together, pass
 a nonempty `pages` object to `ui.publish`. For example, `foradeck.ui.publish({pages: {counter: null}})`
 removes the counter alone. Each request can publish up to eight pages and remove up to eight.
 A plugin can have up to eight pages at once (`limits.pages`). Stopping the plugin removes its pages.

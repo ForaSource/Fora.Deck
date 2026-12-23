@@ -3,6 +3,8 @@
 
 #include <memory>
 #include <QColor>
+#include <QIcon>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMap>
@@ -10,7 +12,6 @@
 #include <QStringList>
 
 class QBoxLayout;
-class QImage;
 class QLayoutItem;
 class QPalette;
 class QWidget;
@@ -38,12 +39,14 @@ public:
         QString id;
         QString title;
         quint64 revision;
+        QIcon icon;
     };
 
     explicit PluginPresentation(QObject *parent = nullptr);
     ~PluginPresentation() override;
 
-    QJsonObject publish(const QString &plugin, const QString &method, const QJsonObject &params);
+    QJsonObject publish(const QString &plugin, const QString &method, const QJsonObject &params,
+                        const QImage &package_icon = {});
     void remove(const QString &plugin);
     QStringList themes() const;
     QStringList regions() const;

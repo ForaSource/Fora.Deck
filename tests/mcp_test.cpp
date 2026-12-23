@@ -1,3 +1,5 @@
+#include <QBuffer>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
@@ -121,7 +123,11 @@ private slots:
         QVERIFY(!data(2).contains("grants"));
         QVERIFY(data(2).value("regions").toObject().contains("library"));
         QVERIFY(data(2).value("features").toArray().contains("ui.pages"));
+        QVERIFY(data(2).value("features").toArray().contains("ui.pages.icon"));
+        QVERIFY(data(2).value("features").toArray().contains("manifest.icon"));
         QCOMPARE(data(2).value("limits").toObject().value("pages").toInt(), 8);
+        QCOMPARE(data(2).value("limits").toObject().value("iconBytes").toInt(), 32 * 1024);
+        QCOMPARE(data(2).value("limits").toObject().value("iconSize").toInt(), 256);
         QVERIFY(result(replies[3]).value("isError").toBool());
         QCOMPARE(data(3).value("path").toString(), "panel.elements[0]");
         QVERIFY(data(4).value("valid").toBool());
@@ -175,6 +181,46 @@ private slots:
             QVERIFY(result(replies[i]).value("isError").toBool());
             QCOMPARE(data(i).value("path").toString(), i == 7 ? "pages.tasks.elements[1]" : "pages");
         }
+    }
+
+    void manifest_and_page_icons_in_validation_and_starters() {
+        const auto icon = [](Qt::GlobalColor color) {
+            QImage image(16, 16, QImage::Format_ARGB32);
+            image.fill(color);
+            QBuffer buffer;
+            if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG"))
+                return QString{};
+            return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(buffer.data().toBase64());
+        };
+        const QJsonObject manifest{{"id", "sample.test"}, {"version", "1"},   {"name", "Example"},
+                                   {"kind", "js"},        {"api_version", 1}, {"icon", icon(Qt::blue)}};
+        const QJsonObject page{{"title", "Tasks"},
+                               {"icon", icon(Qt::green)},
+                               {"elements", QJsonArray{QJsonObject{{"type", "label"}, {"text", "Tasks"}}}}};
+        const QJsonObject changes{{"pages", QJsonObject{{"tasks", page}}}};
+        auto bad_manifest = manifest;
+        bad_manifest["icon"] = "icon.png";
+        auto bad_page = page;
+        bad_page["icon"] = "data:image/png;base64,YQ==";
+        const QJsonObject bad_changes{{"pages", QJsonObject{{"tasks", bad_page}}}};
+        exchange(initialize() + call(2, "foradeck_validate_manifest", {{"manifest", manifest}}) +
+                 call(3, "foradeck_validate_ui", {{"changes", changes}}) +
+                 call(4, "foradeck_create_plugin", {{"manifest", manifest}, {"changes", changes}}) +
+                 call(5, "foradeck_validate_manifest", {{"manifest", bad_manifest}}) +
+                 call(6, "foradeck_validate_ui", {{"changes", bad_changes}}) +
+                 call(7, "foradeck_validate_ui", {{"changes", QJsonObject{{"panel", page}}}}));
+        QCOMPARE(replies.size(), 7);
+        const auto data = [&](int index) { return result(replies[index]).value("structuredContent").toObject(); };
+        QVERIFY(data(1).value("valid").toBool());
+        QVERIFY(data(2).value("valid").toBool());
+        const auto files = data(3).value("files").toObject();
+        QCOMPARE(QJsonDocument::fromJson(files.value("manifest.json").toString().toUtf8()).object(), manifest);
+        QCOMPARE(files.value("main.js").toString().toUtf8(),
+                 "foradeck.ui.publish(" + QJsonDocument(changes).toJson(QJsonDocument::Compact) + ");\n");
+        QVERIFY(result(replies[4]).value("isError").toBool());
+        QVERIFY(result(replies[5]).value("isError").toBool());
+        QCOMPARE(data(5).value("path").toString(), "pages.tasks.icon");
+        QVERIFY(result(replies[6]).value("isError").toBool());
     }
 
     void rejects_bad_frames_and_recovers_on_the_next_line() {

@@ -735,6 +735,9 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
                     presentation->apply_palette(item);
                     item->show();
                 }
+                // Only built-in glyphs should be recolored when selection or the theme changes.
+                item->setProperty("appearance_icon", it->icon.isNull() ? QVariant{"plugin"} : QVariant{});
+                item->setIcon(it->icon.isNull() ? appearance::icon("plugin") : it->icon);
                 auto title = it->title;
                 item->setText(title.replace('&', "&&"));
                 item->setAccessibleName(it->title);

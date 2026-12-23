@@ -345,6 +345,9 @@ private slots:
         const QDir source(QString::fromUtf8(SAMPLE_JS_DIR) + "/../javascript-pages");
         for (const auto *name : {"manifest.json", "main.js"})
             QVERIFY(QFile::copy(source.filePath(name), target.filePath(name)));
+        const auto package_icon =
+            QPixmap::fromImage(foradeck::read_plugin_package(target.filePath("manifest.json")).icon);
+        QVERIFY(!package_icon.isNull());
 
         const auto translation = qEnvironmentVariable("FORADECK_TEST_TRANSLATION");
         const bool ru = !translation.isEmpty();
@@ -366,7 +369,18 @@ private slots:
         QTRY_VERIFY(service.is_ready());
         auto *navigation = window.findChild<QScrollArea *>("navigation");
         auto *details = window.findChild<QScrollArea *>("plugin_details");
-        QVERIFY(navigation && details);
+        auto *list = window.findChild<QListWidget *>("plugin_list");
+        auto *presentation = service.findChild<PluginPresentation *>();
+        QVERIFY(navigation && details && list && presentation);
+        const auto image = [&](const QIcon &icon) { return icon.pixmap(package_icon.size(), 1.0).toImage(); };
+        const auto check_package_icon = [&] {
+            QVERIFY(list->currentItem());
+            const auto icon = list->currentItem()->icon();
+            QCOMPARE(image(icon), package_icon.toImage());
+            const auto *label = details->widget()->findChild<QLabel *>("plugin_icon");
+            QVERIFY(label && !label->pixmap().isNull());
+            QCOMPARE(label->pixmap().toImage(), icon.pixmap(label->pixmap().size(), 1.0).toImage());
+        };
         QPushButton *plugins = nullptr;
         for (auto *button : navigation->findChildren<QPushButton *>())
             if (button->property("navigation_section").toString() == "plugins")
@@ -381,10 +395,15 @@ private slots:
         const auto toggle = [details] { return details->widget()->findChild<QCheckBox *>(); };
         plugins->click();
         QTRY_VERIFY(toggle() && toggle()->isVisible() && !toggle()->isChecked());
+        check_package_icon();
         QVERIFY(!page_button());
         toggle()->click();
         QTRY_VERIFY(page_button() && page_button()->isVisible() &&
                     page_button()->mapTo(navigation, QPoint()).y() > plugins->mapTo(navigation, QPoint()).y());
+        const auto section = page_button()->property("navigation_section").toString();
+        const auto page_icon = image(presentation->pages().value(section).icon);
+        QVERIFY(!page_icon.isNull() && page_icon != package_icon.toImage());
+        QCOMPARE(image(page_button()->icon()), page_icon);
         page_button()->click();
         QTRY_VERIFY(page_button() && page_button()->isChecked() && !details->isVisible());
         auto *panel = window.findChild<QWidget *>("plugin_panel");
@@ -408,8 +427,17 @@ private slots:
 
         plugins->click();
         QTRY_VERIFY(toggle() && toggle()->isVisible() && toggle()->isChecked());
+        if (!directory.isEmpty())
+            QVERIFY(window.grab().save(QDir(directory).filePath(ru ? "counter-list-ru.png" : "counter-list-en.png")));
+        service.settings.setValue("appearance/theme", ru ? "light" : "dark");
+        emit service.appearance_changed();
+        QCoreApplication::processEvents();
+        QVERIFY(page_button());
+        QCOMPARE(image(page_button()->icon()), page_icon);
+        QVERIFY(toggle() && toggle()->isChecked());
         toggle()->click();
         QTRY_VERIFY(!page_button());
+        check_package_icon();
     }
 
     void startup_theme_first_frame_data() {

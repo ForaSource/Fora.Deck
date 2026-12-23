@@ -526,6 +526,7 @@ struct PluginPresentation::State {
     struct Panel {
         quint64 revision;
         QJsonObject description;
+        QImage icon;
     };
 
     QHash<QString, QJsonObject> themes;
@@ -688,7 +689,8 @@ PluginPresentation::~PluginPresentation() {
     refresh();
 }
 
-QJsonObject PluginPresentation::publish(const QString &plugin, const QString &method, const QJsonObject &params) {
+QJsonObject PluginPresentation::publish(const QString &plugin, const QString &method, const QJsonObject &params,
+                                        const QImage &package_icon) {
     if (plugin.isEmpty())
         return error("invalid_input");
     QJsonObject changes;
@@ -739,7 +741,8 @@ QJsonObject PluginPresentation::publish(const QString &plugin, const QString &me
         for (auto it = panels.upperBound({plugin, {}}); it != panels.end() && it.key().first == plugin; ++it)
             active_pages.append(it.key().second);
     }
-    const auto issue = foradeck::plugin_api::validate_ui(changes, active_pages);
+    QHash<QString, QImage> page_icons;
+    const auto issue = foradeck::plugin_api::validate_ui(changes, active_pages, &page_icons);
     if (!issue.isEmpty())
         return {{"error", issue}};
     if (method == "ui.validate")
@@ -766,16 +769,25 @@ QJsonObject PluginPresentation::publish(const QString &plugin, const QString &me
         const auto key = qMakePair(plugin, id);
         if (value.isNull())
             return state->panels.remove(key) > 0;
-        const auto panel = value.toObject();
+        auto panel = value.toObject();
+        // Keep decoded pixels separate so control patches never reprocess the PNG.
+        panel.remove("icon");
         auto current = state->panels.find(key);
         if (current != state->panels.end() && same_panel_structure(current->description, panel)) {
             if (current->description != panel) {
                 current->description = panel;
                 patches.append({current->revision, panel.value("elements").toArray()});
             }
-            return false;
+            if (id.isEmpty() || method == "ui.pages.update")
+                return false;
+            const auto icon = page_icons.value(id, package_icon);
+            if (current->icon == icon)
+                return false;
+            current->icon = icon;
+            return true;
         }
-        state->panels.insert(key, {++state->next_id, panel});
+        state->panels.insert(key,
+                             {++state->next_id, panel, id.isEmpty() ? QImage{} : page_icons.value(id, package_icon)});
         return true;
     };
     if (changes.contains("panel") && apply_panel({}, changes.value("panel")))
@@ -928,9 +940,11 @@ QMap<QString, PluginPresentation::Page> PluginPresentation::pages() const {
     QMap<QString, Page> result;
     for (auto it = state->panels.constBegin(); it != state->panels.constEnd(); ++it) {
         const auto &[plugin, id] = it.key();
-        if (!id.isEmpty())
+        if (!id.isEmpty()) {
+            const auto icon = it->icon.isNull() ? QIcon{} : QIcon(QPixmap::fromImage(it->icon));
             result.insert("plugin:" + plugin + ':' + id,
-                          {plugin, id, it->description.value("title").toString(), it->revision});
+                          {plugin, id, it->description.value("title").toString(), it->revision, icon});
+        }
     }
     return result;
 }

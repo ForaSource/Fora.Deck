@@ -86,15 +86,23 @@ QLabel *market_badge() {
     return badge;
 }
 
-QLabel *plugin_icon(const QString &name, int size) {
+QLabel *plugin_icon(const QString &name, int size, const QImage &image = {}) {
     auto *icon = new QLabel;
     icon->setObjectName("plugin_icon");
-    icon->setProperty("accent_icon", name);
     icon->setAlignment(Qt::AlignCenter);
     icon->setFixedSize(size, size);
     const int glyph = size * 3 / 5;
-    icon->setPixmap(appearance::icon(name, icon->palette().color(QPalette::Link)).pixmap(glyph, glyph));
+    if (image.isNull()) {
+        icon->setProperty("accent_icon", name);
+        icon->setPixmap(appearance::icon(name, icon->palette().color(QPalette::Link)).pixmap(glyph, glyph));
+    } else {
+        icon->setPixmap(QIcon(QPixmap::fromImage(image)).pixmap(QSize(glyph, glyph), icon->devicePixelRatioF()));
+    }
     return icon;
+}
+
+QLabel *plugin_icon(const plugin_package &package, int size) {
+    return plugin_icon(package.theme_name.isEmpty() ? "plugin" : "palette", size, package.icon);
 }
 
 QFrame *divider() {
@@ -132,8 +140,10 @@ public:
         const int size = option.fontMetrics.height() + 4;
         const auto color = selected ? palette.highlightedText().color() : palette.text().color();
         const auto state = selected ? appearance::icon_state::item_selected : appearance::icon_state::normal;
-        appearance::icon(index.data(Qt::UserRole + 1).toString(), color, state)
-            .paint(painter, QRect(bounds.left() + 12, bounds.center().y() - size / 2, size, size));
+        auto icon = index.data(Qt::DecorationRole).value<QIcon>();
+        if (icon.isNull())
+            icon = appearance::icon(index.data(Qt::UserRole + 1).toString(), color, state);
+        icon.paint(painter, QRect(bounds.left() + 12, bounds.center().y() - size / 2, size, size));
         auto text = bounds.adjusted(size + 22, 0, -8, 0);
         text.setHeight(bounds.height() / 2);
         auto font = option.font;
@@ -417,7 +427,7 @@ void setup_market(PluginPage *page, PluginMarket &market, QListWidget *list, con
             body->setContentsMargins(gap * 2, gap + 4, gap * 2, gap + 4);
             auto *header = new QHBoxLayout;
             header->setSpacing(gap);
-            header->addWidget(plugin_icon(package.theme_name.isEmpty() ? "plugin" : "palette", gap * 4));
+            header->addWidget(plugin_icon(package, gap * 4));
             auto *info = new QVBoxLayout;
             info->setSpacing(4);
             info->addWidget(label(name, "application_title"));
@@ -1160,7 +1170,7 @@ void PluginManager::request(const QString &id, const QString &method, const QJso
         return;
     }
     if (method.startsWith("ui.")) {
-        const auto result = presentation.publish(id, method, params);
+        const auto result = presentation.publish(id, method, params, session.package.icon);
         complete(result);
         return;
     }
@@ -1498,7 +1508,7 @@ QWidget *PluginManager::create_page(QWidget *parent) {
                     managed ? approvals.value(setting_key(package, "market_author")).toString() : QString{};
                 auto *summary_row = new QHBoxLayout;
                 summary_row->setSpacing(gap);
-                summary_row->addWidget(plugin_icon(package.theme_name.isEmpty() ? "plugin" : "palette", gap * 4));
+                summary_row->addWidget(plugin_icon(package, gap * 4));
                 auto *identity = new QVBoxLayout;
                 identity->setSpacing(4);
                 identity->addWidget(label(selected->text(), "application_title"));
@@ -1672,7 +1682,10 @@ QWidget *PluginManager::create_page(QWidget *parent) {
             auto *item = new QListWidgetItem(name.isEmpty() ? fallback : name, list);
             item->setToolTip(item->text().toHtmlEscaped());
             item->setData(Qt::UserRole, entry.manifest_path);
-            item->setData(Qt::UserRole + 1, entry.theme_name.isEmpty() ? "plugin" : "palette");
+            if (entry.icon.isNull())
+                item->setData(Qt::UserRole + 1, entry.theme_name.isEmpty() ? "plugin" : "palette");
+            else
+                item->setIcon(QIcon(QPixmap::fromImage(entry.icon)));
             const auto state = !entry.error.isEmpty() || errors.contains(entry.id) ? message("Error")
                                : sessions.contains(entry.id)                       ? message("Running")
                                : approved(entry) && approvals.value(setting_key(entry, "enabled")).toBool()

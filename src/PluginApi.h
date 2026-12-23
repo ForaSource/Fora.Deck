@@ -3,6 +3,7 @@
 
 #include <QColor>
 #include <QHash>
+#include <QImage>
 #include <QJsonObject>
 #include <QStringList>
 
@@ -13,7 +14,8 @@ double contrast(const QColor &first, const QColor &second);
 QJsonObject describe();
 
 // An empty result means the entire publication is valid. No profile or widget access.
-QJsonObject validate_ui(const QJsonObject &changes, const QStringList &active_pages = {});
+QJsonObject validate_ui(const QJsonObject &changes, const QStringList &active_pages = {},
+                        QHash<QString, QImage> *page_icons = nullptr);
 }
 
 #endif

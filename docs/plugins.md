@@ -59,6 +59,10 @@ If the plugin publishes [sidebar pages](plugin-authoring.md#sidebar-pages), thei
 details and permissions remain under **Plugins**. Stopping the plugin removes its pages. If the page
 you were viewing disappears, Fora.Deck returns to **Plugins**.
 
+The plugin market, **My plugins** list and details card can show the plugin's icon even when it is
+disabled. Each sidebar page can have a different icon. Pages without one use the plugin's icon or,
+if the plugin has none, the built-in plugin symbol.
+
 A JavaScript plugin can change presentation without reading personal data. Open **Permissions…** for an approved
 plugin. **Presets** offers no catalog access, basic read access, and basic read access with permission to propose
 additions and edits. **Manual** lets you select a collection and adjust its permissions individually, including
@@ -91,7 +95,8 @@ and `kind: "js"` or `kind: "cpp"`. Identifiers use lowercase ASCII letters, digi
 Use `name` for the default plugin name and optionally add `name_ru` for Russian. For a package that publishes a
 theme, `theme_name` and `theme_name_ru` supply labels for the theme selector. Russian uses `theme_name_ru` if
 present. Either language falls back to `theme_name` and then to the plugin's display name in the current
-interface language.
+interface language. JavaScript and C++ packages can embed a static PNG in the optional manifest
+field [`icon`](plugin-authoring.md#plugin-and-page-icons).
 A package should contain its own entry file. Build the C++ example using CMake and the same Qt/toolchain as Fora.Deck.
 Copy the resulting module and its **generated** manifest together. The [manifest schema](../examples/plugins/manifest.schema.json)
 documents the trust distinction and requires `abi` for `kind: "cpp"`. API v1 native packages are rejected before
@@ -158,7 +163,8 @@ receives a `click` with a button ID or a `change` with the control ID and value.
 state in place by ID. Panel values live in the current session. A complete replacement supplies its own values.
 
 `ui.pages.publish(id, {title, elements})` creates a [sidebar page](plugin-authoring.md#sidebar-pages)
-with the same controls. Use `ui.pages.update(id, patch)` for in-place changes and
+with the same controls. Supply an optional `icon` alongside `title` to override the manifest icon for
+that page. Republish the page to change the icon. Use `ui.pages.update(id, patch)` for control changes and
 `ui.pages.onInteraction(handler)` for events. The event includes both the page ID (`page`) and the control ID (`id`).
 
 `ui.themes.publish(theme)` provides bounded

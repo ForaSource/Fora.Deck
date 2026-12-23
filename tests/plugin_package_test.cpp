@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QRandomGenerator>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -343,8 +344,56 @@ private slots:
         QVERIFY(write_file(path, R"({"id":"example","name":"Example","version":"1.0","api_version":1,"kind":"js"})"));
         const auto legacy = foradeck::read_plugin_package(path);
         QVERIFY(legacy.error.isEmpty());
+        QVERIFY(legacy.icon.isNull());
         QCOMPARE(legacy.display_name("ru"), QStringLiteral("Example"));
         QCOMPARE(legacy.theme_display_name("ru"), QStringLiteral("Example"));
+    }
+
+    void manifest_icons_accept_only_bounded_static_pngs() {
+        const auto png = [](int width, int height, bool noisy = false) {
+            QImage image(width, height, QImage::Format_ARGB32);
+            image.fill(qRgba(15, 70, 120, 128));
+            if (noisy) {
+                QRandomGenerator random(42);
+                for (int y = 0; y < height; ++y)
+                    for (int x = 0; x < width; ++x)
+                        image.setPixel(x, y, random.generate());
+            }
+            image.setText("Description", "Metadata");
+            QBuffer buffer;
+            if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG"))
+                return QByteArray{};
+            return buffer.data();
+        };
+        const auto uri = [](const QByteArray &bytes) {
+            return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(bytes.toBase64());
+        };
+        const auto parse = [](const QJsonValue &icon) {
+            const QJsonObject manifest{{"id", "example"},  {"name", "Example"}, {"version", "1"},
+                                       {"api_version", 1}, {"kind", "js"},      {"icon", icon}};
+            return foradeck::parse_plugin_manifest(QJsonDocument(manifest).toJson());
+        };
+        const auto bytes = png(256, 1);
+        const auto package = parse(uri(bytes));
+        QVERIFY2(package.error.isEmpty(), qPrintable(package.error));
+        QCOMPARE(package.icon.size(), QSize(256, 1));
+        QCOMPARE(package.icon.pixel(0, 0), qRgba(15, 70, 120, 128));
+        QVERIFY(package.icon.textKeys().isEmpty());
+        QVERIFY(!parse(QJsonValue::Null).error.isEmpty());
+        QVERIFY(!parse(1).error.isEmpty());
+
+        auto animated = bytes;
+        // APNG animation control chunk immediately after IHDR.
+        animated.insert(33, QByteArray::fromHex("000000086163544c0000000200000000f38d9370"));
+        const auto oversized = png(96, 96, true);
+        QVERIFY(oversized.size() > 32 * 1024 && oversized.size() < 48 * 1024);
+        for (const auto &invalid : {QString{}, QStringLiteral("file.png"), QStringLiteral("https://example.org/i.png"),
+                                    uri("<svg/>"), uri(bytes) + '\n', uri(bytes) + '=', uri(bytes.chopped(1)),
+                                    uri(animated), uri(png(257, 1)), uri(png(1, 257)), uri(oversized)}) {
+            const auto rejected = parse(invalid);
+            QVERIFY(!rejected.error.isEmpty());
+            QVERIFY(rejected.icon.isNull());
+        }
     }
 
     void format_controls_in_supplementary_planes_are_not_visible_names() {

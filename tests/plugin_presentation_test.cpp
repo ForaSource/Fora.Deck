@@ -1,3 +1,4 @@
+#include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -69,6 +70,7 @@ private slots:
     void bounded_panel_controls_emit_only_current_interactions();
     void live_panel_updates_preserve_focus_and_ignore_bad_batches();
     void sidebar_pages_are_scoped_and_atomic();
+    void sidebar_icons_change_independently_of_page_contents();
     void sidebar_navigation_tracks_active_page();
     void invalid_controls_preserve_panel();
     void custom_palette_roles_and_corners();
@@ -221,6 +223,54 @@ void PluginPresentationTest::sidebar_pages_are_scoped_and_atomic() {
     presentation.remove("first");
     QCOMPARE(presentation.pages().size(), 1);
     QVERIFY(!page->isEnabled() && !details->isEnabled() && other->isEnabled());
+}
+
+void PluginPresentationTest::sidebar_icons_change_independently_of_page_contents() {
+    PluginPresentation presentation;
+    QImage package(24, 24, QImage::Format_ARGB32);
+    package.fill(Qt::blue);
+    const auto custom = [](Qt::GlobalColor color) {
+        QImage image(24, 24, QImage::Format_ARGB32);
+        image.fill(color);
+        QBuffer bytes;
+        if (!bytes.open(QIODevice::WriteOnly) || !image.save(&bytes, "PNG"))
+            return QString{};
+        return "data:image/png;base64," + QString::fromLatin1(bytes.data().toBase64());
+    };
+    const QJsonObject label{{"type", "label"}, {"id", "status"}, {"text", "Ready"}};
+    const QJsonObject page{{"title", "Summary"}, {"elements", QJsonArray{label}}};
+    const auto publish = [&](const QJsonObject &pages) {
+        return presentation.publish("example", "ui.publish", {{"changes", QJsonObject{{"pages", pages}}}}, package);
+    };
+    auto first = page;
+    first["icon"] = custom(Qt::red);
+    auto second = page;
+    second["icon"] = custom(Qt::green);
+    QVERIFY(publish({{"a", first}, {"b", second}, {"c", page}}).contains("result"));
+    const auto pages = presentation.pages();
+    QCOMPARE(pages.size(), 3);
+    const auto color = [&](const QString &section) {
+        return presentation.pages().value(section).icon.pixmap(24, 24).toImage().pixelColor(12, 12);
+    };
+    const auto keys = pages.keys();
+    QCOMPARE(color(keys[0]), QColor(Qt::red));
+    QCOMPARE(color(keys[1]), QColor(Qt::green));
+    QCOMPARE(color(keys[2]), QColor(Qt::blue));
+    QSignalSpy changes(&presentation, &PluginPresentation::pages_changed);
+    first["icon"] = "file:///icon.png";
+    QVERIFY(publish({{"a", first}, {"b", page}}).contains("error"));
+    QVERIFY(changes.isEmpty());
+    QCOMPARE(color(keys[1]), QColor(Qt::green));
+    const QJsonObject patch{{"status", QJsonObject{{"text", "Updated"}}}};
+    QVERIFY(presentation.publish("example", "ui.pages.update", {{"id", "a"}, {"patch", patch}}, package)
+                .contains("result"));
+    QCOMPARE(color(keys[0]), QColor(Qt::red));
+    QVERIFY(changes.isEmpty());
+    QVERIFY(publish({{"a", page}}).contains("result"));
+    QCOMPARE(changes.size(), 1);
+    QCOMPARE(presentation.pages().first().revision, pages.first().revision);
+    QCOMPARE(color(keys[0]), QColor(Qt::blue));
+    QCOMPARE(color(keys[1]), QColor(Qt::green));
 }
 
 void PluginPresentationTest::sidebar_navigation_tracks_active_page() {
