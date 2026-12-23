@@ -408,13 +408,21 @@ private slots:
         QTRY_VERIFY(page_button() && page_button()->isChecked() && !details->isVisible());
         auto *panel = window.findChild<QWidget *>("plugin_panel");
         QVERIFY(panel && panel->isVisible());
+        const auto subtitle =
+            ru ? "При перезапуске Fora.Deck счётчик обнуляется." : "The count resets when you restart Fora.Deck.";
+        QVERIFY(std::ranges::any_of(panel->findChildren<QLabel *>(), [subtitle](const QLabel *label) {
+            return label->isVisible() && label->text() == subtitle;
+        }));
         QPointer<QLabel> status;
         for (auto *label : panel->findChildren<QLabel *>())
             if (label->text() == "0")
                 status = label;
         const auto actions = panel->findChildren<QPushButton *>();
         QCOMPARE(actions.size(), 2);
-        QVERIFY(status && !actions.last()->isEnabled());
+        QVERIFY(status && status->isVisible() && !actions.last()->isEnabled());
+        QVERIFY(!actions.first()->icon().isNull() && !actions.last()->icon().isNull());
+        QTRY_VERIFY(actions.first()->mapTo(panel, actions.first()->rect().topRight()).x() <
+                    actions.last()->mapTo(panel, QPoint()).x());
         actions.first()->click();
         QTRY_VERIFY(status && status->text() == "1");
         QVERIFY(actions.last()->isEnabled());

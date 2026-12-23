@@ -32,8 +32,10 @@
 #include "appearance.h"
 #include "NotificationBanner.h"
 #include "plugin_background.h"
+#include "plugin_page.h"
 #include "PluginApi.h"
 #include "PluginPresentation.h"
+#include "UiHelpers.h"
 
 namespace {
 constexpr auto scope_property = "foradeckPluginThemeScope";
@@ -232,6 +234,20 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "QProgressBar%1#notification_progress::chunk { background-color: %4; border-radius: 2px; }\n")
                 .arg(scope, foreground, surface, accent, accent_text, background, check_fill, muted, outline);
         const auto pressed = mix_color(QColor(accent), QColor(accent_text), 0.125);
+        const auto lifted = mix_color(QColor(surface), QColor(foreground), 0.045);
+        const auto page_card = contrast(lifted, QColor(foreground)) >= 4.5 ? lifted : QColor(surface);
+        const auto page_edge = mix_color(QColor(surface), QColor(foreground), 0.16);
+        const auto page_caption = mix_color(QColor(surface), QColor(foreground), 0.73);
+        style +=
+            QStringLiteral("QFrame%1#plugin_card, QFrame%1#plugin_stat { background-color: %2; border-color: %3; }\n"
+                           "QFrame%1#plugin_notice { background-color: %4; border-color: transparent; }\n"
+                           "QWidget#plugin_page_body QLabel%1[muted=\"true\"] { color: %5; }\n")
+                .arg(scope, page_card.name(), palette.value("outline").toString(page_edge.name()), background,
+                     palette.value("mutedText")
+                         .toString(contrast(page_caption, page_card) >= 4.5 &&
+                                           contrast(page_caption, QColor(background)) >= 4.5
+                                       ? page_caption.name()
+                                       : foreground));
         const auto pressed_fill = contrast(pressed, QColor(accent_text)) >= 4.5 &&
                                           contrast(pressed, QColor(surface)) >= 3 &&
                                           contrast(pressed, QColor(background)) >= 3
@@ -396,32 +412,13 @@ void refresh_layout(RegionScope &scope, const QJsonObject &layout) {
         scope.defaults.reset();
 }
 
-// A single long token must wrap inside the details pane, including at a large text scale.
-class PanelLabel final : public QLabel {
-    static constexpr int wrap = Qt::TextWordWrap | Qt::TextWrapAnywhere;
-
-public:
-    using QLabel::QLabel;
-
-    int heightForWidth(int width) const override {
-        return std::max(
-            QLabel::heightForWidth(width),
-            fontMetrics().boundingRect(QRect(0, 0, std::max(1, width), QWIDGETSIZE_MAX), wrap, text()).height());
-    }
-
-protected:
-    void paintEvent(QPaintEvent *event) override {
-        if (minimumSizeHint().width() <= width()) {
-            QLabel::paintEvent(event);
-            return;
-        }
-        QPainter painter(this);
-        painter.setPen(palette().color(foregroundRole()));
-        painter.drawText(contentsRect(), wrap | Qt::AlignVCenter, text());
-    }
-};
-
 bool updatable_field(const QString &type, const QString &key) {
+    if (type == "card")
+        return key == "title" || key == "text" || key == "value" || key == "badge" || key == "enabled";
+    if (type == "stat")
+        return key == "text" || key == "value";
+    if (type == "notice")
+        return key == "text";
     if (key == "text")
         return type == "label" || type == "heading" || type == "progress";
     if (key == "value")
@@ -431,16 +428,22 @@ bool updatable_field(const QString &type, const QString &key) {
 
 QJsonObject fixed_fields(QJsonObject element) {
     const auto type = element.value("type").toString();
-    for (const auto *key : {"text", "value", "enabled"})
-        if (updatable_field(type, key))
+    for (const auto *key : {"title", "text", "value", "badge", "enabled"}) {
+        if (!updatable_field(type, key) || !element.contains(key))
+            continue;
+        // Optional lines need widgets of their own when a card is republished.
+        if (type == "card" && QLatin1StringView(key) != "enabled")
+            element.insert(key, true);
+        else
             element.remove(key);
+    }
     return element;
 }
 
-bool same_panel_structure(const QJsonObject &before, const QJsonObject &after) {
-    const auto old_rows = before.value("elements").toArray();
-    const auto new_rows = after.value("elements").toArray();
-    if (before.value("title") != after.value("title") || old_rows.size() != new_rows.size())
+bool same_panel_structure(QJsonObject before, QJsonObject after) {
+    const auto old_rows = before.take("elements").toArray();
+    const auto new_rows = after.take("elements").toArray();
+    if (before != after || old_rows.size() != new_rows.size())
         return false;
     for (qsizetype i = 0; i < old_rows.size(); ++i)
         if (fixed_fields(old_rows.at(i).toObject()) != fixed_fields(new_rows.at(i).toObject()))
@@ -461,7 +464,9 @@ QJsonObject patched_panel(QJsonObject panel, QJsonObject patch) {
         if (fields.isEmpty())
             return {};
         for (auto it = fields.begin(); it != fields.end(); ++it) {
-            if (!updatable_field(row.value("type").toString(), it.key()))
+            const auto type = row.value("type").toString();
+            if (!updatable_field(type, it.key()) ||
+                (type == "card" && it.key() != "enabled" && !row.contains(it.key())))
                 return {};
             row.insert(it.key(), it.value());
         }
@@ -477,16 +482,6 @@ QString progress_caption(const QJsonObject &row) {
     return row.value("text").toString() + QStringLiteral("  %1%").arg(row.value("value").toInt());
 }
 
-QLabel *panel_label(const QString &text, QWidget *parent) {
-    auto *label = new PanelLabel(parent);
-    label->setTextFormat(Qt::PlainText);
-    label->setTextInteractionFlags(Qt::NoTextInteraction);
-    label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    label->setWordWrap(true);
-    label->setText(text);
-    return label;
-}
-
 template <typename Button> class PanelAction final : public Button {
     const QString caption;
 
@@ -496,7 +491,9 @@ template <typename Button> class PanelAction final : public Button {
         constexpr auto part =
             std::is_same_v<Button, QCheckBox> ? QStyle::SE_CheckBoxContents : QStyle::SE_PushButtonContents;
         const auto bounds = this->style()->subElementRect(part, &option, this);
-        auto visible = this->fontMetrics().elidedText(caption, Qt::ElideRight, std::max(0, bounds.width() - 4));
+        const int icon_width = this->icon().isNull() ? 0 : this->iconSize().width() + 6;
+        auto visible =
+            this->fontMetrics().elidedText(caption, Qt::ElideRight, std::max(0, bounds.width() - 4 - icon_width));
         this->setToolTip(visible == caption ? QString{} : caption.toHtmlEscaped());
         this->setText(visible.replace('&', "&&"));
     }
@@ -514,6 +511,16 @@ protected:
     }
 
 public:
+    QSize sizeHint() const override {
+        auto hint = Button::sizeHint();
+        if (this->sizePolicy().horizontalPolicy() != QSizePolicy::Ignored) {
+            // A wrapped toolbar must measure the original caption even after a narrow resize.
+            const int icon = this->icon().isNull() ? 0 : this->iconSize().width() + 6;
+            hint.setWidth(this->fontMetrics().horizontalAdvance(caption) + icon + 36);
+        }
+        return hint;
+    }
+
     PanelAction(const QString &text, QWidget *parent) : Button(parent), caption(text) {
         this->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         auto initial = caption;
@@ -956,15 +963,14 @@ QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent
         return nullptr;
     const State::Panel panel = *current;
     auto *result = new QWidget(parent);
-    auto *layout = new QVBoxLayout(result);
-    auto *title = panel_label(panel.description.value("title").toString(), result);
-    title->setProperty(page.isEmpty() ? "subheading" : "heading", true);
-    layout->addWidget(title);
-    if (!page.isEmpty()) {
-        auto *owner = panel_label(plugin, result);
-        owner->setProperty("muted", true);
-        layout->addWidget(owner);
-        layout->addSpacing(12);
+    auto *layout =
+        page.isEmpty() ? new QVBoxLayout(result) : plugin_page::body(result, plugin, panel.description, panel.icon);
+    auto *content = layout->parentWidget();
+    const auto options = panel.description.value("layout").toObject();
+    if (page.isEmpty()) {
+        auto *title = plugin_page::label(panel.description.value("title").toString(), content);
+        title->setProperty("subheading", true);
+        layout->addWidget(title);
     }
     const auto is_current = [this, key, revision = panel.revision] {
         const auto entry = state->panels.constFind(key);
@@ -977,6 +983,16 @@ QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent
                     result->hide();
                 }
             });
+    if (!page.isEmpty()) {
+        auto *icon = result->findChild<QLabel *>("plugin_page_icon");
+        connect(this, &PluginPresentation::pages_changed, icon, [this, key, icon, is_current] {
+            if (!is_current())
+                return;
+            const auto &image = state->panels.constFind(key)->icon;
+            icon->setVisible(!image.isNull());
+            icon->setPixmap(QIcon(QPixmap::fromImage(image)).pixmap(icon->size(), icon->devicePixelRatioF()));
+        });
+    }
     const auto send = [this, plugin, page](QJsonObject event) {
         if (!page.isEmpty())
             event.insert("page", page);
@@ -984,16 +1000,59 @@ QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent
     };
     result->setObjectName("plugin_panel");
     const auto elements = panel.description.value("elements").toArray();
+    QLayout *grid = nullptr;
+    ui_helpers::AdaptiveToolbar *buttons = nullptr;
+    QString previous;
     for (qsizetype index = 0; index < elements.size(); ++index) {
         const auto element = elements.at(index).toObject();
         const auto caption = element.value("text").toString();
         const auto type = element.value("type").toString();
+        if (type != previous) {
+            previous = type;
+            grid = nullptr;
+            buttons = nullptr;
+        }
+        const auto id = element.value("id").toString();
+        const auto button_for = [&](const QString &text, QWidget *owner) {
+            auto *button = new PanelAction<QPushButton>(text, owner);
+            button->setAccessibleName(text);
+            button->setAutoDefault(false);
+            connect(button, &QPushButton::clicked, this, [send, id, is_current] {
+                if (is_current())
+                    send({{"id", id}, {"type", "click"}});
+            });
+            return button;
+        };
+        if (type == "card" || type == "stat" || type == "notice") {
+            auto *action =
+                element.contains("action") ? button_for(element.value("action").toString(), content) : nullptr;
+            auto *block = new plugin_page::PageBlock(element, action, content);
+            if (type == "notice") {
+                layout->addWidget(block);
+            } else {
+                if (!grid) {
+                    grid = plugin_page::grid(options);
+                    layout->addLayout(grid);
+                }
+                grid->addWidget(block);
+            }
+            connect(this, &PluginPresentation::panel_updated, block,
+                    [block, revision = panel.revision, index, is_current](quint64 changed, const QJsonArray &rows) {
+                        if (changed == revision && is_current())
+                            block->set_fields(rows.at(index).toObject());
+                    });
+            continue;
+        }
         if (type == "label" || type == "heading") {
-            auto *label = panel_label(caption, result);
+            auto *label = plugin_page::label(caption, content);
             if (type == "heading")
                 label->setProperty("subheading", true);
             if (element.value("muted").toBool())
                 label->setProperty("muted", true);
+            if (element.value("align") == "right")
+                label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            else if (element.value("align") == "center")
+                label->setAlignment(Qt::AlignCenter);
             layout->addWidget(label);
             connect(this, &PluginPresentation::panel_updated, label,
                     [label, revision = panel.revision, index, is_current](quint64 changed, const QJsonArray &rows) {
@@ -1003,13 +1062,12 @@ QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent
             continue;
         }
         if (type == "separator") {
-            auto *line = new QFrame(result);
+            auto *line = new QFrame(content);
             line->setFrameShape(QFrame::HLine);
             line->setFrameShadow(QFrame::Plain);
             layout->addWidget(line);
             continue;
         }
-        const auto id = element.value("id").toString();
         const auto initial = element.value("value");
         const auto change = [this, key, id, index, is_current, send](const QJsonValue &selected) {
             if (!is_current())
@@ -1029,24 +1087,21 @@ QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent
         QLabel *caption_label = nullptr;
         if (type == "button" || type == "checkbox") {
             if (type == "button") {
-                auto *button = new PanelAction<QPushButton>(caption, result);
-                button->setAutoDefault(false);
-                connect(button, &QPushButton::clicked, this, [send, id, is_current] {
-                    if (is_current())
-                        send({{"id", id}, {"type", "click"}});
-                });
+                auto *button = button_for(caption, content);
+                if (!page.isEmpty())
+                    plugin_page::style_button(button, element);
                 control = button;
             } else {
-                auto *box = new PanelAction<QCheckBox>(caption, result);
+                auto *box = new PanelAction<QCheckBox>(caption, content);
                 box->setChecked(initial.toBool());
                 connect(box, &QCheckBox::clicked, this, [change](bool checked) { change(checked); });
                 control = box;
             }
         } else {
-            caption_label = panel_label(type == "progress" ? progress_caption(element) : caption, result);
+            caption_label = plugin_page::label(type == "progress" ? progress_caption(element) : caption, content);
             layout->addWidget(caption_label);
             if (type == "select") {
-                auto *combo = new QComboBox(result);
+                auto *combo = new QComboBox(content);
                 const auto options = element.value("options").toArray();
                 for (const auto &entry : options) {
                     const auto option = entry.toObject();
@@ -1059,14 +1114,14 @@ QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent
                         [combo, change](int index) { change(combo->itemData(index).toString()); });
                 control = combo;
             } else if (type == "number") {
-                auto *number = new QSpinBox(result);
+                auto *number = new QSpinBox(content);
                 number->setRange(element.value("min").toInt(), element.value("max").toInt());
                 number->setValue(initial.toInt());
                 number->setKeyboardTracking(false);
                 connect(number, &QSpinBox::valueChanged, this, [change](int next) { change(next); });
                 control = number;
             } else {
-                auto *progress = new QProgressBar(result);
+                auto *progress = new QProgressBar(content);
                 progress->setRange(0, 100);
                 progress->setValue(initial.toInt());
                 progress->setTextVisible(false);
@@ -1075,7 +1130,18 @@ QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent
         }
         control->setAccessibleName(caption);
         control->setEnabled(element.value("enabled").toBool(true));
-        layout->addWidget(control);
+        if (!page.isEmpty() && type == "button" && options.value("actions") != "stack") {
+            if (!buttons) {
+                buttons = new ui_helpers::AdaptiveToolbar;
+                buttons->setSpacing(layout->spacing());
+                layout->addLayout(buttons);
+            }
+            control->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+            control->setMinimumWidth(1);
+            buttons->addWidget(control);
+        } else {
+            layout->addWidget(control);
+        }
         // A live update keeps the widget, focus, scroll position and any in-progress edit intact.
         connect(this, &PluginPresentation::panel_updated, control,
                 [=, revision = panel.revision](quint64 changed, const QJsonArray &rows) {
@@ -1100,7 +1166,7 @@ QWidget *PluginPresentation::create_panel(const QString &plugin, QWidget *parent
                 });
     }
     if (!page.isEmpty())
-        layout->addStretch();
+        layout->addStretch(1);
     return result;
 }
 

@@ -59,6 +59,9 @@ If the plugin publishes [sidebar pages](plugin-authoring.md#sidebar-pages), thei
 details and permissions remain under **Plugins**. Stopping the plugin removes its pages. If the page
 you were viewing disappears, Fora.Deck returns to **Plugins**.
 
+Pages can group cards and statistics in grids that adapt as you resize the window. Use a card's
+button to run its action. A page can also display instructions or status messages alongside its controls.
+
 The plugin market, **My plugins** list and details card can show the plugin's icon even when it is
 disabled. Each sidebar page can have a different icon. Pages without one use the plugin's icon or,
 if the plugin has none, the built-in plugin symbol.
@@ -166,6 +169,12 @@ state in place by ID. Panel values live in the current session. A complete repla
 with the same controls. Supply an optional `icon` alongside `title` to override the manifest icon for
 that page. Republish the page to change the icon. Use `ui.pages.update(id, patch)` for control changes and
 `ui.pages.onInteraction(handler)` for events. The event includes both the page ID (`page`) and the control ID (`id`).
+
+For [page layouts and controls](plugin-authoring.md#page-layout-and-controls), check for `ui.pages.layout`
+in `features` from `foradeck.describe()`. Its `pageLayout` object lists supported options and limits.
+Add a `subtitle`, `badge` or `layout` to a page. Mix `card`, `stat` and `notice` elements with the
+standard controls. Buttons can use built-in icons and variants, and you can align headings and labels.
+These settings apply directly to the page and require no region provider selection.
 
 `ui.themes.publish(theme)` provides bounded
 palette and font roles. `ui.regions.publishLayout(region, layout)` provides margins, spacing and the order

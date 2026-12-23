@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <QJsonArray>
+#include <QMap>
 #include <QRegularExpression>
 #include <QSet>
 
@@ -49,6 +50,26 @@ constexpr int max_number = 10000;
 constexpr int max_radius = 12;
 constexpr int max_gap = 24;
 constexpr int max_opacity = 60;
+constexpr int max_subtitle = 300;
+constexpr int max_badge = 32;
+constexpr int max_card_title = 160;
+constexpr int max_monogram = 3;
+constexpr int max_long_text = 500;
+constexpr int max_short_text = 80;
+const QMap<QString, QPair<int, int>> page_layout_ranges{{"columns", {1, 4}},
+                                                        {"minColumnWidth", {160, 480}},
+                                                        {"gap", {4, 32}},
+                                                        {"padding", {0, 40}},
+                                                        {"maxWidth", {360, 1920}}};
+const QStringList page_actions{"row", "stack"};
+const QStringList page_tones{"accent", "neutral", "success", "warning"};
+const QStringList page_variants{"primary", "secondary", "quiet", "danger"};
+const QStringList page_alignments{"left", "center", "right"};
+const QStringList page_icons_allowed{"add",      "app",      "calculator", "chevron_left", "chevron_right", "copy",
+                                     "database", "download", "edit",       "favorite",     "file",          "folder",
+                                     "grid",     "help",     "info",       "keyboard",     "library",       "list",
+                                     "play",     "plugin",   "refresh",    "save",         "search",        "settings",
+                                     "tag",      "trash",    "warning",    "workspaces"};
 const QStringList wallpaper_areas{"library", "navigation", "both"};
 const QStringList image_fits{"cover", "contain"};
 const QStringList image_positions{"center", "left", "right", "top", "bottom"};
@@ -291,7 +312,45 @@ bool valid_options(const QJsonArray &options, const QString &selected) {
     return ids.contains(selected);
 }
 
-QString element_problem(const QJsonObject &element, QSet<QString> &ids) {
+QString page_item_problem(const QJsonObject &element, const QString &type) {
+    const auto tone = element.value("tone").toString();
+    if (element.contains("tone") && !page_tones.contains(tone) && !hex_color.match(tone).hasMatch())
+        return "Choose accent, neutral, success, warning or a #RRGGBB color.";
+    const auto text = element.value("text");
+    const auto value = element.value("value");
+    if (type == "notice") {
+        if (!only_keys(element, {"type", "id", "text", "tone", "icon"}) || !valid_text(text, max_long_text, true))
+            return "Use a notice with 1 to 500 characters of text and optional ID, tone and icon.";
+        return {};
+    }
+    if (type == "stat") {
+        if (!only_keys(element, {"type", "id", "text", "value", "tone", "icon"}) || !valid_text(text, max_short_text) ||
+            !valid_text(value, max_short_text))
+            return "Use stat text and value strings of 1 to 80 characters with optional ID, tone and icon.";
+        return {};
+    }
+    if (!only_keys(element, {"type", "id", "title", "text", "value", "valueIcon", "badge", "tone", "icon", "monogram",
+                             "action", "enabled"}) ||
+        !valid_text(element.value("title"), max_card_title))
+        return "Use supported card fields and a title of 1 to 160 characters.";
+    if ((!text.isUndefined() && !valid_text(text, max_long_text, true)) ||
+        (!value.isUndefined() && !valid_text(value, max_short_text)) ||
+        (element.contains("badge") && !valid_text(element.value("badge"), max_badge)))
+        return "Check the card text (1 to 500 characters), value (1 to 80) and badge (1 to 32).";
+    if (element.contains("monogram") &&
+        (element.contains("icon") || !valid_text(element.value("monogram"), max_monogram)))
+        return "Choose an icon or a monogram of 1 to 3 characters.";
+    if (element.contains("valueIcon") &&
+        (value.isUndefined() || !page_icons_allowed.contains(element.value("valueIcon").toString())))
+        return "Use valueIcon with a value and a built-in icon from pageLayout.icons.";
+    if (element.contains("action") && (!element.contains("id") || !valid_text(element.value("action"), max_short_text)))
+        return "A card action requires an ID and a caption of 1 to 80 characters.";
+    if (element.contains("enabled") && (!element.contains("action") || !element.value("enabled").isBool()))
+        return "Use a boolean enabled field only on cards with an action.";
+    return {};
+}
+
+QString element_problem(QJsonObject element, QSet<QString> &ids, bool page) {
     const auto type = element.value("type").toString();
     const auto text = element.value("text");
     const auto value = element.value("value");
@@ -304,10 +363,24 @@ QString element_problem(const QJsonObject &element, QSet<QString> &ids) {
             return "Use a unique element ID of 1 to 64 ASCII characters.";
         ids.insert(id);
     }
-    if (type == "label" && only_keys(element, {"type", "id", "text", "muted"}) && valid_text(text, 500, true) &&
-        (!element.contains("muted") || element.value("muted").isBool()))
+    if (page) {
+        if ((type == "heading" || type == "label") && element.contains("align") &&
+            !page_alignments.contains(element.take("align").toString()))
+            return "Choose left, center or right alignment.";
+        if (element.contains("icon") && !page_icons_allowed.contains(element.value("icon").toString()))
+            return "Choose a built-in icon from pageLayout.icons.";
+        if (type == "card" || type == "stat" || type == "notice")
+            return page_item_problem(element, type);
+        if (type == "button") {
+            element.remove("icon");
+            if (element.contains("variant") && !page_variants.contains(element.take("variant").toString()))
+                return "Choose a primary, secondary, quiet or danger button.";
+        }
+    }
+    if (type == "label" && only_keys(element, {"type", "id", "text", "muted"}) &&
+        valid_text(text, max_long_text, true) && (!element.contains("muted") || element.value("muted").isBool()))
         return {};
-    if (!valid_text(text, 80))
+    if (!valid_text(text, max_short_text))
         return "Use nonempty plain text within the single-line or label limit.";
     if (type == "heading" && only_keys(element, {"type", "id", "text"}))
         return {};
@@ -337,7 +410,7 @@ QString element_problem(const QJsonObject &element, QSet<QString> &ids) {
     return "Invalid control properties or value type.";
 }
 
-QJsonObject check_panel(const QJsonObject &panel, const QString &path) {
+QJsonObject check_panel(const QJsonObject &panel, const QString &path, bool page) {
     if (!only_keys(panel, {"title", "elements"}) || !valid_text(panel.value("title"), 80))
         return invalid(path, "Use title (1 to 80 characters) and elements.");
     const auto elements = panel.value("elements").toArray();
@@ -345,9 +418,28 @@ QJsonObject check_panel(const QJsonObject &panel, const QString &path) {
         return invalid(path + ".elements", "Provide 1 to 24 elements.");
     QSet<QString> ids;
     for (qsizetype index = 0; index < elements.size(); ++index) {
-        const auto problem = element_problem(elements.at(index).toObject(), ids);
+        const auto problem = element_problem(elements.at(index).toObject(), ids, page);
         if (!problem.isEmpty())
             return invalid(path + QStringLiteral(".elements[%1]").arg(index), problem);
+    }
+    return {};
+}
+
+QJsonObject check_page_layout(const QJsonObject &layout, const QString &path) {
+    if (layout.isEmpty())
+        return invalid(path, "Provide one or more page layout fields.");
+    for (auto it = layout.begin(); it != layout.end(); ++it) {
+        if (it.key() == "actions") {
+            if (!page_actions.contains(it.value().toString()))
+                return invalid(path + ".actions", "Choose row or stack.");
+            continue;
+        }
+        const auto range = page_layout_ranges.constFind(it.key());
+        if (range == page_layout_ranges.constEnd())
+            return invalid(path, "Unknown page layout field.");
+        if (!integer_in_range(it.value(), range->first, range->second))
+            return invalid(path + "." + it.key(),
+                           QStringLiteral("Use an integer from %1 to %2.").arg(range->first).arg(range->second));
     }
     return {};
 }
@@ -379,7 +471,16 @@ QJsonObject check_pages(const QJsonObject &pages, const QStringList &active_page
             if (page_icons)
                 page_icons->insert(it.key(), image);
         }
-        const auto issue = check_panel(page, path);
+        if (page.contains("subtitle") && !valid_text(page.take("subtitle"), max_subtitle, true))
+            return invalid(path + ".subtitle", "Use a subtitle of 1 to 300 characters.");
+        if (page.contains("badge") && !valid_text(page.take("badge"), max_badge))
+            return invalid(path + ".badge", "Use a badge of 1 to 32 characters.");
+        if (page.contains("layout")) {
+            const auto issue = check_page_layout(page.take("layout").toObject(), path + ".layout");
+            if (!issue.isEmpty())
+                return issue;
+        }
+        const auto issue = check_panel(page, path, true);
         if (!issue.isEmpty())
             return issue;
     }
@@ -411,7 +512,7 @@ QJsonObject validate_ui(const QJsonObject &changes, const QStringList &active_pa
         }
     }
     if (changes.contains("panel") && !changes.value("panel").isNull()) {
-        const auto issue = check_panel(changes.value("panel").toObject(), "panel");
+        const auto issue = check_panel(changes.value("panel").toObject(), "panel", false);
         if (!issue.isEmpty())
             return issue;
     }
@@ -421,35 +522,52 @@ QJsonObject validate_ui(const QJsonObject &changes, const QStringList &active_pa
 }
 
 QJsonObject describe() {
+    const QStringList elements{"label", "heading", "separator", "progress", "button", "checkbox", "select", "number"};
+    const auto page_elements = elements + QStringList{"card", "stat", "notice"};
+    QJsonObject page_layout{{"actions", QJsonArray::fromStringList(page_actions)},
+                            {"elements", QJsonArray::fromStringList(page_elements)},
+                            {"tones", QJsonArray::fromStringList(page_tones)},
+                            {"toneColor", "#RRGGBB"},
+                            {"variants", QJsonArray::fromStringList(page_variants)},
+                            {"align", QJsonArray::fromStringList(page_alignments)},
+                            {"icons", QJsonArray::fromStringList(page_icons_allowed)},
+                            {"limits", QJsonObject{{"subtitle", max_subtitle},
+                                                   {"badge", max_badge},
+                                                   {"cardTitle", max_card_title},
+                                                   {"monogram", max_monogram},
+                                                   {"text", max_long_text},
+                                                   {"value", max_short_text}}}};
+    for (auto it = page_layout_ranges.begin(); it != page_layout_ranges.end(); ++it)
+        page_layout.insert(it.key(), QJsonArray{it->first, it->second});
     QJsonObject regions;
     const auto &items = region_items();
     for (auto it = items.constBegin(); it != items.constEnd(); ++it)
         regions.insert(it.key(), QJsonArray::fromStringList(it.value()));
-    return {
-        {"apiVersion", plugin_api_version},
-        {"collections",
-         QJsonArray{"catalog.applications", "catalog.tags", "catalog.savedFilters", "workspaces", "scenarios"}},
-        {"features", QJsonArray{"count", "query", "applications.favorite", "ui.publish", "ui.validate",
-                                "ui.panels.update", "ui.pages", "ui.pages.icon", "manifest.icon", "margins", "corners",
-                                "theme.regions", "theme.wallpaper"}},
-        {"wallpaper", QJsonObject{{"areas", QJsonArray::fromStringList(wallpaper_areas)},
-                                  {"fit", QJsonArray::fromStringList(image_fits)},
-                                  {"position", QJsonArray::fromStringList(image_positions)},
-                                  {"direction", QJsonArray::fromStringList(gradient_directions)},
-                                  {"maxOpacity", max_opacity}}},
-        {"regions", regions},
-        {"elements", QJsonArray{"label", "heading", "separator", "progress", "button", "checkbox", "select", "number"}},
-        {"limits", QJsonObject{{"pages", max_pages},
-                               {"iconBytes", plugin_icon_bytes},
-                               {"iconSize", plugin_icon_size},
-                               {"elements", max_elements},
-                               {"options", max_options},
-                               {"numberMagnitude", max_number},
-                               {"cornerRadius", max_radius},
-                               {"spacing", max_gap},
-                               {"margin", max_gap},
-                               {"requestBytes", plugin_protocol::max_request_size},
-                               {"pageSize", 100},
-                               {"query", 128}}}};
+    return {{"apiVersion", plugin_api_version},
+            {"collections",
+             QJsonArray{"catalog.applications", "catalog.tags", "catalog.savedFilters", "workspaces", "scenarios"}},
+            {"features", QJsonArray{"count", "query", "applications.favorite", "ui.publish", "ui.validate",
+                                    "ui.panels.update", "ui.pages", "ui.pages.icon", "ui.pages.layout", "manifest.icon",
+                                    "margins", "corners", "theme.regions", "theme.wallpaper"}},
+            {"wallpaper", QJsonObject{{"areas", QJsonArray::fromStringList(wallpaper_areas)},
+                                      {"fit", QJsonArray::fromStringList(image_fits)},
+                                      {"position", QJsonArray::fromStringList(image_positions)},
+                                      {"direction", QJsonArray::fromStringList(gradient_directions)},
+                                      {"maxOpacity", max_opacity}}},
+            {"regions", regions},
+            {"elements", QJsonArray::fromStringList(elements)},
+            {"pageLayout", page_layout},
+            {"limits", QJsonObject{{"pages", max_pages},
+                                   {"iconBytes", plugin_icon_bytes},
+                                   {"iconSize", plugin_icon_size},
+                                   {"elements", max_elements},
+                                   {"options", max_options},
+                                   {"numberMagnitude", max_number},
+                                   {"cornerRadius", max_radius},
+                                   {"spacing", max_gap},
+                                   {"margin", max_gap},
+                                   {"requestBytes", plugin_protocol::max_request_size},
+                                   {"pageSize", 100},
+                                   {"query", 128}}}};
 }
 }

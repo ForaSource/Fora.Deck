@@ -6,6 +6,7 @@
 #include <QDragEnterEvent>
 #include <QFile>
 #include <QFileDialog>
+#include <QFrame>
 #include <QHeaderView>
 #include <QHelpEvent>
 #include <QInputDialog>
@@ -18,11 +19,13 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProgressBar>
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QSlider>
 #include <QSpinBox>
@@ -51,6 +54,20 @@
 class PluginPresentationTest final : public QObject {
     Q_OBJECT
 
+    static QPushButton *page_action(const QWidget *parent, const QString &caption) {
+        for (auto *button : parent->findChildren<QPushButton *>())
+            if (button->accessibleName() == caption)
+                return button;
+        return nullptr;
+    }
+
+    static QLabel *page_label(const QWidget *parent, const QString &text) {
+        for (auto *label : parent->findChildren<QLabel *>())
+            if (label->text() == text)
+                return label;
+        return nullptr;
+    }
+
 private slots:
     void layout_preserves_host_items_and_restores_defaults();
     void theme_excludes_protected_controls_and_child_windows();
@@ -70,6 +87,8 @@ private slots:
     void bounded_panel_controls_emit_only_current_interactions();
     void live_panel_updates_preserve_focus_and_ignore_bad_batches();
     void sidebar_pages_are_scoped_and_atomic();
+    void sidebar_page_reflows_cards_and_actions();
+    void sidebar_page_updates_cards_in_place();
     void sidebar_icons_change_independently_of_page_contents();
     void sidebar_navigation_tracks_active_page();
     void invalid_controls_preserve_panel();
@@ -225,6 +244,136 @@ void PluginPresentationTest::sidebar_pages_are_scoped_and_atomic() {
     QVERIFY(!page->isEnabled() && !details->isEnabled() && other->isEnabled());
 }
 
+void PluginPresentationTest::sidebar_page_reflows_cards_and_actions() {
+    PluginPresentation presentation;
+    const QString token(200, 'W');
+    const QJsonArray rows{QJsonObject{{"type", "card"}, {"title", "First"}, {"text", token}},
+                          QJsonObject{{"type", "card"}, {"title", "Second"}},
+                          QJsonObject{{"type", "card"}, {"title", "Third"}},
+                          QJsonObject{{"type", "button"}, {"id", "back"}, {"text", "Back"}},
+                          QJsonObject{{"type", "button"}, {"id", "next"}, {"text", "Next"}}};
+    QJsonObject layout{{"columns", 3}, {"minColumnWidth", 220}, {"actions", "row"}, {"gap", 20}};
+    QJsonObject page{{"title", "Overview"}, {"layout", layout}, {"elements", rows}};
+    const auto publish = [&] {
+        return presentation.publish("example", "ui.pages.publish", {{"id", "home"}, {"page", page}});
+    };
+    QVERIFY(publish().contains("result"));
+    const auto revision = presentation.pages().first().revision;
+    QScrollArea area;
+    area.setWidgetResizable(true);
+    area.setWidget(presentation.create_panel("example", area.viewport(), "home"));
+    QVERIFY(area.widget());
+    area.resize(1080, 500);
+    area.show();
+    const auto bounds = [&](const QWidget *item) {
+        return QRect(item->mapTo(area.viewport(), QPoint()), item->size());
+    };
+    const auto cards = area.widget()->findChildren<QFrame *>("plugin_card");
+    QCOMPARE(cards.size(), 3);
+    QTRY_VERIFY(bounds(cards[0]).right() < bounds(cards[1]).left() &&
+                bounds(cards[1]).right() < bounds(cards[2]).left());
+    auto *back = page_action(area.widget(), "Back");
+    auto *next = page_action(area.widget(), "Next");
+    QVERIFY(back && next);
+    QTRY_VERIFY(bounds(back).right() < bounds(next).left());
+    QCOMPARE(bounds(next).left() - bounds(back).right() - 1, cards[1]->x() - cards[0]->geometry().right() - 1);
+
+    area.resize(320, 260);
+    QTRY_VERIFY(bounds(cards[0]).bottom() < bounds(cards[1]).top() &&
+                bounds(cards[1]).bottom() < bounds(cards[2]).top());
+    auto *text = page_label(cards[0], token);
+    QVERIFY(text && text->heightForWidth(text->width()) > text->fontMetrics().height());
+    QTRY_VERIFY(text->height() >= text->heightForWidth(text->width()));
+    QCOMPARE(area.horizontalScrollBar()->maximum(), 0);
+    QVERIFY(area.verticalScrollBar()->maximum() > 0);
+
+    layout["actions"] = "stack";
+    page["layout"] = layout;
+    QVERIFY(publish().contains("result"));
+    const auto stacked = presentation.pages().first().revision;
+    QVERIFY(stacked != revision && !area.widget()->isEnabled());
+    area.resize(1080, 500);
+    area.setWidget(presentation.create_panel("example", area.viewport(), "home"));
+    QVERIFY(area.widget());
+    back = page_action(area.widget(), "Back");
+    next = page_action(area.widget(), "Next");
+    QVERIFY(back && next);
+    QTRY_VERIFY(bounds(back).bottom() < bounds(next).top());
+    page["title"] = "New overview";
+    QVERIFY(publish().contains("result"));
+    QVERIFY(presentation.pages().first().revision != stacked);
+
+    // At the minimum track width, even the longest badge must leave room for the title.
+    const QString badge(32, 'W');
+    const QJsonObject card{{"type", "card"}, {"title", "Item"}, {"badge", badge}, {"icon", "app"}};
+    page["badge"] = badge;
+    page["layout"] = QJsonObject{{"columns", 2}, {"maxWidth", 360}, {"minColumnWidth", 160}, {"padding", 8}};
+    page["elements"] = QJsonArray{card, card};
+    QVERIFY(publish().contains("result"));
+    area.setWidget(presentation.create_panel("example", area.viewport(), "home"));
+    auto *title = page_label(area.widget(), "New overview");
+    auto *name = page_label(area.widget(), "Item");
+    QVERIFY(title && name);
+    QTRY_VERIFY(title->width() >= 120 && name->width() >= 36);
+    QCOMPARE(area.horizontalScrollBar()->maximum(), 0);
+}
+
+void PluginPresentationTest::sidebar_page_updates_cards_in_place() {
+    PluginPresentation presentation;
+    QWidget root;
+    QVBoxLayout layout(&root);
+    const QJsonArray rows{QJsonObject{{"type", "card"},
+                                      {"id", "project"},
+                                      {"title", "Project"},
+                                      {"text", "Waiting"},
+                                      {"value", "0"},
+                                      {"badge", "Draft"},
+                                      {"action", "Open"},
+                                      {"enabled", false}},
+                          QJsonObject{{"type", "card"}, {"id", "other"}, {"title", "Other"}},
+                          QJsonObject{{"type", "stat"}, {"id", "count"}, {"text", "Pending"}, {"value", "3"}},
+                          QJsonObject{{"type", "notice"}, {"id", "message"}, {"text", "Loading"}}};
+    const QJsonObject page{{"title", "Overview"}, {"elements", rows}};
+    QVERIFY(presentation.publish("example", "ui.pages.publish", {{"id", "home"}, {"page", page}}).contains("result"));
+    auto *panel = presentation.create_panel("example", &root, "home");
+    QVERIFY(panel);
+    layout.addWidget(panel);
+    root.show();
+    QPointer<QFrame> card = panel->findChild<QFrame *>("plugin_card");
+    auto *stat = panel->findChild<QFrame *>("plugin_stat");
+    auto *notice = panel->findChild<QFrame *>("plugin_notice");
+    QVERIFY(card && stat && notice);
+    QPointer<QPushButton> action = page_action(card, "Open");
+    QVERIFY(action && !action->isEnabled());
+    QSignalSpy events(&presentation, &PluginPresentation::interaction);
+    QSignalSpy rebuilds(&presentation, &PluginPresentation::pages_changed);
+    const auto update = [&](const QJsonObject &patch) {
+        return presentation.publish("example", "ui.pages.update", {{"id", "home"}, {"patch", patch}});
+    };
+    const QJsonObject patch{
+        {"project",
+         QJsonObject{{"title", "Release"}, {"text", "Ready"}, {"value", "100%"}, {"badge", "Done"}, {"enabled", true}}},
+        {"count", QJsonObject{{"text", "Completed"}, {"value", "4"}}},
+        {"message", QJsonObject{{"text", "All done"}}}};
+    QVERIFY(update(patch).contains("result"));
+    QVERIFY(card && card == panel->findChild<QFrame *>("plugin_card"));
+    QVERIFY(action && action->isEnabled());
+    for (const auto *text : {"Release", "Ready", "100%", "Done"})
+        QVERIFY(page_label(card, text));
+    QVERIFY(page_label(stat, "Completed") && page_label(stat, "4") && page_label(notice, "All done"));
+    for (const auto *field : {"text", "value", "badge"}) {
+        const QJsonObject invalid{{"project", QJsonObject{{"title", "Rejected"}, {"enabled", false}}},
+                                  {"other", QJsonObject{{field, "New field"}}}};
+        QVERIFY(update(invalid).contains("error"));
+    }
+    QVERIFY(rebuilds.isEmpty() && events.isEmpty());
+    QVERIFY(card && page_label(card, "Release") && action && action->isEnabled());
+    action->click();
+    QCOMPARE(events.size(), 1);
+    const QJsonObject expected{{"type", "click"}, {"page", "home"}, {"id", "project"}};
+    QCOMPARE(events.first().last().toJsonObject(), expected);
+}
+
 void PluginPresentationTest::sidebar_icons_change_independently_of_page_contents() {
     PluginPresentation presentation;
     QImage package(24, 24, QImage::Format_ARGB32);
@@ -344,6 +493,14 @@ void PluginPresentationTest::sidebar_navigation_tracks_active_page() {
     QCOMPARE(visible_box(), original);
     const auto tasks = presentation->pages().lastKey();
     QTRY_VERIFY(link(tasks));
+    const QPointer<QCheckBox> small = visible_box();
+    service.settings.setValue("appearance/text_scale", 150);
+    emit service.appearance_changed();
+    QTRY_VERIFY(visible_box() && visible_box() != small && visible_box()->isChecked());
+    const QPointer<QCheckBox> large = visible_box();
+    service.settings.setValue("appearance/text_scale", 100);
+    emit service.appearance_changed();
+    QTRY_VERIFY(visible_box() && visible_box() != large && visible_box()->isChecked());
     const auto directory = qEnvironmentVariable("FORADECK_TEST_CAPTURES");
     if (!directory.isEmpty())
         QVERIFY(window.grab().save(QDir(directory).filePath(ru ? "sidebar-ru.png" : "sidebar-en.png")));

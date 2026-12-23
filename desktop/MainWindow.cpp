@@ -37,6 +37,7 @@ bool is_plugin_section(const QString &section) {
 // Build controls only for the open page. The presentation retains values between visits.
 class PluginPageView final : public QScrollArea {
     quint64 revision = 0;
+    int font_size = 0;
 
 public:
     PluginPageView() { setWidgetResizable(true); }
@@ -53,13 +54,14 @@ public:
     }
 
     void display(PluginPresentation &presentation, const PluginPresentation::Page &page) {
-        if (revision == page.revision)
+        if (revision == page.revision && font_size == qApp->font().pixelSize())
             return;
         clear();
         auto *content = presentation.create_panel(page.plugin, viewport(), page.id);
         if (!content)
             return;
         revision = page.revision;
+        font_size = qApp->font().pixelSize();
         setWidget(content);
         content->setAutoFillBackground(false);
     }
@@ -197,6 +199,8 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
             direction, next == 3);
     };
     QObject::connect(service, &DesktopService::navigation_changed, widget, show_section);
+    // The main window installs the new application font later in the same signal delivery.
+    QObject::connect(service, &DesktopService::appearance_changed, widget, show_section, Qt::QueuedConnection);
     if (presentation)
         QObject::connect(presentation, &PluginPresentation::pages_changed, widget, show_section);
     return widget;

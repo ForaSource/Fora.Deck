@@ -3,6 +3,7 @@ foradeck.describe().then(info => {
         return;
 
     const ru = info.language === "ru";
+    const hasLayout = info.features.includes("ui.pages.layout");
     const pages = foradeck.ui.pages;
     let count = 0;
     pages.onInteraction(event => {
@@ -10,20 +11,35 @@ foradeck.describe().then(info => {
             return;
         count = event.id === "add" ? count + 1 : 0;
         pages.update("counter", {
-            total: {text: String(count)},
+            total: hasLayout ? {value: String(count)} : {text: String(count)},
             reset: {enabled: count > 0}
         });
     });
-    return pages.publish("counter", {
+
+    const page = {
         title: ru ? "Счётчик" : "Counter",
-        icon: info.features.includes("ui.pages.icon") ? counterIcon() : undefined,
-        elements: [
-            {type: "label", text: ru ? "За этот сеанс" : "This session", muted: true},
+        icon: info.features.includes("ui.pages.icon") ? counterIcon() : undefined
+    };
+    const session = ru ? "За этот сеанс" : "This session";
+    const add = {type: "button", id: "add", text: ru ? "Добавить один" : "Add one"};
+    const reset = {type: "button", id: "reset", text: ru ? "Сбросить" : "Reset", enabled: false};
+    if (hasLayout) {
+        page.subtitle = ru ? "При перезапуске Fora.Deck счётчик обнуляется."
+                           : "The count resets when you restart Fora.Deck.";
+        page.layout = {columns: 1, maxWidth: 640};
+        page.elements = [
+            {type: "stat", id: "total", text: session, value: "0", icon: "calculator", tone: "accent"},
+            Object.assign(add, {variant: "primary", icon: "add"}),
+            Object.assign(reset, {variant: "secondary", icon: "refresh"})
+        ];
+    } else {
+        page.elements = [
+            {type: "label", text: session, muted: true},
             {type: "heading", id: "total", text: "0"},
-            {type: "button", id: "add", text: ru ? "Добавить один" : "Add one"},
-            {type: "button", id: "reset", text: ru ? "Сбросить" : "Reset", enabled: false}
-        ]
-    });
+            add, reset
+        ];
+    }
+    return pages.publish("counter", page);
 });
 
 function counterIcon() {

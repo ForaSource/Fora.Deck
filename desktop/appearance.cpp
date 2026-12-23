@@ -88,6 +88,8 @@ QIcon appearance::icon(const QString &name, const QColor &requested_color, const
         painter.drawLine(QPointF(3, 8.5), QPointF(21, 8.5));
         painter.drawLine(QPointF(9, 14.5), QPointF(15, 14.5));
         painter.drawLine(QPointF(12, 11.5), QPointF(12, 17.5));
+    } else if (name == "chevron_left") {
+        painter.drawPolyline(QPolygonF{QPointF(15, 6), QPointF(9, 12), QPointF(15, 18)});
     } else if (name == "chevron_right") {
         painter.drawPolyline(QPolygonF{QPointF(9, 6), QPointF(15, 12), QPointF(9, 18)});
     } else if (name == "chevron_down") {

@@ -28,6 +28,7 @@ No catalog permissions are needed. Never attach your actual photo, settings, pro
 | Rearrange existing controls | `layouts` keyed by region | Select the region provider in **Plugins**. Theme selection is independent. |
 | Own options, progress and actions | `panel` and `ui.panels.onInteraction` | Open the plugin's details. Changes last for the current session. |
 | A dedicated page in the main window | [`ui.pages.publish` and `ui.pages.onInteraction`](#sidebar-pages) | Select the page title below **Plugins** in the sidebar. |
+| Cards, statistics and actions that adapt to the window width | [Page layout and controls](#page-layout-and-controls) | Open the page and resize the window. |
 
 Section 5 explains the exact shapes. To get a fresh copy of this guide use **Plugins → Create with AI… → Save guide…**.
 The same dialog shows the optional local MCP configuration. Share the Markdown file, keeping the
@@ -210,7 +211,7 @@ size limits are `limits.iconBytes` and `limits.iconSize`.
 These are additive API v1 features. Do not infer them from the application version string.
 Older hosts may lack `describe`, `count`, filters, new controls and grouped publication. In JS check
 `typeof foradeck.describe === "function"` first. The Promise resolves to an object containing
-`apiVersion`, `features`, `collections`, `regions` (slot arrays), `elements`, `wallpaper`, `limits`,
+`apiVersion`, `features`, `collections`, `regions` (slot arrays), `elements`, `pageLayout`, `wallpaper`, `limits`,
 `language` (`en` or `ru`) and `grants` (this session's supported keys such as `workspaces.read`).
 Use `features.includes("theme.wallpaper")` or `elements.includes("select")` as appropriate.
 If a required feature is absent, offer a compatible subset or explain the host requirement.
@@ -439,29 +440,10 @@ and details hidden. The plugin can still publish a separate panel in its details
 in the `features` array from `foradeck.describe()` when targeting older hosts.
 
 Page IDs follow the control ID rules and belong to the plugin. Each page has its own control IDs.
-Use the [panel elements](#panels) and [patch fields](#update-controls-in-place) above.
+Use the [panel elements](#panels) and [patch fields](#update-controls-in-place) above or the
+[additional page controls](#page-layout-and-controls) below.
 `ui.pages.onInteraction` receives the usual click and change events with an extra `page` field.
 Use `event.page` to identify the page and `event.id` to identify its control.
-
-For a counter that needs no catalog access, replace `main.js` in section 2 with this script.
-
-```js
-const pages = foradeck.ui.pages;
-let count = 0;
-pages.onInteraction(event => {
-    if (event.page === "counter" && event.type === "click" && event.id === "add") {
-        ++count;
-        pages.update("counter", {total: {text: String(count)}});
-    }
-});
-pages.publish("counter", {
-    title: "Click counter",
-    elements: [
-        {type: "label", id: "total", text: "0"},
-        {type: "button", id: "add", text: "Add one"}
-    ]
-});
-```
 
 Republish the same ID to rename a page, change its [icon](#plugin-and-page-icons) or replace controls.
 To restore the default icon, publish the page again without `icon`. To change several pages together, pass
@@ -469,6 +451,85 @@ a nonempty `pages` object to `ui.publish`. For example, `foradeck.ui.publish({pa
 removes the counter alone. Each request can publish up to eight pages and remove up to eight.
 A plugin can have up to eight pages at once (`limits.pages`). Stopping the plugin removes its pages.
 If the active page disappears, Fora.Deck returns to **Plugins**.
+
+### Page layout and controls
+
+Check for `"ui.pages.layout"` in `features` from `foradeck.describe()`. These options apply only to
+sidebar pages. The plugin's details panel still uses the [panel fields](#panels). A page requires a
+`title` (1–80) and 1–24 `elements` in total. Add an optional `subtitle` (1–300, multiline), `badge`
+(1–32), [PNG icon](#plugin-and-page-icons) or `layout`. All lengths count UTF-16 units. Use nonblank
+plain text on one line unless marked multiline, which allows up to eight newline characters.
+
+Each run of adjacent cards forms a grid. Adjacent statistics form a separate grid. Insert a heading
+between groups to start a new grid. Columns decrease as the window narrows. To customize the layout,
+supply a nonempty `layout` object with one or more of these fields.
+
+| Field | Allowed values | Default |
+| --- | --- | --- |
+| `columns` | 1–4, maximum columns per grid | 3 |
+| `minColumnWidth` | 160–480 px | 260 |
+| `gap` | 4–32 px between items | 16 |
+| `padding` | 0–40 px around the page | 12 |
+| `maxWidth` | 360–1920 px | No limit |
+| `actions` | `"row"` for compact buttons that wrap, `"stack"` for full-width buttons | `"row"` |
+
+Use integers for numeric settings. Each new element can have a unique `id`. To update it in place,
+include the ID when publishing and call `ui.pages.update(pageId, patch)` with the fields below.
+
+| Type | Required fields | Optional fields | Patch fields |
+| --- | --- | --- | --- |
+| `card` | `title` (1–160) | `text` (1–500, multiline), `value` (1–80), `valueIcon`, `badge` (1–32), `tone`, either `icon` or `monogram` (1–3), `action` (1–80) | `title`, existing `text`, `value` or `badge`, and `enabled` for an action |
+| `stat` | `text` (1–80), `value` (1–80) | `tone`, `icon` | `text`, `value` |
+| `notice` | `text` (1–500, multiline) | `tone`, `icon` | `text` |
+
+- Send card and statistic values as strings. Give a card an `action` caption and an `id` to show a
+  button. Only cards with an action accept boolean `enabled`. Clicking the button sends a `click`
+  with the card's ID. To add an omitted card field, republish the page.
+- Use `tone` to tint a card's value, a monogram or a built-in icon on a card, statistic or notice.
+  Choose `accent`, `neutral`, `success`, `warning` or a color such as `"#439AE0"`. Fora.Deck adjusts
+  the color for legibility on the current surface.
+  A page `button` accepts optional `icon` and `variant` fields (`primary`, `secondary`, `quiet`, `danger`).
+  A `heading` or `label` accepts
+  `align` (`left`, `center`, `right`).
+- For a card with a `value`, use `valueIcon` to place a symbol beside the value, for example
+  `{type: "card", title: "Terminal", monogram: "T", value: "term", valueIcon: "keyboard"}`.
+- For an element's `icon` or `valueIcon`, use one built-in name from `pageLayout.icons`. Supported names are
+  `add`, `app`, `calculator`, `chevron_left`, `chevron_right`, `copy`, `database`, `download`, `edit`,
+  `favorite`, `file`, `folder`, `grid`, `help`, `info`, `keyboard`, `library`, `list`, `play`, `plugin`,
+  `refresh`, `save`, `search`, `settings`, `tag`, `trash`, `warning` and `workspaces`.
+
+The `pageLayout` object reports each numeric range as `[min, max]`, plus `actions`, `elements`,
+`tones`, the `toneColor` format, `variants`, `align`, `icons` and text length `limits`.
+
+For a counter that needs no catalog access, replace `main.js` in section 2 with this script.
+**Reset** clears the current count and keeps the best count until the plugin stops.
+
+```js
+const pages = foradeck.ui.pages;
+let count = 0;
+let best = 0;
+pages.onInteraction(event => {
+    if (event.page !== "counter" || event.type !== "click") return;
+    if (event.id === "add") ++count;
+    else if (event.id === "reset") count = 0;
+    else return;
+    best = Math.max(count, best);
+    pages.update("counter", {
+        total: {value: String(count)}, best: {value: String(best)}, reset: {enabled: count > 0}
+    });
+});
+pages.publish("counter", {
+    title: "Click counter", subtitle: "Track your longest run", badge: "This session",
+    layout: {columns: 2, minColumnWidth: 180, maxWidth: 720},
+    elements: [
+        {type: "stat", id: "total", text: "Current", value: "0", icon: "calculator", tone: "accent"},
+        {type: "stat", id: "best", text: "Best", value: "0", icon: "favorite", tone: "success"},
+        {type: "button", id: "add", text: "Add one", variant: "primary", icon: "add"},
+        {type: "button", id: "reset", text: "Reset", variant: "quiet", icon: "refresh", enabled: false},
+        {type: "notice", icon: "info", text: "Reset keeps your best count."}
+    ]
+});
+```
 
 ### Theme
 
@@ -685,6 +746,28 @@ private:
 #include "click_counter.moc"
 ```
 
+#### Optional sidebar version
+
+On hosts with [page layouts](#page-layout-and-controls), try the counter with two action cards.
+In `start`, change `host.ui().panels().on_interaction` to `host.ui().pages().on_interaction`.
+In the handler, return early if `!current_host || event.value("page") != "counter"`.
+Keep the existing `add` and `reset` logic and replace the `publish` method with this one.
+
+```cpp
+void publish() {
+    const QJsonArray rows{
+        QJsonObject{{"type", "card"}, {"id", "add"}, {"title", "Current count"},
+                    {"value", QString::number(count)}, {"icon", "calculator"}, {"tone", "accent"},
+                    {"action", "Add one"}, {"enabled", count < 999999}},
+        QJsonObject{{"type", "card"}, {"id", "reset"}, {"title", "New run"},
+                    {"text", "Start again from zero."}, {"icon", "refresh"},
+                    {"action", "Reset"}, {"enabled", count > 0}}};
+    current_host->ui().pages().publish("counter", {
+        {"title", "Counter"}, {"badge", "This session"},
+        {"layout", QJsonObject{{"columns", 2}, {"maxWidth", 760}}}, {"elements", rows}});
+}
+```
+
 ### Build and collect the package
 
 Open a terminal **in the source folder** with the matching compiler, CMake, Ninja and Qt kit configured.
@@ -721,10 +804,8 @@ or system dependencies. Avoid writable library search paths. Never replace the a
   `host.describe()`, `host.ui().validate(changes)`, `host.ui().publish(changes)` and
   `host.ui().panels().update(patch)` also return futures.
   On an older host, handle `unknown_method` before using extension features.
-- To put the native counter in the sidebar, subscribe with `host.ui().pages().on_interaction`
-  and check `event.value("page") == "counter"` in the handler. Publish the rows with
-  `current_host->ui().pages().publish("counter", {{"title", "Counter"}, {"elements", rows}})`.
-  Use `host.ui().pages().update("counter", patch)` to change controls with IDs in place.
+- The [sidebar version](#optional-sidebar-version) uses `host.ui().pages().on_interaction` and
+  `host.ui().pages().publish`. Use `host.ui().pages().update("counter", patch)` for in-place changes.
 - Use the host and views only on the GUI thread between `start` and `stop`. Unsubscribe, stop work
   and invalidate pending callbacks on shutdown. Do not let exceptions cross the plugin boundary.
   Never block the GUI waiting for a future. Use a QObject context and guard lifetime and session
@@ -764,8 +845,10 @@ another panel replaces the counter panel.
 4. Verify the intended result. For the page viewer try denied read, empty data, 11 workspaces, Next
    and First. For the native counter try Add one, Reset and restart. For the JS counter select
    **Click counter** below **Plugins**, click **Add one** and verify the count survives switching
-   pages. Stop the plugin and check that the sidebar entry disappears. For a theme or layout select it,
-   check readability and switch back. For proposals cancel first and verify nothing changed.
+   pages. **Reset** should clear **Current** and leave **Best** intact. Resize the window and check
+   the grid in both wide and narrow views. Stop the plugin and check that the sidebar entry disappears.
+   For a theme or region layout select it, check readability and switch back.
+   For proposals cancel first and verify nothing changed.
    Approve one harmless change in test data, then verify it survives restart.
 5. Disable before replacing files. Fully exit before changing native code. Retain the old pair outside
    scanned folders. Changes to either file can require fresh approval, even with the same version.

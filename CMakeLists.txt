@@ -193,6 +193,7 @@ add_library(foradeck_desktop STATIC
         desktop/PluginManager.h desktop/PluginManager.cpp
         desktop/NativePluginImage.h desktop/NativePluginImage.cpp
         desktop/PluginPresentation.h desktop/PluginPresentation.cpp
+        desktop/plugin_page.h desktop/plugin_page.cpp
         desktop/plugin_background.h desktop/plugin_background.cpp
         desktop/PluginRunner.h desktop/PluginRunner.cpp
         sdk/foradeck/plugin_v1.h

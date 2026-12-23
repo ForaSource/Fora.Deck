@@ -223,6 +223,117 @@ private slots:
         QVERIFY(result(replies[6]).value("isError").toBool());
     }
 
+    void page_layout_discovery_validation_and_starter() {
+        const QJsonObject manifest{
+            {"id", "sample.test"}, {"version", "1"}, {"name", "Example"}, {"kind", "js"}, {"api_version", 1}};
+        const QJsonObject grid{{"columns", 4}, {"minColumnWidth", 160}, {"gap", 4},
+                               {"padding", 0}, {"maxWidth", 1920},      {"actions", "row"}};
+        const QJsonArray rows{
+            QJsonObject{{"type", "heading"}, {"text", "Today"}, {"align", "center"}},
+            QJsonObject{
+                {"type", "stat"}, {"text", "In progress"}, {"value", "3"}, {"icon", "list"}, {"tone", "accent"}},
+            QJsonObject{{"type", "card"},
+                        {"title", "Archive"},
+                        {"monogram", "ABC"},
+                        {"tone", "#439AE0"},
+                        {"value", "arc"},
+                        {"valueIcon", "keyboard"}},
+            QJsonObject{{"type", "card"},
+                        {"id", "task"},
+                        {"title", "Review"},
+                        {"text", "Step 1\nStep 2"},
+                        {"value", "1/2"},
+                        {"badge", "Draft"},
+                        {"tone", "neutral"},
+                        {"icon", "app"},
+                        {"action", "Continue"},
+                        {"enabled", false}},
+            QJsonObject{{"type", "notice"}, {"text", "Saved\nJust now"}, {"tone", "success"}, {"icon", "save"}},
+            QJsonObject{{"type", "label"}, {"text", "Page 1"}, {"align", "right"}, {"muted", true}},
+            QJsonObject{{"type", "button"},
+                        {"id", "prev"},
+                        {"text", "Previous"},
+                        {"variant", "quiet"},
+                        {"icon", "chevron_left"}}};
+        const QJsonObject page{{"title", "Tasks"},
+                               {"subtitle", "Tasks for today\nAcross all projects"},
+                               {"badge", "New"},
+                               {"layout", grid},
+                               {"elements", rows}};
+        const QJsonObject changes{{"pages", QJsonObject{{"tasks", page}}}};
+        exchange(initialize() + call(2, "foradeck_describe") + call(3, "foradeck_validate_ui", {{"changes", changes}}) +
+                 call(4, "foradeck_create_plugin", {{"manifest", manifest}, {"changes", changes}}));
+        QCOMPARE(replies.size(), 4);
+        const auto data = [&](int index) { return result(replies[index]).value("structuredContent").toObject(); };
+        const auto api = data(1);
+        QVERIFY(api.value("features").toArray().contains("ui.pages.layout"));
+        QVERIFY(!api.value("elements").toArray().contains("card"));
+        const auto layout = api.value("pageLayout").toObject();
+        QCOMPARE(layout.value("columns").toArray(), QJsonArray({1, 4}));
+        QCOMPARE(layout.value("minColumnWidth").toArray(), QJsonArray({160, 480}));
+        QVERIFY(layout.value("elements").toArray().contains("card"));
+        QVERIFY(layout.value("actions").toArray().contains("stack"));
+        QVERIFY(layout.value("icons").toArray().contains("chevron_left"));
+        QVERIFY(layout.value("tones").toArray().contains("warning"));
+        QCOMPARE(layout.value("toneColor").toString(), "#RRGGBB");
+        QVERIFY(layout.value("variants").toArray().contains("primary"));
+        QVERIFY(layout.value("align").toArray().contains("center"));
+        QVERIFY(data(2).value("valid").toBool());
+        const auto script = data(3).value("files").toObject().value("main.js").toString().toUtf8();
+        QCOMPARE(script, "foradeck.ui.publish(" + QJsonDocument(changes).toJson(QJsonDocument::Compact) + ");\n");
+    }
+
+    void rejects_unsupported_page_fields_and_panel_extensions() {
+        auto input = initialize();
+        QStringList paths;
+        const auto reject = [&](QJsonObject fields, const QString &path, bool panel = false) {
+            fields.insert("title", "Tasks");
+            if (!fields.contains("elements"))
+                fields.insert("elements", QJsonArray{QJsonObject{{"type", "separator"}}});
+            const auto changes =
+                panel ? QJsonObject{{"panel", fields}} : QJsonObject{{"pages", QJsonObject{{"tasks", fields}}}};
+            paths.append((panel ? "panel" : "pages.tasks") + path);
+            input += call(static_cast<int>(paths.size()) + 1, "foradeck_validate_ui", {{"changes", changes}});
+        };
+        reject({{"subtitle", QString(301, 'S')}}, ".subtitle");
+        reject({{"badge", "First\nSecond"}}, ".badge");
+        reject({{"layout", QJsonObject{}}}, ".layout");
+        reject({{"layout", QJsonObject{{"style", "custom"}}}}, ".layout");
+        const QJsonObject invalid{{"columns", 1.5}, {"minColumnWidth", 159}, {"gap", 33},
+                                  {"padding", -1},  {"maxWidth", 1921},      {"actions", "grid"}};
+        for (auto it = invalid.begin(); it != invalid.end(); ++it)
+            reject({{"layout", QJsonObject{{it.key(), it.value()}}}}, ".layout." + it.key());
+        const QJsonArray invalid_rows{
+            QJsonObject{{"type", "card"}, {"title", "Task"}, {"action", "Open"}},
+            QJsonObject{{"type", "card"}, {"title", "Task"}, {"id", "task"}, {"enabled", true}},
+            QJsonObject{{"type", "card"}, {"title", "Task"}, {"icon", "app"}, {"monogram", "A"}},
+            QJsonObject{{"type", "card"}, {"title", "Task"}, {"monogram", "ABCD"}},
+            QJsonObject{{"type", "card"}, {"title", "Task"}, {"valueIcon", "keyboard"}},
+            QJsonObject{{"type", "card"}, {"title", QString(161, 'T')}},
+            QJsonObject{{"type", "stat"}, {"text", "Count"}, {"value", 42}},
+            QJsonObject{{"type", "notice"}, {"text", "Done"}, {"tone", "danger"}},
+            QJsonObject{{"type", "card"}, {"title", "Test"}, {"tone", "#123456; margin:0"}},
+            QJsonObject{{"type", "notice"}, {"text", "Done"}, {"icon", "icon.png"}},
+            QJsonObject{{"type", "heading"}, {"text", "Today"}, {"align", "start"}},
+            QJsonObject{{"type", "button"}, {"text", "Open"}, {"id", "open"}, {"variant", "warning"}},
+            QJsonObject{{"type", "checkbox"}, {"text", "Done"}, {"id", "done"}, {"value", false}, {"icon", "app"}}};
+        for (const auto &row : invalid_rows)
+            reject({{"elements", QJsonArray{row}}}, ".elements[0]");
+        const QJsonObject card{{"type", "card"}, {"id", "task"}, {"title", "Task"}};
+        const QJsonObject button{{"type", "button"}, {"id", "task"}, {"text", "Open"}, {"variant", "primary"}};
+        reject({{"elements", QJsonArray{card, button}}}, ".elements[1]");
+        reject({{"layout", QJsonObject{{"actions", "row"}}}}, {}, true);
+        reject({{"elements", QJsonArray{card}}}, ".elements[0]", true);
+        reject({{"elements", QJsonArray{button}}}, ".elements[0]", true);
+        exchange(input);
+        QCOMPARE(replies.size(), paths.size() + 1);
+        for (qsizetype i = 0; i < paths.size(); ++i) {
+            const auto reply = result(replies.at(i + 1));
+            QVERIFY2(reply.value("isError").toBool(), qPrintable(paths.at(i)));
+            QCOMPARE(reply.value("structuredContent").toObject().value("path").toString(), paths.at(i));
+        }
+    }
+
     void rejects_bad_frames_and_recovers_on_the_next_line() {
         exchange(initialize() + QByteArray("not_json\r\n[]\n") +
                  QByteArray(plugin_protocol::max_request_size + 1, ' ') + request(2, "ping") +
