@@ -15,6 +15,7 @@
 #include <tuple>
 #include <variant>
 
+#include "ai_review.h"
 #include "DesktopService.h"
 #include "Manager.h"
 #include "PluginCatalog.h"
@@ -394,14 +395,17 @@ QJsonValue query_records(const QVector<T> &values, const QJsonObject &options, c
     if (operation == action::count)
         check_keys(options, {"query"_L1, "favorite"_L1});
     else
-        check_keys(options, {"limit"_L1, "cursor"_L1, "query"_L1, "favorite"_L1});
+        check_keys(options, {"limit"_L1, "cursor"_L1, "query"_L1, "favorite"_L1, "tag"_L1});
     const auto query = options.contains("query") ? string_value(options.value("query"), 128).trimmed() : QString{};
+    const auto tag_filter = options.contains("tag") ? input_id(collection::tags, options.value("tag")) : QString{};
     const auto favorite = options.value("favorite");
     if (!favorite.isUndefined() && (kind != collection::applications || !favorite.isBool()))
         throw api_error("invalid_input");
     const auto contains = [&](const QString &text) { return text.contains(query, Qt::CaseInsensitive); };
     const auto matches = [&](const T &value) {
         if constexpr (std::is_same_v<T, app_record>) {
+            if (!tag_filter.isEmpty() && !has_tag(value.tags, tag_filter))
+                return false;
             if (!favorite.isUndefined() && favorite.toBool() != value.favorite)
                 return false;
             return query.isEmpty() || contains(value.name) || std::ranges::any_of(value.aliases, contains);
@@ -415,9 +419,10 @@ QJsonValue query_records(const QVector<T> &values, const QJsonObject &options, c
 
     // Bind filtered cursors to their options without exposing the query or increasing the frame size.
     const auto cursor_key =
-        query.isEmpty() && favorite.isUndefined()
+        query.isEmpty() && favorite.isUndefined() && tag_filter.isEmpty()
             ? key
-            : signature(key, QJsonDocument(QJsonArray{"cursor", query, favorite}).toJson(QJsonDocument::Compact));
+            : signature(
+                  key, QJsonDocument(QJsonArray{"cursor", query, favorite, tag_filter}).toJson(QJsonDocument::Compact));
     const auto limit = options.contains("limit") ? int_value(options.value("limit"), 1, 100) : 25;
     const auto cursor = decode_cursor(options.value("cursor"), kind, profile, cursor_key);
     const auto after = [&] {
@@ -571,8 +576,9 @@ const app_record *require_application(const catalog_snapshot &snapshot, const qi
 }
 
 workspace_item workspace_item_draft(const QJsonObject &draft, const workspace_record &previous) {
-    check_keys(draft, {"id"_L1, "kind"_L1, "applicationId"_L1, "target"_L1, "displayName"_L1, "launchProfile"_L1,
-                       "enabled"_L1, "reuseExisting"_L1, "placement"_L1, "browserSet"_L1});
+    check_keys(draft,
+               {"id"_L1, "kind"_L1, "applicationId"_L1, "target"_L1, "displayName"_L1, "launchProfile"_L1, "enabled"_L1,
+                "reuseExisting"_L1, "placement"_L1, "browserSet"_L1, "condition"_L1, "requiresReady"_L1});
     workspace_item item;
     if (draft.contains("id") && !draft.value("id").isNull()) {
         item.id = numeric_id(string_value(draft.value("id"), 32));
@@ -593,6 +599,12 @@ workspace_item workspace_item_draft(const QJsonObject &draft, const workspace_re
     read_string(draft, "launchProfile", item.launch_profile, 1024);
     read_bool(draft, "enabled", item.enabled);
     read_bool(draft, "reuseExisting", item.reuse_existing);
+    read_bool(draft, "requiresReady", item.requires_ready);
+    if (draft.contains("condition")) {
+        item.condition = foradeck::workspace_condition_from_json(object_value(draft.value("condition")));
+        if (!item.condition || !foradeck::valid_workspace_condition(*item.condition))
+            throw api_error("invalid_input");
+    }
     if (draft.contains("placement")) {
         const auto placement = object_value(draft.value("placement"));
         check_keys(placement, {"monitorId"_L1, "x"_L1, "y"_L1, "width"_L1, "height"_L1, "maximized"_L1});
@@ -892,6 +904,13 @@ PluginCatalog::PluginCatalog(DesktopService &service, QWidget *confirmation_pare
       revision_key(QUuid::createUuid().toRfc4122() + QUuid::createUuid().toRfc4122()), observed(service.catalog()) {
     connect(&service, &DesktopService::catalog_changed, this, &PluginCatalog::catalog_changed);
     connect(&service, &DesktopService::profile_state_changed, this, &PluginCatalog::cancel_inactive);
+    const auto saved = [this](const quint64 request, const qint64 id) {
+        if (queued.contains(request))
+            saved_ids.insert(request, id);
+    };
+    connect(&service, &DesktopService::application_saved, this, saved);
+    connect(&service, &DesktopService::scenario_saved, this, saved);
+    connect(&service, &DesktopService::workspace_saved, this, saved);
     connect(&service, &DesktopService::operation_changed, this, [this](const operation_result &operation) {
         if (operation.state == operation_state::loading)
             return;
@@ -933,6 +952,12 @@ void PluginCatalog::catalog_changed() {
 
 void PluginCatalog::call(const QString &method, const QJsonObject &params, const QSet<QString> &grants,
                          const std::shared_ptr<std::atomic_bool> &active, Completion complete, const QString &source) {
+    submit(method, params, grants, active, std::move(complete), source, review::plugin);
+}
+
+void PluginCatalog::submit(const QString &method, const QJsonObject &params, const QSet<QString> &grants,
+                           const std::shared_ptr<std::atomic_bool> &active, Completion complete, const QString &source,
+                           const review approval) {
     try {
         const auto [kind, operation] = parse_method(method);
         const auto &name = collection_name(kind);
@@ -950,6 +975,9 @@ void PluginCatalog::call(const QString &method, const QJsonObject &params, const
         if (operation == action::list || operation == action::count) {
             check_keys(params, {"options"_L1});
             const auto options = params.contains("options") ? object_value(params.value("options")) : QJsonObject{};
+            if (options.contains("tag") && (approval == review::plugin || kind != collection::applications ||
+                                            !grants.contains("catalog.tags.read")))
+                throw api_error("invalid_input");
             complete(result(query_collection(snapshot, options, sensitive, kind, profile, revision_key, operation)));
             return;
         }
@@ -1001,7 +1029,7 @@ void PluginCatalog::call(const QString &method, const QJsonObject &params, const
             return space && std::ranges::any_of(space->items,
                                                 [](const auto &item) { return item.condition || item.requires_ready; });
         };
-        if (draft.contains("items") && (automated(before) || automated(after)))
+        if (approval == review::plugin && draft.contains("items") && (automated(before) || automated(after)))
             throw api_error("permission_denied");
         const auto links = impacted_records(snapshot, before, after, operation, launch_targets);
         const auto new_tags = created_tags(snapshot, after);
@@ -1013,25 +1041,112 @@ void PluginCatalog::call(const QString &method, const QJsonObject &params, const
         if (!new_tags.isEmpty())
             preview.insert("newTags", new_tags);
 
+        const auto decide = [this, kind, operation, before, after, target, draft, links, new_tags, launch_targets,
+                             profile, active, approval, complete = std::move(complete)](const int decision) {
+            confirmation.clear();
+            confirmation_session.reset();
+            if (decision != QDialog::Accepted || !active->load()) {
+                complete(outcome("cancelled"));
+                return;
+            }
+            if (profile_unavailable(service) || profile != service.catalog_profile_revision->load()) {
+                complete(error("stale_target"));
+                return;
+            }
+            if (kind == collection::applications && operation == action::remove &&
+                (service.workspace_runs().active() || service.workspace_runs().capturing() ||
+                 service.is_scenario_active())) {
+                complete(error("busy"));
+                return;
+            }
+            auto response = std::make_shared<QJsonObject>();
+            const auto verify_session = [active, profile, generation = service.catalog_profile_revision] {
+                if (!active->load())
+                    throw api_error("cancelled");
+                if (profile != generation->load())
+                    throw api_error("stale_target");
+            };
+            const auto request = service.enqueue("plugin_catalog", [kind, operation, before, after, target, draft,
+                                                                    links, new_tags, launch_targets, verify_session,
+                                                                    response](Manager &manager) {
+                bool committed = false;
+                try {
+                    verify_session();
+                    const catalog_write_check check{
+                        [&](const catalog_snapshot &current) {
+                            verify_session();
+                            const auto fresh = target.id.isEmpty() ? record{} : find_record(current, kind, target.id);
+                            if (exact_record(fresh) != exact_record(before))
+                                throw api_error("stale_target");
+                            try {
+                                if (operation != action::remove &&
+                                    review_record(prepare_draft(current, kind, fresh, draft)) != review_record(after))
+                                    throw api_error("stale_target");
+                                if (impacted_records(current, fresh, after, operation, launch_targets) != links ||
+                                    created_tags(current, after) != new_tags)
+                                    throw api_error("stale_target");
+                            } catch (const api_error &) {
+                                throw api_error("stale_target");
+                            }
+                            verify_session();
+                        },
+                        verify_session, &committed};
+                    apply(manager, before, after, check);
+                    *response = outcome("applied");
+                } catch (const api_error &failure) {
+                    *response = QByteArrayView(failure.code) == QByteArrayView("cancelled") ? outcome("cancelled")
+                                                                                            : error(failure.code);
+                } catch (const std::invalid_argument &) {
+                    *response = error("invalid_input");
+                } catch (const std::exception &) {
+                    *response = error("store_error");
+                }
+                if (committed)
+                    *response = outcome("applied");
+            });
+            queued.insert(request,
+                          [this, request, response, complete, approval, after, target](const QJsonObject &fallback) {
+                              const auto saved = saved_ids.take(request);
+                              auto data = response->value("result").toObject();
+                              if (approval != review::plugin && data.value("status") == "applied") {
+                                  auto id = saved ? QString::number(saved) : target.id;
+                                  if (const auto *tag = std::get_if<QString>(&after))
+                                      id = *tag;
+                                  if (const auto *filter = std::get_if<saved_filter>(&after); filter && !filter->id)
+                                      for (const auto &item : service.catalog().filters)
+                                          if (item.name == filter->name)
+                                              id = QString::number(item.id);
+                                  if (!id.isEmpty())
+                                      data.insert("id", id);
+                                  complete(result(data));
+                                  return;
+                              }
+                              complete(response->isEmpty() ? fallback : *response);
+                          });
+        };
+        if (approval == review::approved && operation != action::remove && !launch_targets && !automated(before) &&
+            !automated(after)) {
+            decide(QDialog::Accepted);
+            return;
+        }
+
         auto *dialog = new QDialog(confirmation_parent);
         dialog->setProperty("foradeckPluginProtected", true);
         confirmation = dialog;
         confirmation_session = active;
         confirmation_profile = profile;
         dialog->setAttribute(Qt::WA_DeleteOnClose);
-        dialog->setWindowTitle(tr("Plugin catalog proposal"));
+        dialog->setWindowTitle(approval == review::plugin ? tr("Plugin catalog proposal") : tr("Review AI changes"));
         auto *layout = new QVBoxLayout(dialog);
-        auto *label = new QLabel(tr("Review the catalog change requested by %1.")
+        auto *label = new QLabel((approval == review::plugin ? tr("Review the catalog change requested by %1.")
+                                                             : tr("Review the change requested by %1."))
                                      .arg(source.isEmpty() ? tr("a loaded plugin") : escape_format_controls(source)),
                                  dialog);
         label->setTextFormat(Qt::PlainText);
         label->setWordWrap(true);
         layout->addWidget(label);
-        auto *details = new QPlainTextEdit(dialog);
-        details->setAccessibleName(tr("Proposed catalog changes"));
-        details->setReadOnly(true);
-        details->setPlainText(plain_json(preview));
-        layout->addWidget(details);
+        ai_review::add_summary(layout, ai_review::catalog_summary(preview), plain_json(preview),
+                               tr("Proposed catalog changes"));
         if (kind == collection::applications && operation == action::remove) {
             auto *exclusions =
                 new QLabel(tr("Removal also excludes this launch target from future discovery."), dialog);
@@ -1046,78 +1161,8 @@ void PluginCatalog::call(const QString &method, const QJsonObject &params, const
         layout->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
         connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-        connect(
-            dialog, &QDialog::finished, this,
-            [this, kind, operation, before, after, target, draft, links, new_tags, launch_targets, profile, active,
-             complete = std::move(complete)](const int decision) {
-                confirmation.clear();
-                confirmation_session.reset();
-                if (decision != QDialog::Accepted || !active->load()) {
-                    complete(outcome("cancelled"));
-                    return;
-                }
-                if (profile_unavailable(service) || profile != service.catalog_profile_revision->load()) {
-                    complete(error("stale_target"));
-                    return;
-                }
-                if (kind == collection::applications && operation == action::remove &&
-                    (service.workspace_runs().active() || service.workspace_runs().capturing() ||
-                     service.is_scenario_active())) {
-                    complete(error("busy"));
-                    return;
-                }
-                auto response = std::make_shared<QJsonObject>();
-                const auto verify_session = [active, profile, generation = service.catalog_profile_revision] {
-                    if (!active->load())
-                        throw api_error("cancelled");
-                    if (profile != generation->load())
-                        throw api_error("stale_target");
-                };
-                const auto request = service.enqueue("plugin_catalog", [kind, operation, before, after, target, draft,
-                                                                        links, new_tags, launch_targets, verify_session,
-                                                                        response](Manager &manager) {
-                    bool committed = false;
-                    try {
-                        verify_session();
-                        const catalog_write_check check{
-                            [&](const catalog_snapshot &current) {
-                                verify_session();
-                                const auto fresh =
-                                    target.id.isEmpty() ? record{} : find_record(current, kind, target.id);
-                                if (exact_record(fresh) != exact_record(before))
-                                    throw api_error("stale_target");
-                                try {
-                                    if (operation != action::remove &&
-                                        project(prepare_draft(current, kind, fresh, draft), true) !=
-                                            project(after, true))
-                                        throw api_error("stale_target");
-                                    if (impacted_records(current, fresh, after, operation, launch_targets) != links ||
-                                        created_tags(current, after) != new_tags)
-                                        throw api_error("stale_target");
-                                } catch (const api_error &) {
-                                    throw api_error("stale_target");
-                                }
-                                verify_session();
-                            },
-                            verify_session, &committed};
-                        apply(manager, before, after, check);
-                        *response = outcome("applied");
-                    } catch (const api_error &failure) {
-                        *response = QByteArrayView(failure.code) == QByteArrayView("cancelled") ? outcome("cancelled")
-                                                                                                : error(failure.code);
-                    } catch (const std::invalid_argument &) {
-                        *response = error("invalid_input");
-                    } catch (const std::exception &) {
-                        *response = error("store_error");
-                    }
-                    if (committed)
-                        *response = outcome("applied");
-                });
-                queued.insert(request, [response, complete](const QJsonObject &fallback) {
-                    complete(response->isEmpty() ? fallback : *response);
-                });
-            });
-        dialog->resize(760, 550);
+        connect(dialog, &QDialog::finished, this, decide);
+        dialog->resize(600, 420);
         dialog->open();
     } catch (const api_error &failure) {
         complete(error(failure.code));

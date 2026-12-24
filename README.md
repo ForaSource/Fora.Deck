@@ -30,7 +30,8 @@ Fora.Deck by **ForaSource** brings your everyday tools, games, and portable apps
 Organize them with tags, find them from a compact launcher, and open everything you need for a project with a launch scenario.
 
 Give your browser both `#work` and `#personal`, keep development tools under `#dev`, and find a document without leaving search.
-Your catalog and settings stay on your computer. The interface supports English and Russian.
+Fora.Deck stores your library and settings locally. [Optional AI features](docs/assistant.md) let you choose
+what to share with an assistant. The interface supports English and Russian.
 
 <table align="center">
   <tr>
@@ -87,6 +88,7 @@ Your catalog and settings stay on your computer. The interface supports English 
 | **[Workspaces](docs/usage.md#workspaces)** | Open apps, files, folders and browser tabs together. Restore window positions on Windows and compatible X11 desktops. |
 | **[Recorded actions](docs/automation.md)** | Wait for a client to connect before opening selected resources. Use accessible controls on Windows or confirm readiness yourself. |
 | **[System activity](docs/monitoring.md)** | Find busy apps outside your library, inspect recent peaks if enabled and switch to a specific window. |
+| **[AI controls](docs/assistant.md)** | Choose what a local MCP client can do, or ask OpenAI or Claude directly with your own API key. Both connections start disabled. |
 | **[Plugins](docs/plugins.md)** | Add sidebar pages, customize themes, layouts and panels, choose a personal background for a compatible theme and control JavaScript access to the catalog. |
 | **[Create with AI](docs/plugin-authoring.md)** | Save a standalone API guide or connect a [local MCP client](docs/plugins.md#local-mcp-server) to check a plugin design. |
 | **Desktop integration** | Assign shortcuts, switch to running apps where supported, or launch a new instance. |

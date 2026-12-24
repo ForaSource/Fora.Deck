@@ -319,18 +319,18 @@ void Manager::remove_applications(const QVector<qint64> &ids, const bool remembe
     this->refresh();
 }
 
-void Manager::undo_removal() {
+void Manager::undo_removal(const catalog_write_check &check) {
     if (!this->store->can_undo_removal())
         return;
-    this->store->undo_removal();
+    this->store->undo_removal(check);
     emit this->undo_changed(this->store->can_undo_removal());
     this->refresh();
     emit this->notification(QCoreApplication::translate("Fora.Deck", "Removed applications and links restored."));
 }
 
 void Manager::update_metadata(const QVector<qint64> &ids, const QStringList &add_tags, const QStringList &remove_tags,
-                              const int favorite) {
-    this->store->update_metadata(ids, add_tags, remove_tags, favorite);
+                              const int favorite, const catalog_write_check &check) {
+    this->store->update_metadata(ids, add_tags, remove_tags, favorite, check);
     this->refresh();
 }
 
@@ -652,7 +652,8 @@ void Manager::recover_paths(const QVector<path_relocation> &changes) {
 void Manager::launch_record(const qint64 id, const Application::launch_mode mode, const launch_context context,
                             const std::shared_ptr<std::atomic<quint64>> &token,
                             const std::function<qint64(const app_record &, Application::launch_mode)> &launch_action,
-                            const QString &profile, const std::optional<workspace_browser_set> &browser_set) {
+                            const QString &profile, const std::optional<workspace_browser_set> &browser_set,
+                            const std::optional<one_shot_launch> &once) {
     const auto operation = context.origin == launch_origin::workspace ? "workspace_launch" : "launch";
     try {
         if (context.generation && token->load() != context.generation) {
@@ -668,15 +669,35 @@ void Manager::launch_record(const qint64 id, const Application::launch_mode mode
             throw std::invalid_argument(
                 QCoreApplication::translate("Workspaces", "Application configuration changed. Run preflight again.")
                     .toStdString());
+        if (once) {
+            if (!once->allowed || !once->allowed->load())
+                throw DiscoveryCancelled();
+            const auto &expected = once->expected;
+            if (context.origin == launch_origin::workspace ||
+                (context.origin == launch_origin::scenario && once->arguments) || browser_set ||
+                mode == Application::launch_mode::elevated || expected.id != it->id ||
+                expected.configuration_id != it->configuration_id || expected.target_id != it->target_id ||
+                expected.executable_path != it->executable_path || expected.name != it->name ||
+                expected.path != it->path || expected.target_kind != it->target_kind ||
+                expected.arguments != it->arguments || expected.working_directory != it->working_directory ||
+                expected.default_launch_profile != it->default_launch_profile)
+                throw std::invalid_argument("Launch target changed");
+        }
         const auto selected_profile = profile.isEmpty() ? it->default_launch_profile : profile;
-        const auto record = browser_set ? Application::with_workspace_browser_set(*it, profile, *browser_set)
-                                        : Application::with_launch_profile(*it, selected_profile);
-        const auto effective_mode = mode == Application::launch_mode::activate &&
-                                            ((!selected_profile.isEmpty() && selected_profile != "configured") ||
-                                             Application::requires_fresh_launch(record))
-                                        ? Application::launch_mode::launch
-                                        : mode;
-        if (context.origin == launch_origin::workspace && token->load() != context.generation)
+        const bool custom = once && once->arguments.has_value();
+        const auto record =
+            browser_set ? Application::with_workspace_browser_set(*it, profile, *browser_set)
+                        : Application::with_launch_profile(
+                              custom ? Application::with_arguments(*it, *once->arguments) : *it, selected_profile);
+        if (custom && record.path.size() + record.arguments.size() + 4 > catalog_limits::text_length)
+            throw std::invalid_argument("One-time command line is too long");
+        const auto effective_mode =
+            mode == Application::launch_mode::activate &&
+                    (custom || (!selected_profile.isEmpty() && selected_profile != "configured") ||
+                     Application::requires_fresh_launch(record))
+                ? Application::launch_mode::launch
+                : mode;
+        if ((context.generation && token->load() != context.generation) || (once && !once->allowed->load()))
             throw DiscoveryCancelled();
         const auto process_id = launch_action(record, effective_mode);
         // Ошибка истории не должна превращать успешный запуск в неуспешный или повторный.
@@ -810,6 +831,8 @@ void Manager::review_inventory(const discovery_inventory &inventory,
     QVector<app_record> removed;
     QVector<app_record> cleanup;
     for (const auto &record : std::as_const(catalog.applications)) {
+        if (cancelled->additions_only)
+            break;
         check_cancel();
         if (monitor_state != operation_state::ready || record.running ||
             found.contains(Application::launch_key(record)) ||
@@ -833,6 +856,8 @@ discovery_changes Manager::prepare_discovery_changes(const inventory_choices &in
                                                      const discovery_control &control) {
     if (control.phase.load() == discovery_phase::cancelling)
         throw DiscoveryCancelled();
+    if (control.additions_only)
+        return {};
     poll(true);
     discovery_changes changes{inventory.records, {}};
     QSet<QString> found;
@@ -913,6 +938,8 @@ void Manager::apply_catalog_preview(const QVector<app_record> &applications, QVe
                 .arg(count.duplicates + count.updated));
     }
     this->refresh();
+    if (inventory && !count.added_ids.isEmpty())
+        emit applications_discovered(count.added_ids);
 }
 
 void Manager::backup_profile(const QString &path, const QString &database_path, const QString &settings_path,

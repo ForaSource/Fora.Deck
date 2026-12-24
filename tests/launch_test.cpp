@@ -14,6 +14,11 @@
 #include "LaunchArguments.h"
 #include "Manager.h"
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <shellapi.h>
+#endif
+
 class LaunchTest : public QObject {
     Q_OBJECT
 private slots:
@@ -437,6 +442,71 @@ private slots:
             QCOMPARE(windows.front().links.front().url, "https://example.org/first");
             QCOMPARE(windows.front().links.back().url, "https://example.org/second");
             QCOMPARE(windows.front().links.back().favicon_data, QByteArray("image"));
+        }
+    }
+
+    void one_shot_launch_keeps_configuration() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        Manager manager(directory.filePath("launch.db"), std::make_shared<std::atomic<quint64>>(0));
+        manager.initialize(1);
+        QVERIFY(manager.store);
+        app_record record;
+        record.path = QCoreApplication::applicationFilePath();
+        record.name = "Fixture";
+        record.arguments = "--saved";
+        const auto id = manager.store->save_application(record);
+        manager.refresh();
+        const auto expected = manager.catalog.applications.front();
+        const QStringList input{"", "folder with spaces", "Игра", "quote\"here", "end\\", "a\\\\\"b", "$x", "'"};
+        const auto allowed = std::make_shared<std::atomic_bool>(true);
+        int dispatches = 0;
+        app_record seen;
+        auto actual_mode = Application::launch_mode::activate;
+        const auto run = [&](one_shot_launch options) {
+            manager.launch_record(
+                id, Application::launch_mode::activate, {}, {},
+                [&](const app_record &value, Application::launch_mode mode) {
+                    seen = value;
+                    actual_mode = mode;
+                    ++dispatches;
+                    return 42;
+                },
+                {}, {}, options);
+        };
+        one_shot_launch options{expected, input, allowed};
+        run(options);
+        QCOMPARE(dispatches, 1);
+        QCOMPARE(actual_mode, Application::launch_mode::launch);
+        QCOMPARE(manager.store->read().applications.front().arguments, "--saved");
+        QCOMPARE(manager.catalog.applications.front().configuration_id, expected.configuration_id);
+        QStringList decoded;
+#ifdef Q_OS_WIN
+        int count = 0;
+        const auto argv = CommandLineToArgvW(("fixture " + seen.arguments).toStdWString().c_str(), &count);
+        QVERIFY(argv);
+        for (int i = 1; i < count; ++i)
+            decoded.append(QString::fromWCharArray(argv[i]));
+        LocalFree(argv);
+#else
+        for (const auto &arg : foradeck::split_launch_arguments(seen.arguments.toStdString()))
+            decoded.append(QString::fromStdString(arg));
+#endif
+        QCOMPARE(decoded, input);
+        options.arguments = QStringList{QString(32768, 'z')};
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, run(options));
+        options.arguments = QStringList{QString(QChar::Null)};
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, run(options));
+        options.arguments.reset();
+        options.expected.path += ".changed";
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, run(options));
+        options.expected = expected;
+        allowed->store(false);
+        QVERIFY_THROWS_EXCEPTION(DiscoveryCancelled, run(options));
+        QCOMPARE(dispatches, 1);
+        for (const auto *kind : {"steam", "system_uri", "aumid"}) {
+            record.target_kind = kind;
+            QVERIFY_THROWS_EXCEPTION(std::invalid_argument, Application::with_arguments(record, input));
         }
     }
 

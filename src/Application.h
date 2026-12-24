@@ -60,6 +60,7 @@ public:
                                                  const workspace_browser_set &set);
     static QVector<launch_profile> launch_profiles(const app_record &record);
     static app_record with_launch_profile(const app_record &record, const QString &profile);
+    static app_record with_arguments(const app_record &record, const QStringList &arguments);
 #ifdef Q_OS_WIN
     static bool windows_aumid_available(const QString &aumid);
     static QStringList windows_steam_roots();

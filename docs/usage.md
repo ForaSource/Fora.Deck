@@ -230,6 +230,7 @@ Stopping skips remaining steps and leaves already opened applications running.
 ## Workspaces
 
 For an action that must wait for another program, see [Record a workspace that waits for a connection](automation.md).
+An optional [AI connection](assistant.md) can explain a completed report or propose a change.
 
 Open **Workspaces** next to **Scenarios**. Choose **New workspace**, enter a name and use the resource buttons
 to add up to 32 resources, including library applications, files, folders, HTTP(S) links and browser sets.

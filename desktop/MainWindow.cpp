@@ -12,6 +12,7 @@
 #include <QStyleHints>
 #include <utility>
 
+#include "ai_service.h"
 #include "appearance.h"
 #include "ApplicationPaths.h"
 #include "CatalogReview.h"
@@ -245,7 +246,7 @@ MainWindow::MainWindow(DesktopService &service)
     registry.add_default("shell", shell);
     create_actions();
     plugin_manager = std::make_unique<PluginManager>(service, *this, true);
-    SystemMonitor::for_service(service);
+    new AiService(service, *this);
     connect(service.findChild<PluginPresentation *>(), &PluginPresentation::changed, this, [this] {
         apply_theme_images();
         refresh_actions();
@@ -258,6 +259,7 @@ MainWindow::MainWindow(DesktopService &service)
     connect(show_action, &QAction::triggered, this, &MainWindow::show_library);
     tray_menu->addAction(context.actions.value("settings"));
     tray_menu->addAction(context.actions.value("system_monitor"));
+    tray_menu->addAction(context.actions.value("ai_settings"));
     if (!findChild<QWidget *>("plugins_page"))
         tray_menu->addAction(context.actions.value("plugins"));
     tray_menu->addSeparator();
@@ -368,6 +370,16 @@ void MainWindow::create_actions() {
     add("focus_search", QCoreApplication::translate("Fora.Deck", "Search"), "search", [] {});
     add("system_monitor", QCoreApplication::translate("SystemMonitor", "System activity"), "running",
         [this] { SystemMonitor::for_service(service).show_panel(this); });
+    add("ai_settings", AiService::tr("Artificial intelligence"), "settings", [this] {
+        if (!isVisible())
+            show_library();
+        auto ai_context = context;
+        ai_context.parameters.insert("settings_section", "settings_ai");
+        if (auto *existing = findChild<QWidget *>("settings", Qt::FindDirectChildrenOnly))
+            if (auto *category = existing->findChild<QAbstractButton *>("settings_ai_category"))
+                category->click();
+        open_dialog("settings", ai_context);
+    });
     add("settings", QCoreApplication::translate("Fora.Deck", "Settings"), "settings", [this] {
         if (!isVisible())
             show_library();

@@ -6,19 +6,32 @@
 #include "GithubTokenStore.h"
 #include "ProfileSettings.h"
 
-GithubTokenStore::GithubTokenStore(QSettings &settings, QObject *const parent) : QObject(parent), settings(settings) {
+ProfileSecretStore::ProfileSecretStore(QSettings &settings, const account provider, QObject *const parent)
+    : QObject(parent), settings(settings), provider(provider) {
 }
 
-QString GithubTokenStore::service_name() const {
+QString ProfileSecretStore::service_name() const {
     // Existing credentials retain their original address until explicitly deleted.
-    return settings.value(profile_settings::previous_token_profile).toString().isEmpty() ? "Fora.Deck" : "XLibrary";
+    return provider == account::github && !settings.value(profile_settings::previous_token_profile).toString().isEmpty()
+               ? "XLibrary"
+               : "Fora.Deck";
 }
 
-bool GithubTokenStore::has_token() const {
+bool ProfileSecretStore::has_github_token() const {
     return settings.value(profile_settings::token_marker, false).toBool();
 }
 
-void GithubTokenStore::start_job(QKeychain::Job *const job, const operation action) {
+QString ProfileSecretStore::credential_key() const {
+    const auto github = provider == account::github;
+    const auto profile = github
+                             ? settings.value(profile_settings::previous_token_profile, settings.fileName()).toString()
+                             : settings.fileName();
+    const auto address = QFileInfo(profile).absoluteFilePath().toUtf8();
+    const auto prefix = github ? "github-updates/" : provider == account::openai ? "ai/openai/" : "ai/anthropic/";
+    return prefix + QString::fromLatin1(QCryptographicHash::hash(address, QCryptographicHash::Sha256).toHex());
+}
+
+void ProfileSecretStore::start_job(QKeychain::Job *const job, const operation action) {
     if (action != operation::read && settings.property("profile_locked").toBool()) {
         job->deleteLater();
         emit failed(QCoreApplication::translate("Fora.Deck", "The profile is being restored or requires a restart."));
@@ -26,10 +39,7 @@ void GithubTokenStore::start_job(QKeychain::Job *const job, const operation acti
     }
     if (action != operation::read)
         settings.setProperty("secret_writes", settings.property("secret_writes").toInt() + 1);
-    const auto profile = settings.value(profile_settings::previous_token_profile, settings.fileName()).toString();
-    const auto address = QFileInfo(profile).absoluteFilePath().toUtf8();
-    job->setKey("github-updates/" +
-                QString::fromLatin1(QCryptographicHash::hash(address, QCryptographicHash::Sha256).toHex()));
+    job->setKey(credential_key());
     job->setInsecureFallback(false);
     busy = true;
     emit busy_changed();
@@ -40,6 +50,10 @@ void GithubTokenStore::start_job(QKeychain::Job *const job, const operation acti
         const bool missing = finished->error() == QKeychain::EntryNotFound;
         if (missing && action == operation::read) {
             emit busy_changed();
+            if (provider != account::github) {
+                emit read_finished({});
+                return;
+            }
             emit failed(QCoreApplication::translate(
                 "Fora.Deck",
                 "The saved GitHub token was not found. Save a new token or delete it from the update settings."));
@@ -58,6 +72,12 @@ void GithubTokenStore::start_job(QKeychain::Job *const job, const operation acti
             emit read_finished(token);
             return;
         }
+        // AI keys are looked up only on request. A moved profile must never claim a key based on an INI flag.
+        if (provider != account::github) {
+            emit busy_changed();
+            emit changed(action == operation::write);
+            return;
+        }
         settings.setValue(profile_settings::token_marker, action == operation::write);
         if (action == operation::remove)
             settings.remove(profile_settings::previous_token_profile);
@@ -74,18 +94,18 @@ void GithubTokenStore::start_job(QKeychain::Job *const job, const operation acti
     job->start();
 }
 
-void GithubTokenStore::read() {
+void ProfileSecretStore::read() {
     if (busy)
         return;
     // Without a configured token, checks do not require an available or unlocked credential store.
-    if (!has_token()) {
+    if (provider == account::github && !has_github_token()) {
         emit read_finished({});
         return;
     }
     start_job(new QKeychain::ReadPasswordJob(service_name(), this), operation::read);
 }
 
-void GithubTokenStore::save(const QString &token) {
+void ProfileSecretStore::save(const QString &token) {
     if (busy || token.isEmpty())
         return;
     auto *job = new QKeychain::WritePasswordJob(service_name(), this);
@@ -93,16 +113,16 @@ void GithubTokenStore::save(const QString &token) {
     start_job(job, operation::write);
 }
 
-void GithubTokenStore::remove() {
+void ProfileSecretStore::remove() {
     if (!busy)
         start_job(new QKeychain::DeletePasswordJob(service_name(), this), operation::remove);
 }
 
-bool GithubTokenStore::pending_changes(const QSettings &settings) {
+bool ProfileSecretStore::pending_changes(const QSettings &settings) {
     return settings.property("secret_writes").toInt() > 0;
 }
 
-void GithubTokenStore::lock_profile(QSettings &settings, const bool locked) {
+void ProfileSecretStore::lock_profile(QSettings &settings, const bool locked) {
     // Общее состояние всех объектов токена профиля не попадает в INI.
     settings.setProperty("profile_locked", locked);
 }

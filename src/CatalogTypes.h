@@ -109,6 +109,7 @@ struct catalog_import_result {
     qsizetype duplicates = 0;
     qsizetype updated = 0;
     qsizetype removed = 0;
+    QVector<qint64> added_ids{};
 };
 
 enum class import_conflict_policy { skip, replace_metadata };
@@ -118,6 +119,7 @@ enum class discovery_phase { running, cancelling, committing };
 struct discovery_control {
     std::atomic_bool requested = false;
     std::atomic<discovery_phase> phase = discovery_phase::running;
+    bool additions_only = false;
 };
 
 class DiscoveryCancelled : public std::runtime_error {
@@ -130,6 +132,7 @@ struct scenario_step {
     int delay_ms = 0;
     bool enabled = true;
     QString launch_profile;
+    bool operator==(const scenario_step &) const = default;
 };
 
 struct launch_profile {

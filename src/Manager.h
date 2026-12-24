@@ -84,6 +84,7 @@ signals:
     void launched(qint64 id, const operation_result &result, launch_context context, qint64 process_id = 0);
     void notification(const QString &message);
     void discovery_report_ready(const QString &report);
+    void applications_discovered(const QVector<qint64> &ids);
     void discovery_dismissed(const QStringList &targets);
 
 private:
@@ -94,9 +95,9 @@ public:
     void save_application(const app_record &record, const catalog_write_check &check = {});
     void resolve_application(const QString &path);
     void remove_applications(const QVector<qint64> &ids, bool remember = true, const catalog_write_check &check = {});
-    void undo_removal();
+    void undo_removal(const catalog_write_check &check = {});
     void update_metadata(const QVector<qint64> &ids, const QStringList &add_tags, const QStringList &remove_tags,
-                         int favorite);
+                         int favorite, const catalog_write_check &check = {});
     void save_filter(const saved_filter &record, const catalog_write_check &check = {});
     void remove_filter(qint64 id, const catalog_write_check &check = {});
     void save_tag(const QString &old_name, const QString &new_name, const catalog_write_check &check = {});
@@ -115,7 +116,8 @@ public:
     void launch_record(qint64 id, Application::launch_mode mode, launch_context context,
                        const std::shared_ptr<std::atomic<quint64>> &token,
                        const std::function<qint64(const app_record &, Application::launch_mode)> &launch_action,
-                       const QString &profile = {}, const std::optional<workspace_browser_set> &browser_set = {});
+                       const QString &profile = {}, const std::optional<workspace_browser_set> &browser_set = {},
+                       const std::optional<one_shot_launch> &once = {});
     void execute(quint64 id, const QString &operation, const std::function<void(Manager &)> &task,
                  operation_error_source source);
     void preview_files(const QStringList &paths, const std::shared_ptr<discovery_control> &cancelled);

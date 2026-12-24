@@ -932,11 +932,22 @@ QString browser_data_root(const QString &family) {
     return {};
 }
 QString profile_argument(const QString &value) {
-    // Both supported launch parsers accept double-quoted arguments with escaped backslashes and quotes.
-    auto escaped = value;
 #ifdef Q_OS_WIN
-    escaped.replace('"', "\\\"");
+    // CommandLineToArgvW consumes pairs of backslashes before a literal or closing quote.
+    QString escaped;
+    qsizetype slashes = 0;
+    for (const auto c : value) {
+        if (c == '\\') {
+            ++slashes;
+            continue;
+        }
+        escaped += QString(c == '"' ? 2 * slashes + 1 : slashes, '\\');
+        slashes = 0;
+        escaped += c;
+    }
+    escaped += QString(2 * slashes, '\\');
 #else
+    auto escaped = value;
     escaped.replace('\\', "\\\\").replace('"', "\\\"");
 #endif
     return '"' + escaped + '"';
@@ -1127,6 +1138,27 @@ bool Application::valid_launch_profile_id(const QString &profile) {
             return false;
     return profile.isEmpty() || profile == "configured" || profile == "normal" || profile == "private" ||
            (profile.startsWith("profile:") && profile.size() > 8);
+}
+
+app_record Application::with_arguments(const app_record &record, const QStringList &arguments) {
+    if (!file_target(record) || arguments.size() > 256
+#ifdef Q_OS_WIN
+        || !record.path.endsWith(".exe", Qt::CaseInsensitive)
+#endif
+    )
+        throw std::invalid_argument("Unsupported one-time launch target or argument count");
+    auto result = record;
+    result.arguments.clear();
+    for (const auto &argument : arguments) {
+        if (argument.contains(QChar::Null) || argument.size() > catalog_limits::text_length)
+            throw std::invalid_argument("Invalid one-time argument");
+        if (!result.arguments.isEmpty())
+            result.arguments += ' ';
+        result.arguments += profile_argument(argument);
+        if (record.path.size() + result.arguments.size() + 4 > catalog_limits::text_length)
+            throw std::invalid_argument("One-time command line is too long");
+    }
+    return result;
 }
 
 app_record Application::with_launch_profile(const app_record &record, const QString &profile) {

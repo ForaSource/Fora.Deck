@@ -385,6 +385,16 @@ QJsonObject SystemMonitor::running(int offset, int limit, bool include_windows, 
     return result;
 }
 
+QJsonObject SystemMonitor::window_preview(const QString &window_id) const {
+    if (!state->fresh() || !state->windows_ready)
+        return {};
+    const auto entry = std::ranges::find(std::as_const(state->windows), window_id, &monitored_window::id);
+    if (entry == state->windows.cend())
+        return {};
+    const auto &target = entry->window;
+    return {{"application", QFileInfo(target.executable).fileName()}, {"pid", target.pid}, {"title", target.title}};
+}
+
 QJsonObject SystemMonitor::history(int offset, int limit, bool include_names) const {
     const auto &frames = state->buffer.frames();
     const auto size = state->service.restart_required() ? 0 : static_cast<int>(frames.size());

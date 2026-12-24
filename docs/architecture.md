@@ -25,6 +25,8 @@ Startup resolves the installed profile directory from the same platform path as 
 | [`WorkspaceCoordinator`](../desktop/WorkspaceCoordinator.h) | Preflight, confirmation, serial execution, and cancellation. A dedicated executor queries the native window backend and verifies placement. |
 | [Recording and playback](../desktop/workspace_automation.h) | Workspace dependencies, explicit local consent, session startup and access to [native controls](../desktop/workspace_action.h). |
 | [`SystemMonitor`](../desktop/system_monitor.h) | Presents whole-system samples from Heartbeat, handles time-limited history and verifies window targets. |
+| [`AiService`](../desktop/ai_service.h) | Routes connected requests through the [tool registry](../src/AssistantTools.cpp), desktop operations and existing catalog transactions. |
+| [`AiCloud`](../desktop/ai_cloud.h) | Checks request scope and quota, uses OS-backed provider credentials and handles bounded [provider responses](../src/CloudModels.cpp). |
 | [`LibraryModel`](../desktop/LibraryModel.h) | Application model, filtered/sorted views and the shared asynchronous application/file icon cache. |
 | [`MainWindow`](../desktop/MainWindow.h), [`LibraryViews`](../desktop/LibraryViews.h), [`SettingsView`](../desktop/SettingsView.h), [`editors`](../desktop/editors.h) | Windows, navigation, library views, settings and editing forms. |
 | [`SearchResults`](../desktop/SearchResults.h), [`SearchOverlay`](../desktop/SearchOverlay.h), [`SearchTools`](../desktop/SearchTools.h) | Search presentation shared by the library and compact launcher. |
@@ -98,7 +100,9 @@ downloads outside the discovery directory. [PluginManager](../desktop/PluginMana
 separately from execution approval and refreshes the normal package list after installation or removal.
 [PluginApi](../src/PluginApi.cpp) validates declarative UI changes for both the application and the
 [local MCP server](plugins.md#local-mcp-server). The `--mcp` path runs with Qt Core before desktop initialization,
-serving fixed embedded resources and processing JSON descriptors over stdio. It has no desktop session.
+serving fixed embedded resources and processing JSON descriptors over stdio. Only the additional
+`--connect` option requests a user-approved link to a running instance. The instance owns the profile,
+authorization, request receipts and effect checks. See [AI and MCP](assistant.md) for the trust boundary.
 [PluginPresentation](../desktop/PluginPresentation.cpp) applies validated changes to hosted Qt
 widget scopes. It resolves the style for the main window, popups, menus, and tooltips at the surface that owns
 the widgets. Separate Qt windows are tracked as they appear so changing or disabling a theme also updates

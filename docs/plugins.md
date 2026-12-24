@@ -258,13 +258,17 @@ The [native trust model](#native-binaries-and-dependencies) still applies.
 
 ## Local MCP server
 
+This section covers the isolated plugin authoring server. For explicitly approved desktop operations, follow
+the separate [connected MCP setup](assistant.md#connect-a-local-mcp-client). Existing configurations keep their
+current scope.
+
 Use **Plugins → Create with AI… → Copy configuration** for clients that accept a JSON `mcpServers`
 object. Merge the `foradeck` entry with your existing servers. Keep this configuration local as it
 contains the application path. For other clients choose the stdio transport, the absolute path to
 the Fora.Deck executable as the command and `--mcp` as its only argument. With an AppImage use the
 image path. Restart the client if needed and call `foradeck_describe` to check the connection.
 
-The client starts a separate process. The server opens no network listener, loads no plugin,
+With `--mcp` alone, the client starts a separate process. The server opens no network listener, loads no plugin,
 does not open a profile or contact the desktop instance, and cannot install packages, read catalog
 records, inspect arbitrary files or execute supplied code. Only send public plugin descriptors.
 The connected assistant may still transmit the text it receives to its provider.

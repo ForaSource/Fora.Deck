@@ -36,6 +36,7 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 | `plugin_package_test`, `plugin_catalog_test`, `plugin_presentation_test`, `plugin_javascript_test`, and `plugin_runner_test` | Verified package bytes, catalog permissions and confirmations, scoped presentation, the JavaScript examples including Violet Mark in the library, isolation and protocol behavior. |
 | `plugin_native_test` | C++ approval and loading with a shared profile staging fixture, ignoring original UI modules, and rejecting an unsafe temporary directory on Linux. |
 | `mcp_test` | Runs the actual `--mcp` process with isolated data directories. Checks handshake and discovery, descriptors, resource access, SDK parity, frame bounds and error recovery. |
+| `assistant_test` | Checks tool grants, a paired stdio client, transactional edits, one-time arguments, deduplication, cancellation, settings and local response fixtures for both providers. |
 | `automation_test` | Covers recording controls, readiness, dependencies, sign-in consent, migration and restoration. Windows also uses two disposable native clients. |
 | `system_monitor_test` | Exercises whole-system sampling, process identity, bounded history, window selection and action checks with controlled child processes. |
 | `plugin_manual_test` (Windows) | Compares the manual beside `foradeck.exe` byte for byte with the [plugin authoring guide](plugin-authoring.md). |
@@ -62,11 +63,15 @@ Use the [interactive import checks](workspaces.md#browser-set-import) for real C
 Run the [interactive matrix](workspaces.md#interactive-matrix) and [pilot](workspaces.md#five-person-opt-in-pilot)
 for release verification.
 
-## Automation and system activity
+## Automation, activity and AI
 
-Use the [recording walkthrough](automation.md) and [activity checks](monitoring.md) with a temporary profile.
-On Windows run the two UI Automation clients in an unlocked session without covering their windows.
-Record human trials separately using the [pilot worksheet](pilot.md).
+Use the [recording walkthrough](automation.md), [activity checks](monitoring.md) and [AI command reference](assistant.md#command-reference)
+with a temporary profile. On Windows run the two UI Automation clients in an unlocked session without covering
+their windows. A restrictive sandbox can prevent the current-user local server from listening. Verify this
+separately before diagnosing an MCP failure. Run the permission page in both languages and themes. Confirm that
+disabling AI during a request closes the connection and that restoring a backup grants no AI or login access.
+The tests use synthetic responses and never need a provider key. A live provider check is a separate, billable
+opt-in action. Record human trials separately using the [pilot worksheet](pilot.md).
 
 On Linux with XCB, RandR and XRes, use a dedicated local X11 display with an EWMH window manager and run
 `FORADECK_TEST_X11_WINDOWS=1 QT_QPA_PLATFORM=xcb ./cmake-build-linux-debug/tests/system_monitor_test native_x11_window_pair`.

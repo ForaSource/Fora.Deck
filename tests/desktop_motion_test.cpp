@@ -56,6 +56,7 @@
 #include <QTemporaryDir>
 #include <QTextEdit>
 #include <QTimer>
+#include <QToolButton>
 #include <QTranslator>
 #include <QTreeWidget>
 #include <QtTest>
@@ -4721,6 +4722,138 @@ private slots:
         QCOMPARE(inserts.size(), 2);
         QCOMPARE(targets->currentIndex().data(Qt::UserRole).toLongLong(), id);
         QCOMPARE(targets->currentIndex().data().toString(), renamed.name);
+    }
+
+    void protected_ai_preferences_and_activity_button() {
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        service.complete_first_run();
+        service.complete_onboarding();
+        QTRY_VERIFY(!service.saving_catalog());
+        desktop.trigger("ai_settings");
+        auto *dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        auto *page = dialog->findChild<QWidget *>("settings_ai");
+        QVERIFY(page && page->isVisible());
+        QVERIFY(page->property("foradeckPluginProtected").toBool());
+        auto *master = page->findChild<QCheckBox *>("ai_enabled");
+        auto *cloud = page->findChild<QCheckBox *>("ai_cloud");
+        auto *external = page->findChild<QCheckBox *>("ai_mcp");
+        auto *tabs = page->findChild<QTabBar *>("application_options_tabs");
+        auto *model = page->findChild<QLineEdit *>("ai_model");
+        auto *models = page->findChild<QComboBox *>("ai_models");
+        auto *presets = page->findChild<QComboBox *>("ai_cloud_access");
+        auto *advanced = page->findChild<QPushButton *>("ai_advanced");
+        auto *secret = page->findChild<QLineEdit *>("ai_key");
+        auto *grants = page->findChild<QTreeWidget *>("ai_permissions");
+        auto *buttons = dialog->findChild<QDialogButtonBox *>("settings_buttons");
+        QVERIFY(master && cloud && external && tabs && model && secret && grants && buttons && models && presets &&
+                advanced);
+        QVERIFY(!master->isChecked() && !cloud->isChecked());
+        QVERIFY(!tabs->isVisible());
+        auto *intro = page->findChild<QLabel *>("ai_intro");
+        QVERIFY(intro && intro->isVisible());
+        QCoreApplication::processEvents();
+        capture_widget(dialog, "ai-off.png");
+        const auto gap = master->geometry().top() - intro->geometry().bottom();
+        QVERIFY2(gap > 0 && gap < 3 * master->fontMetrics().height(), qPrintable(QString::number(gap)));
+        QCOMPARE(tabs->count(), 6);
+        QTest::keyClick(master, Qt::Key_Space);
+        QTest::keyClick(cloud, Qt::Key_Space);
+        QVERIFY(master->isChecked() && cloud->isChecked());
+        QVERIFY(tabs->isVisible() && !tabs->isTabVisible(1));
+        QVERIFY(!grants->isVisible() && presets->isVisible());
+        presets->setCurrentIndex(1);
+        QCOMPARE(page->property("ai_changes").toMap().value("ai/cloud_grants").toStringList().size(), 2);
+        presets->setCurrentIndex(0);
+        QTest::keyClick(advanced, Qt::Key_Space);
+        QVERIFY(grants->isVisible());
+        QVERIFY(grants->isColumnHidden(1) && !grants->isColumnHidden(2));
+        for (int i = 0; i < grants->topLevelItemCount(); ++i) {
+            auto *item = grants->topLevelItem(i);
+            QCOMPARE(item->isHidden(), !item->data(2, Qt::CheckStateRole).isValid());
+        }
+        auto *filter = page->findChild<QLineEdit *>("ai_permission_filter");
+        QVERIFY(filter && filter->isVisible());
+        QTRY_VERIFY(filter->geometry().top() > advanced->geometry().bottom());
+        QTRY_VERIFY(external->geometry().top() > presets->geometry().bottom());
+        for (auto *area : dialog->findChildren<QScrollArea *>())
+            if (area->isAncestorOf(grants))
+                area->ensureWidgetVisible(grants);
+        const auto *first = grants->topLevelItem(0);
+        const auto bounds =
+            grants->fontMetrics().boundingRect(0, 0, grants->columnWidth(0) - 16, 0, Qt::TextWordWrap, first->text(0));
+        QTRY_VERIFY(grants->visualItemRect(first).height() >= bounds.height());
+        capture_widget(dialog, "ai-permissions.png");
+        QTest::keyClick(external, Qt::Key_Space);
+        QVERIFY(!grants->isColumnHidden(1) && tabs->isTabVisible(1));
+        tabs->setCurrentIndex(1);
+        auto *endpoint = page->findChild<QLineEdit *>("ai_endpoint");
+        QVERIFY(endpoint && !endpoint->isVisible());
+        QCoreApplication::processEvents();
+        for (auto *area : dialog->findChildren<QScrollArea *>())
+            if (area->isAncestorOf(tabs))
+                QCOMPARE(area->verticalScrollBar()->value(), 0);
+        capture_widget(dialog, "ai-connection.png");
+        tabs->setCurrentIndex(0);
+        grants->setCurrentItem(grants->topLevelItem(0), 1);
+        QTest::keyClick(grants, Qt::Key_Right);
+        QCOMPARE(grants->currentColumn(), 2);
+        QTest::keyClick(grants, Qt::Key_Space);
+        QCOMPARE(grants->topLevelItem(0)->checkState(2), Qt::Checked);
+        QCOMPARE(grants->topLevelItem(0)->checkState(1), Qt::Unchecked);
+        QCOMPARE(presets->currentIndex(), 4);
+        QCOMPARE(presets->currentText(), QCoreApplication::translate("AiService", "Custom access"));
+        QTest::keyClick(external, Qt::Key_Space);
+        QVERIFY(grants->isColumnHidden(1) && !tabs->isTabVisible(1));
+        QTest::keyClick(advanced, Qt::Key_Space);
+        QVERIFY(!grants->isVisible());
+        for (const int index : {0, 2, 3, 4, 5}) {
+            tabs->setCurrentIndex(index);
+            if (index == 2) {
+                QVERIFY(secret->isVisible());
+                QCOMPARE(secret->echoMode(), QLineEdit::Password);
+                models->setCurrentIndex(1);
+                QVERIFY(!model->isVisible());
+                QCOMPARE(model->text(), models->currentData().toString());
+                models->setCurrentIndex(models->count() - 1);
+                QVERIFY(model->isVisible());
+                model->setText("test-model");
+                models->setCurrentIndex(1);
+            }
+            if (index == 5)
+                QVERIFY(!page->findChild<QPlainTextEdit *>("ai_payload")->isVisible());
+            QCoreApplication::processEvents();
+            capture_widget(dialog, QString("ai-settings-%1.png").arg(index));
+        }
+        buttons->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
+        QVERIFY(service.settings.value("ai/enabled").toBool());
+        QCOMPARE(service.settings.value("ai/cloud_grants").toStringList(), QStringList{"apps.read"});
+        QVERIFY(service.settings.value("ai/mcp_grants").toStringList().isEmpty());
+        desktop.trigger("ai_settings");
+        dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        auto *enable = dialog->findChild<QCheckBox *>("ai_enabled");
+        QVERIFY(enable && enable->isChecked());
+        enable->click();
+        dialog->reject();
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
+        QVERIFY(!service.settings.value("ai/enabled").toBool());
+        desktop.window->show_overlay();
+        QToolButton *monitor = nullptr;
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (widget->objectName() == "search_overlay" && widget->isVisible())
+                monitor = widget->findChild<QToolButton *>("overlay_monitor");
+        QVERIFY(monitor);
+        QTest::keyClick(monitor, Qt::Key_Space);
+        QTRY_VERIFY(desktop.window->findChild<QDialog *>("system_monitor"));
     }
 
     void settings_build_each_page_on_demand_and_preserve_unvisited_values() {

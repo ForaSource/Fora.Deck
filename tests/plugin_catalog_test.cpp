@@ -242,6 +242,11 @@ void PluginCatalogTest::cancelled_unresolved_target_never_writes() {
     QTRY_VERIFY(test.window.findChild<QPlainTextEdit *>());
     const auto preview = test.window.findChild<QPlainTextEdit *>()->toPlainText();
     QVERIFY(preview.contains("does-not-exist.exe"));
+    QVERIFY(!test.window.findChild<QPlainTextEdit *>()->isVisible());
+    auto *toggle = test.window.findChild<QPushButton *>("review_details_toggle");
+    QVERIFY(toggle);
+    toggle->click();
+    QVERIFY(test.window.findChild<QPlainTextEdit *>()->isVisible());
     QVERIFY(preview.contains("file:///bad"));
     QCOMPARE(replies, 0);
     test.buttons()->button(QDialogButtonBox::Cancel)->click();

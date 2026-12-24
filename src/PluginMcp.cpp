@@ -1,9 +1,12 @@
 #include <algorithm>
 #include <cstdio>
 #include <QCoreApplication>
+#include <QDeadlineTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLocalSocket>
+#include <QUuid>
 
 #include "PluginApi.h"
 #include "PluginMcp.h"
@@ -160,8 +163,48 @@ QJsonObject call_tool(const tool &entry, const QJsonObject &args) {
 class McpSession {
     enum class phase { initial, initializing, ready };
     phase legacy = phase::initial;
+    QString connection;
+    QLocalSocket client;
+    bool connected = false;
+
+    QJsonObject exchange(const QString &name, const QJsonObject &args) {
+        const QJsonObject unavailable{{"code", "connection_unavailable"}};
+        if (connection.isEmpty())
+            return unavailable;
+        if (!connected) {
+            client.setReadBufferSize(plugin_protocol::max_frame_size + 1);
+            client.connectToServer("foradeck-ai-" + connection);
+            if (!client.waitForConnected(2000))
+                return unavailable;
+            connected = true;
+        }
+        // Never silently switch to another profile or replay an uncertain write after a disconnect.
+        if (client.state() != QLocalSocket::ConnectedState)
+            return unavailable;
+        const auto correlation = QUuid::createUuid().toString(QUuid::Id128);
+        const auto bytes = json({{"id", correlation}, {"name", name}, {"arguments", args}}) + '\n';
+        QDeadlineTimer deadline(45000);
+        if (bytes.size() > plugin_protocol::max_request_size || client.write(bytes) != bytes.size())
+            return unavailable;
+        while (client.bytesToWrite() && !deadline.hasExpired())
+            if (!client.waitForBytesWritten(static_cast<int>(deadline.remainingTime())))
+                break;
+        while (!client.canReadLine() && !deadline.hasExpired() &&
+               client.bytesAvailable() <= plugin_protocol::max_frame_size)
+            if (!client.waitForReadyRead(static_cast<int>(deadline.remainingTime())))
+                break;
+        if (client.canReadLine() && client.bytesAvailable() <= plugin_protocol::max_frame_size) {
+            const auto response = QJsonDocument::fromJson(client.readLine()).object();
+            if (response.value("id") == correlation && response.value("result").isObject())
+                return response.value("result").toObject();
+        }
+        client.abort();
+        return args.contains("requestId") ? QJsonObject{{"code", "unconfirmed"}} : unavailable;
+    }
 
 public:
+    explicit McpSession(const QString &connection) : connection(connection) {}
+
     QJsonObject handle(const QByteArray &line) {
         QJsonParseError parse;
         const auto doc = QJsonDocument::fromJson(line, &parse);
@@ -207,9 +250,9 @@ public:
                 return success({{"supportedVersions", QJsonArray{modern_version}}, {"capabilities", capabilities}});
         } else if (method == "initialize") {
             const auto requested = params.value("protocolVersion").toString();
-            const auto client = params.value("clientInfo").toObject();
+            const auto client_info = params.value("clientInfo").toObject();
             if (legacy != phase::initial || requested.isEmpty() || !params.value("capabilities").isObject() ||
-                !client.value("name").isString() || !client.value("version").isString())
+                !client_info.value("name").isString() || !client_info.value("version").isString())
                 return bad_params();
             legacy = phase::initializing;
             return success(
@@ -224,8 +267,17 @@ public:
         if (method == "tools/list" || method == "resources/list" || method == "resources/templates/list") {
             if (params.contains("cursor"))
                 return bad_params();
-            if (method == "tools/list")
-                return success({{"tools", list_tools()}});
+            if (method == "tools/list") {
+                auto result = list_tools();
+                if (!connection.isEmpty()) {
+                    const auto reply = exchange("tools/list", {});
+                    if (!reply.value("tools").isArray())
+                        return error(id, -32001, "Desktop connection unavailable or declined");
+                    for (const auto &item : reply.value("tools").toArray())
+                        result.append(item);
+                }
+                return success({{"tools", result}});
+            }
             if (method == "resources/templates/list")
                 return success({{"resourceTemplates", QJsonArray{}}});
             QJsonArray items;
@@ -245,8 +297,15 @@ public:
         }
         if (method == "tools/call") {
             const auto entry = std::ranges::find(tools, params.value("name").toString(), &tool::name);
-            if (entry == tools.cend() || (params.contains("arguments") && !params.value("arguments").isObject()))
+            if (params.contains("arguments") && !params.value("arguments").isObject())
                 return bad_params();
+            if (entry == tools.cend()) {
+                const auto name = params.value("name").toString();
+                if (connection.isEmpty() || !name.startsWith("foradeck_") || name.size() > 80)
+                    return bad_params();
+                const auto reply = exchange(name, params.value("arguments").toObject());
+                return success(tool_result(reply, reply.contains("code")));
+            }
             return success(call_tool(*entry, params.value("arguments").toObject()));
         }
         return error(id, -32601, "Method not found");
@@ -254,12 +313,12 @@ public:
 };
 }
 
-int foradeck::run_plugin_mcp() {
+int foradeck::run_plugin_mcp(const QString &connection) {
 #ifdef Q_OS_WIN
     if (_setmode(_fileno(stdin), _O_BINARY) == -1 || _setmode(_fileno(stdout), _O_BINARY) == -1)
         return 1;
 #endif
-    McpSession session;
+    McpSession session(connection);
     QByteArray line;
     bool oversized = false;
     for (;;) {

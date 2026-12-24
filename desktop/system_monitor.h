@@ -25,6 +25,7 @@ public:
     QJsonObject summary() const;
     QJsonObject running(int offset, int limit, bool include_windows = false, bool include_titles = false) const;
     QJsonObject history(int offset, int limit, bool include_names = false) const;
+    QJsonObject window_preview(const QString &window_id) const;
 
     // The opaque ID must come from a live window list. A true return starts an asynchronous request.
     bool request_action(QString window_id, QString action, QWidget *parent, std::function<bool()> still_allowed,

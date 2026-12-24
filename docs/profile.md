@@ -30,7 +30,9 @@ This transfers more than the [JSON catalog format](catalog.md#json-import-and-ex
 
 Backups contain private paths and arguments. They retain saved paths rather than the documents at those paths;
 copy documents separately when moving computers. Native plugin binaries, local [theme background copies](plugins.md#personal-backgrounds)
-and OS-stored GitHub tokens are not included.
+and OS-stored credentials are excluded. [Recorded actions](automation.md) include their chosen labels,
+selectors and dependent resources. Treat these details as private. [AI](assistant.md) settings, approvals,
+activity, provider keys, monitoring samples and permission to run at sign-in stay outside the backup.
 See [updating portable copies](updates.md#upgrading-to-100) before replacing a ZIP or AppImage.
 
 ## Restoring a profile
@@ -41,6 +43,9 @@ See [updating portable copies](updates.md#upgrading-to-100) before replacing a Z
 
 Restoration replaces the current profile. Fora.Deck preserves its previous database, journals, settings, and a complete backup when readable.
 An interrupted replacement rolls back at the next startup. Keep your own separate backups as well.
+After a restore or a settings reset, review AI permissions and login automation again. The system credential
+store keeps existing keys under the original local profile path. Moving a portable profile to another path
+requires setting up credentials there. Delete unneeded keys from the original profile before moving it.
 
 Schema upgrades are sequential and transactional. Before migration, an existing database receives a timestamped
 `.before-schema-v<target>.*.bak` snapshot. A database from an unsupported newer schema is refused without changing it.

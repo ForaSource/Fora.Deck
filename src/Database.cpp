@@ -543,11 +543,11 @@ Database::removal_snapshot Database::delete_applications(const QVector<qint64> &
     return {std::move(backup), std::move(configurations)};
 }
 
-void Database::undo_removal() {
+void Database::undo_removal(const catalog_write_check &check) {
     if (!can_undo_removal())
         return;
     auto *connection = get_connection();
-    Transaction transaction(connection);
+    Transaction transaction(*this, check);
     const auto current = read();
     QSet<qint64> deleted_ids;
     for (const auto &record : last_removal.catalog.applications)
@@ -644,11 +644,11 @@ void Database::undo_removal() {
 }
 
 void Database::update_metadata(const QVector<qint64> &ids, const QStringList &add_tags, const QStringList &remove_tags,
-                               const int favorite) {
+                               const int favorite, const catalog_write_check &check) {
     const QSet<qint64> selected(ids.cbegin(), ids.cend());
     if (selected.isEmpty())
         return;
-    Transaction transaction(get_connection());
+    Transaction transaction(*this, check);
     const auto current = read();
     qsizetype updated_count = 0;
     for (auto record : current.applications) {
@@ -1231,6 +1231,8 @@ catalog_import_result Database::import_records(const QVector<app_record> &record
         const auto id = sqlite3_last_insert_rowid(get_connection());
         write_metadata(id, record);
         ++result.added;
+        if (changes)
+            result.added_ids.append(id);
     }
     if (control) {
         // The only cancellation boundary: a request before this point rolls back the entire transaction.

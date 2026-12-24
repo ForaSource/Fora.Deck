@@ -6,6 +6,7 @@
 #include <QLocalServer>
 #include <QLockFile>
 #include <QMessageBox>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <string_view>
@@ -29,11 +30,16 @@ int main(int argc, char *argv[]) {
     // Handle stdio before Qt parses desktop flags, opens a profile or contacts a running instance.
     for (int i = 1; i < argc; ++i) {
         if (std::string_view(argv[i]) == "--mcp") {
-            if (argc != 2)
+            QString connection;
+            if (argc == 4 && i == 1 && std::string_view(argv[2]) == "--connect") {
+                connection = QString::fromLatin1(argv[3]);
+                if (!QRegularExpression(R"(\A[0-9a-f]{32}\z)").match(connection).hasMatch())
+                    return 2;
+            } else if (argc != 2)
                 return 2;
             QCoreApplication server(argc, argv);
             server.setApplicationVersion(FORADECK_VERSION);
-            return foradeck::run_plugin_mcp();
+            return foradeck::run_plugin_mcp(connection);
         }
     }
     const QDeadlineTimer theme_deadline(2000, Qt::PreciseTimer);

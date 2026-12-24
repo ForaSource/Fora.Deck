@@ -118,6 +118,7 @@ add_library(foradeck_core STATIC
         src/OperationTypes.h
         src/PluginApi.h src/PluginApi.cpp
         src/PluginMcp.h src/PluginMcp.cpp
+        src/AssistantTools.h src/AssistantTools.cpp src/CloudModels.cpp
         src/PluginPackage.h src/PluginPackage.cpp
         src/PluginMarket.h src/PluginMarket.cpp
         src/PathHelpers.h
@@ -189,6 +190,9 @@ target_link_libraries(foradeck_core PUBLIC
 target_compile_definitions(foradeck_core PRIVATE FORADECK_PLUGIN_ABI="${foradeck_plugin_abi}")
 
 add_library(foradeck_desktop STATIC
+        desktop/ai_service.h desktop/ai_service.cpp desktop/ai_actions.cpp
+        desktop/ai_review.h desktop/ai_review.cpp
+        desktop/ai_cloud.h desktop/ai_cloud.cpp desktop/ai_settings.cpp
         desktop/PluginCatalog.h desktop/PluginCatalog.cpp
         desktop/PluginManager.h desktop/PluginManager.cpp
         desktop/NativePluginImage.h desktop/NativePluginImage.cpp

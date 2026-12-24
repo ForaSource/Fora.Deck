@@ -2,6 +2,1286 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="ru_RU" sourcelanguage="en">
 <context>
+    <name>AiCloud</name>
+    <message>
+        <source>Key saved for %1 in the system credential store.</source>
+        <translation>Ключ для %1 сохранён в системном хранилище.</translation>
+    </message>
+    <message>
+        <source>Key removed for %1.</source>
+        <translation>Ключ для %1 удалён.</translation>
+    </message>
+    <message>
+        <source>Enter a key for the selected provider and wait for outstanding operations.</source>
+        <translation>Укажите ключ выбранного поставщика и дождитесь завершения текущих операций.</translation>
+    </message>
+    <message>
+        <source>Request cancelled. Data already sent cannot be recalled.</source>
+        <translation>Запрос отменён. Уже отправленные данные отозвать нельзя.</translation>
+    </message>
+    <message>
+        <source>Daily request limit reached.</source>
+        <translation>Достигнут дневной лимит запросов.</translation>
+    </message>
+    <message>
+        <source>Check the saved model, permissions and selection. Reports must be complete and measurements available. Do not include secrets.</source>
+        <translation>Проверьте выбранную модель, разрешения и выделенные записи. Дождитесь готовности отчёта или показателей. Не указывайте секреты.</translation>
+    </message>
+    <message>
+        <source>Reading the provider key from the system credential store…</source>
+        <translation>Получение ключа поставщика из системного хранилища…</translation>
+    </message>
+    <message>
+        <source>The request is no longer authorized.</source>
+        <translation>Разрешение на запрос больше не действует.</translation>
+    </message>
+    <message>
+        <source>No usable key was found for this provider and profile.</source>
+        <translation>Для выбранного поставщика и профиля нет доступного ключа.</translation>
+    </message>
+    <message>
+        <source>The request counter could not be saved.</source>
+        <translation>Не удалось сохранить счётчик запросов.</translation>
+    </message>
+    <message>
+        <source>The provider rejected the key or model access.</source>
+        <translation>Поставщик отклонил ключ или отказал в доступе к модели.</translation>
+    </message>
+    <message>
+        <source>The provider rate limit or account quota was reached.</source>
+        <translation>Поставщик ограничил частоту запросов или исчерпана квота аккаунта.</translation>
+    </message>
+    <message>
+        <source>The provider request failed or timed out. No retry was sent.</source>
+        <translation>Ошибка запроса или истекло время ожидания. Повторный запрос не отправлен.</translation>
+    </message>
+    <message>
+        <source>Waiting for %1. This request may incur API charges.</source>
+        <translation>Ожидание ответа от %1. Поставщик может списать плату за запрос.</translation>
+    </message>
+    <message>
+        <source>The target or permissions changed. No changes were applied.</source>
+        <translation>Цель или разрешения изменились. Изменения не применены.</translation>
+    </message>
+    <message>
+        <source>Incomplete or unsupported response. No changes were applied.</source>
+        <translation>Ответ неполный или не поддерживается. Изменения не применены.</translation>
+    </message>
+    <message>
+        <source>The response referred to an application outside your selection.</source>
+        <translation>В ответе указано приложение, которого нет среди выбранных.</translation>
+    </message>
+    <message>
+        <source>The model returned no supported tag changes.</source>
+        <translation>Модель не предложила поддерживаемых изменений тегов.</translation>
+    </message>
+    <message>
+        <source>AI request finished. Review the result in AI settings.</source>
+        <translation>Запрос к ИИ завершён. Результат доступен в настройках ИИ.</translation>
+    </message>
+    <message>
+        <source>The remaining actions were stopped because the target or permissions changed.</source>
+        <translation>Остальные действия остановлены, поскольку цель или разрешения изменились.</translation>
+    </message>
+</context>
+<context>
+    <name>AiService</name>
+    <message>
+        <source>Fora.Deck plugin market (GitHub)</source>
+        <translation>Магазин плагинов Fora.Deck на GitHub</translation>
+    </message>
+    <message>
+        <source>Restore the last removed cards and their unchanged links in this session.</source>
+        <translation>Восстановить последние удалённые за этот сеанс карточки и их неизменённые связи.</translation>
+    </message>
+    <message>
+        <source>Download a verified package and install it disabled.</source>
+        <translation>Скачать проверенный пакет и установить его. Плагин останется выключенным.</translation>
+    </message>
+    <message>
+        <source>Allow</source>
+        <translation>Разрешить</translation>
+    </message>
+    <message>
+        <source>External assistant</source>
+        <translation>Внешний помощник</translation>
+    </message>
+    <message>
+        <source>Could not start the local AI connection.</source>
+        <translation>Не удалось запустить локальное подключение ИИ.</translation>
+    </message>
+    <message>
+        <source>No access to your data or actions.</source>
+        <translation>Нет доступа к данным и действиям.</translation>
+    </message>
+    <message>
+        <source>Connect an assistant?</source>
+        <translation>Подключить помощника?</translation>
+    </message>
+    <message>
+        <source>Allow only if you just started the connection. The other app may share these details with its provider.</source>
+        <translation>Разрешите подключение, только если сами его начали. Другое приложение может передать эти данные своему поставщику.</translation>
+    </message>
+    <message>
+        <source>Automatic approval</source>
+        <translation>Автоматическое одобрение</translation>
+    </message>
+    <message>
+        <source>Manual approval</source>
+        <translation>Ручное подтверждение</translation>
+    </message>
+    <message>
+        <source>Review AI action</source>
+        <translation>Проверка действия ИИ</translation>
+    </message>
+    <message>
+        <source>Permission</source>
+        <translation>Разрешение</translation>
+    </message>
+    <message>
+        <source>Other app</source>
+        <translation>Другое приложение</translation>
+    </message>
+    <message>
+        <source>Cloud</source>
+        <translation>Облако</translation>
+    </message>
+    <message>
+        <source>Choose permissions separately for each connection</source>
+        <translation>Выберите разрешения для каждого подключения</translation>
+    </message>
+    <message>
+        <source>Only available to a connected app.</source>
+        <translation>Доступно только через другое приложение.</translation>
+    </message>
+    <message>
+        <source>View applications, other names and favorites</source>
+        <translation>Видеть приложения, их псевдонимы и избранное</translation>
+    </message>
+    <message>
+        <source>Add applications</source>
+        <translation>Добавлять приложения</translation>
+    </message>
+    <message>
+        <source>Edit applications, aliases and favorites</source>
+        <translation>Менять карточки, псевдонимы и избранное</translation>
+    </message>
+    <message>
+        <source>Remove applications from the library</source>
+        <translation>Удалять приложения из библиотеки</translation>
+    </message>
+    <message>
+        <source>Undo the last removal</source>
+        <translation>Отменять последнее удаление</translation>
+    </message>
+    <message>
+        <source>Scan for installed applications</source>
+        <translation>Искать установленные приложения</translation>
+    </message>
+    <message>
+        <source>Read tags</source>
+        <translation>Читать теги</translation>
+    </message>
+    <message>
+        <source>Create, rename and assign tags</source>
+        <translation>Создавать, переименовывать и назначать теги</translation>
+    </message>
+    <message>
+        <source>Remove tags</source>
+        <translation>Удалять теги</translation>
+    </message>
+    <message>
+        <source>Read saved filters and queries</source>
+        <translation>Читать сохранённые фильтры и запросы</translation>
+    </message>
+    <message>
+        <source>Create and edit saved filters</source>
+        <translation>Создавать и менять фильтры</translation>
+    </message>
+    <message>
+        <source>Remove saved filters</source>
+        <translation>Удалять сохранённые фильтры</translation>
+    </message>
+    <message>
+        <source>Read paths and working folders</source>
+        <translation>Читать пути и рабочие папки</translation>
+    </message>
+    <message>
+        <source>Read launch arguments and profiles</source>
+        <translation>Читать аргументы и профили запуска</translation>
+    </message>
+    <message>
+        <source>Set launch targets and saved parameters</source>
+        <translation>Задавать цели и постоянные параметры запуска</translation>
+    </message>
+    <message>
+        <source>Launch applications</source>
+        <translation>Запускать приложения</translation>
+    </message>
+    <message>
+        <source>Supply one-time arguments or a profile</source>
+        <translation>Задавать разовые аргументы или профиль</translation>
+    </message>
+    <message>
+        <source>Read app and scenario shortcuts</source>
+        <translation>Читать сочетания клавиш приложений и сценариев</translation>
+    </message>
+    <message>
+        <source>Set app and scenario shortcuts</source>
+        <translation>Назначать сочетания клавиш приложениям и сценариям</translation>
+    </message>
+    <message>
+        <source>View workspaces</source>
+        <translation>Видеть рабочие пространства</translation>
+    </message>
+    <message>
+        <source>Create and edit workspaces</source>
+        <translation>Создавать и менять рабочие пространства</translation>
+    </message>
+    <message>
+        <source>Remove workspaces</source>
+        <translation>Удалять рабочие пространства</translation>
+    </message>
+    <message>
+        <source>Run and cancel workspaces</source>
+        <translation>Запускать и отменять рабочие пространства</translation>
+    </message>
+    <message>
+        <source>View scenarios</source>
+        <translation>Видеть сценарии</translation>
+    </message>
+    <message>
+        <source>Create and edit scenarios</source>
+        <translation>Создавать и менять сценарии</translation>
+    </message>
+    <message>
+        <source>Remove scenarios</source>
+        <translation>Удалять сценарии</translation>
+    </message>
+    <message>
+        <source>Run and cancel scenarios</source>
+        <translation>Запускать и отменять сценарии</translation>
+    </message>
+    <message>
+        <source>Read resources, steps and conditions</source>
+        <translation>Читать ресурсы, шаги и условия</translation>
+    </message>
+    <message>
+        <source>Set resources, steps and conditions</source>
+        <translation>Задавать ресурсы, шаги и условия</translation>
+    </message>
+    <message>
+        <source>Request playback at sign-in</source>
+        <translation>Запрашивать повтор при входе в систему</translation>
+    </message>
+    <message>
+        <source>Request actions inside applications</source>
+        <translation>Запрашивать действия внутри приложений</translation>
+    </message>
+    <message>
+        <source>View run reports</source>
+        <translation>Читать отчёты о запуске</translation>
+    </message>
+    <message>
+        <source>View web addresses and browser tabs</source>
+        <translation>Видеть ссылки и вкладки браузера</translation>
+    </message>
+    <message>
+        <source>Open web links</source>
+        <translation>Открывать веб-ссылки</translation>
+    </message>
+    <message>
+        <source>Read saved file names and favorites</source>
+        <translation>Читать имена сохранённых файлов и избранное</translation>
+    </message>
+    <message>
+        <source>Save files and edit their details</source>
+        <translation>Сохранять файлы и менять их свойства</translation>
+    </message>
+    <message>
+        <source>Remove saved file entries</source>
+        <translation>Убирать записи о сохранённых файлах</translation>
+    </message>
+    <message>
+        <source>Open files and folders</source>
+        <translation>Открывать файлы и папки</translation>
+    </message>
+    <message>
+        <source>Read current CPU and memory usage</source>
+        <translation>Читать текущую нагрузку на ЦП и память</translation>
+    </message>
+    <message>
+        <source>View running apps and their windows</source>
+        <translation>Видеть запущенные приложения и их окна</translation>
+    </message>
+    <message>
+        <source>Read window titles and control labels</source>
+        <translation>Читать заголовки окон и подписи элементов</translation>
+    </message>
+    <message>
+        <source>Read recent usage history</source>
+        <translation>Читать недавнюю историю нагрузки</translation>
+    </message>
+    <message>
+        <source>Switch to a window</source>
+        <translation>Перейти к окну</translation>
+    </message>
+    <message>
+        <source>Ask a window to close</source>
+        <translation>Запрашивать закрытие окна</translation>
+    </message>
+    <message>
+        <source>Request force quit</source>
+        <translation>Запрашивать принудительное завершение</translation>
+    </message>
+    <message>
+        <source>Navigate and apply filters</source>
+        <translation>Переходить по разделам и применять фильтры</translation>
+    </message>
+    <message>
+        <source>Read interface and monitoring preferences</source>
+        <translation>Читать настройки интерфейса и мониторинга</translation>
+    </message>
+    <message>
+        <source>Edit interface and monitoring preferences</source>
+        <translation>Менять настройки интерфейса и мониторинга</translation>
+    </message>
+    <message>
+        <source>Read installed plugins</source>
+        <translation>Просматривать установленные плагины</translation>
+    </message>
+    <message>
+        <source>Manage plugins and plugin themes</source>
+        <translation>Управлять плагинами и их темами</translation>
+    </message>
+    <message>
+        <source>Artificial intelligence</source>
+        <translation>Искусственный интеллект</translation>
+    </message>
+    <message>
+        <source>AI is unavailable in this session.</source>
+        <translation>В этом сеансе ИИ недоступен.</translation>
+    </message>
+    <message>
+        <source>Enable AI</source>
+        <translation>Включить ИИ</translation>
+    </message>
+    <message>
+        <source>Apply AI settings</source>
+        <translation>Применить настройки ИИ</translation>
+    </message>
+    <message>
+        <source>Ask what went wrong with a launch or get help organizing your apps. You choose what to share.</source>
+        <translation>Узнайте, почему не открылось нужное окно, или попросите помочь с тегами. Вы сами выбираете, чем делиться.</translation>
+    </message>
+    <message>
+        <source>Access</source>
+        <translation>Доступ</translation>
+    </message>
+    <message>
+        <source>Connect an assistant from another app</source>
+        <translation>Подключить помощника из другого приложения</translation>
+    </message>
+    <message>
+        <source>Ask OpenAI or Claude from Fora.Deck</source>
+        <translation>Задавать вопросы OpenAI или Claude в Fora.Deck</translation>
+    </message>
+    <message>
+        <source>Choose individual permissions</source>
+        <translation>Настроить разрешения по отдельности</translation>
+    </message>
+    <message>
+        <source>No library or activity access</source>
+        <translation>Без доступа к библиотеке и нагрузке</translation>
+    </message>
+    <message>
+        <source>Only my question</source>
+        <translation>Только мой вопрос</translation>
+    </message>
+    <message>
+        <source>Explain launches and system activity</source>
+        <translation>Объяснять запуски и нагрузку</translation>
+    </message>
+    <message>
+        <source>View apps and manage tags</source>
+        <translation>Видеть приложения и управлять тегами</translation>
+    </message>
+    <message>
+        <source>Explain launches, check activity and manage tags</source>
+        <translation>Объяснять запуски и нагрузку, управлять тегами</translation>
+    </message>
+    <message>
+        <source>Custom access</source>
+        <translation>Свой набор разрешений</translation>
+    </message>
+    <message>
+        <source>Confirm each change</source>
+        <translation>Подтверждать каждое изменение</translation>
+    </message>
+    <message>
+        <source>Automatically approve permitted actions</source>
+        <translation>Автоматически одобрять разрешённые действия</translation>
+    </message>
+    <message>
+        <source>When should Fora.Deck ask you?</source>
+        <translation>Когда спрашивать разрешение?</translation>
+    </message>
+    <message>
+        <source>Removing data and other sensitive actions always require confirmation.</source>
+        <translation>Удаление данных и другие важные действия всегда требуют подтверждения.</translation>
+    </message>
+    <message>
+        <source>Find a permission</source>
+        <translation>Найти разрешение</translation>
+    </message>
+    <message>
+        <source>Connection</source>
+        <translation>Подключение</translation>
+    </message>
+    <message>
+        <source>Copy the settings into your assistant’s MCP connections. Confirm the connection in Fora.Deck only if you started it.</source>
+        <translation>Скопируйте настройки в раздел подключений MCP вашего помощника. Подтверждайте только то подключение, которое начали сами.</translation>
+    </message>
+    <message>
+        <source>Copy connection settings</source>
+        <translation>Скопировать настройки</translation>
+    </message>
+    <message>
+        <source>Show launch options</source>
+        <translation>Показать параметры запуска</translation>
+    </message>
+    <message>
+        <source>Launch options</source>
+        <translation>Параметры запуска</translation>
+    </message>
+    <message>
+        <source>Apply your settings to connect.</source>
+        <translation>Примените настройки для подключения.</translation>
+    </message>
+    <message>
+        <source>Connection settings copied.</source>
+        <translation>Настройки подключения скопированы.</translation>
+    </message>
+    <message>
+        <source>Could not copy the connection settings.</source>
+        <translation>Не удалось скопировать настройки подключения.</translation>
+    </message>
+    <message>
+        <source>Disconnect client</source>
+        <translation>Отключить клиент</translation>
+    </message>
+    <message>
+        <source>The other app may share permitted data. Copy new settings after restarting or changing access.</source>
+        <translation>Другое приложение может передавать разрешённые данные. После перезапуска или изменения доступа скопируйте настройки заново.</translation>
+    </message>
+    <message>
+        <source>Provider</source>
+        <translation>Поставщик</translation>
+    </message>
+    <message>
+        <source>Cloud provider</source>
+        <translation>Облачный поставщик</translation>
+    </message>
+    <message>
+        <source>Enter the model name from your provider</source>
+        <translation>Введите название модели от поставщика</translation>
+    </message>
+    <message>
+        <source>Model</source>
+        <translation>Модель</translation>
+    </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>Выберите модель</translation>
+    </message>
+    <message>
+        <source>Enter another model…</source>
+        <translation>Указать другую модель…</translation>
+    </message>
+    <message>
+        <source>Confirmation for this model</source>
+        <translation>Подтверждение действий этой модели</translation>
+    </message>
+    <message>
+        <source>Use the default</source>
+        <translation>Использовать общее правило</translation>
+    </message>
+    <message>
+        <source>Personal API key</source>
+        <translation>Личный API-ключ</translation>
+    </message>
+    <message>
+        <source>Your key stays in the system credential store. The provider may charge for tests and requests.</source>
+        <translation>Ключ хранится в защищённом хранилище системы. Поставщик может взимать плату за проверки и запросы.</translation>
+    </message>
+    <message>
+        <source>Save or replace key</source>
+        <translation>Сохранить или заменить ключ</translation>
+    </message>
+    <message>
+        <source>Delete key</source>
+        <translation>Удалить ключ</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>Проверить подключение</translation>
+    </message>
+    <message>
+        <source>Delete API key</source>
+        <translation>Удаление API-ключа</translation>
+    </message>
+    <message>
+        <source>Remove the %1 key from this profile&apos;s system credential store?</source>
+        <translation>Удалить ключ %1 для этого профиля из системного хранилища?</translation>
+    </message>
+    <message>
+        <source>Automatic help</source>
+        <translation>Автопомощь</translation>
+    </message>
+    <message>
+        <source>When should AI offer an explanation? These requests can cost money and never change your library.</source>
+        <translation>Когда просить ИИ объяснить, что произошло? Такие запросы могут быть платными. Изменений в библиотеке не будет.</translation>
+    </message>
+    <message>
+        <source>Failed or partial workspace run</source>
+        <translation>Ошибка или частичный запуск пространства</translation>
+    </message>
+    <message>
+        <source>CPU at 85% or more for 20 seconds</source>
+        <translation>Нагрузка на ЦП от 85% в течение 20 секунд</translation>
+    </message>
+    <message>
+        <source>New applications after a scan</source>
+        <translation>Новые приложения после сканирования</translation>
+    </message>
+    <message>
+        <source>Requests per day, including your own</source>
+        <translation>Запросов в день, включая ваши</translation>
+    </message>
+    <message>
+        <source>At most once per minute and once per period of high load. This limit counts requests, not charges.</source>
+        <translation>Не чаще раза в минуту и один раз за период высокой нагрузки. Лимит ограничивает число запросов, сумма зависит от тарифа.</translation>
+    </message>
+    <message>
+        <source>Ask</source>
+        <translation>Запрос</translation>
+    </message>
+    <message>
+        <source>Send to the selected provider</source>
+        <translation>Отправить выбранному поставщику</translation>
+    </message>
+    <message>
+        <source>Suggest tags for selected applications</source>
+        <translation>Предложить теги для выбранных приложений</translation>
+    </message>
+    <message>
+        <source>Explain the last workspace run</source>
+        <translation>Объяснить последний запуск пространства</translation>
+    </message>
+    <message>
+        <source>Explain current system usage</source>
+        <translation>Объяснить текущую нагрузку</translation>
+    </message>
+    <message>
+        <source>Propose actions using selected applications</source>
+        <translation>Предложить действия с выбранными приложениями</translation>
+    </message>
+    <message>
+        <source>Describe the task. Do not enter passwords, keys or private messages.</source>
+        <translation>Опишите задачу. Не вводите пароли, ключи или личную переписку.</translation>
+    </message>
+    <message>
+        <source>Your request</source>
+        <translation>Ваш запрос</translation>
+    </message>
+    <message>
+        <source>Send request</source>
+        <translation>Отправить запрос</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>Отменить запрос</translation>
+    </message>
+    <message>
+        <source>Answer and changes</source>
+        <translation>Ответ и изменения</translation>
+    </message>
+    <message>
+        <source>Activity</source>
+        <translation>Журнал</translation>
+    </message>
+    <message>
+        <source>Recent actions</source>
+        <translation>Последние действия</translation>
+    </message>
+    <message>
+        <source>Last request without your key</source>
+        <translation>Последний запрос без ключа</translation>
+    </message>
+    <message>
+        <source>Show what was sent</source>
+        <translation>Показать отправленные данные</translation>
+    </message>
+    <message>
+        <source>Choose a model on the Provider tab.</source>
+        <translation>Выберите модель на вкладке «Поставщик».</translation>
+    </message>
+    <message>
+        <source>Apply these settings before making a request.</source>
+        <translation>Примените настройки перед отправкой запроса.</translation>
+    </message>
+    <message>
+        <source>A client is connected.</source>
+        <translation>Клиент подключён.</translation>
+    </message>
+    <message>
+        <source>No client connected.</source>
+        <translation>Нет подключённых клиентов.</translation>
+    </message>
+    <message>
+        <source>No actions yet.</source>
+        <translation>Действий пока нет.</translation>
+    </message>
+    <message>
+        <source>Selected applications (%1): %2</source>
+        <translation>Выбрано приложений (%1) — %2</translation>
+    </message>
+    <message>
+        <source>The report excludes application names, URLs and window titles.</source>
+        <translation>Отчёт не содержит названий приложений, адресов и заголовков окон.</translation>
+    </message>
+    <message>
+        <source>Only aggregate measurements will be sent.</source>
+        <translation>Будут отправлены только общие показатели.</translation>
+    </message>
+    <message>
+        <source>No catalog or monitoring data will be included.</source>
+        <translation>Каталог и показатели нагрузки в запрос не войдут.</translation>
+    </message>
+    <message>
+        <source>Settings could not be saved. AI has been turned off.</source>
+        <translation>Не удалось сохранить настройки. ИИ выключен.</translation>
+    </message>
+    <message>
+        <source>AI settings applied.</source>
+        <translation>Настройки ИИ применены.</translation>
+    </message>
+</context>
+<context>
+    <name>PluginCatalog</name>
+    <message>
+        <source>Plugin catalog proposal</source>
+        <translation>Предложение плагина по каталогу</translation>
+    </message>
+    <message>
+        <source>Review AI changes</source>
+        <translation>Проверка изменений от ИИ</translation>
+    </message>
+    <message>
+        <source>Review the catalog change requested by %1.</source>
+        <translation>Проверьте изменение каталога по запросу %1.</translation>
+    </message>
+    <message>
+        <source>Review the change requested by %1.</source>
+        <translation>Проверьте изменение по запросу %1.</translation>
+    </message>
+    <message>
+        <source>a loaded plugin</source>
+        <translation>загруженного плагина</translation>
+    </message>
+    <message>
+        <source>Proposed catalog changes</source>
+        <translation>Предлагаемые изменения каталога</translation>
+    </message>
+    <message>
+        <source>Removal also excludes this launch target from future discovery.</source>
+        <translation>После удаления эта цель запуска также будет исключена из последующих сканирований.</translation>
+    </message>
+    <message>
+        <source>Apply change</source>
+        <translation>Применить изменение</translation>
+    </message>
+</context>
+<context>
+    <name>AiReview</name>
+    <message>
+        <source>Name</source>
+        <translation>Название</translation>
+    </message>
+    <message>
+        <source>Tags</source>
+        <translation>Теги</translation>
+    </message>
+    <message>
+        <source>Other names</source>
+        <translation>Другие названия</translation>
+    </message>
+    <message>
+        <source>Favorite</source>
+        <translation>Избранное</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>Файл</translation>
+    </message>
+    <message>
+        <source>Location</source>
+        <translation>Расположение</translation>
+    </message>
+    <message>
+        <source>Working folder</source>
+        <translation>Рабочая папка</translation>
+    </message>
+    <message>
+        <source>Launch options</source>
+        <translation>Параметры запуска</translation>
+    </message>
+    <message>
+        <source>Launch profile</source>
+        <translation>Профиль запуска</translation>
+    </message>
+    <message>
+        <source>Profile</source>
+        <translation>Профиль</translation>
+    </message>
+    <message>
+        <source>Shortcut</source>
+        <translation>Сочетание клавиш</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>Поиск</translation>
+    </message>
+    <message>
+        <source>Tag</source>
+        <translation>Тег</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>Включено</translation>
+    </message>
+    <message>
+        <source>Theme</source>
+        <translation>Тема</translation>
+    </message>
+    <message>
+        <source>Rows in quick search</source>
+        <translation>Строк в быстром поиске</translation>
+    </message>
+    <message>
+        <source>When opening again</source>
+        <translation>При повторном запуске</translation>
+    </message>
+    <message>
+        <source>Show CPU usage</source>
+        <translation>Показывать нагрузку на процессор</translation>
+    </message>
+    <message>
+        <source>Show memory usage</source>
+        <translation>Показывать занятую память</translation>
+    </message>
+    <message>
+        <source>Keep history for this many minutes</source>
+        <translation>Сколько минут хранить историю</translation>
+    </message>
+    <message>
+        <source>Plugin theme</source>
+        <translation>Тема плагина</translation>
+    </message>
+    <message>
+        <source>Library</source>
+        <translation>Библиотека</translation>
+    </message>
+    <message>
+        <source>Favorites</source>
+        <translation>Избранное</translation>
+    </message>
+    <message>
+        <source>Running applications</source>
+        <translation>Запущенные приложения</translation>
+    </message>
+    <message>
+        <source>Workspaces</source>
+        <translation>Рабочие пространства</translation>
+    </message>
+    <message>
+        <source>Scenarios</source>
+        <translation>Сценарии</translation>
+    </message>
+    <message>
+        <source>My files</source>
+        <translation>Свои файлы</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>Плагины</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>Настройки</translation>
+    </message>
+    <message>
+        <source>System activity</source>
+        <translation>Нагрузка системы</translation>
+    </message>
+    <message>
+        <source>Quick tour</source>
+        <translation>Обучение</translation>
+    </message>
+    <message>
+        <source>Welcome</source>
+        <translation>Знакомство</translation>
+    </message>
+    <message>
+        <source>Library health</source>
+        <translation>Состояние библиотеки</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>Обновления</translation>
+    </message>
+    <message>
+        <source>Light</source>
+        <translation>Светлая</translation>
+    </message>
+    <message>
+        <source>Dark</source>
+        <translation>Тёмная</translation>
+    </message>
+    <message>
+        <source>System theme</source>
+        <translation>Как в системе</translation>
+    </message>
+    <message>
+        <source>Switch to the open window</source>
+        <translation>Перейти к открытому окну</translation>
+    </message>
+    <message>
+        <source>Open a new window</source>
+        <translation>Открыть новое окно</translation>
+    </message>
+    <message>
+        <source>Yes</source>
+        <translation>Да</translation>
+    </message>
+    <message>
+        <source>No</source>
+        <translation>Нет</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Убрать</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Выключено</translation>
+    </message>
+    <message>
+        <source>Wait for a connection</source>
+        <translation>Дождаться подключения</translation>
+    </message>
+    <message>
+        <source>After connection</source>
+        <translation>После подключения</translation>
+    </message>
+    <message>
+        <source>Assign tags</source>
+        <translation>Назначить теги</translation>
+    </message>
+    <message>
+        <source>Restore removed applications</source>
+        <translation>Вернуть удалённые приложения</translation>
+    </message>
+    <message>
+        <source>Launch an application</source>
+        <translation>Запустить приложение</translation>
+    </message>
+    <message>
+        <source>View launch options</source>
+        <translation>Посмотреть варианты запуска</translation>
+    </message>
+    <message>
+        <source>View a shortcut</source>
+        <translation>Посмотреть сочетание клавиш</translation>
+    </message>
+    <message>
+        <source>Change a shortcut</source>
+        <translation>Изменить сочетание клавиш</translation>
+    </message>
+    <message>
+        <source>Open an application folder</source>
+        <translation>Открыть папку приложения</translation>
+    </message>
+    <message>
+        <source>Check installed applications</source>
+        <translation>Проверить установленные приложения</translation>
+    </message>
+    <message>
+        <source>Find installed applications</source>
+        <translation>Найти установленные приложения</translation>
+    </message>
+    <message>
+        <source>View scan progress</source>
+        <translation>Посмотреть ход поиска приложений</translation>
+    </message>
+    <message>
+        <source>Stop the scan</source>
+        <translation>Остановить поиск приложений</translation>
+    </message>
+    <message>
+        <source>Check a workspace</source>
+        <translation>Проверить рабочее пространство</translation>
+    </message>
+    <message>
+        <source>Run a workspace</source>
+        <translation>Запустить рабочее пространство</translation>
+    </message>
+    <message>
+        <source>Check tabs again</source>
+        <translation>Проверить вкладки ещё раз</translation>
+    </message>
+    <message>
+        <source>Stop a workspace run</source>
+        <translation>Остановить запуск пространства</translation>
+    </message>
+    <message>
+        <source>View a run report</source>
+        <translation>Посмотреть отчёт о запуске</translation>
+    </message>
+    <message>
+        <source>View recent runs</source>
+        <translation>Посмотреть последние запуски</translation>
+    </message>
+    <message>
+        <source>Run a scenario</source>
+        <translation>Запустить сценарий</translation>
+    </message>
+    <message>
+        <source>Stop a scenario</source>
+        <translation>Остановить сценарий</translation>
+    </message>
+    <message>
+        <source>Check scenario progress</source>
+        <translation>Проверить ход сценария</translation>
+    </message>
+    <message>
+        <source>Change what runs at sign-in</source>
+        <translation>Изменить запуск при входе</translation>
+    </message>
+    <message>
+        <source>View system activity</source>
+        <translation>Посмотреть нагрузку системы</translation>
+    </message>
+    <message>
+        <source>View running applications</source>
+        <translation>Посмотреть запущенные приложения</translation>
+    </message>
+    <message>
+        <source>View recent system activity</source>
+        <translation>Посмотреть историю нагрузки</translation>
+    </message>
+    <message>
+        <source>Switch to a window</source>
+        <translation>Перейти к окну</translation>
+    </message>
+    <message>
+        <source>Close a window</source>
+        <translation>Закрыть окно</translation>
+    </message>
+    <message>
+        <source>Force quit an application</source>
+        <translation>Принудительно завершить приложение</translation>
+    </message>
+    <message>
+        <source>View saved files</source>
+        <translation>Посмотреть сохранённые файлы</translation>
+    </message>
+    <message>
+        <source>Add to My files</source>
+        <translation>Добавить в «Свои файлы»</translation>
+    </message>
+    <message>
+        <source>Change saved file details</source>
+        <translation>Изменить сведения о файле</translation>
+    </message>
+    <message>
+        <source>Remove from My files</source>
+        <translation>Убрать из «Своих файлов»</translation>
+    </message>
+    <message>
+        <source>Open a file</source>
+        <translation>Открыть файл</translation>
+    </message>
+    <message>
+        <source>Open a web page</source>
+        <translation>Открыть страницу</translation>
+    </message>
+    <message>
+        <source>Apply a filter</source>
+        <translation>Применить фильтр</translation>
+    </message>
+    <message>
+        <source>View settings</source>
+        <translation>Посмотреть настройки</translation>
+    </message>
+    <message>
+        <source>Change settings</source>
+        <translation>Изменить настройки</translation>
+    </message>
+    <message>
+        <source>View installed plugins</source>
+        <translation>Посмотреть установленные плагины</translation>
+    </message>
+    <message>
+        <source>Browse available plugins</source>
+        <translation>Посмотреть доступные плагины</translation>
+    </message>
+    <message>
+        <source>Refresh available plugins</source>
+        <translation>Обновить список плагинов</translation>
+    </message>
+    <message>
+        <source>Install a plugin</source>
+        <translation>Установить плагин</translation>
+    </message>
+    <message>
+        <source>Uninstall a plugin</source>
+        <translation>Удалить плагин</translation>
+    </message>
+    <message>
+        <source>Change a plugin</source>
+        <translation>Изменить состояние плагина</translation>
+    </message>
+    <message>
+        <source>Open a section</source>
+        <translation>Открыть раздел</translation>
+    </message>
+    <message>
+        <source>Add an application</source>
+        <translation>Добавить приложение</translation>
+    </message>
+    <message>
+        <source>Edit an application</source>
+        <translation>Изменить приложение</translation>
+    </message>
+    <message>
+        <source>Remove an application from the library</source>
+        <translation>Убрать приложение из библиотеки</translation>
+    </message>
+    <message>
+        <source>Create a tag</source>
+        <translation>Создать тег</translation>
+    </message>
+    <message>
+        <source>Rename a tag</source>
+        <translation>Переименовать тег</translation>
+    </message>
+    <message>
+        <source>Remove a tag</source>
+        <translation>Удалить тег</translation>
+    </message>
+    <message>
+        <source>Create a filter</source>
+        <translation>Создать фильтр</translation>
+    </message>
+    <message>
+        <source>Edit a filter</source>
+        <translation>Изменить фильтр</translation>
+    </message>
+    <message>
+        <source>Delete a filter</source>
+        <translation>Удалить фильтр</translation>
+    </message>
+    <message>
+        <source>Create a scenario</source>
+        <translation>Создать сценарий</translation>
+    </message>
+    <message>
+        <source>Edit a scenario</source>
+        <translation>Изменить сценарий</translation>
+    </message>
+    <message>
+        <source>Delete a scenario</source>
+        <translation>Удалить сценарий</translation>
+    </message>
+    <message>
+        <source>Create a workspace</source>
+        <translation>Создать рабочее пространство</translation>
+    </message>
+    <message>
+        <source>Edit a workspace</source>
+        <translation>Изменить рабочее пространство</translation>
+    </message>
+    <message>
+        <source>Delete a workspace</source>
+        <translation>Удалить рабочее пространство</translation>
+    </message>
+    <message>
+        <source>View applications</source>
+        <translation>Просмотр приложений</translation>
+    </message>
+    <message>
+        <source>View workspaces</source>
+        <translation>Видеть рабочие пространства</translation>
+    </message>
+    <message>
+        <source>View scenarios</source>
+        <translation>Видеть сценарии</translation>
+    </message>
+    <message>
+        <source>View tags</source>
+        <translation>Просмотр тегов</translation>
+    </message>
+    <message>
+        <source>View filters</source>
+        <translation>Просмотр фильтров</translation>
+    </message>
+    <message>
+        <source>Review changes</source>
+        <translation>Проверка изменений</translation>
+    </message>
+    <message>
+        <source>Changes saved</source>
+        <translation>Изменения сохранены</translation>
+    </message>
+    <message>
+        <source>Request accepted</source>
+        <translation>Запрос принят</translation>
+    </message>
+    <message>
+        <source>Waiting for confirmation</source>
+        <translation>Ожидает подтверждения</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>Отменено</translation>
+    </message>
+    <message>
+        <source>Timed out</source>
+        <translation>Время ожидания истекло</translation>
+    </message>
+    <message>
+        <source>Check the result before trying again</source>
+        <translation>Проверьте результат перед повтором</translation>
+    </message>
+    <message>
+        <source>Access withdrawn</source>
+        <translation>Доступ отозван</translation>
+    </message>
+    <message>
+        <source>Permission required</source>
+        <translation>Нет разрешения</translation>
+    </message>
+    <message>
+        <source>Check the supplied details</source>
+        <translation>Проверьте введённые данные</translation>
+    </message>
+    <message>
+        <source>The selection changed</source>
+        <translation>Выбранный объект изменился</translation>
+    </message>
+    <message>
+        <source>Wait for the current action to finish</source>
+        <translation>Дождитесь завершения текущего действия</translation>
+    </message>
+    <message>
+        <source>Viewed</source>
+        <translation>Просмотрено</translation>
+    </message>
+    <message>
+        <source>Checking before launch</source>
+        <translation>Проверяем перед запуском</translation>
+    </message>
+    <message>
+        <source>Already up to date</source>
+        <translation>Уже настроено</translation>
+    </message>
+    <message>
+        <source>Already saved</source>
+        <translation>Уже сохранено</translation>
+    </message>
+    <message>
+        <source>Opened</source>
+        <translation>Открыто</translation>
+    </message>
+    <message>
+        <source>Searching</source>
+        <translation>Идёт поиск</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>Идёт проверка</translation>
+    </message>
+    <message>
+        <source>Refreshing</source>
+        <translation>Обновляем список</translation>
+    </message>
+    <message>
+        <source>Stopping</source>
+        <translation>Останавливаем</translation>
+    </message>
+    <message>
+        <source>Restart Fora.Deck to finish</source>
+        <translation>Перезапустите Fora.Deck</translation>
+    </message>
+    <message>
+        <source>Settings saved</source>
+        <translation>Настройки сохранены</translation>
+    </message>
+    <message>
+        <source>Installed and turned off</source>
+        <translation>Установлено, пока выключено</translation>
+    </message>
+    <message>
+        <source>Removed</source>
+        <translation>Удалено</translation>
+    </message>
+    <message>
+        <source>Access denied</source>
+        <translation>Нет доступа</translation>
+    </message>
+    <message>
+        <source>Window changed</source>
+        <translation>Окно изменилось</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>Недоступно</translation>
+    </message>
+    <message>
+        <source>Could not complete the action</source>
+        <translation>Не удалось выполнить действие</translation>
+    </message>
+    <message>
+        <source>Add tags %1</source>
+        <translation>Добавить теги %1</translation>
+    </message>
+    <message>
+        <source>Ignore saved launch options this time</source>
+        <translation>На этот раз не использовать сохранённые параметры</translation>
+    </message>
+    <message>
+        <source>Use once — %1</source>
+        <translation>Использовать один раз — %1</translation>
+    </message>
+    <message>
+        <source>New order</source>
+        <translation>Новый порядок</translation>
+    </message>
+    <message>
+        <source>Check which steps will wait for a connection before you save.</source>
+        <translation>Перед сохранением проверьте, какие шаги дождутся подключения.</translation>
+    </message>
+    <message>
+        <source>Also affects %1</source>
+        <translation>Также изменятся связи с %1</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>Подробнее</translation>
+    </message>
+</context>
+<context>
     <name>Automation</name>
     <message>
         <source>Readiness was lost. The application was not launched.</source>

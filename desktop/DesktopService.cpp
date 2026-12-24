@@ -230,6 +230,7 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
         if (settings.status() != QSettings::NoError)
             notify(QCoreApplication::translate("Fora.Deck", "Could not save discovery exclusions."));
     });
+    connect(worker, &Manager::applications_discovered, this, &DesktopService::applications_discovered);
     connect(worker, &Manager::discovery_report_ready, this, [this](const QString &report) {
         scan_report = report;
         emit discovery_report_changed();
@@ -256,8 +257,14 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
                     publish_result({id, preview_operation, operation_state::cancelled, {}});
                     return;
                 }
-                missing_records = removed;
-                pending_inventory = inventory_choices{records, {}, cleanup};
+                if (discovery_cancelled->additions_only) {
+                    // A client scan only offers new cards. Even unattended cleanup and metadata refresh stay local.
+                    missing_records.clear();
+                    pending_inventory = inventory_choices{};
+                } else {
+                    missing_records = removed;
+                    pending_inventory = inventory_choices{records, {}, cleanup};
+                }
                 present_catalog_preview(records, issues);
             });
     connect(worker, &Manager::undo_changed, this, [this](const bool available) {
@@ -863,7 +870,7 @@ quint64 DesktopService::request_launch_profile(const qint64 id, const QString &p
 }
 
 quint64 DesktopService::request_launch_mode(const qint64 id, const Application::launch_mode mode, const bool scenario,
-                                            const QString &profile) {
+                                            const QString &profile, const std::optional<one_shot_launch> &once) {
     if (!is_ready() || !id || profile_busy() || restart_pending)
         return 0;
     if (launching.contains(id)) {
@@ -874,13 +881,20 @@ quint64 DesktopService::request_launch_mode(const qint64 id, const Application::
         }
         return 0;
     }
+    auto checked = once;
+    if (scenario && scenario_authority) {
+        const auto *selected = model.find(id);
+        if (!selected || !scenario_authority->load())
+            return 0;
+        checked = one_shot_launch{*selected, {}, scenario_authority};
+    }
     launching.insert(id);
     const auto generation = scenario ? scenario_generation->load() : 0;
     return enqueue(
         "launch",
-        [id, mode, generation, token = scenario_generation, profile](Manager &worker) {
+        [id, mode, generation, token = scenario_generation, profile, once = std::move(checked)](Manager &worker) {
             const launch_context context{generation ? launch_origin::scenario : launch_origin::manual, generation};
-            worker.launch_record(id, mode, context, token, desktop_platform::launch_application, profile);
+            worker.launch_record(id, mode, context, token, desktop_platform::launch_application, profile, {}, once);
         },
         operation_error_source::platform);
 }
@@ -901,13 +915,22 @@ void DesktopService::terminate_application(const qint64 id) {
 }
 
 void DesktopService::open_folder(const qint64 id) {
+    request_application_folder(id, {});
+}
+
+quint64 DesktopService::request_application_folder(const qint64 id, const std::shared_ptr<std::atomic_bool> &active) {
     if (const auto *record = model.find(id);
         record && (Application::file_target(*record) || !record->installation_directory.isEmpty()))
-        enqueue(
+        return enqueue(
             "folder",
-            [path = record->installation_directory.isEmpty() ? record->path : record->installation_directory + "/."](
-                Manager &) { desktop_platform::open_folder(path); },
+            [path = record->installation_directory.isEmpty() ? record->path : record->installation_directory + "/.",
+             active](Manager &) {
+                if (active && !active->load())
+                    throw DiscoveryCancelled();
+                desktop_platform::open_folder(path);
+            },
             operation_error_source::platform);
+    return 0;
 }
 
 void DesktopService::run_scenario(const qint64 id) {
@@ -922,6 +945,13 @@ void DesktopService::run_scenario(const qint64 id) {
         return;
     }
     pending_scenario_id = id;
+    scenario_status = operation_state::ready;
+    running_scenario_id = 0;
+    scenario_run_generation = 0;
+    pending_steps.clear();
+    step_states.clear();
+    step_errors.clear();
+    emit scenario_steps_changed();
     emit scenario_changed(QCoreApplication::translate("Fora.Deck", "Checking scenario…"));
     check_scenario(id, true);
 }
@@ -997,6 +1027,7 @@ void DesktopService::check_scenario(const qint64 id, const bool force) {
             return;
         pending_scenario_id = 0;
         if (!issues.isEmpty()) {
+            scenario_status = operation_state::error;
             emit scenario_changed(QCoreApplication::translate("Fora.Deck", "Fix the scenario before running it:"));
             notify(QCoreApplication::translate("Fora.Deck", "Fix the scenario before running it:") + "\n" +
                    issues.first());
@@ -1032,9 +1063,10 @@ void DesktopService::next_scenario_step() {
 void DesktopService::cancel_scenario() {
     if (!is_scenario_active())
         return;
-    if (pending_scenario_id)
+    if (pending_scenario_id) {
         pending_scenario_id = 0;
-    else
+        scenario_status = operation_state::cancelled;
+    } else
         finish_scenario(operation_state::cancelled);
     emit scenario_changed(QCoreApplication::translate(
         "Fora.Deck", "The scenario stopped. Applications already opened will keep running."));
@@ -1290,6 +1322,10 @@ void DesktopService::preview_files(const QStringList &paths) {
 }
 
 void DesktopService::discover(const bool at_startup) {
+    begin_discovery(at_startup, false);
+}
+
+void DesktopService::begin_discovery(const bool at_startup, const bool additions_only) {
     if (is_discovering() || !is_ready() || profile_busy() || restart_pending)
         return;
     const bool registry = settings.value("sources/registry", true).toBool();
@@ -1300,6 +1336,7 @@ void DesktopService::discover(const bool at_startup) {
     }
     if (!begin_catalog_preview("discover", at_startup))
         return;
+    discovery_cancelled->additions_only = additions_only;
     scan_progress = {-1, 0, 0, QCoreApplication::translate("Fora.Deck", "Preparing the application list…")};
     emit discovery_changed();
     // Updates from both worker threads reach the UI only when the percentage or stage changes.
@@ -1337,8 +1374,8 @@ void DesktopService::discover(const bool at_startup) {
                 watcher->deleteLater();
                 return;
             }
-            const bool remove_without_icons =
-                !is_scenario_active() && settings.value("sources/remove_unavailable_without_icons", true).toBool();
+            const bool remove_without_icons = !discovery_cancelled->additions_only && !is_scenario_active() &&
+                                              settings.value("sources/remove_unavailable_without_icons", true).toBool();
             enqueue(
                 "discover",
                 [inventory = std::move(result), cancelled = discovery_cancelled, remove_without_icons](
@@ -1788,7 +1825,7 @@ bool DesktopService::validate_target_shortcut(const bool scenario, const qint64 
 }
 
 bool DesktopService::set_target_shortcut(const bool scenario, const qint64 id, const QKeySequence &sequence,
-                                         QString &error) {
+                                         QString &error, const std::shared_ptr<std::atomic_bool> &active) {
     if (!is_ready() || profile_busy() || restart_pending || pending_shortcut_request) {
         error = QCoreApplication::translate("Fora.Deck", "Wait for the current library operation to finish.");
         return false;
@@ -1836,7 +1873,9 @@ bool DesktopService::set_target_shortcut(const bool scenario, const qint64 id, c
     pending_shortcut_request = begin_operation("target_shortcut");
     enqueue(
         "target_shortcut",
-        [scenario, id, text = sequence.toString(QKeySequence::PortableText)](Manager &manager) {
+        [scenario, id, text = sequence.toString(QKeySequence::PortableText), active](Manager &manager) {
+            if (active && !active->load())
+                throw DiscoveryCancelled();
             manager.store->save_target_shortcut(scenario, id, text);
             manager.refresh();
         },

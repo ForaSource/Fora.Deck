@@ -34,6 +34,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <utility>
 
 #include "../sdk/foradeck/plugin_v1.h"
 #include "ApplicationPaths.h"
@@ -293,11 +294,7 @@ void show_authoring_tools(DesktopService &service, QWidget *parent) {
                               "muted"));
     auto *actions = new QHBoxLayout;
     try {
-        const auto image = application_paths::appimage_file();
-        const auto executable = image.isEmpty() ? QCoreApplication::applicationFilePath() : image;
-        const QJsonObject entry{{"command", QDir::toNativeSeparators(executable)}, {"args", QJsonArray{"--mcp"}}};
-        const QJsonObject configuration{{"mcpServers", QJsonObject{{"foradeck", entry}}}};
-        auto *config = new QPlainTextEdit(QString::fromUtf8(QJsonDocument(configuration).toJson()).trimmed());
+        auto *config = new QPlainTextEdit(PluginManager::mcp_configuration());
         config->setObjectName("plugin_mcp_config");
         config->setAccessibleName(message("MCP configuration"));
         config->setReadOnly(true);
@@ -632,6 +629,19 @@ struct PluginManager::Session {
     bool native_stop_pending = false;
 };
 
+QString PluginManager::mcp_configuration(const QString &connection) {
+    const auto image = application_paths::appimage_file();
+    const auto executable = image.isEmpty() ? QCoreApplication::applicationFilePath() : image;
+    QJsonArray args{"--mcp"};
+    if (!connection.isEmpty()) {
+        args.append("--connect");
+        args.append(connection);
+    }
+    const QJsonObject entry{{"command", QDir::toNativeSeparators(executable)}, {"args", args}};
+    const QJsonObject configuration{{"mcpServers", QJsonObject{{"foradeck", entry}}}};
+    return QString::fromUtf8(QJsonDocument(configuration).toJson()).trimmed();
+}
+
 PluginManager::PluginManager(DesktopService &service, QWidget &window, const bool startup_theme)
     : QObject(&window), service(service), window(window), approvals(approval_path(service), QSettings::IniFormat),
       profile_directory(QFileInfo(service.settings.fileName()).absolutePath()),
@@ -641,7 +651,12 @@ PluginManager::PluginManager(DesktopService &service, QWidget &window, const boo
     approvals.setFallbacksEnabled(false);
     if (service.settings.value(profile_settings::plugin_cleanup_pending).toBool())
         clear_profile_approvals();
-    connect(&market, &PluginMarket::downloaded, this, &PluginManager::install);
+    connect(&market, &PluginMarket::downloaded, this,
+            [this](const auto &plugin, const QByteArray &entry, const QByteArray &license) {
+                const auto check = std::exchange(market_approval, {});
+                if (!check || check())
+                    install(plugin, entry, license);
+            });
     connect(&service, &DesktopService::catalog_changed, this, &PluginManager::synchronize, Qt::QueuedConnection);
     connect(&service, &DesktopService::profile_state_changed, this, &PluginManager::synchronize, Qt::QueuedConnection);
     connect(&service, &DesktopService::profile_state_changed, this, [this] {
@@ -915,7 +930,7 @@ bool PluginManager::restore_entry(const plugin_package &package, const foradeck:
            QFile::rename(QFileInfo(verified.manifest_path).dir().filePath("main.js"), folder.filePath("main.js"));
 }
 
-void PluginManager::uninstall(const plugin_package &package) {
+void PluginManager::uninstall(const plugin_package &package, const std::function<bool()> &current) {
     const auto copy = plugin_background::copy_path(profile_directory, package.id);
     const bool has_image = !copy.isEmpty() && QFileInfo::exists(copy);
     const auto prompt = has_image ? message("Remove %1, its files and its saved background copy from this profile?")
@@ -923,7 +938,7 @@ void PluginManager::uninstall(const plugin_package &package) {
     if (!can_install() ||
         !ui_helpers::confirm(&window, message("Uninstall plugin"), prompt.arg(package.display_name(interface_language)),
                              message("Uninstall")) ||
-        !can_install())
+        !can_install() || (current && !current()))
         return;
     if (package.digest.isEmpty() ||
         approvals.value(setting_key(package, "market_digest")).toByteArray() != package.digest.toHex() ||
@@ -1204,7 +1219,7 @@ void PluginManager::request(const QString &id, const QString &method, const QJso
                  session.package.display_name(interface_language) + " (" + session.package.id + ")");
 }
 
-void PluginManager::set_enabled(const QString &id, const bool enabled) {
+void PluginManager::set_enabled(const QString &id, const bool enabled, const std::function<bool()> &current) {
     const auto index = std::ranges::find(packages, id, &plugin_package::id);
     if (index == packages.end() || !index->error.isEmpty() || profile_invalidated || profile_suspended)
         return;
@@ -1230,6 +1245,8 @@ void PluginManager::set_enabled(const QString &id, const bool enabled) {
         changes.insert(setting_key(package, "grants"), QVariant{});
         changes.insert(setting_key(package, "digest"), package.digest.toHex());
     }
+    if (current && !current())
+        return;
     if (package.kind == plugin_kind::javascript && !enabled)
         stop(id);
     if (!save_approvals(approvals, changes)) {

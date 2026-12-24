@@ -25,8 +25,10 @@ public:
     QString selected_theme() const;
     QList<QPair<QString, QString>> available_themes() const;
     QWidget *create_page(QWidget *parent);
+    static QString mcp_configuration(const QString &connection = {});
 
 private:
+    friend class AiService;
     struct Session;
     using Completion = std::function<void(const QJsonObject &)>;
     void clear_profile_approvals();
@@ -36,7 +38,7 @@ private:
     bool can_restore(const foradeck::plugin_package &package) const;
     bool restore_entry(const foradeck::plugin_package &package, const foradeck::market_plugin &plugin,
                        const QByteArray &entry, const QByteArray &license);
-    void uninstall(const foradeck::plugin_package &package);
+    void uninstall(const foradeck::plugin_package &package, const std::function<bool()> &current = {});
     void add_external_manifest(const QString &path);
     bool save_external_manifests(const QStringList &paths);
     void synchronize();
@@ -52,7 +54,7 @@ private:
     bool approved(const foradeck::plugin_package &package) const;
     QString setting_key(const foradeck::plugin_package &package, const QString &key) const;
     QSet<QString> grants(const foradeck::plugin_package &package) const;
-    void set_enabled(const QString &id, bool enabled);
+    void set_enabled(const QString &id, bool enabled, const std::function<bool()> &current = {});
     void edit_permissions(const foradeck::plugin_package &package, QWidget *parent);
     void set_grants(const foradeck::plugin_package &package, const QSet<QString> &values);
 
@@ -65,6 +67,7 @@ private:
     PluginPresentation presentation;
     PluginCatalog catalog;
     foradeck::PluginMarket market{this};
+    std::function<bool()> market_approval;
     QHash<QString, QString> errors;
     QSet<QString> attempted_native;
     std::map<QString, std::shared_ptr<Session>> sessions;

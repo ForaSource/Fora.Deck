@@ -1333,7 +1333,8 @@ void FileManager::save_files(QStringList paths, QObject *receiver, std::function
 }
 
 void FileManager::update_saved_files(QStringList paths, const bool saved, QObject *receiver,
-                                     std::function<void(file_save_result)> completed) {
+                                     std::function<void(file_save_result)> completed,
+                                     std::shared_ptr<std::atomic_bool> active) {
     const bool single = !completed;
     ++pending_saves;
     emit busy_changed();
@@ -1360,9 +1361,13 @@ void FileManager::update_saved_files(QStringList paths, const bool saved, QObjec
                     completed(std::move(outcome));
             });
     watcher->setFuture(QtConcurrent::run(
-        &query_pool, [database = database_path, paths = std::move(paths), saved, single]() mutable -> save_operation {
+        &query_pool,
+        [database = database_path, paths = std::move(paths), saved, single,
+         active = std::move(active)]() mutable -> save_operation {
             file_save_result result;
             try {
+                if (active && !active->load())
+                    throw DiscoveryCancelled();
                 normalize_saved_paths(paths);
                 if (single && saved && !accepts_file(paths.value(0))) {
                     result.rejected.insert(
@@ -1401,6 +1406,8 @@ void FileManager::update_saved_files(QStringList paths, const bool saved, QObjec
                     remove.next();
                 }
                 auto current = saved_paths(db.get());
+                if (active && !active->load())
+                    throw DiscoveryCancelled();
                 foradeck::sqlite_execute(db.get(), "COMMIT");
                 return {std::move(result), std::move(current)};
             } catch (const std::exception &error) {

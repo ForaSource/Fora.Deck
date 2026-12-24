@@ -90,8 +90,6 @@ class FileManager : public QObject {
     void start_scan(const QStringList &only_roots = {}, bool allow_volume_change = false);
     void check_sources();
     void schedule_refresh();
-    void update_saved_files(QStringList paths, bool saved, QObject *receiver,
-                            std::function<void(file_save_result)> completed = {});
 
 public:
     static constexpr int default_result_limit = 200;
@@ -121,6 +119,9 @@ public:
     void set_saved(const QString &path, bool saved);
     void inspect_saved_files(QStringList paths, QObject *receiver, std::function<void(file_save_result)> completed);
     void save_files(QStringList paths, QObject *receiver, std::function<void(file_save_result)> completed);
+    void update_saved_files(QStringList paths, bool saved, QObject *receiver,
+                            std::function<void(file_save_result)> completed = {},
+                            std::shared_ptr<std::atomic_bool> active = {});
     static QString saved_path_identity(const QString &path);
     void restore_metadata(const QVariantMap &values);
     const QVariantMap &metadata_values() const { return metadata; }

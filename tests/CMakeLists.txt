@@ -30,6 +30,10 @@ target_link_libraries(plugin_catalog_test PRIVATE foradeck_desktop)
 foradeck_add_test(mcp_test mcp_test.cpp)
 target_compile_definitions(mcp_test PRIVATE FORADECK_BINARY="$<TARGET_FILE:foradeck>")
 add_dependencies(mcp_test foradeck)
+foradeck_add_test(assistant_test assistant_test.cpp)
+target_link_libraries(assistant_test PRIVATE foradeck_desktop)
+target_compile_definitions(assistant_test PRIVATE FORADECK_BINARY="$<TARGET_FILE:foradeck>")
+add_dependencies(assistant_test foradeck)
 if(WIN32)
     add_test(NAME plugin_manual_test
             COMMAND ${CMAKE_COMMAND} -E compare_files "${PROJECT_SOURCE_DIR}/docs/plugin-authoring.md"

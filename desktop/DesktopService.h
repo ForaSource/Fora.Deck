@@ -31,6 +31,7 @@ class DesktopService : public QObject {
     Q_PROPERTY(bool ready READ is_ready NOTIFY catalog_changed)
 private:
     friend class PluginCatalog;
+    friend class AiService;
     std::shared_ptr<std::atomic<quint64>> catalog_profile_revision = std::make_shared<std::atomic<quint64>>(0);
     std::shared_ptr<std::atomic<quint64>> request_sequence = std::make_shared<std::atomic<quint64>>(0);
     QThread worker_thread;
@@ -66,6 +67,7 @@ private:
     operation_state scenario_status = operation_state::ready;
     quint64 scenario_request_id = 0;
     std::shared_ptr<std::atomic<quint64>> scenario_generation = std::make_shared<std::atomic<quint64>>(0);
+    std::shared_ptr<std::atomic_bool> scenario_authority;
     QSet<qint64> launching;
     QHash<quint64, qint64> workspace_launches;
     operation_state discovery_state = operation_state::ready;
@@ -134,6 +136,7 @@ private:
     void finish_scenario(operation_state state, const operation_error &error = {});
     void next_scenario_step();
     bool begin_catalog_preview(const QString &operation, bool at_startup = false);
+    void begin_discovery(bool at_startup, bool additions_only);
     void present_catalog_preview(QVector<app_record> records, QVector<discovery_issue> issues = {});
 
 public:
@@ -263,9 +266,10 @@ public:
     void sync_process_monitoring();
     quint64 request_launch(qint64 id, bool new_instance = false, bool scenario = false);
     quint64 request_launch_mode(qint64 id, Application::launch_mode mode, bool scenario = false,
-                                const QString &profile = {});
+                                const QString &profile = {}, const std::optional<one_shot_launch> &once = {});
     quint64 request_launch_profile(qint64 id, const QString &profile);
     Q_INVOKABLE void open_folder(qint64 id);
+    quint64 request_application_folder(qint64 id, const std::shared_ptr<std::atomic_bool> &active);
     quint64 save_filter(saved_filter record);
     void remove_filter(qint64 id);
     void apply_filter(const saved_filter &record);
@@ -274,7 +278,8 @@ public:
     void record_file_use(const QString &path);
     QKeySequence target_shortcut(bool scenario, qint64 id) const;
     bool validate_target_shortcut(bool scenario, qint64 id, const QKeySequence &sequence, QString &error) const;
-    bool set_target_shortcut(bool scenario, qint64 id, const QKeySequence &sequence, QString &error);
+    bool set_target_shortcut(bool scenario, qint64 id, const QKeySequence &sequence, QString &error,
+                             const std::shared_ptr<std::atomic_bool> &active = {});
     bool validate_shortcuts(const QVariantMap &values, QString &error) const;
     void notify(const QString &message);
 
@@ -303,6 +308,7 @@ signals:
     void discovery_changed();
     void discovery_progress_changed();
     void discovery_report_changed();
+    void applications_discovered(const QVector<qint64> &ids);
     void launch_succeeded();
     void application_launch_finished(qint64 id, const operation_result &result);
     void scenario_changed(const QString &status);

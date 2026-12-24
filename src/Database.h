@@ -69,9 +69,9 @@ public:
     void remove_application(qint64 id);
     void remove_applications(const QVector<qint64> &ids, const catalog_write_check &check = {});
     bool can_undo_removal() const { return !last_removal.catalog.applications.isEmpty(); }
-    void undo_removal();
+    void undo_removal(const catalog_write_check &check = {});
     void update_metadata(const QVector<qint64> &ids, const QStringList &add_tags, const QStringList &remove_tags,
-                         int favorite);
+                         int favorite, const catalog_write_check &check = {});
     void save_tag(const QString &old_name, const QString &new_name, const catalog_write_check &check = {});
     void save_filter(const saved_filter &record, const catalog_write_check &check = {});
     void remove_filter(qint64 id, const catalog_write_check &check = {});
