@@ -18,7 +18,7 @@ public:
     explicit SystemMonitor(DesktopService &service, std::unique_ptr<WorkspaceWindowBackend> backend);
     ~SystemMonitor() override;
 
-    void show_panel(QWidget *parent);
+    QWidget *create_page(QWidget *parent);
     bool set_history_minutes(int minutes);
     void set_observing(bool enabled);
     void refresh(bool include_windows = false);

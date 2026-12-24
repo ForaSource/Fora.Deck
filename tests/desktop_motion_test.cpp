@@ -4724,6 +4724,123 @@ private slots:
         QCOMPARE(targets->currentIndex().data().toString(), renamed.name);
     }
 
+    void activity_page_and_running_application_charts() {
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        app_record record;
+        record.name = "Studio Example";
+        record.path = QCoreApplication::applicationFilePath();
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.model.rowCount(), 1);
+        QTRY_VERIFY(service.model.at(0).running);
+        desktop.window->resize(1440, 900);
+        service.select(service.model.at(0).id);
+        auto *details = desktop.window->findChild<QScrollArea *>("details");
+        QVERIFY(details);
+        auto *cpu = details->findChild<QAbstractButton *>("application_cpu_chart");
+        auto *memory = details->findChild<QAbstractButton *>("application_memory_chart");
+        QVERIFY(cpu && memory);
+        QTRY_VERIFY(cpu->isVisible() && memory->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!cpu->accessibleName().contains(QStringLiteral("—")), 8000);
+        QVERIFY(!memory->accessibleName().contains(QStringLiteral("—")));
+        QVERIFY(cpu->geometry().bottom() < memory->geometry().top());
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_CAPTURES")) {
+            QSignalSpy ticks(&service, &DesktopService::processes_sampled);
+            QTRY_VERIFY_WITH_TIMEOUT(ticks.size() >= 3, 11000);
+        }
+        capture_widget(details, "application-usage.png");
+        cpu->setFocus();
+        QTest::keyClick(cpu, Qt::Key_Return);
+        QVERIFY(cpu->isChecked() && !memory->isVisible());
+        QTRY_COMPARE(cpu->height(), cpu->sizeHint().height());
+        QTRY_VERIFY(cpu->parentWidget()->rect().contains(cpu->geometry()));
+        capture_widget(details, "application-cpu-expanded.png");
+        QTest::keyClick(cpu, Qt::Key_Space);
+        QVERIFY(!cpu->isChecked() && memory->isVisible());
+        auto *nav = desktop.window->findChild<QScrollArea *>("navigation");
+        QVERIFY(nav);
+        QStringList sections;
+        QPushButton *activity = nullptr;
+        for (auto *button : nav->widget()->findChildren<QPushButton *>(QString{}, Qt::FindDirectChildrenOnly)) {
+            const auto section = button->property("navigation_section").toString();
+            if (!section.isEmpty())
+                sections.append(section);
+            if (section == "system_monitor")
+                activity = button;
+        }
+        QVERIFY(activity);
+        QCOMPARE(sections.count("system_monitor"), 1);
+        QCOMPARE(sections.indexOf("system_monitor"), sections.indexOf("running") + 1);
+        QTest::keyClick(activity, Qt::Key_Space);
+        auto *page = desktop.window->findChild<QWidget *>("system_monitor");
+        QVERIFY(page && !page->isWindow() && page->window() == desktop.window.get());
+        QTRY_VERIFY(page->isVisible() && activity->isChecked() && !details->isVisible());
+        QVERIFY(!desktop.window->findChild<QLineEdit *>("search_input")->isVisible());
+        auto *filter = page->findChild<QLineEdit *>("monitor_filter");
+        auto *tree = page->findChild<QTreeWidget *>("monitor_table");
+        auto *usage = page->findChild<QAbstractButton *>("monitor_cpu_chart");
+        auto *ram = page->findChild<QAbstractButton *>("monitor_memory_chart");
+        auto *history = page->findChild<QComboBox *>("monitor_history");
+        auto *timeline = page->findChild<QSlider *>();
+        QVERIFY(filter && tree && usage && ram && history && timeline);
+        const auto five = history->findData(5);
+        QVERIFY(five >= 0);
+        emit history->activated(five);
+        desktop.trigger("focus_search");
+        QTRY_VERIFY(filter->hasFocus());
+        filter->setText(QFileInfo(record.path).fileName());
+        QTRY_VERIFY(tree->topLevelItemCount() > 0);
+        QCOMPARE(tree->topLevelItem(0)->text(0), record.name);
+        QVERIFY(!tree->topLevelItem(0)->icon(0).isNull());
+        filter->setText(record.name);
+        QTRY_VERIFY_WITH_TIMEOUT(usage->accessibleName().contains('%'), 8000);
+        QCOMPARE(tree->topLevelItemCount(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(timeline->maximum() >= 2, 8000);
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_CAPTURES"))
+            QTRY_VERIFY_WITH_TIMEOUT(timeline->maximum() >= 6, 15000);
+        QVERIFY(usage->isVisible() && ram->isVisible());
+        QVERIFY(!usage->geometry().intersects(ram->geometry()));
+        capture_widget(desktop.window.get(), "system-activity.png");
+        timeline->setValue(0);
+        QCOMPARE(tree->topLevelItemCount(), 1);
+        QVERIFY(tree->topLevelItem(0)->text(0).contains(record.name));
+        QCOMPARE(tree->topLevelItem(0)->childCount(), 0);
+        timeline->setValue(timeline->maximum());
+        desktop.window->resize(960, 640);
+        QCoreApplication::processEvents();
+        QVERIFY(!usage->geometry().intersects(ram->geometry()));
+        capture_widget(desktop.window.get(), "system-activity-narrow.png");
+        QTest::mouseClick(ram, Qt::LeftButton);
+        QTRY_VERIFY(ram->isChecked() && !usage->isVisible());
+        QTRY_COMPARE(ram->width(), ram->parentWidget()->width());
+        QTRY_COMPARE(ram->height(), ram->sizeHint().height());
+        QTRY_VERIFY(ram->parentWidget()->rect().contains(ram->geometry()));
+        capture_widget(desktop.window.get(), "system-memory-expanded.png");
+        QTest::keyClick(ram, Qt::Key_Space);
+        QTRY_VERIFY(!ram->isChecked() && usage->isVisible());
+        service.navigate("library");
+        QTRY_VERIFY(!page->isVisible());
+        desktop.window->hide();
+        desktop.trigger("system_monitor");
+        QTRY_VERIFY(desktop.window->isVisible() && page->isVisible());
+        QVERIFY(!desktop.window->findChild<QDialog *>("system_monitor"));
+        desktop.window->resize(1440, 900);
+        service.navigate("library");
+        service.select(service.model.at(0).id);
+        service.settings.setValue("monitoring/cpu", false);
+        emit service.appearance_changed();
+        QTRY_VERIFY(!cpu->isVisible() && memory->isVisible());
+        service.settings.setValue("monitoring/memory", false);
+        emit service.appearance_changed();
+        QTRY_VERIFY(!memory->isVisible());
+    }
+
     void protected_ai_preferences_and_activity_button() {
         QTranslator translator;
         if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
@@ -4853,7 +4970,9 @@ private slots:
                 monitor = widget->findChild<QToolButton *>("overlay_monitor");
         QVERIFY(monitor);
         QTest::keyClick(monitor, Qt::Key_Space);
-        QTRY_VERIFY(desktop.window->findChild<QDialog *>("system_monitor"));
+        QTRY_COMPARE(service.section(), "system_monitor");
+        auto *page_content = desktop.window->findChild<QWidget *>("system_monitor");
+        QVERIFY(page_content && !page_content->isWindow() && page_content->isVisible());
     }
 
     void settings_build_each_page_on_demand_and_preserve_unvisited_values() {

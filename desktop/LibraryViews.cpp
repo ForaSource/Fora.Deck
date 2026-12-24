@@ -58,6 +58,7 @@
 #include "SearchTools.h"
 #include "SelectionButton.h"
 #include "UiHelpers.h"
+#include "usage_charts.h"
 #include "WorkspacesView.h"
 
 namespace {
@@ -677,6 +678,7 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         {"library", QCoreApplication::translate("Fora.Deck", "Library"), "library"},
         {"favorites", QCoreApplication::translate("Fora.Deck", "Favorites"), "favorite"},
         {"running", QCoreApplication::translate("Fora.Deck", "Running applications"), "running"},
+        {"system_monitor", QCoreApplication::translate("SystemMonitor", "System activity"), "activity"},
         {"scenarios", QCoreApplication::translate("Fora.Deck", "Scenarios"), "scenarios"},
         {"workspaces", QCoreApplication::translate("Workspaces", "Workspaces"), "workspaces"},
         {"files", QCoreApplication::translate("Fora.Deck", "My files"), "saved_file"},
@@ -934,8 +936,6 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
             service->remove_tag(tag);
     });
     layout->addSpacing(8);
-    if (auto *monitor = context.actions.value("system_monitor"))
-        layout->addWidget(action_button(monitor, true));
     layout->addWidget(action_button(context.actions.value("settings"), true));
     layout->addWidget(action_button(context.actions.value("tutorial"), true));
     rebuild();
@@ -1168,6 +1168,13 @@ QWidget *search_bar(const ui_context &context, QWidget *const parent) {
             reveal_search();
     });
     QObject::connect(context.actions.value("focus_search"), &QAction::triggered, search, [=] {
+        if (service->section() == "system_monitor") {
+            if (auto *filter = widget->window()->findChild<QLineEdit *>("monitor_filter")) {
+                filter->setFocus();
+                filter->selectAll();
+                return;
+            }
+        }
         reveal_search();
         search->setFocus();
         search->selectAll();
@@ -2081,14 +2088,21 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
     auto *terminate = action_button(context.actions.value("terminate"));
     terminate->setProperty("danger", true);
     root->addWidget(terminate);
-    auto *process_usage = label({}, "muted");
+    auto *process_usage = new UsageCharts(UsageCharts::scope::application);
     process_usage->setObjectName("application_process_usage");
-    process_usage->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    process_usage->setMinimumWidth(0);
-    process_usage->setToolTip(QCoreApplication::translate(
+    process_usage->setAccessibleDescription(QCoreApplication::translate(
         "Fora.Deck",
         "CPU is a percentage of total processor capacity. RAM is the sum of resident memory of matching processes."));
     root->addWidget(process_usage);
+    const auto show_usage = [=](const app_record *record, qint64 time) {
+        process_usage->set_application(service->restart_required() ? nullptr : record,
+                                       service->settings.value("monitoring/cpu", true).toBool(),
+                                       service->settings.value("monitoring/memory", true).toBool(), time);
+    };
+    QObject::connect(service, &DesktopService::processes_sampled, process_usage, [=](qint64 time) {
+        if (process_usage->isVisible())
+            show_usage(service->selected(), time);
+    });
     root->addSpacing(8);
     auto *activity = new QHBoxLayout;
     activity->setSpacing(16);
@@ -2416,8 +2430,7 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
         }
         name->setText(record ? record->name : QCoreApplication::translate("Fora.Deck", "Select an application"));
         terminate->setVisible(record && record->running);
-        process_usage->setText(record ? service->model.process_usage(*record) : QString{});
-        process_usage->setVisible(!process_usage->text().isEmpty());
+        show_usage(record, 0);
         status->setText(record ? record->running     ? QCoreApplication::translate("Fora.Deck", "● Running")
                                  : record->available ? QCoreApplication::translate("Fora.Deck", "Not running")
                                  : record->volume_unavailable

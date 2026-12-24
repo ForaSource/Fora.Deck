@@ -75,6 +75,7 @@ signals:
     void paths_inspected(quint64 request_id, const QVector<path_relocation> &changes);
     void profile_replaced(const QString &recovery_path, bool previous_autostart);
     void state_changed(const QVector<app_record> &applications);
+    void processes_sampled(qint64 timestamp_ms);
     void result(const operation_result &result);
     void resolved(quint64 request_id, const QString &requested_path, const app_record &record);
     void application_saved(quint64 request_id, qint64 id);

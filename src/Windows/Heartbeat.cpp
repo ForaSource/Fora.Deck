@@ -2,16 +2,21 @@
 #include <tlhelp32.h>
 
 #include <bit>
+#include <cfgmgr32.h>
+#include <cwchar>
 #include <iterator>
 #include <memory>
 #include <psapi.h>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QRegularExpression>
+#include <QtEndian>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 #include <utility>
+#include <winioctl.h>
 
 #include "Application.h"
 #include "Heartbeat.h"
@@ -19,6 +24,79 @@
 
 namespace {
 using unique_handle = std::unique_ptr<void, decltype(&CloseHandle)>;
+
+// MinGW does not ship emi.h. Read the EMI wire format by offset because V2 channel
+// records are variable-length and the next channel need not be DWORD-aligned.
+bool read_meter(HANDLE meter, DWORD function, void *output, DWORD size) {
+    DWORD received = 0;
+    return DeviceIoControl(meter, CTL_CODE(FILE_DEVICE_UNKNOWN, function, METHOD_BUFFERED, FILE_READ_ACCESS), nullptr,
+                           0, output, size, &received, nullptr) &&
+           received == size;
+}
+
+void read_packages(HANDLE meter, const QString &device, Heartbeat::package_energy &result) {
+    USHORT version = 0;
+    DWORD size = 0;
+    if (!read_meter(meter, 0, &version, sizeof(version)) || (version != 1 && version != 2) ||
+        !read_meter(meter, 1, &size, sizeof(size)) || size < 72 || size > 65536)
+        return;
+    QByteArray metadata(size, Qt::Uninitialized);
+    if (!read_meter(meter, 2, metadata.data(), size))
+        return;
+    const auto *data = metadata.constData();
+    // Both headers contain two WCHAR[16] strings and a USHORT hardware revision.
+    // V1 starts with the unit and ends with a name. V2 ends with a count and a channel array.
+    const int count = version == 1 ? 1 : qFromLittleEndian<quint16>(data + 66);
+    if (!count || count > 1024)
+        return;
+    struct measurement {
+        quint64 energy;
+        quint64 time;
+    };
+    QVector<measurement> values(count);
+    if (!read_meter(meter, 3, values.data(), static_cast<DWORD>(count * sizeof(measurement))))
+        return;
+    static const QRegularExpression package(QStringLiteral("^RAPL_Package[0-9]+_PKG$"));
+    qsizetype offset = 68;
+    for (int i = 0; i < count; ++i) {
+        if (version == 2 && offset + 6 > metadata.size())
+            return;
+        const auto unit = qFromLittleEndian<quint32>(data + (version == 1 ? 0 : offset));
+        const auto bytes = qFromLittleEndian<quint16>(data + (version == 1 ? 70 : offset + 4));
+        offset = version == 1 ? 72 : offset + 6;
+        if (bytes % 2 || offset + bytes > metadata.size())
+            return;
+        const auto name =
+            QString::fromUtf16(reinterpret_cast<const char16_t *>(data + offset), bytes / 2).section(QChar::Null, 0, 0);
+        offset += bytes;
+        // Unit 0 is picowatt-hours. Exclude individual cores, integrated graphics and DRAM.
+        if (unit == 0 && (package.match(name).hasMatch() || name == "Current Socket Energy"))
+            result.insert(device + '/' + name, {values[i].energy * 3.6e-9, values[i].time});
+    }
+}
+
+Heartbeat::package_energy package_counters() {
+    GUID energy_meter{0x45bd8344, 0x7ed6, 0x49cf, {0xa4, 0x40, 0xc2, 0x76, 0xc9, 0x33, 0xb0, 0x53}};
+    Heartbeat::package_energy result;
+    ULONG length = 0;
+    if (CM_Get_Device_Interface_List_SizeW(&length, &energy_meter, nullptr, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) !=
+            CR_SUCCESS ||
+        length < 2 || length > 1024 * 1024)
+        return {};
+    QVector<wchar_t> paths(length);
+    if (CM_Get_Device_Interface_ListW(&energy_meter, nullptr, paths.data(), length,
+                                      CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS)
+        return {};
+    for (const auto *path = paths.constData(); *path; path += std::wcslen(path) + 1) {
+        const auto raw =
+            CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (raw != INVALID_HANDLE_VALUE) {
+            const unique_handle meter(raw, &CloseHandle);
+            read_packages(meter.get(), QString::fromWCharArray(path), result);
+        }
+    }
+    return result;
+}
 
 quint64 ticks(const FILETIME &time) {
     return (quint64(time.dwHighDateTime) << 32) | time.dwLowDateTime;
@@ -174,6 +252,8 @@ Heartbeat::process_snapshot Heartbeat::sample_processes(const QVector<app_record
 
 Heartbeat::system_sample Heartbeat::sample_system(const bool memory, const bool cpu) {
     system_sample result;
+    if (cpu)
+        result.packages = package_counters();
     FILETIME idle{}, kernel{}, user{};
     if (cpu && GetActiveProcessorGroupCount() > 1) {
         // GetSystemTimes covers only the calling thread's primary group on these machines.

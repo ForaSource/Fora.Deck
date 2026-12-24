@@ -123,6 +123,9 @@ QIcon appearance::icon(const QString &name, const QColor &requested_color, const
             painter.drawPoint(QPointF(4, y));
             painter.drawLine(QPointF(9, y), QPointF(21, y));
         }
+    } else if (name == "activity") {
+        painter.drawPolyline(QPolygonF{QPointF(2, 13), QPointF(6, 13), QPointF(9, 4), QPointF(14, 20), QPointF(17, 10),
+                                       QPointF(19, 13), QPointF(22, 13)});
     } else if (name == "running") {
         painter.drawRoundedRect(QRectF(3, 3, 13, 12), 2, 2);
         painter.drawRoundedRect(QRectF(8, 9, 13, 12), 2, 2);

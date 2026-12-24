@@ -166,7 +166,7 @@ if(WIN32)
             NOMINMAX WIN32_LEAN_AND_MEAN
             WINVER=0x0A00 _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000000
     )
-    target_link_libraries(foradeck_core PUBLIC version shell32 advapi32 ole32 uuid)
+    target_link_libraries(foradeck_core PUBLIC version shell32 advapi32 ole32 uuid PRIVATE cfgmgr32)
 else()
     target_sources(foradeck_core PRIVATE
             src/Linux/Application.cpp
@@ -207,6 +207,7 @@ add_library(foradeck_desktop STATIC
         desktop/localization.h desktop/localization.cpp
         desktop/LibraryModel.h desktop/LibraryModel.cpp
         desktop/system_monitor.h desktop/system_monitor.cpp
+        desktop/usage_charts.h desktop/usage_charts.cpp
         desktop/SearchTools.h desktop/SearchTools.cpp
         desktop/SearchResults.h desktop/SearchResults.cpp
         desktop/SearchOverlay.h desktop/SearchOverlay.cpp

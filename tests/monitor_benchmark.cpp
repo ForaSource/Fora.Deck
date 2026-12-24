@@ -1,11 +1,12 @@
 #include <algorithm>
 #include <QApplication>
-#include <QDialog>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QTimer>
+#include <QVBoxLayout>
+#include <QWidget>
 
 #include "appearance.h"
 #include "Database.h"
@@ -65,6 +66,10 @@ bool measure(QTextStream &output, int records) {
     QWidget parent;
     appearance::apply(service.settings);
     auto &monitor = SystemMonitor::for_service(service);
+    auto *layout = new QVBoxLayout(&parent);
+    auto *panel = monitor.create_page(&parent);
+    layout->addWidget(panel);
+    parent.resize(960, 720);
     // Each phase includes the regular library heartbeat. Avoid measuring a cold database or a stale panel.
     for (const auto duration : {-1, 0, 5, 60}) {
         if (!monitor.set_history_minutes(qMax(duration, 0)))
@@ -86,16 +91,15 @@ bool measure(QTextStream &output, int records) {
         const auto cpu = 100.0 * (after.cpu_seconds - before.cpu_seconds) / capacity;
         const auto kept = monitor.history(0, 0).value("total").toInt();
         elapsed.restart();
-        monitor.show_panel(&parent);
-        auto *panel = parent.findChild<QDialog *>("system_monitor");
-        if (!panel || panel->grab().isNull())
+        parent.show();
+        if (!panel->isVisible() || panel->grab().isNull())
             return false;
         const auto first_paint = elapsed.elapsed();
         if (!wait_until([&] { return monitor.running(0, 1, true).value("windows_ready").toBool(); }))
             return false;
         const auto ready = elapsed.elapsed();
-        panel->close();
-        if (!wait_until([&] { return !parent.findChild<QDialog *>("system_monitor"); }))
+        parent.hide();
+        if (panel->isVisible())
             return false;
         output << records << ',' << duration << ',' << end.processes.size() << ',' << time << ',' << cpu << ','
                << after.memory_bytes << ',' << kept << ',' << first_paint << ',' << ready << Qt::endl;

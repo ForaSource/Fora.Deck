@@ -686,7 +686,30 @@ Heartbeat::process_sample read_process_sample(const quint32 pid, const bool memo
     return sample;
 }
 
+Heartbeat::package_energy package_counters() {
+    // Only physical packages. Child zones (cores, uncore) and the MMIO mirror would double count.
+    const QDir powercap("/sys/class/powercap");
+    Heartbeat::package_energy result;
+    for (const auto &zone : powercap.entryList({"intel-rapl:*"}, QDir::Dirs)) {
+        if (zone.count(':') != 1)
+            continue;
+        QFile name(powercap.filePath(zone + "/name"));
+        if (!name.open(QIODevice::ReadOnly) || !name.readLine(64).startsWith("package-"))
+            continue;
+        QFile energy(powercap.filePath(zone + "/energy_uj"));
+        if (!energy.open(QIODevice::ReadOnly))
+            return {};
+        bool ok = false;
+        const auto microjoules = energy.readLine(64).trimmed().toULongLong(&ok);
+        if (!ok)
+            return {};
+        result.insert(zone, {microjoules / 1000000.0});
+    }
+    return result;
+}
+
 void read_system_cpu(Heartbeat::system_sample &sample) {
+    sample.packages = package_counters();
     const auto ticks = sysconf(_SC_CLK_TCK);
     QFile cpu("/proc/stat");
     if (ticks <= 0 || !cpu.open(QIODevice::ReadOnly))

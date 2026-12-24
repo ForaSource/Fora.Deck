@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <limits>
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QImage>
 #include <QJsonArray>
@@ -33,7 +34,7 @@ void Manager::initialize(const quint64 id) {
         emit first_run_loaded(store->is_first_run());
         refresh();
         monitor = new QTimer(this);
-        monitor->setInterval(2500);
+        monitor->setInterval(UsageHistory::interval_ms);
         connect(monitor, &QTimer::timeout, this, [this] { poll(); });
         monitor->start();
         emit result({id, "library", operation_state::ready, {}});
@@ -220,6 +221,7 @@ void Manager::poll(const bool force) {
             record.memory_bytes = -1;
         }
         emit state_changed(catalog.applications);
+        emit processes_sampled(QDateTime::currentMSecsSinceEpoch());
         if (monitor_state != operation_state::error) {
             monitor_request_id = ++*request_sequence;
             emit result({monitor_request_id, "monitor", operation_state::error,
@@ -277,6 +279,8 @@ void Manager::poll(const bool force) {
         last_missing_volumes = missing_volumes;
         emit state_changed(catalog.applications);
     }
+    // Flat traces need a timestamp even when none of the catalog values changed.
+    emit processes_sampled(QDateTime::currentMSecsSinceEpoch());
 }
 
 void Manager::save_application(const app_record &record, const catalog_write_check &check) {

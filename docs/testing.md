@@ -38,7 +38,7 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 | `mcp_test` | Runs the actual `--mcp` process with isolated data directories. Checks handshake and discovery, descriptors, resource access, SDK parity, frame bounds and error recovery. |
 | `assistant_test` | Checks tool grants, a paired stdio client, transactional edits, one-time arguments, deduplication, cancellation, settings and local response fixtures for both providers. |
 | `automation_test` | Covers recording controls, readiness, dependencies, sign-in consent, migration and restoration. Windows also uses two disposable native clients. |
-| `system_monitor_test` | Exercises whole-system sampling, process identity, bounded history, window selection and action checks with controlled child processes. |
+| `system_monitor_test` | Exercises whole-system sampling, package energy deltas, chart visibility, process identity, bounded history, window selection and action checks with controlled child processes. |
 | `plugin_manual_test` (Windows) | Compares the manual beside `foradeck.exe` byte for byte with the [plugin authoring guide](plugin-authoring.md). |
 
 The interactive checks below cover OS integrations such as installers, mounted drives and desktop sessions.

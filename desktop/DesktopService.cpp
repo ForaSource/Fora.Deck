@@ -309,6 +309,7 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
         emit selection_changed();
         emit selections_changed();
     });
+    connect(worker, &Manager::processes_sampled, this, &DesktopService::processes_sampled);
     connect(worker, &Manager::state_changed, this, [this](const QVector<app_record> &applications) {
         const bool availability_changed =
             std::any_of(applications.cbegin(), applications.cend(), [this](const auto &app) {

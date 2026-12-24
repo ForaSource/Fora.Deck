@@ -67,8 +67,8 @@ an unknown exclusion hides nothing. If an app is missing from results, clear the
 
 ## Running applications
 
-Choose [**System activity**](monitoring.md) in the sidebar, tray menu or quick search for an overview of
-the whole computer. It also works with an empty library. You can enable a limited history in that panel.
+Choose [**System activity**](monitoring.md) below **Running applications** for charts of the whole computer
+and a searchable list of applications. This works even with an empty library.
 
 The **Running applications** section lists monitored catalog entries. Running entries show current CPU and RAM
 usage in cards, details and tooltips. Values refresh about every 2.5 seconds. CPU is a percentage of total logical
@@ -76,6 +76,10 @@ processor capacity measured between samples; the first reading needs two samples
 memory (Windows working sets or Linux RSS) of matching processes; shared pages can be counted more than once.
 An em dash means a measurement is unavailable. Monitoring covers processes matched by the existing application
 identity, rather than every descendant or helper executable.
+
+Select a running app to see its CPU and memory charts below **Terminate** in **Details**. Each chart
+shows up to a minute of readings for the selected app. Click it or press Space or Enter to expand or
+collapse it. Switching apps starts a new trace. On a narrow window, use the **Details** action.
 
 **Settings → General → Running applications** has independent **Show memory usage** and **Show CPU usage**
 switches, both enabled by default. Save settings to apply them without restarting; disabling a metric also stops

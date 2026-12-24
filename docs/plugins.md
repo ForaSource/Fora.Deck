@@ -197,7 +197,7 @@ and `accent` and `accentText` while a valid drag is over the zone.
 
 A theme can set `icons.color` for built-in glyphs that use the default icon color and for inactive
 navigation icons. `icons.selectedColor` colors the active navigation icon. `icons.colors` can override
-individual built-in glyphs by name, such as `library`, `favorite`, `running`, `scenarios`, `workspaces`,
+individual built-in glyphs by name, such as `library`, `favorite`, `running`, `activity`, `scenarios`, `workspaces`,
 `saved_file` and `plugin`. The selected navigation color takes precedence when present. Catalog icons
 from applications, files and websites keep their original artwork.
 

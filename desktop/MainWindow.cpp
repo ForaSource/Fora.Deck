@@ -84,7 +84,8 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
     body->setSpacing(0);
     auto *search_bar = context.registry->create("search_bar", context, center);
     body->addWidget(search_bar);
-    body->addSpacing(20);
+    auto *search_gap = new QSpacerItem(0, 20, QSizePolicy::Minimum, QSizePolicy::Fixed);
+    body->addSpacerItem(search_gap);
     auto *pages = new QStackedWidget;
     pages->addWidget(context.registry->create("library", context, pages));
     pages->addWidget(context.registry->create("scenarios", context, pages));
@@ -102,6 +103,7 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
         plugin_page = new PluginPageView;
         pages->addWidget(plugin_page);
     }
+    const int monitor_index = pages->addWidget(SystemMonitor::for_service(*service).create_page(pages));
     auto *transition = new PageTransition(pages);
     body->addWidget(transition, 1);
     auto *notice = new NotificationBanner(*context.settings, 20);
@@ -161,9 +163,11 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
             body);
     const auto show_section = [=] {
         const auto section = service->section();
-        const bool show_search = section != "workspaces" && !is_plugin_section(section);
-        if (search_bar->isHidden() == show_search)
+        const bool show_search = section != "workspaces" && section != "system_monitor" && !is_plugin_section(section);
+        if (search_bar->isHidden() == show_search) {
+            search_gap->changeSize(0, show_search ? 20 : 0, QSizePolicy::Minimum, QSizePolicy::Fixed);
             search_bar->setVisible(show_search);
+        }
         if (plugin_page && section.startsWith("plugin:")) {
             const auto available = presentation->pages();
             const auto page = available.constFind(section);
@@ -183,12 +187,13 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
             }
             return;
         }
-        const int next = service->file_search_active()                ? 3
-                         : section == "scenarios"                     ? 1
-                         : section == "files"                         ? 2
-                         : section == "workspaces"                    ? 4
-                         : section == "plugins" && pages->count() > 5 ? 5
-                                                                      : 0;
+        const int next = service->file_search_active()         ? 3
+                         : section == "scenarios"              ? 1
+                         : section == "files"                  ? 2
+                         : section == "workspaces"             ? 4
+                         : section == "system_monitor"         ? monitor_index
+                         : section == "plugins" && plugin_page ? 5
+                                                               : 0;
         if (next == pages->currentIndex())
             return;
         const int direction = next == 3 ? 1 : pages->currentIndex() == 3 ? -1 : 0;
@@ -368,8 +373,10 @@ void MainWindow::create_actions() {
     add("terminate", QCoreApplication::translate("Fora.Deck", "Terminate"), "stop",
         [this] { confirm_application_termination(service, service.selection(), this); });
     add("focus_search", QCoreApplication::translate("Fora.Deck", "Search"), "search", [] {});
-    add("system_monitor", QCoreApplication::translate("SystemMonitor", "System activity"), "running",
-        [this] { SystemMonitor::for_service(service).show_panel(this); });
+    add("system_monitor", QCoreApplication::translate("SystemMonitor", "System activity"), "activity", [this] {
+        service.navigate("system_monitor");
+        show_library();
+    });
     add("ai_settings", AiService::tr("Artificial intelligence"), "settings", [this] {
         if (!isVisible())
             show_library();
@@ -485,7 +492,8 @@ void MainWindow::create_actions() {
     escape->setShortcut(QKeySequence(Qt::Key_Escape));
     addAction(escape);
     connect(escape, &QAction::triggered, this, [this] {
-        if (auto *search = findChild<QLineEdit *>("search_input"))
+        if (auto *search =
+                findChild<QLineEdit *>(service.section() == "system_monitor" ? "monitor_filter" : "search_input"))
             search->clear();
     });
 }
@@ -656,7 +664,7 @@ void MainWindow::update_layout() {
         for (auto *splitter : centralWidget()->findChildren<QSplitter *>("library_splitter"))
             if (auto *library = dynamic_cast<LibrarySplitter *>(splitter))
                 library->update_layout(service.section() != "scenarios" && service.section() != "workspaces" &&
-                                       !is_plugin_section(service.section()));
+                                       service.section() != "system_monitor" && !is_plugin_section(service.section()));
 }
 
 void MainWindow::show_library() {

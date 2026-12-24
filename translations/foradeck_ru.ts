@@ -1733,8 +1733,20 @@
         <translation>Выбранный процесс завершился.</translation>
     </message>
     <message>
-        <source>CPU %1    Memory %2 / %3</source>
-        <translation>ЦП %1    Память %2 / %3</translation>
+        <source>CPU power</source>
+        <translation>Мощность ЦП</translation>
+    </message>
+    <message>
+        <source>%1 W</source>
+        <translation>%1 Вт</translation>
+    </message>
+    <message>
+        <source>Expand chart</source>
+        <translation>Развернуть график</translation>
+    </message>
+    <message>
+        <source>Collapse chart</source>
+        <translation>Свернуть график</translation>
     </message>
     <message>
         <source>Waiting for a system sample…</source>
@@ -1805,8 +1817,8 @@
         <translation>Поиск приложения, процесса или окна</translation>
     </message>
     <message>
-        <source>Application or process</source>
-        <translation>Приложение или процесс</translation>
+        <source>Application</source>
+        <translation>Приложение</translation>
     </message>
     <message>
         <source>— means unavailable. Shared memory may be counted more than once.</source>

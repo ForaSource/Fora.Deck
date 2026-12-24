@@ -37,8 +37,10 @@ between the segments over 160 ms while keyboard focus has a separate outline. In
 Changing result type fades between snapshots with a small directional slide over 220 ms. Rapid reversals capture
 the displayed frame; resizing cancels the transition. Disabled interface or system animations switch immediately.
 
-Navigation groups library, favorites and running applications above scenarios and saved files;
-tags have their own searchable group. Settings and help sit at the bottom.
+Navigation groups library, favorites, running applications and system activity above scenarios and saved files.
+Tags have their own searchable group. Settings and help sit at the bottom.
+System activity uses the central workspace with its own search field. The system page and the running
+app inspector share the same expandable charts.
 Sidebar tag icons use a per-tag color and the selected text color on highlighted rows.
 The library header has a favorites-first shortcut, the sort menu and a library actions menu containing the view choices.
 Removal appears in the inspector, application menu and bulk footer instead of the permanent header.

@@ -284,6 +284,7 @@ public:
     void notify(const QString &message);
 
 signals:
+    void processes_sampled(qint64 timestamp_ms);
     void library_open_requested(quint64 request_id);
     void library_restore_requested(quint64 request_id, const QString &path);
     void catalog_changed();

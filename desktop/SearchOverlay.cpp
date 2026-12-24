@@ -177,7 +177,7 @@ void SearchOverlay::refresh_appearance() {
     open_button->setFixedSize(appearance::scaled(service.settings, 40), appearance::scaled(service.settings, 40));
     open_button->setIconSize(QSize(appearance::scaled(service.settings, 20), appearance::scaled(service.settings, 20)));
     auto *monitor = findChild<QToolButton *>("overlay_monitor");
-    monitor->setIcon(appearance::icon("running"));
+    monitor->setIcon(appearance::icon("activity"));
     monitor->setFixedSize(open_button->size());
     monitor->setIconSize(open_button->iconSize());
     for (auto *control : input->findChildren<QAbstractButton *>())

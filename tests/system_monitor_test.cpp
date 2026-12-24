@@ -25,6 +25,7 @@
 #include "Heartbeat.h"
 #include "PluginPresentation.h"
 #include "system_monitor.h"
+#include "usage_charts.h"
 #include "WorkspaceCoordinator.h"
 
 namespace {
@@ -163,10 +164,39 @@ private slots:
         QVERIFY(unavailable.available);
         QCOMPARE(unavailable.memory_bytes, -1);
         QCOMPARE(unavailable.cpu_seconds, -1.0);
+        QVERIFY(unavailable.packages.isEmpty());
         for (const auto &row : unavailable.processes) {
             QCOMPARE(row.sample.cpu_seconds, -1.0);
             QCOMPARE(row.sample.memory_bytes, -1);
         }
+    }
+
+    void power_uses_matching_package_counters() {
+        UsageHistory buffer;
+        QVERIFY(buffer.set_retention(5));
+        auto reading = snapshot(1);
+        reading.packages = {{"CPU0", {100, 10000000}}, {"CPU1", {80}}};
+        buffer.append(reading, 1000, 1000);
+        QCOMPARE(buffer.current().cpu_watts, -1.0);
+        reading.packages = {{"CPU0", {130, 20000000}}, {"CPU1", {120}}};
+        buffer.append(reading, 3000, 3000);
+        QCOMPARE(buffer.current().cpu_watts, 50.0);
+        buffer.append(reading, 5000, 5000);
+        QCOMPARE(buffer.current().cpu_watts, -1.0);
+        reading.packages["CPU0"] = {1, 60000000};
+        buffer.append(reading, 7000, 7000);
+        QCOMPARE(buffer.current().cpu_watts, -1.0);
+        reading.packages.remove("CPU0");
+        buffer.append(reading, 9000, 9000);
+        QCOMPARE(buffer.current().cpu_watts, -1.0);
+        reading.packages["CPU1"] = {200};
+        buffer.append(reading, 20000, 20000);
+        QCOMPARE(buffer.current().cpu_watts, -1.0);
+        buffer.disable_metrics(false, true);
+        for (const auto &frame : buffer.frames())
+            QCOMPARE(frame.cpu_watts, -1.0);
+        buffer.append(reading, 21000, 21000);
+        QCOMPARE(buffer.current().cpu_watts, -1.0);
     }
 
     void grouped_once_per_process() {
@@ -261,7 +291,38 @@ private slots:
         QCOMPARE(buffer.storage_bytes(), 0);
     }
 
-    void empty_catalog_live_history_and_popup() {
+    void charts_follow_history_and_metric_switches() {
+        UsageHistory buffer;
+        QVERIFY(buffer.set_retention(5));
+        UsageCharts charts(UsageCharts::scope::system);
+        charts.resize(860, 180);
+        auto *cpu = charts.findChild<QAbstractButton *>("monitor_cpu_chart");
+        auto *memory = charts.findChild<QAbstractButton *>("monitor_memory_chart");
+        auto *power = charts.findChild<QAbstractButton *>("monitor_power_chart");
+        QVERIFY(cpu && memory && power);
+        auto sample = snapshot(1);
+        sample.packages.insert("CPU", {0});
+        buffer.append(sample, 1000, 1000);
+        charts.set_system(buffer, 0, true, true, true);
+        QVERIFY(cpu->isVisible() && memory->isVisible() && !power->isVisible());
+        sample = snapshot(3);
+        sample.packages.insert("CPU", {64});
+        buffer.append(sample, 3000, 3000);
+        charts.set_system(buffer, 0, true, true, true);
+        QVERIFY(power->isVisible());
+        QVERIFY(power->accessibleName().contains(QLocale().toString(32.0, 'f', 1)));
+        QTest::keyClick(power, Qt::Key_Space);
+        QVERIFY(power->isChecked() && !cpu->isVisible() && !memory->isVisible());
+        charts.set_system(buffer, 1000, true, true, true);
+        QVERIFY(power->accessibleName().contains(QStringLiteral("—")));
+        buffer.disable_metrics(false, true);
+        charts.set_system(buffer, 0, true, false, true);
+        QVERIFY(!power->isChecked() && !power->isVisible() && !cpu->isVisible() && memory->isVisible());
+        charts.set_system(buffer, 0, true, false, false);
+        QVERIFY(!charts.isVisible());
+    }
+
+    void empty_catalog_live_history_and_page() {
         fixture test;
         DesktopService service(nullptr, test.directory.path(), test.path);
         QTRY_VERIFY(service.is_ready());
@@ -269,16 +330,21 @@ private slots:
         auto &monitor = SystemMonitor::for_service(service);
         QCOMPARE(&monitor, &SystemMonitor::for_service(service));
         QVERIFY(!monitor.summary().value("available").toBool());
-        PluginPresentation presentation;
+        PluginPresentation presentation(&service);
         presentation.set_main_window(&test.main);
-        test.main.show();
+        auto *panel = monitor.create_page(&test.main);
+        test.main.setCentralWidget(panel);
+        test.main.resize(900, 650);
+        QVERIFY(!panel->isWindow());
+        QVERIFY(!monitor.summary().value("available").toBool());
         for (const auto &scheme : {"light", "dark"}) {
             service.settings.setValue("appearance/theme", scheme);
             appearance::apply(service.settings);
-            monitor.show_panel(&test.main);
-            auto *panel = test.main.findChild<QDialog *>("system_monitor");
-            QVERIFY(panel);
+            test.main.show();
             QTRY_VERIFY(panel->isVisible());
+            auto *cpu = panel->findChild<QAbstractButton *>("monitor_cpu_chart");
+            auto *memory = panel->findChild<QAbstractButton *>("monitor_memory_chart");
+            QVERIFY(cpu && cpu->isVisible() && memory && memory->isVisible());
             const auto original = panel->styleSheet();
             const QJsonObject colors{{"background", "#ffc0a0"},
                                      {"surface", "#ffc0a0"},
@@ -286,12 +352,14 @@ private slots:
                                      {"accent", "#000000"},
                                      {"accentText", "#ffffff"}};
             const QJsonObject style{{"palette", colors}};
-            const QJsonObject theme{{"palette", colors}, {"surfaces", QJsonObject{{"popups", style}}}};
+            const QJsonObject theme{{"palette", colors}, {"surfaces", QJsonObject{{"main", style}}}};
             QVERIFY(presentation.publish("test", "ui.themes.publish", {{"theme", theme}}).contains("result"));
             presentation.choose_theme("test");
             QTRY_VERIFY(panel->styleSheet() != original);
+            QCOMPARE(PluginPresentation::widget_palette(*cpu).value("accent").toString(), "#000000");
             presentation.remove("test");
             QTRY_COMPARE(panel->styleSheet(), original);
+            QVERIFY(PluginPresentation::widget_palette(*cpu).isEmpty());
             auto *tree = panel->findChild<QTreeWidget *>("monitor_table");
             QVERIFY(tree);
             QTRY_VERIFY(tree->topLevelItemCount() > 0);
@@ -300,9 +368,12 @@ private slots:
             filter->setText("system_monitor_test");
             QTRY_VERIFY(tree->topLevelItemCount() > 0);
             QVERIFY(tree->topLevelItem(0)->text(0).contains("system_monitor_test", Qt::CaseInsensitive));
+            QVERIFY(!tree->topLevelItem(0)->text(0).contains(".exe", Qt::CaseInsensitive));
+            QVERIFY(!tree->topLevelItem(0)->icon(0).isNull());
             QCOMPARE(monitor.history(0, 5).value("total").toInt(), 0);
-            panel->close();
-            QTRY_VERIFY(!test.main.findChild<QDialog *>("system_monitor"));
+            test.main.hide();
+            QVERIFY(!monitor.summary().value("available").toBool());
+            QCOMPARE(tree->topLevelItemCount(), 0);
         }
         QVERIFY(!monitor.set_history_minutes(-2));
         QVERIFY(monitor.set_history_minutes(5));
@@ -366,9 +437,9 @@ private slots:
         QVERIFY(visible.value("unresponsive").toBool());
         QVERIFY(!visible.contains("title"));
         QCOMPARE(first_window(monitor, true).value("title").toString(), "Synthetic window");
-        monitor.show_panel(&test.main);
-        auto *panel = test.main.findChild<QDialog *>("system_monitor");
-        QVERIFY(panel);
+        auto *panel = monitor.create_page(&test.main);
+        test.main.setCentralWidget(panel);
+        test.main.show();
         auto *table = panel->findChild<QTreeWidget *>("monitor_table");
         QVERIFY(table);
         QVERIFY(table->topLevelItemCount() > 0);

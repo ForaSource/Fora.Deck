@@ -23,6 +23,11 @@ public:
         QString name;
         QString executable;
     };
+    struct energy_counter {
+        double joules;
+        quint64 time_100ns = 0;
+    };
+    using package_energy = QHash<QString, energy_counter>;
     struct system_sample {
         bool available = false;
         double cpu_seconds = -1;
@@ -30,6 +35,7 @@ public:
         qint64 memory_bytes = -1;
         qint64 total_memory_bytes = -1;
         QVector<system_process> processes;
+        package_energy packages;
     };
     static system_sample sample_system(bool memory, bool cpu);
     static bool can_control(quint32 pid, quint64 start_time, const QString &executable);
@@ -47,12 +53,14 @@ public:
         QVector<instance> members;
         double cpu_percent = -1;
         qint64 memory_bytes = -1;
+        size_t executable_hash = 0;
     };
     struct frame {
         bool available = false;
         bool gap = false;
         qint64 timestamp_ms = 0;
         double cpu_percent = -1;
+        double cpu_watts = -1;
         qint64 memory_bytes = -1;
         qint64 total_memory_bytes = -1;
         qsizetype process_count = 0;
@@ -86,6 +94,7 @@ private:
     qint64 previous_ms = 0;
     double previous_cpu = -1;
     double previous_idle = -1;
+    Heartbeat::package_energy previous_packages;
     QHash<quint32, counter> previous;
     frame latest;
     std::deque<frame> history;
