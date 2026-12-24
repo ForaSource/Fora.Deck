@@ -2,6 +2,291 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="ru_RU" sourcelanguage="en">
 <context>
+    <name>Automation</name>
+    <message>
+        <source>Confirm readiness manually in %1 before dependent resources open.</source>
+        <translation>Подтвердите готовность в приложении «%1» вручную, чтобы открыть зависимые ресурсы.</translation>
+    </message>
+    <message>
+        <source>In %1, press “%2” only when the status reads “%3”. Wait for “%4”.</source>
+        <translation>В приложении «%1» нажать «%2» только при статусе «%3». Дождаться статуса «%4».</translation>
+    </message>
+    <message>
+        <source>After readiness</source>
+        <translation>После подтверждения</translation>
+    </message>
+    <message>
+        <source>Manual check</source>
+        <translation>Ручная проверка</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>Stop running at login</source>
+        <translation>Отменить запуск при входе</translation>
+    </message>
+    <message>
+        <source>Stop running the selected workspace at login?</source>
+        <translation>Отменить запуск выбранного пространства при входе в систему?</translation>
+    </message>
+    <message>
+        <source>Stop repeating</source>
+        <translation>Отключить</translation>
+    </message>
+    <message>
+        <source>Enable Start at login in Settings first.</source>
+        <translation>Сначала включите «Запускать при входе в систему» в настройках.</translation>
+    </message>
+    <message>
+        <source>Check the client, saved targets and login session.</source>
+        <translation>Проверьте клиент, сохранённые ресурсы и текущий сеанс.</translation>
+    </message>
+    <message>
+        <source>Run “%1” once per login on this computer? This replaces any previous login workspace. Review all targets in Details.
+%2</source>
+        <translation>Запускать «%1» один раз при каждом входе в систему на этом компьютере? Это заменит ранее выбранное пространство. Проверьте список ресурсов в подробностях.
+%2</translation>
+    </message>
+    <message>
+        <source>Run at login</source>
+        <translation>Запускать при входе</translation>
+    </message>
+    <message>
+        <source>Allow automatic runs</source>
+        <translation>Разрешить автозапуск</translation>
+    </message>
+    <message>
+        <source>Login workspace changed. Review it and approve automatic runs again.</source>
+        <translation>Пространство для запуска при входе изменилось. Проверьте его и снова разрешите автозапуск.</translation>
+    </message>
+    <message>
+        <source>Review recorded actions</source>
+        <translation>Проверьте записанные действия</translation>
+    </message>
+    <message>
+        <source>Run once</source>
+        <translation>Выполнить один раз</translation>
+    </message>
+    <message>
+        <source>Confirm readiness</source>
+        <translation>Подтвердите готовность</translation>
+    </message>
+    <message>
+        <source>Verify the connection in %1 yourself. Continue only when ready. You have %2 s to confirm for this run.</source>
+        <translation>Проверьте соединение в приложении «%1». Продолжайте только после подключения. На подтверждение для этого запуска отведено %2 с.</translation>
+    </message>
+    <message>
+        <source>Ready now</source>
+        <translation>Подключение есть</translation>
+    </message>
+    <message>
+        <source>Record actions</source>
+        <translation>Записать действия</translation>
+    </message>
+    <message>
+        <source>Only the selected client and resources you add participate. Pick public button and status labels. Do not select private text or codes. No keystrokes or screenshots are recorded.</source>
+        <translation>В записи участвуют только выбранный клиент и добавленные вами ресурсы. Выбирайте общедоступные подписи кнопки и статуса. Не указывайте личный текст и коды. Нажатия клавиш и снимки экрана не сохраняются.</translation>
+    </message>
+    <message>
+        <source>Client to open or reuse</source>
+        <translation>Клиент для запуска или повторного использования</translation>
+    </message>
+    <message>
+        <source>I will confirm readiness on each run</source>
+        <translation>Подтверждать готовность вручную при каждом запуске</translation>
+    </message>
+    <message>
+        <source>This session supports manual checks. Windows UI Automation requires an interactive Windows desktop.</source>
+        <translation>В этом сеансе доступна ручная проверка. Для UI Automation нужен интерактивный рабочий стол Windows.</translation>
+    </message>
+    <message>
+        <source>Open client now</source>
+        <translation>Открыть клиент сейчас</translation>
+    </message>
+    <message>
+        <source>Choose a picker, then point to the control in the client for four seconds. Pick the button and disconnected status first. Connect in the client, then pick the same status again.</source>
+        <translation>Нажмите кнопку выбора и наведите указатель на элемент клиента на четыре секунды. Сначала выберите кнопку и статус до подключения. Подключитесь в клиенте и снова выберите тот же индикатор.</translation>
+    </message>
+    <message>
+        <source>Pick button</source>
+        <translation>Выбрать кнопку</translation>
+    </message>
+    <message>
+        <source>Pick disconnected text</source>
+        <translation>Статус до подключения</translation>
+    </message>
+    <message>
+        <source>Pick ready text</source>
+        <translation>Статус готовности</translation>
+    </message>
+    <message>
+        <source>Exact ready text</source>
+        <translation>Точный текст при готовности</translation>
+    </message>
+    <message>
+        <source>Save the selected window position</source>
+        <translation>Сохранить положение выбранного окна</translation>
+    </message>
+    <message>
+        <source>Readiness timeout in seconds</source>
+        <translation>Время ожидания готовности в секундах</translation>
+    </message>
+    <message>
+        <source>Check resources that must wait. Select the entire browser profile if it restores tabs. This only controls what Fora.Deck opens.</source>
+        <translation>Отметьте ресурсы, которым нужно дождаться готовности. Если браузер восстанавливает вкладки, отметьте весь профиль браузера. Правило действует только на запуски из Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>Button “%1” · Disconnected “%2”</source>
+        <translation>Кнопка «%1» · До подключения «%2»</translation>
+    </message>
+    <message>
+        <source>Resources that wait for readiness</source>
+        <translation>Ресурсы, ожидающие готовности</translation>
+    </message>
+    <message>
+        <source>Resource type</source>
+        <translation>Тип ресурса</translation>
+    </message>
+    <message>
+        <source>Add for replay</source>
+        <translation>Добавить для повтора</translation>
+    </message>
+    <message>
+        <source>Remove check and dependencies</source>
+        <translation>Убрать проверку и зависимости</translation>
+    </message>
+    <message>
+        <source>Start recording</source>
+        <translation>Начать запись</translation>
+    </message>
+    <message>
+        <source>Pause</source>
+        <translation>Пауза</translation>
+    </message>
+    <message>
+        <source>Finish recording</source>
+        <translation>Завершить запись</translation>
+    </message>
+    <message>
+        <source>Review the recording scope</source>
+        <translation>Проверьте, что попадёт в запись</translation>
+    </message>
+    <message>
+        <source>Recording paused</source>
+        <translation>Запись приостановлена</translation>
+    </message>
+    <message>
+        <source>Recording · %1</source>
+        <translation>Идёт запись · %1</translation>
+    </message>
+    <message>
+        <source>Resume</source>
+        <translation>Продолжить</translation>
+    </message>
+    <message>
+        <source>Launch requested. Check the client window.</source>
+        <translation>Запуск запрошен. Проверьте окно клиента.</translation>
+    </message>
+    <message>
+        <source>Could not request the client launch.</source>
+        <translation>Не удалось запросить запуск клиента.</translation>
+    </message>
+    <message>
+        <source>Point to the selected control now. Picking in 4 seconds…</source>
+        <translation>Наведите указатель на нужный элемент. Выбор через 4 секунды…</translation>
+    </message>
+    <message>
+        <source>No unique accessible control in this client window. Check the selection or use manual confirmation.</source>
+        <translation>Не удалось однозначно определить доступный элемент в этом окне клиента. Проверьте выбор или включите ручное подтверждение.</translation>
+    </message>
+    <message>
+        <source>Pick the same status control in its ready state.</source>
+        <translation>Выберите тот же индикатор в состоянии готовности.</translation>
+    </message>
+    <message>
+        <source>Recorded. Review the labels before saving.</source>
+        <translation>Записано. Проверьте подписи перед сохранением.</translation>
+    </message>
+    <message>
+        <source>Remove readiness check</source>
+        <translation>Убрать проверку готовности</translation>
+    </message>
+    <message>
+        <source>All resources will open without waiting for readiness.</source>
+        <translation>Все ресурсы будут открываться без ожидания готовности.</translation>
+    </message>
+    <message>
+        <source>Pick the button and disconnected status. Provide a different ready status.</source>
+        <translation>Выберите кнопку и статус до подключения. Укажите другой статус для готовности.</translation>
+    </message>
+    <message>
+        <source>Move the client before every dependent resource.</source>
+        <translation>Поместите клиент перед всеми зависимыми ресурсами.</translation>
+    </message>
+    <message>
+        <source>Readiness was lost. The application was not launched.</source>
+        <translation>Клиент больше не готов. Приложение не запущено.</translation>
+    </message>
+    <message>
+        <source>Confirmed manually for this run.</source>
+        <translation>Подтверждено вручную для этого запуска.</translation>
+    </message>
+    <message>
+        <source>Manual confirmation was declined.</source>
+        <translation>Ручное подтверждение отклонено.</translation>
+    </message>
+    <message>
+        <source>Readiness verified.</source>
+        <translation>Готовность подтверждена.</translation>
+    </message>
+    <message>
+        <source>Could not verify the selected window or action. Record again or use a manual check.</source>
+        <translation>Не удалось проверить выбранное окно или действие. Повторите запись или включите ручную проверку.</translation>
+    </message>
+    <message>
+        <source>Button invoked once. Waiting for the selected status. Enter any code in the client.</source>
+        <translation>Кнопка нажата один раз. Ожидается выбранный статус. Если нужен код, введите его в клиенте.</translation>
+    </message>
+    <message>
+        <source>Readiness timed out. Check the client, button and status before trying again.</source>
+        <translation>Время ожидания готовности истекло. Перед повтором проверьте клиент, кнопку и статус.</translation>
+    </message>
+    <message>
+        <source>Readiness was not confirmed or was lost. No request was sent.</source>
+        <translation>Готовность не подтверждена или потеряна. Запрос не отправлен.</translation>
+    </message>
+    <message>
+        <source>Confirm readiness in the client for this run.</source>
+        <translation>Подтвердите готовность в клиенте для этого запуска.</translation>
+    </message>
+    <message>
+        <source>Waiting for the selected client status.</source>
+        <translation>Ожидается выбранный статус клиента.</translation>
+    </message>
+    <message>
+        <source>Readiness timed out.</source>
+        <translation>Время ожидания готовности истекло.</translation>
+    </message>
+    <message>
+        <source>No unique client window was verified.</source>
+        <translation>Не удалось однозначно определить окно клиента.</translation>
+    </message>
+    <message>
+        <source>Edit recorded actions</source>
+        <translation>Изменить запись</translation>
+    </message>
+    <message>
+        <source>Choose an enabled client with window reuse and a valid readiness check.</source>
+        <translation>Выберите включённый клиент с повторным использованием окна и укажите корректную проверку готовности.</translation>
+    </message>
+    <message>
+        <source>A workspace can have one readiness check.</source>
+        <translation>В пространстве может быть одна проверка готовности.</translation>
+    </message>
+</context>
+<context>
     <name>SystemMonitor</name>
     <message>
         <source>Force quit this process?</source>
@@ -4589,10 +4874,6 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
 <context>
     <name>BrowserSet</name>
     <message>
-        <source>Restore captured window layout</source>
-        <translation>Восстановить сохранённое расположение окна</translation>
-    </message>
-    <message>
         <source>Edit browser set</source>
         <translation>Изменить браузерный набор</translation>
     </message>
@@ -4867,6 +5148,74 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
 <context>
     <name>Workspaces</name>
     <message>
+        <source>Keep the recorded client selected. To replace it, remove the check in the editor first.</source>
+        <translation>Оставьте записанный клиент выбранным. Для его замены сначала удалите проверку в редакторе.</translation>
+    </message>
+    <message>
+        <source>The workspace or launch options changed. Review them again.</source>
+        <translation>Рабочее пространство или параметры запуска изменились. Проверьте их ещё раз.</translation>
+    </message>
+    <message>
+        <source>Skipped during preflight.</source>
+        <translation>Пропущено при предварительной проверке.</translation>
+    </message>
+    <message>
+        <source>The chosen window changed. Review it again.</source>
+        <translation>Выбранное окно изменилось. Проверьте его ещё раз.</translation>
+    </message>
+    <message>
+        <source>Last verified %1 of %2 addresses. Check the browser before reopening.</source>
+        <translation>При последней проверке подтверждено адресов — %1 из %2. Перед повторным открытием проверьте браузер.</translation>
+    </message>
+    <message>
+        <source>Could not verify tabs. Check the browser before reopening.</source>
+        <translation>Проверить вкладки не удалось. Перед повторным открытием проверьте браузер.</translation>
+    </message>
+    <message>
+        <source>Verification cancelled. Open windows stay open.</source>
+        <translation>Проверка отменена. Открытые окна сохранены.</translation>
+    </message>
+    <message>
+        <source>Target on %1 · %2 × %3 at (%4, %5)</source>
+        <translation>Положение на %1 · %2 × %3 в точке (%4, %5)</translation>
+    </message>
+    <message>
+        <source>Choose a different tab snapshot for each window.</source>
+        <translation>Выберите отдельный снимок вкладок для каждого окна.</translation>
+    </message>
+    <message>
+        <source>Check the project before reusing a window. A fresh launch may still use the existing instance.</source>
+        <translation>Перед выбором окна проверьте проект. Даже при новом запуске программа может использовать уже открытый экземпляр.</translation>
+    </message>
+    <message>
+        <source>The browser is already running. A new window may duplicate open tabs.</source>
+        <translation>Браузер уже работает. В новом окне могут повториться открытые вкладки.</translation>
+    </message>
+    <message>
+        <source>Skip this resource</source>
+        <translation>Пропустить этот ресурс</translation>
+    </message>
+    <message>
+        <source>Request a fresh launch</source>
+        <translation>Запросить новый запуск</translation>
+    </message>
+    <message>
+        <source>Retry resource</source>
+        <translation>Повторить шаг</translation>
+    </message>
+    <message>
+        <source>Verify tabs again</source>
+        <translation>Проверить вкладки ещё раз</translation>
+    </message>
+    <message>
+        <source>Addresses verified. Checking window placement…</source>
+        <translation>Адреса подтверждены. Проверяем расположение окна…</translation>
+    </message>
+    <message>
+        <source>Placement pending</source>
+        <translation>Ожидание размещения</translation>
+    </message>
+    <message>
         <source>%1 (window %2)</source>
         <translation>%1 (окно %2)</translation>
     </message>
@@ -4875,8 +5224,8 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Выберите окна и вкладки</translation>
     </message>
     <message>
-        <source>Check one window per application and the browser tabs you want to reopen.</source>
-        <translation>Отметьте по одному окну на приложение и вкладки, которые хотите открыть снова.</translation>
+        <source>Choose windows to reopen. Select a separate tab snapshot for each browser window.</source>
+        <translation>Отметьте окна для повторного открытия. Для каждого окна браузера выберите отдельный снимок вкладок.</translation>
     </message>
     <message>
         <source>Window or tab</source>
@@ -4983,8 +5332,8 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Поиск · @ для рабочих пространств</translation>
     </message>
     <message>
-        <source>Create a workspace in Fora.Deck first.</source>
-        <translation>Сначала создайте рабочее пространство в Fora.Deck.</translation>
+        <source>Choose applications, files or links</source>
+        <translation>Выберите приложения, файлы или ссылки</translation>
     </message>
     <message>
         <source>No workspaces match your search.</source>
@@ -5015,12 +5364,12 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Запрос принят. Проверяем нужные вкладки…</translation>
     </message>
     <message>
-        <source>Tabs: %1/%1</source>
-        <translation>Вкладки: %1/%1</translation>
+        <source>Addresses: %1/%2</source>
+        <translation>Адреса: %1/%2</translation>
     </message>
     <message>
-        <source>All requested tabs opened in one new window.</source>
-        <translation>Все запрошенные вкладки открылись в одном новом окне.</translation>
+        <source>All requested addresses were verified in one new window.</source>
+        <translation>Все запрошенные адреса подтверждены в одном новом окне.</translation>
     </message>
     <message>
         <source>Could not identify the browser window for positioning.</source>
@@ -5687,8 +6036,8 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Перейти к редактированию</translation>
     </message>
     <message>
-        <source>Select only one window for each application.</source>
-        <translation>Выберите по одному окну для каждого приложения.</translation>
+        <source>Additional windows request a new instance. Review launch options for each project.</source>
+        <translation>Для дополнительных окон запрашивается новый экземпляр. Проверьте параметры запуска каждого проекта.</translation>
     </message>
     <message>
         <source>Select up to %1 windows.</source>

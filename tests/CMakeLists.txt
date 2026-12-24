@@ -140,3 +140,14 @@ foradeck_add_test(workspaces_test workspaces_test.cpp
     ../desktop/WorkspaceCapture.cpp ../desktop/WorkspaceCapture.h ../desktop/WorkspaceWindowBackend.h
     ../desktop/WorkspaceCoordinator.cpp ../desktop/WorkspaceCoordinator.h)
 target_link_libraries(workspaces_test PRIVATE Qt6::Concurrent)
+
+foradeck_add_test(automation_test automation_test.cpp)
+target_link_libraries(automation_test PRIVATE foradeck_desktop)
+if(WIN32)
+    add_executable(automation_client_a automation_client.cpp)
+    add_executable(automation_client_b automation_client.cpp)
+    target_compile_definitions(automation_client_b PRIVATE FORADECK_SECOND_CLIENT=1)
+    add_dependencies(automation_test automation_client_a automation_client_b)
+    target_compile_definitions(automation_test PRIVATE
+        CLIENT_A="$<TARGET_FILE:automation_client_a>" CLIENT_B="$<TARGET_FILE:automation_client_b>")
+endif()

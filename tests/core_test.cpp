@@ -241,7 +241,9 @@ private slots:
             Database fresh(path);
             QVERIFY(fresh.is_first_run());
             fresh.save_application(record());
-            foradeck::sqlite_execute(fresh.get_connection(), "DROP TABLE profile_state; PRAGMA user_version=11;");
+            foradeck::sqlite_execute(
+                fresh.get_connection(),
+                "DROP TABLE workspace_condition; DROP TABLE profile_state; PRAGMA user_version=11;");
         }
         {
             Database upgraded(path);
@@ -257,6 +259,7 @@ private slots:
         {
             Database previous(path);
             foradeck::sqlite_execute(previous.get_connection(), R"(
+                DROP TABLE workspace_condition;
                 DROP TABLE profile_state;
                 DROP TABLE IF EXISTS workspace_browser_set;
                 DROP TABLE IF EXISTS workspace_window;
@@ -293,6 +296,7 @@ private slots:
             application_id = previous.save_application(record());
             scenario_id = previous.save_scenario({0, "Existing scenario", {{application_id, 0, true, {}}}});
             foradeck::sqlite_execute(previous.get_connection(), R"(
+                DROP TABLE workspace_condition;
                 DROP TABLE profile_state;
                 DROP TABLE workspace_browser_set;
                 DROP TABLE workspace_window;
@@ -442,6 +446,7 @@ private slots:
             Database previous(path);
             previous.save_workspace({0, "Existing links", {link}});
             foradeck::sqlite_execute(previous.get_connection(), R"(
+                DROP TABLE workspace_condition;
                 DROP TABLE profile_state;
                 DROP TABLE workspace_browser_set;
                 PRAGMA user_version=10;

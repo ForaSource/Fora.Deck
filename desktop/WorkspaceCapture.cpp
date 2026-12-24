@@ -8,6 +8,53 @@
 #include "Application.h"
 #include "WorkspaceCapture.h"
 
+bool workspace_capture_review::merge(const QVector<workspace_item> &selected, const QVector<int> &rows) {
+    if (selected.size() != rows.size() || draft.items.size() != origins.size())
+        return false;
+    const auto has_rule = std::ranges::any_of(draft.items, [](const auto &item) { return item.condition.has_value(); });
+    // A changed capture selection must not silently replace the client that established the dependency.
+    for (qsizetype i = 0; i < origins.size(); ++i) {
+        if (origins[i] < 0 || !draft.items[i].condition)
+            continue;
+        const auto row = rows.indexOf(origins[i]);
+        if (row < 0 || selected[row] != previous.value(origins[i]))
+            return false;
+    }
+    // Manual additions have no native row and survive changes to the capture selection.
+    for (auto i = origins.size(); i-- > 0;)
+        if (origins[i] >= 0 && !rows.contains(origins[i])) {
+            draft.items.removeAt(i);
+            origins.removeAt(i);
+        }
+    QHash<int, workspace_item> current;
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        const auto source = rows[i];
+        const auto index = origins.indexOf(source);
+        const auto &item = selected[i];
+        if (index < 0) {
+            auto next = item;
+            next.requires_ready = has_rule;
+            draft.items.append(next);
+            origins.append(source);
+        } else if (previous.value(source) != item) {
+            auto &edited = draft.items[index];
+            if (edited.application_id != item.application_id) {
+                auto next = item;
+                next.enabled = edited.enabled;
+                next.requires_ready = edited.requires_ready;
+                edited = std::move(next);
+            } else {
+                edited.browser_set = item.browser_set;
+                edited.launch_profile = item.launch_profile;
+                edited.reuse_existing = item.reuse_existing;
+            }
+        }
+        current.insert(source, item);
+    }
+    previous = std::move(current);
+    return true;
+}
+
 namespace {
 QString executable_key(QString canonical) {
     canonical = QDir::fromNativeSeparators(canonical);

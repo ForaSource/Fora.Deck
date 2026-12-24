@@ -85,6 +85,7 @@ Your catalog and settings stay on your computer. The interface supports English 
 | **Files and calculations** | Search supported documents and media by filename, save them to My files, browse folders, or calculate an expression. |
 | **Launch scenarios** | Open a group of apps in a defined order, with optional delays and browser profiles. |
 | **[Workspaces](docs/usage.md#workspaces)** | Open apps, files, folders and browser tabs together. Restore window positions on Windows and compatible X11 desktops. |
+| **[Recorded actions](docs/automation.md)** | Wait for a client to connect before opening selected resources. Use accessible controls on Windows or confirm readiness yourself. |
 | **[System activity](docs/monitoring.md)** | Find busy apps outside your library, inspect recent peaks if enabled and switch to a specific window. |
 | **[Plugins](docs/plugins.md)** | Add sidebar pages, customize themes, layouts and panels, choose a personal background for a compatible theme and control JavaScript access to the catalog. |
 | **[Create with AI](docs/plugin-authoring.md)** | Save a standalone API guide or connect a [local MCP client](docs/plugins.md#local-mcp-server) to check a plugin design. |

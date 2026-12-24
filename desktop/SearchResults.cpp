@@ -592,11 +592,12 @@ void SearchResults::update_query(const bool debounce_files) {
         }
         std::stable_sort(entries.begin(), entries.end(),
                          [](const auto &left, const auto &right) { return left.rank < right.rank; });
-        if (entries.isEmpty())
+        if (entries.isEmpty() && service.catalog().workspaces.isEmpty())
+            entries.append({search_entry::kind::workspace, QCoreApplication::translate("Workspaces", "New workspace"),
+                            QCoreApplication::translate("Workspaces", "Choose applications, files or links")});
+        else if (entries.isEmpty())
             entries.append({search_entry::kind::message,
-                            service.catalog().workspaces.isEmpty()
-                                ? QCoreApplication::translate("Workspaces", "Create a workspace in Fora.Deck first.")
-                                : QCoreApplication::translate("Workspaces", "No workspaces match your search."),
+                            QCoreApplication::translate("Workspaces", "No workspaces match your search."),
                             {}});
         replace_entries(std::move(entries));
         return;
@@ -762,7 +763,12 @@ void SearchResults::activate_current() {
     } else if (entry.type == search_entry::kind::application) {
         pending_launch = service.request_launch(entry.application_id);
     } else if (entry.type == search_entry::kind::workspace) {
-        if (service.prepare_workspace(entry.workspace_id))
+        if (!entry.workspace_id) {
+            emit workspace_activated();
+            emit service.workspace_creation_requested();
+        } else if (service.workspace_runs().active() && service.workspace_runs().workspace_id() == entry.workspace_id) {
+            emit workspace_activated();
+        } else if (service.prepare_workspace(entry.workspace_id))
             emit workspace_activated();
     } else if ((entry.type == search_entry::kind::file || entry.type == search_entry::kind::working_file)) {
         if (!entry.available || (entry.type == search_entry::kind::working_file &&

@@ -229,6 +229,8 @@ Stopping skips remaining steps and leaves already opened applications running.
 
 ## Workspaces
 
+For an action that must wait for another program, see [Record a workspace that waits for a connection](automation.md).
+
 Open **Workspaces** next to **Scenarios**. Choose **New workspace**, enter a name and use the resource buttons
 to add up to 32 resources, including library applications, files, folders, HTTP(S) links and browser sets.
 Use **Application** to search the library.
@@ -237,6 +239,8 @@ runs. Use **Launch and window options** to choose a supported browser profile or
 
 In quick search, enter `@` to list workspaces or type a name after it, for example `@fora`. Select a result
 and press **Enter** to open Workspaces and run the same preflight and launch as **Run workspace**.
+With no saved workspaces, press **Enter** on **New workspace** to open the editor. An empty library still
+supports files, folders and links. **Add file to library** in the application picker lets you add an executable.
 
 On Windows or a compatible local X11 session, choose **Capture open windows**. Fora.Deck preselects one window per
 unambiguously matched library application. If several launch entries share that executable, choose the one to use.
@@ -246,8 +250,14 @@ without copying the position of the detected window. The preview fits the visibl
 monitor's available area. Scroll the list when it exceeds that area.
 
 Select **Review workspace** to name the workspace and add other resources before saving. **Back to windows** keeps
-your selection. If no windows are selected, **Create manually** opens an empty editor. Window placement is saved
-relative to the monitor's usable area. When a saved monitor is disconnected, Fora.Deck tries the primary monitor.
+your draft, including the name, edits, resource order and manual additions. The draft lasts until you save or close
+the capture dialog. **Create manually** works without selecting any windows. For several windows of one browser,
+choose a separate tab snapshot for each. Additional windows without tab sets request a new instance. Check which
+project each entry will open. An application can redirect a launch to an existing instance.
+
+Use **Restore window placement** in an application or browser set to check the destination monitor and target
+rectangle, change the offsets and size, or maximize the window. Placement uses fractions of the monitor's
+usable area. When a saved monitor is disconnected, Fora.Deck tries the primary monitor.
 
 In window capture, choose the browser snapshot under the desktop window and check the tabs to reopen.
 The choices show the source and profile when known. Fora.Deck can read the last saved session without an extension
@@ -274,13 +284,19 @@ for a file, folder or link, the actual opening remains unconfirmed. Check the pe
 for any windows that Fora.Deck could verify.
 Drag the right edge of **Resource**, **Status** or **Details** to resize that column in the report.
 For a regular browser set, **Checking tabs** waits in the background for a fresh local session snapshot.
-**Tabs: 2/2** means both requested addresses were found in one new window. **Position not verified** concerns the
-saved window position only, not the tabs. If a browser does not produce a readable snapshot before the deadline,
-the accepted launch remains unconfirmed. Private tabs are not checked.
+**Addresses: 2/3** means two of three requested addresses were verified in one new window. A redirect can change
+the third address before the snapshot is written. **Tabs not verified** means there was insufficient evidence.
+**Position not verified** concerns the saved window position. Private tabs are not checked.
 
-When multiple windows match the same launch configuration, Fora.Deck skips the item while reuse is enabled.
-Clear the reuse option to request a fresh launch. Browsers and some application launchers can still forward the
-request to a running process. **Cancel run** stops pending work and leaves opened applications running.
+Before reusing an existing window, check its title, size and position. When several windows match, the default is
+**Skip this resource**. Choose a specific verified window or **Request a fresh launch** where available. For an
+already running browser, skip a set if those tabs are already open. **Cancel run** stops pending work, including
+late tab checks, and leaves opened applications running.
+
+Select a row in **Last run across workspaces** to **Edit resource** in its original workspace. **Retry resource**
+runs just that step when it is safe to do so. The step must be unchanged, skipped, refused or cancelled without
+an outstanding launch. Workspaces with readiness conditions require a full run. If a session snapshot timed out,
+**Verify tabs again** checks the same launch without opening or moving windows.
 
 Wayland supports manual workspaces and launching resources. Windows and X11 support capture, reuse and placement
 when the window owner and geometry can be verified. Browser URLs and profiles are explicit launch inputs.
@@ -301,7 +317,7 @@ The preview opens the newest available browser window from that source. Select t
 and save the workspace. **Run workspace** opens those links through
 the browser's normal launch command without an extension. This workflow also works on Wayland.
 
-For a regular browser set, **Last run** can change from **Checking tabs** to **Tabs: 2/2** after the browser
+For a regular browser set, **Last run** can change from **Checking tabs** to **Addresses: 2/2** after the browser
 saves a fresh snapshot with both requested links in one new window. If two windows were already open, the
 new one need not be active or last in the list. Other resources do not wait for the snapshot. When a running
 browser opens the new window, Fora.Deck may apply the saved position after it verifies the tabs and window.

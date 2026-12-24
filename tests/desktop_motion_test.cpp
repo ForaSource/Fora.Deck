@@ -69,8 +69,10 @@
 #include "MainWindow.h"
 #include "PathHelpers.h"
 #include "PlatformIntegration.h"
+#include "PluginPresentation.h"
 #include "ProfileBackup.h"
 #include "SearchResults.h"
+#include "workspace_window_fixture.h"
 #include "WorkspacesView.h"
 
 namespace {
@@ -104,7 +106,7 @@ public:
     std::unique_ptr<DesktopService> service;
     std::unique_ptr<MainWindow> window;
 
-    TestDesktop() {
+    explicit TestDesktop(std::unique_ptr<WorkspaceCoordinator> coordinator = {}) {
         QSettings settings(profile.filePath("settings.ini"), QSettings::IniFormat);
         settings.setValue("onboarding/completed", false);
         settings.setValue("appearance/animations", false);
@@ -115,13 +117,14 @@ public:
         settings.setValue("shortcuts/overlay", "");
         settings.setValue("search/overlay_rows", 7);
         settings.sync();
-        reopen();
+        reopen(std::move(coordinator));
     }
 
-    void reopen() {
+    void reopen(std::unique_ptr<WorkspaceCoordinator> coordinator = {}) {
         window.reset();
         service.reset();
-        service = std::make_unique<DesktopService>(nullptr, profile.path(), profile.filePath("library.sqlite"));
+        service = std::make_unique<DesktopService>(nullptr, profile.path(), profile.filePath("library.sqlite"),
+                                                   std::move(coordinator));
         window = std::make_unique<MainWindow>(*service);
         window->show();
     }
@@ -133,6 +136,20 @@ public:
             exclusions.append(QStandardPaths::writableLocation(location));
         service->files->configure(file_search_mode::basic, {}, exclusions);
         service->set_searching_files(true);
+    }
+
+    void index_fixture(const QString &source) {
+        // Basic mode also walks mounted drives. Keep the fixture on its real volume, without timing the
+        // contents of unrelated devices (notably the host driver tree mounted inside WSL).
+        const auto path = FileManager::saved_path_identity(source);
+        auto exclusions = FileManager::volume_roots();
+        exclusions.removeIf([&](const QString &root) {
+            return path == root || path.startsWith(root.endsWith('/') ? root : root + '/');
+        });
+        for (const auto location :
+             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
+            exclusions.append(QStandardPaths::writableLocation(location));
+        service->files->configure(file_search_mode::basic, {source}, exclusions);
     }
 
     QString file(const QString &name, const QByteArray &data) {
@@ -2076,6 +2093,228 @@ private slots:
         QTRY_COMPARE(service.model.find(item.application_id)->launch_count, 1);
     }
 
+    void empty_workspace_search_opens_editor() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        QVERIFY(desktop.service->catalog().applications.isEmpty());
+        QVERIFY(desktop.service->catalog().workspaces.isEmpty());
+        desktop.window->show_overlay();
+        QWidget *overlay = nullptr;
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (widget->objectName() == "search_overlay" && widget->isVisible())
+                overlay = widget;
+        QVERIFY(overlay);
+        auto *input = overlay->findChild<QLineEdit *>("overlay_search_input");
+        auto *results = overlay->findChild<SearchResults *>();
+        QVERIFY(input && results);
+        input->setText("@");
+        QCOMPARE(results->result_count(), 1);
+        QCOMPARE(results->currentIndex().data().toString(), "New workspace");
+        bool opened = false;
+        QTimer::singleShot(0, desktop.window.get(), [&] {
+            if (auto *editor = desktop.window->findChild<QDialog *>("workspace_editor")) {
+                opened = true;
+                editor->reject();
+            }
+        });
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(opened);
+        QCOMPARE(desktop.service->section(), "workspaces");
+        QVERIFY(!desktop.service->workspace_runs().active());
+        QVERIFY(desktop.service->catalog().workspaces.isEmpty());
+    }
+
+    void workspace_browser_report_data() {
+        QTest::addColumn<bool>("quick");
+        QTest::addColumn<bool>("warm");
+        QTest::newRow("main-cold") << false << false;
+        QTest::newRow("quick-cold") << true << false;
+        QTest::newRow("main-warm") << false << true;
+        QTest::newRow("quick-warm") << true << true;
+    }
+
+    void workspace_browser_report() {
+        QFETCH(bool, quick);
+        QFETCH(bool, warm);
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        QTemporaryDir profiles;
+        QVERIFY(profiles.isValid());
+#ifdef Q_OS_WIN
+        constexpr auto variable = "LOCALAPPDATA";
+        const QString root = profiles.filePath("Google/Chrome/User Data");
+#else
+        constexpr auto variable = "XDG_CONFIG_HOME";
+        const QString root = profiles.filePath("google-chrome");
+#endif
+        const auto previous = qgetenv(variable);
+        QVERIFY(qputenv(variable, QFile::encodeName(profiles.path())));
+        const auto restore =
+            qScopeGuard([&] { previous.isNull() ? qunsetenv(variable) : qputenv(variable, previous); });
+        const auto write = [&](const QString &file, const QByteArray &data) {
+            QFile out(root + '/' + file);
+            return out.open(QIODevice::WriteOnly) && out.write(data) == data.size();
+        };
+        QVERIFY(QDir().mkpath(root + "/Default/Sessions"));
+        QVERIFY(write("Local State", R"({"profile":{"info_cache":{"Default":{}}}})"));
+        const auto old_window = chromium_window_fixture(1, 10, {"https://example.org/a"});
+        QVERIFY(write("Default/Sessions/Session_100", old_window));
+        auto backend = std::make_unique<FakeBackend>(workspace_desktop{
+            true, true, {}, {{"main", {0, 0, 1200, 900}, true}, {"side", {-1920, 30, 1920, 1000}, false}}, {}});
+        auto *controlled = backend.get();
+        int launches = 0;
+        auto coordinator = std::make_unique<WorkspaceCoordinator>(
+            std::move(backend),
+            [&](const auto &, const auto &, bool, quint64, const auto &, const auto &) { return ++launches; },
+            [](const auto &) { return false; });
+        TestDesktop desktop(std::move(coordinator));
+        QTRY_VERIFY(desktop.service->is_ready());
+        // The second shortcut targets a regular session. The first-run tour is modal.
+        desktop.service->complete_first_run();
+        desktop.service->complete_onboarding();
+        QTRY_VERIFY(!desktop.service->saving_catalog());
+        app_record browser;
+#ifdef Q_OS_WIN
+        browser.path = desktop.file("chrome.exe", "browser fixture");
+#else
+        browser.path = desktop.application_file("google-chrome");
+#endif
+        browser.name = "Chrome";
+        QVERIFY(!browser.path.isEmpty());
+        desktop.service->save_application(browser);
+        QTRY_COMPARE(desktop.service->catalog().applications.size(), 1);
+        workspace_item item;
+        item.application_id = desktop.service->catalog().applications.front().id;
+        item.reuse_existing = false;
+        item.browser_set =
+            workspace_browser_set{false, {"https://example.org/a", "https://example.org/b", "https://example.org/c"}};
+        item.placement = workspace_placement{"side", {0, 0, 0.5, 1}};
+        desktop.service->save_workspace({0, "Study", {item}});
+        QTRY_COMPARE(desktop.service->catalog().workspaces.size(), 1);
+        workspace_window old{1, 42, 44, browser.path, "Study", {80, 90, 800, 600}};
+        auto added = old;
+        added.handle = 2;
+        if (warm)
+            controlled->windows({old});
+        auto &runs = desktop.service->workspace_runs();
+        bool reviewed = false;
+        bool themed = false, restored = false;
+        auto *presentation = desktop.service->findChild<PluginPresentation *>();
+        if (quick && warm) {
+            QVERIFY(presentation);
+            const QJsonObject palette{{"background", "#1c1526"},
+                                      {"surface", "#2d223a"},
+                                      {"text", "#f3ecfa"},
+                                      {"accent", "#bc94eb"},
+                                      {"accentText", "#251535"}};
+            const QJsonObject surfaces{{"popups", QJsonObject{{"palette", palette}}}};
+            QVERIFY(
+                presentation->publish("custom", "ui.themes.publish", {{"theme", QJsonObject{{"surfaces", surfaces}}}})
+                    .contains("result"));
+            desktop.service->settings.setValue("appearance/plugin_theme", "custom");
+            emit desktop.service->appearance_changed();
+        }
+        QTimer prompt;
+        connect(&prompt, &QTimer::timeout, &prompt, [&] {
+            auto *dialog = desktop.window->findChild<QDialog *>("workspace_preflight");
+            if (!dialog || !dialog->isVisible())
+                return;
+            prompt.stop();
+            auto *choice = dialog->findChild<QComboBox *>("workspace_target");
+            reviewed = choice && choice->currentData().toInt() == 1;
+            capture_widget(dialog, quick ? "workspace-preflight-themed.png" : "workspace-preflight.png");
+            if (quick && warm) {
+                themed = dialog->property("foradeckPluginCaptionColor").value<QColor>() == QColor("#1c1526");
+                presentation->remove("custom");
+                restored = !dialog->property("foradeckPluginCaptionColor").isValid();
+            }
+            dialog->accept();
+        });
+        prompt.start(30);
+        if (quick) {
+            desktop.window->show_overlay();
+            QWidget *overlay = nullptr;
+            for (auto *widget : QApplication::topLevelWidgets())
+                if (widget->objectName() == "search_overlay" && widget->isVisible())
+                    overlay = widget;
+            QVERIFY(overlay);
+            auto *input = overlay->findChild<QLineEdit *>("overlay_search_input");
+            QVERIFY(input);
+            input->setText("@study");
+            QTest::keyClick(input, Qt::Key_Return);
+        } else {
+            desktop.service->navigate("workspaces");
+            auto *run = desktop.window->findChild<QPushButton *>("workspace_run");
+            QVERIFY(run && run->isEnabled());
+            run->click();
+        }
+        QTRY_COMPARE(launches, 1);
+        QCOMPARE(reviewed, warm);
+        if (quick && warm)
+            QVERIFY(themed && restored);
+        QCOMPARE(runs.workspace_id(), desktop.service->catalog().workspaces.front().id);
+        controlled->windows(warm ? QVector<workspace_window>{added, old} : QVector<workspace_window>{added});
+        runs.launch_finished({1, "workspace_launch", operation_state::completed, {}}, warm ? 43 : added.pid);
+        QTRY_VERIFY(runs.report().front().checking_tabs);
+        QVERIFY(runs.report().front().opened);
+        QCOMPARE(runs.report().front().placement_verified, !warm);
+        QCOMPARE(runs.outcome(), workspace_outcome::none);
+        auto *bar = desktop.window->findChild<QProgressBar *>("workspace_progress");
+        auto *status = desktop.window->findChild<QLabel *>("workspace_progress_status");
+        auto *tabs = desktop.window->findChild<QTabWidget *>("workspaces_tabs");
+        QVERIFY(bar && status && tabs && tabs->currentWidget());
+        auto *report = tabs->currentWidget()->findChild<QTreeWidget *>();
+        QVERIFY(report && report->isVisible());
+        QCOMPARE(bar->value(), 0);
+        QCOMPARE(status->text(), QCoreApplication::translate("Workspaces", "Checking tabs"));
+        const auto save = [&](const QByteArray &last) {
+            const auto links = chromium_window_fixture(2, 20, {"https://example.org/a", "https://example.org/b", last});
+            return write(warm ? "Default/Sessions/Session_100" : "Default/Sessions/Session_200",
+                         warm ? old_window + links.mid(8) : links);
+        };
+        QVERIFY(save("https://example.org/redirect"));
+        QTRY_COMPARE(runs.report().front().confirmed_tabs, 2);
+        QVERIFY(report->topLevelItem(0)->text(1).contains("2/3"));
+        QCOMPARE(bar->value(), 0);
+        QCOMPARE(runs.report().front().placement_verified, !warm);
+        auto *cancel = desktop.window->findChild<QPushButton *>("workspace_cancel");
+        auto *details = desktop.window->findChild<QLabel *>("workspace_step_details");
+        QVERIFY(cancel && cancel->isVisible() && cancel->isEnabled() && details);
+        if (quick) {
+            const auto generation = runs.run_id();
+            desktop.window->show_overlay();
+            QWidget *overlay = nullptr;
+            for (auto *widget : QApplication::topLevelWidgets())
+                if (widget->objectName() == "search_overlay" && widget->isVisible())
+                    overlay = widget;
+            QVERIFY(overlay);
+            auto *input = overlay->findChild<QLineEdit *>("overlay_search_input");
+            QVERIFY(input);
+            input->setText("@study");
+            QTest::keyClick(input, Qt::Key_Return);
+            QVERIFY(!overlay->isVisible());
+            QCOMPARE(runs.run_id(), generation);
+            QCOMPARE(launches, 1);
+        }
+        capture_widget(desktop.window.get(), warm ? "workspace-warm-pending.png" : "workspace-cold-pending.png");
+        QVERIFY(save("https://example.org/c"));
+        QTRY_COMPARE(runs.outcome(), workspace_outcome::completed);
+        QCOMPARE(launches, 1);
+        QCOMPARE(runs.report().front().confirmed_tabs, 3);
+        QVERIFY(runs.report().front().placement_verified);
+        QVERIFY(report->topLevelItem(0)->text(1).contains("3/3"));
+        QCOMPARE(bar->value(), 1);
+        QCOMPARE(status->text(), QCoreApplication::translate("Workspaces", "Workspace run finished"));
+        QVERIFY(!cancel->isVisible());
+        QCOMPARE(controlled->snapshot().windows.first().frame, QRect(-1920, 30, 960, 1000));
+        if (warm)
+            QCOMPARE(controlled->snapshot().windows.back().frame, old.frame);
+        capture_widget(desktop.window.get(), warm ? "workspace-warm-ready.png" : "workspace-cold-ready.png");
+    }
+
     void quick_search_runs_selected_workspace() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());
@@ -2728,16 +2967,38 @@ private slots:
             QCOMPARE(root->child(1)->data(0, Qt::UserRole).toString(), "https://example.org/second");
             QCOMPARE(root->child(1)->icon(0).pixmap(16, 16).toImage().pixelColor(8, 8), QColor("#0ca67f"));
             root->child(0)->setCheckState(0, Qt::Unchecked);
+            sources[0]->setCurrentIndex(0);
+            sources[0]->setCurrentIndex(recent_profile);
+            QCOMPARE(root->child(0)->checkState(0), Qt::Unchecked);
+            auto *next = capture->findChild<QPushButton *>("workspace_capture_continue");
+            QVERIFY(next);
+            auto *other = tree->topLevelItem(tree->topLevelItemCount() - 1);
+            other->setCheckState(0, Qt::Checked);
+            sources[1]->setCurrentIndex(recent_profile);
+            QVERIFY(!next->isEnabled());
+            sources[1]->setCurrentIndex(recent_profile == 1 ? 2 : 1);
+            QVERIFY(next->isEnabled());
+            other->setCheckState(0, Qt::Unchecked);
             QTimer::singleShot(0, this, [&] {
                 auto *editor = desktop.window->findChild<QDialog *>("workspace_editor");
                 QVERIFY(editor);
                 auto *name = editor->findChild<QLineEdit *>();
                 QVERIFY(name);
                 name->setText("Saved session");
+                editor->reject();
+            });
+            next->click();
+            QVERIFY(capture->isVisible());
+            QCOMPARE(root->child(0)->checkState(0), Qt::Unchecked);
+            QCOMPARE(root->child(1)->checkState(0), Qt::Checked);
+            QTimer::singleShot(0, this, [&] {
+                auto *editor = desktop.window->findChild<QDialog *>("workspace_editor");
+                QVERIFY(editor);
+                auto *name = editor->findChild<QLineEdit *>();
+                QVERIFY(name);
+                QCOMPARE(name->text(), "Saved session");
                 confirm(editor);
             });
-            auto *next = capture->findChild<QPushButton *>("workspace_capture_continue");
-            QVERIFY(next);
             next->click();
         });
         timeout.start(10000);
@@ -3297,11 +3558,7 @@ private slots:
         auto &service = *desktop.service;
         QTRY_VERIFY(service.is_ready());
         QVERIFY(QFile(source.filePath("scan-live-first.txt")).open(QIODevice::WriteOnly));
-        QStringList exclusions;
-        for (const auto location :
-             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
-            exclusions.append(QStandardPaths::writableLocation(location));
-        service.files->configure(file_search_mode::basic, {source.path()}, exclusions);
+        desktop.index_fixture(source.path());
         QTRY_VERIFY(!service.files->sources().isEmpty());
         auto *search = desktop.window->findChild<QLineEdit *>("search_input");
         auto *view = desktop.window->findChild<SearchResults *>("file_list");
@@ -3767,12 +4024,8 @@ private slots:
         const auto path = source.filePath("report.txt");
         const auto moved = source.filePath("moved-report.txt");
         QVERIFY(QFile(path).open(QIODevice::WriteOnly));
-        QStringList exclusions;
-        for (const auto location :
-             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
-            exclusions.append(QStandardPaths::writableLocation(location));
         QSignalSpy scans(service.files, &FileManager::index_refreshed);
-        service.files->configure(file_search_mode::basic, {source.path()}, exclusions);
+        desktop.index_fixture(source.path());
         QTRY_VERIFY(!scans.isEmpty());
         service.files->set_saved(path, true);
         QTRY_VERIFY(!service.profile_busy());

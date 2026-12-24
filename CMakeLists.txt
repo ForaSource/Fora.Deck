@@ -208,6 +208,9 @@ add_library(foradeck_desktop STATIC
         desktop/SearchOverlay.h desktop/SearchOverlay.cpp
         desktop/DesktopService.h desktop/DesktopService.cpp
         desktop/WorkspaceWindowBackend.h
+        desktop/workspace_action.h desktop/workspace_action.cpp
+        desktop/workspace_automation.h desktop/workspace_automation.cpp
+        desktop/workspace_recorder.cpp
         desktop/WorkspaceCapture.h desktop/WorkspaceCapture.cpp
         desktop/WorkspaceCoordinator.h desktop/WorkspaceCoordinator.cpp
         desktop/WorkspacesView.h desktop/WorkspacesView.cpp
@@ -347,7 +350,7 @@ target_link_libraries(foradeck_desktop PUBLIC foradeck_core Qt6::Widgets Qt6::Ne
 target_link_libraries(foradeck PRIVATE foradeck_desktop)
 
 if(WIN32)
-    target_link_libraries(foradeck_desktop PRIVATE ole32 uuid dwmapi shlwapi)
+    target_link_libraries(foradeck_desktop PRIVATE ole32 oleaut32 uuid dwmapi shlwapi)
     configure_file(packaging/windows_version.rc.in windows_version.rc @ONLY)
     target_sources(foradeck PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/windows_version.rc")
     if(MINGW)

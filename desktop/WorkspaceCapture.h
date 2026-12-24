@@ -12,6 +12,14 @@ struct workspace_capture_candidate {
     QString issue;
 };
 
+struct workspace_capture_review {
+    workspace_record draft;
+    QVector<int> origins;
+    QHash<int, workspace_item> previous;
+
+    bool merge(const QVector<workspace_item> &selected, const QVector<int> &rows);
+};
+
 QString workspace_executable(const app_record &app);
 bool workspace_can_reuse(const app_record &app, const QString &profile);
 QVector<workspace_window> workspace_matching_windows(const workspace_desktop &desktop, const QString &executable);

@@ -66,6 +66,9 @@ namespace foradeck {
 QString workspace_browser_profile(const app_record &browser, const QString &profile);
 std::optional<browser_tab_check> begin_browser_tab_check(const QString &directory, const QString &family, bool cold);
 QString browser_tab_check_file(const browser_tab_check &before);
+// Empty means the source or correspondence is unreliable. Counts include repeated URLs.
+QVector<qsizetype> browser_tab_counts(const browser_tab_check &before, const QString &path,
+                                      const QVector<browser_tab_request> &requests);
 bool browser_tabs_found(const browser_tab_check &before, const QString &path,
                         const QVector<browser_tab_request> &requests);
 QString firefox_workspace_profile(const app_record &browser, const QString &profile);

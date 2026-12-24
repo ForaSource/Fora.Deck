@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "native_dpi_scope.h"
+#include "workspace_action.h"
 #include "WorkspaceWindowBackend.h"
 
 namespace {
@@ -277,4 +278,18 @@ public:
 
 std::unique_ptr<WorkspaceWindowBackend> make_workspace_window_backend(const QString &qt_platform) {
     return std::make_unique<WindowsWorkspaceBackend>(qt_platform == QStringLiteral("windows"));
+}
+
+workspace_window workspace_action_window(const quintptr handle) {
+    const NativeDpiScope native_dpi;
+    QVector<workspace_window> windows;
+    collect_windows(reinterpret_cast<HWND>(handle), reinterpret_cast<LPARAM>(&windows));
+    return windows.value(0);
+}
+
+bool valid_workspace_action_window(const workspace_window &window) {
+    const auto handle = reinterpret_cast<HWND>(window.handle);
+    const auto owner = owner_of(handle);
+    const auto process = verified_process(window, owner);
+    return process && owner_of(handle) == owner && eligible_window(handle, owner);
 }

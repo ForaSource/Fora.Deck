@@ -378,39 +378,48 @@ using window_tabs = QVector<std::pair<QUrl, qint64>>;
 
 // Browsers can flush several launches at once. Each set must identify a different, unique
 // new window; never infer a pairing from the order of the browser's windows.
-bool match_tab_sets(const QVector<browser_tab_request> &requests, const QVector<window_tabs> &windows) {
-    if (requests.isEmpty() || requests.size() != windows.size())
-        return false;
+QVector<qsizetype> match_tab_sets(const QVector<browser_tab_request> &requests, const QVector<window_tabs> &windows) {
+    if (requests.isEmpty() || requests.size() != windows.size() || (windows.size() == 1 && windows.front().isEmpty()))
+        return {};
     QSet<qsizetype> claimed;
+    QVector<qsizetype> counts;
     for (const auto &request : requests) {
         if (request.urls.isEmpty())
-            return false;
+            return {};
         QHash<QUrl, int> needed;
         for (const auto &url : request.urls)
             ++needed[tab_url(url)];
         qsizetype match = -1;
         for (qsizetype i = 0; i < windows.size(); ++i) {
             auto remaining = needed;
+            qsizetype confirmed = 0;
             for (const auto &[url, accessed] : windows[i]) {
                 if (remaining.isEmpty())
                     break;
                 if (accessed < request.launched)
                     continue;
                 auto hit = remaining.find(url);
-                if (hit != remaining.end() && --hit.value() == 0)
-                    remaining.erase(hit);
+                if (hit != remaining.end()) {
+                    ++confirmed;
+                    if (--hit.value() == 0)
+                        remaining.erase(hit);
+                }
             }
+            // Partial overlap cannot identify a window in a multi-window flush.
+            if (windows.size() == 1)
+                return {confirmed};
             if (!remaining.isEmpty())
                 continue;
             if (match >= 0 || claimed.contains(i))
-                return false;
+                return {};
             match = i;
         }
         if (match < 0)
-            return false;
+            return {};
         claimed.insert(match);
+        counts.append(request.urls.size());
     }
-    return true;
+    return counts;
 }
 
 // Firefox has no stable session window ID. Use current tab identities to account for every old window.
@@ -478,7 +487,7 @@ bool foradeck::firefox_tabs_found(const firefox_tab_check &before, const QString
 }
 
 namespace {
-bool firefox_tab_sets_found(const firefox_tab_check &before, const QVector<browser_tab_request> &requests) {
+QVector<qsizetype> firefox_tab_counts(const firefox_tab_check &before, const QVector<browser_tab_request> &requests) {
     firefox_tab_check after;
     after.recovery = before.recovery;
     QVector<window_tabs> observed;
@@ -486,10 +495,10 @@ bool firefox_tab_sets_found(const firefox_tab_check &before, const QVector<brows
         after.updated < requests.back().launched || after.updated <= before.updated ||
         after.updated > QDateTime::currentMSecsSinceEpoch() ||
         after.windows.size() != before.windows.size() + requests.size())
-        return false;
+        return {};
     if (before.session_start ? after.session_start != before.session_start
                              : after.session_start < requests.front().launched)
-        return false;
+        return {};
 
     QSet<qsizetype> retained;
     for (const auto &previous : before.windows) {
@@ -498,11 +507,11 @@ bool firefox_tab_sets_found(const firefox_tab_check &before, const QVector<brows
             if (!previous.intersects(after.windows[i]))
                 continue;
             if (match >= 0 || retained.contains(i))
-                return false;
+                return {};
             match = i;
         }
         if (match < 0)
-            return false;
+            return {};
         retained.insert(match);
     }
     QVector<window_tabs> added;
@@ -545,10 +554,17 @@ QString foradeck::browser_tab_check_file(const browser_tab_check &before) {
 
 bool foradeck::browser_tabs_found(const browser_tab_check &before, const QString &path,
                                   const QVector<browser_tab_request> &requests) {
+    const auto counts = browser_tab_counts(before, path, requests);
+    return !counts.isEmpty() && std::ranges::equal(counts, requests, {}, std::identity{},
+                                                   [](const auto &request) { return request.urls.size(); });
+}
+
+QVector<qsizetype> foradeck::browser_tab_counts(const browser_tab_check &before, const QString &path,
+                                                const QVector<browser_tab_request> &requests) {
     if (requests.isEmpty())
-        return false;
+        return {};
     if (const auto *firefox = std::get_if<firefox_tab_check>(&before))
-        return firefox_tab_sets_found(*firefox, requests);
+        return firefox_tab_counts(*firefox, requests);
     const auto &check = std::get<chromium_tab_check>(before);
     const QFileInfo file(path);
     const auto modified = file.lastModified().toMSecsSinceEpoch();
@@ -560,20 +576,20 @@ bool foradeck::browser_tabs_found(const browser_tab_check &before, const QString
     if (!file.isFile() || modified < requests.back().launched || modified < check.modified ||
         modified > QDateTime::currentMSecsSinceEpoch() ||
         (check.cold && session_id(name) <= session_id(check.session_name)))
-        return false;
+        return {};
     chromium_launch_state after;
     chromium_windows(read_session_file(path), check.family, &after);
     if (!after.valid || after.windows.size() != check.windows.size() + requests.size())
-        return false;
+        return {};
     for (const auto old : check.windows)
         if (!after.windows.contains(old))
-            return false;
+            return {};
     QVector<window_tabs> added;
     for (auto window = after.windows.cbegin(); window != after.windows.cend(); ++window) {
         if (check.windows.contains(window.key()))
             continue;
         if (check.tabs.intersects(window->tabs))
-            return false; // Moving existing tabs is not opening this set.
+            return {}; // Moving existing tabs is not opening this set.
         auto &links = added.emplaceBack();
         for (const auto &url : window->urls)
             links.emplaceBack(tab_url(url), modified);

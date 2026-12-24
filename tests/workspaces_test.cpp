@@ -1,47 +1,13 @@
-#include <mutex>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include "Application.h"
 #include "browser_session_fixture.h"
+#include "workspace_window_fixture.h"
 #include "WorkspaceCoordinator.h"
 
 namespace {
-class FakeBackend final : public WorkspaceWindowBackend {
-    std::mutex lock;
-    workspace_desktop desktop;
-
-public:
-    bool ignore_placement = false;
-    explicit FakeBackend(workspace_desktop desktop) : desktop(std::move(desktop)) {}
-    void windows(QVector<workspace_window> windows) {
-        std::scoped_lock guard(lock);
-        desktop.windows = std::move(windows);
-    }
-    workspace_desktop snapshot() override {
-        std::scoped_lock guard(lock);
-        return desktop;
-    }
-    bool activate(const workspace_window &window) override {
-        std::scoped_lock guard(lock);
-        return std::ranges::any_of(desktop.windows,
-                                   [&](const auto &candidate) { return same_workspace_window(window, candidate); });
-    }
-    bool place(const workspace_window &window, const QRect &frame, const bool maximized) override {
-        std::scoped_lock guard(lock);
-        if (ignore_placement)
-            return true;
-        for (auto &candidate : desktop.windows)
-            if (same_workspace_window(window, candidate)) {
-                candidate.frame = frame;
-                candidate.maximized = maximized;
-                return true;
-            }
-        return false;
-    }
-};
-
 QJsonObject session_tab(const int number, const QString &url, const qint64 accessed) {
     const auto uuid = QString("12345678-0000-4000-8000-%1").arg(number, 12, 10, QChar('0'));
     const QJsonObject entry{{"docshellUUID", uuid}, {"url", url}};
@@ -141,8 +107,9 @@ template <typename Save> void check_browser_sets(const app_record &browser, cons
         }
         return;
     }
-    QTRY_VERIFY(!runs.active());
-    QCOMPARE(runs.outcome(), workspace_outcome::partial);
+    QTRY_VERIFY(runs.report().back().checking_tabs);
+    QVERIFY(runs.active());
+    QCOMPARE(runs.outcome(), workspace_outcome::none);
     for (const auto &step : runs.report()) {
         QVERIFY(step.checking_tabs);
         QVERIFY(!step.placement_attempted);
@@ -179,6 +146,30 @@ class WorkspacesTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void capture_review_preserves_dependencies() {
+        workspace_capture_review state;
+        workspace_item source;
+        source.application_id = 1;
+        workspace_item browser;
+        browser.application_id = 2;
+        browser.browser_set = workspace_browser_set{false, {"https://example.invalid/dependent"}};
+        QVERIFY(state.merge({source, browser}, {0, 1}));
+        state.draft.items[0].condition = workspace_condition{};
+        state.draft.items[1].requires_ready = true;
+        state.draft.items[1].enabled = false;
+        browser.application_id = 3;
+        QVERIFY(state.merge({source, browser, browser}, {0, 1, 2}));
+        QCOMPARE(state.draft.items[1].application_id, 3);
+        QVERIFY(state.draft.items[1].requires_ready && !state.draft.items[1].enabled);
+        QVERIFY(state.draft.items[2].requires_ready);
+        const auto previous = state.draft;
+        QVERIFY(!state.merge({browser}, {1}));
+        QCOMPARE(state.draft, previous);
+        source.application_id = 4;
+        QVERIFY(!state.merge({source, browser}, {0, 1}));
+        QCOMPARE(state.draft, previous);
+    }
+
     void capture_confidence() {
         const auto test_app = application();
         auto other = test_app;
@@ -195,6 +186,42 @@ private slots:
         QVERIFY(!candidates.back().item);
         QVERIFY(!workspace_capture(desktop, {test_app, other}).front().item);
         QVERIFY(workspace_capture({}, {test_app}).isEmpty());
+    }
+
+    void client_layout_requires_an_unchanged_choice() {
+        auto backend = std::make_unique<FakeBackend>(desktop_with_windows({window()}));
+        auto *controlled = backend.get();
+        int opened = 0;
+        WorkspaceCoordinator runs(
+            std::move(backend), [](const auto &...) { return 0; },
+            [&](const auto &) {
+                ++opened;
+                return true;
+            });
+        auto item = app_item();
+        item.placement = workspace_placement{"primary", {0, 0, 0.5, 1}};
+        item.condition = workspace_condition{};
+        workspace_item dependent;
+        dependent.kind = workspace_item_kind::url;
+        dependent.target = "https://example.invalid/";
+        dependent.requires_ready = true;
+        for (const bool choose : {false, true}) {
+            controlled->windows({window()});
+            const auto id = runs.prepare({1, "Guard", {item, dependent}}, {application()});
+            QTRY_VERIFY(runs.awaiting_confirmation());
+            QCOMPARE(runs.window_choices().size(), 1);
+            if (choose)
+                QVERIFY(runs.choose_window(id, 0, 2));
+            auto other = window();
+            if (choose)
+                other.title = "Another project";
+            controlled->windows({other});
+            QVERIFY(runs.start(id));
+            QTRY_VERIFY(!runs.active());
+            QCOMPARE(runs.report()[0].state, workspace_step_state::skipped);
+            QCOMPARE(controlled->snapshot().windows.front().frame, other.frame);
+            QCOMPARE(opened, 0);
+        }
     }
 
     void browser_snapshots_are_ranked_without_assigning_windows() {
@@ -269,6 +296,8 @@ private slots:
             [](const auto &) { return false; });
         const auto id = runs.prepare({1, "Work", {app_item()}}, {application()});
         QTRY_VERIFY(runs.awaiting_confirmation());
+        QVERIFY(!runs.choose_window(id, 0, 2));
+        QVERIFY(!runs.choose_window(id, 0, 3));
         runs.start(id);
         QTRY_COMPARE(runs.outcome(), workspace_outcome::failed);
         QCOMPARE(runs.report().front().state, workspace_step_state::skipped);
@@ -287,10 +316,147 @@ private slots:
         configured.arguments = "--custom";
         const auto id = runs.prepare({1, "Work", {app_item()}}, {application(), configured});
         QTRY_VERIFY(runs.awaiting_confirmation());
+        QCOMPARE(runs.window_choices().size(), 1);
+        QVERIFY(runs.window_choices().front().windows.isEmpty());
+        QVERIFY(!runs.choose_window(id, 0, 2));
         QVERIFY(runs.start(id));
         QTRY_COMPARE(runs.outcome(), workspace_outcome::failed);
         QCOMPARE(runs.report().front().state, workspace_step_state::skipped);
         QCOMPARE(launches, 0);
+    }
+
+    void choose_window_rechecks_identity_and_layout() {
+        auto first = window(), second = window(2);
+        first.title = "Project A";
+        second.title = "Project B";
+        auto backend = std::make_unique<FakeBackend>(desktop_with_windows({first, second}));
+        auto *controlled = backend.get();
+        int launches = 0;
+        WorkspaceCoordinator runs(
+            std::move(backend),
+            [&](const auto &, const auto &, bool, quint64, const auto &, const auto &) { return ++launches; },
+            [](const auto &) { return false; });
+        auto item = app_item();
+        item.id = 121;
+        item.placement = workspace_placement{"primary", {0.5, 0, 0.5, 1}};
+        const workspace_record workspace{2, "Projects", {item}};
+        const auto id = runs.prepare(workspace, {application()});
+        QTRY_VERIFY(runs.awaiting_confirmation());
+        QCOMPARE(runs.window_choices().front().windows.size(), 2);
+        QVERIFY(runs.choose_window(id, 0, 3));
+        controlled->windows({second, first});
+        QVERIFY(runs.start(id));
+        QTRY_COMPARE(runs.outcome(), workspace_outcome::completed);
+        QCOMPARE(controlled->snapshot().windows.back().frame, first.frame);
+        QCOMPARE(controlled->snapshot().windows.front().frame, QRect(500, 0, 500, 800));
+        QVERIFY(!runs.can_retry(workspace, item.id));
+        const auto next = runs.prepare(workspace, {application()});
+        QTRY_VERIFY(runs.awaiting_confirmation());
+        QVERIFY(!runs.choose_window(id, 0, 3));
+        QVERIFY(runs.choose_window(next, 0, 3));
+        first.frame.translate(1, 0);
+        controlled->windows({first});
+        QVERIFY(runs.start(next));
+        QTRY_COMPARE(runs.outcome(), workspace_outcome::failed);
+        QCOMPARE(controlled->snapshot().windows.front().frame, first.frame);
+        QVERIFY(runs.can_retry(workspace, item.id));
+        auto changed = workspace;
+        changed.items.front().launch_profile = "configured";
+        QVERIFY(!runs.can_retry(changed, item.id));
+        changed = workspace;
+        changed.items.front().requires_ready = true;
+        QVERIFY(!runs.can_retry(changed, item.id));
+        QCOMPARE(launches, 0);
+    }
+
+    void retry_is_confined_to_an_unchanged_unaccepted_resource() {
+        int first = 0, second = 0;
+        WorkspaceCoordinator runs(
+            std::make_unique<FakeBackend>(desktop_with_windows()),
+            [](const auto &, const auto &, bool, quint64, const auto &, const auto &) { return 0; },
+            [&](const QUrl &url) {
+                if (url.path() == "/one") {
+                    ++first;
+                    return true;
+                }
+                return ++second > 1;
+            });
+        workspace_item one;
+        one.id = 1;
+        one.kind = workspace_item_kind::url;
+        one.target = "https://example.org/one";
+        auto two = one;
+        two.id = 2;
+        two.target = "https://example.org/two";
+        const workspace_record workspace{92, "Study", {one, two}};
+        const auto id = runs.prepare(workspace, {});
+        QTRY_VERIFY(runs.awaiting_confirmation());
+        catalog_snapshot snapshot;
+        snapshot.workspaces.append(workspace);
+        QVERIFY(runs.matches_catalog(snapshot));
+        snapshot.workspaces.front().items.front().enabled = false;
+        QVERIFY(!runs.matches_catalog(snapshot));
+        QVERIFY(runs.start(id));
+        QTRY_COMPARE(runs.outcome(), workspace_outcome::partial);
+        QCOMPARE(first, 1);
+        QCOMPARE(second, 1);
+        QVERIFY(!runs.can_retry(workspace, one.id));
+        QVERIFY(runs.can_retry(workspace, two.id));
+        QVERIFY(!runs.prepare(workspace, {}, one.id));
+        QVERIFY(!runs.prepare(snapshot.workspaces.front(), {}, two.id));
+        const auto retry = runs.prepare(workspace, {}, two.id);
+        QTRY_VERIFY(runs.awaiting_confirmation());
+        QVERIFY(runs.start(retry));
+        QTRY_COMPARE(runs.outcome(), workspace_outcome::completed);
+        QCOMPARE(first, 1);
+        QCOMPARE(second, 2);
+        QCOMPARE(runs.report().size(), 1);
+        QCOMPARE(runs.report().front().item_id, two.id);
+        QVERIFY(!runs.can_retry(workspace, two.id));
+    }
+
+    void move_during_positioning_is_preserved() {
+        auto original = window();
+        auto backend = std::make_unique<FakeBackend>(desktop_with_windows({original}));
+        auto *controlled = backend.get();
+        WorkspaceCoordinator runs(
+            std::move(backend), [](const auto &, const auto &, bool, quint64, const auto &, const auto &) { return 0; },
+            [](const auto &) { return false; });
+        auto item = app_item();
+        item.placement = workspace_placement{"primary", {0.0, 0.0, 0.5, 1.0}};
+        const auto id = runs.prepare({1, "Layouts", {item}}, {application()});
+        QTRY_VERIFY(runs.awaiting_confirmation());
+        QVERIFY(runs.choose_window(id, 0, 2));
+        original.frame.translate(-10, 10);
+        connect(&runs, &WorkspaceCoordinator::changed, &runs, [&] {
+            if (runs.report().front().state == workspace_step_state::positioning)
+                controlled->windows({original});
+        });
+        QVERIFY(runs.start(id));
+        QTRY_COMPARE(runs.outcome(), workspace_outcome::partial);
+        QVERIFY(!runs.report().front().placement_attempted);
+        QCOMPARE(controlled->snapshot().windows.front().frame, original.frame);
+    }
+
+    void cancellation_before_dispatch_never_sends_a_request() {
+        int launches = 0;
+        WorkspaceCoordinator runs(
+            std::make_unique<FakeBackend>(desktop_with_windows()),
+            [&](const auto &, const auto &, bool, quint64, const auto &, const auto &) { return ++launches; },
+            [](const auto &) { return false; });
+        auto item = app_item();
+        item.id = 3;
+        const workspace_record record{1, "Work", {item}};
+        const auto id = runs.prepare(record, {application()});
+        QTRY_VERIFY(runs.awaiting_confirmation());
+        connect(&runs, &WorkspaceCoordinator::changed, &runs, [&] {
+            if (runs.report().front().state == workspace_step_state::launching)
+                runs.cancel();
+        });
+        QVERIFY(runs.start(id));
+        QTRY_COMPARE(runs.outcome(), workspace_outcome::cancelled);
+        QCOMPARE(launches, 0);
+        QVERIFY(runs.can_retry(record, item.id));
     }
 
     void cancel_ignores_late_acceptance() {
@@ -428,6 +594,9 @@ private slots:
         QTest::newRow("unknown-profile") << false << QString("unknown");
         QTest::newRow("two-new-windows") << true << QString("ambiguous");
         QTest::newRow("next-run") << true << QString("superseded");
+        QTest::newRow("cancel-during-late-snapshot") << true << QString("cancel-late");
+        QTest::newRow("timeout-then-check-without-relaunch") << true << QString("recheck");
+        QTest::newRow("partial-then-complete") << true << QString("partial");
     }
 
     void firefox_checks_all_tabs_in_a_new_window() {
@@ -518,7 +687,7 @@ private slots:
                 ++other;
                 return mode != "mixed";
             },
-            cold ? 12000 : 600);
+            cold ? 12000 : 600, nullptr, mode == "recheck" ? 350 : 30000);
         auto item = app_item();
         item.reuse_existing = false;
         item.browser_set =
@@ -551,13 +720,47 @@ private slots:
                                                             : QVector<workspace_window>{existing, forwarded});
         runs.launch_finished({16, "workspace_launch", operation_state::completed, {}}, existing.pid + 1);
         QTRY_COMPARE_WITH_TIMEOUT(other, 1, 1500);
-        QVERIFY(!runs.active());
+        if (mode == "cancel-late") {
+            QVERIFY(runs.report().front().checking_tabs);
+            runs.cancel();
+            QCOMPARE(runs.outcome(), workspace_outcome::cancelled);
+            const auto time = QDateTime::currentMSecsSinceEpoch();
+            const auto late = session_window({session_tab(2, second, time), session_tab(3, first, time)});
+            QVERIFY(save_session(profile, time, {old_window, late}));
+            QTest::qWait(300);
+            QCOMPARE(runs.report().front().confirmed_tabs, 0);
+            QVERIFY(!runs.report().front().placement_attempted);
+            QCOMPARE(controlled->snapshot().windows.back().frame, forwarded.frame);
+            return;
+        }
+        QCOMPARE(runs.active(), mode != "unknown" && mode != "private");
         QVERIFY(!runs.report().front().placement_attempted);
         QCOMPARE(runs.report().front().state, workspace_step_state::opened);
         QCOMPARE(runs.report().front().confirmed_tabs, 0);
         QCOMPARE(runs.report().front().checking_tabs, mode != "unknown" && mode != "private");
         if (!placement)
-            QCOMPARE(runs.outcome(), mode == "private" ? workspace_outcome::completed : workspace_outcome::partial);
+            QCOMPARE(runs.outcome(), mode == "private"   ? workspace_outcome::completed
+                                     : mode == "unknown" ? workspace_outcome::partial
+                                                         : workspace_outcome::none);
+        if (mode == "partial" || mode == "recheck") {
+            QVERIFY(!runs.prepare({1, "123", {item, next}}, {browser}));
+            if (mode == "partial") {
+                const auto time = QDateTime::currentMSecsSinceEpoch();
+                const auto partial = session_window({session_tab(2, second, time)});
+                QVERIFY(save_session(profile, time, {old_window, partial}));
+                QTRY_COMPARE(runs.report().front().confirmed_tabs, 1);
+                QVERIFY(runs.report().front().checking_tabs);
+                QVERIFY(!runs.report().front().placement_attempted);
+                QCOMPARE(runs.outcome(), workspace_outcome::none);
+            } else {
+                QTRY_COMPARE(runs.outcome(), workspace_outcome::partial);
+                QVERIFY(!runs.diagnostics()["steps"].toArray().first().toObject().contains("confirmed_tabs"));
+                QVERIFY(runs.can_recheck_tabs());
+                launched = false;
+                runs.recheck_tabs();
+                QVERIFY(runs.active());
+            }
+        }
         const auto now = QDateTime::currentMSecsSinceEpoch();
         if (mode == "changed" || mode == "moved") {
             if (mode == "changed")
@@ -575,17 +778,30 @@ private slots:
             QVERIFY(save_session(profile, now, {old_window, new_window}));
         }
         if (mode == "superseded") {
+            runs.cancel();
             QVERIFY(runs.prepare({2, "Later", {next}}, {}));
             QTRY_VERIFY(runs.awaiting_confirmation());
             runs.cancel();
         }
-        const bool can_place = placement && (mode == "forwarded" || mode == "third" || mode == "mixed");
+        const bool can_place =
+            placement && (mode == "forwarded" || mode == "third" || mode == "mixed" || mode == "partial");
         if (can_place || mode == "forwarded" || mode == "ignored" || mode == "changed" || mode == "foreign" ||
-            mode == "moved") {
+            mode == "moved" || mode == "recheck") {
             QTRY_VERIFY_WITH_TIMEOUT(!runs.report().front().checking_tabs, 4500);
             QCOMPARE(runs.report().front().confirmed_tabs, 2);
             QCOMPARE(runs.report().front().placement_attempted, can_place || mode == "ignored");
             QCOMPARE(runs.report().front().placement_verified, can_place);
+            if (mode == "recheck") {
+                QVERIFY(!launched);
+                QCOMPARE(other, 1);
+            }
+            const auto report = runs.diagnostics();
+            const auto row = report["steps"].toArray().first().toObject();
+            QCOMPARE(row["requested_tabs"].toInteger(), 2);
+            QCOMPARE(row["confirmed_tabs"].toInteger(), 2);
+            QVERIFY(row["accepted_ms"].toInteger(-1) >= 0);
+            QVERIFY(row["tabs_ms"].toInteger(-1) >= row["accepted_ms"].toInteger());
+            QVERIFY(!QJsonDocument(report).toJson().contains("example.org"));
             QCOMPARE(runs.outcome(), (!placement || can_place) && mode != "mixed" ? workspace_outcome::completed
                                                                                   : workspace_outcome::partial);
             if (can_place) {
@@ -597,7 +813,7 @@ private slots:
                 QCOMPARE(candidate.frame, candidate.handle == forwarded.handle ? expected : existing.frame);
         } else {
             QTest::qWait(900);
-            QCOMPARE(runs.report().front().confirmed_tabs, 0);
+            QCOMPARE(runs.report().front().confirmed_tabs, mode == "old" ? 1 : 0);
             for (const auto &candidate : controlled->snapshot().windows)
                 QCOMPARE(candidate.frame, existing.frame);
         }
@@ -610,6 +826,9 @@ private slots:
         QTest::newRow("chrome-two-sets-one-flush") << QString("chrome") << QString("batch");
         QTest::newRow("chrome-two-sets-moved-tabs") << QString("chrome") << QString("batch-old");
         QTest::newRow("chrome-forwarded") << QString("chrome") << QString("forwarded");
+        QTest::newRow("chrome-same-pid-handoff") << QString("chrome") << QString("same-pid");
+        QTest::newRow("chrome-no-pid-handoff") << QString("chrome") << QString("no-pid");
+        QTest::newRow("chrome-lagging-baseline") << QString("chrome") << QString("lagging");
         QTest::newRow("edge-forwarded") << QString("edge") << QString("forwarded");
         QTest::newRow("brave-forwarded") << QString("brave") << QString("forwarded");
         QTest::newRow("opera-forwarded") << QString("opera") << QString("forwarded");
@@ -699,6 +918,10 @@ private slots:
         const auto privacy = mode == "private";
         auto backend = std::make_unique<FakeBackend>(cold ? desktop_with_windows() : desktop_with_windows({existing}));
         auto *controlled = backend.get();
+        auto unflushed = existing;
+        unflushed.handle = 3;
+        if (mode == "lagging")
+            controlled->windows({existing, unflushed});
         bool launched = false;
         int other = 0;
         WorkspaceCoordinator runs(
@@ -729,11 +952,21 @@ private slots:
         QTRY_VERIFY(launched);
         auto forwarded = existing;
         forwarded.handle = 2;
-        controlled->windows(cold ? QVector<workspace_window>{forwarded}
-                                 : QVector<workspace_window>{existing, forwarded});
-        runs.launch_finished({16, "workspace_launch", operation_state::completed, {}}, existing.pid + 1);
+        controlled->windows(mode == "lagging" ? QVector<workspace_window>{existing, unflushed, forwarded}
+                            : cold            ? QVector<workspace_window>{forwarded}
+                                              : QVector<workspace_window>{existing, forwarded});
+        runs.launch_finished({16, "workspace_launch", operation_state::completed, {}}, mode == "no-pid" ? 0
+                                                                                       : mode == "same-pid"
+                                                                                           ? existing.pid
+                                                                                           : existing.pid + 1);
         QTRY_COMPARE_WITH_TIMEOUT(other, 1, 1200);
-        const auto confirm = mode == "forwarded" || mode == "explicit" || mode == "complete-duplicate" || cold;
+        if (mode == "same-pid") {
+            QVERIFY(runs.report().front().checking_tabs);
+            QVERIFY(!runs.report().front().placement_attempted);
+            QCOMPARE(controlled->snapshot().windows.back().frame, forwarded.frame);
+        }
+        const auto confirm = mode == "forwarded" || mode == "same-pid" || mode == "no-pid" || mode == "explicit" ||
+                             mode == "complete-duplicate" || cold;
         const auto bytes = chromium_window_fixture(
             2, mode == "moved" ? 10 : 20,
             mode == "split" ? QList<QByteArray>{a} : QList<QByteArray>{a, mode == "complete-duplicate" ? a : b},
@@ -752,10 +985,14 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(runs.report().front().confirmed_tabs, 2, 4000);
             QVERIFY(!runs.report().front().browser_tabs_unconfirmed);
         } else {
-            if (privacy || mode == "ambiguous")
+            if (privacy || mode == "ambiguous" || mode == "lagging")
                 QVERIFY(!runs.report().front().checking_tabs);
+            if (mode == "lagging") {
+                QCOMPARE(runs.outcome(), workspace_outcome::partial);
+                QVERIFY(!runs.report().front().tabs_observed);
+            }
             QTest::qWait(750);
-            QCOMPARE(runs.report().front().confirmed_tabs, 0);
+            QCOMPARE(runs.report().front().confirmed_tabs, mode == "duplicate" ? 1 : 0);
             QCOMPARE(runs.report().front().browser_tabs_unconfirmed, !privacy);
         }
         QTRY_COMPARE_WITH_TIMEOUT(runs.report().front().placement_verified, confirm && !cold, 3000);

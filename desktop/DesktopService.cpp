@@ -6,7 +6,6 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QGuiApplication>
-#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMimeDatabase>
@@ -28,8 +27,10 @@
 #include "ProfileBackup.h"
 #include "ProfileSchema.h"
 #include "ProfileSettings.h"
+#include "workspace_automation.h"
 
-DesktopService::DesktopService(QObject *const parent, const QString &profile_path, const QString &database_path)
+DesktopService::DesktopService(QObject *const parent, const QString &profile_path, const QString &database_path,
+                               std::unique_ptr<WorkspaceCoordinator> coordinator)
     : QObject(parent), worker(new Manager(database_path, request_sequence)), model(this), filter(this),
       settings(
           (profile_path.isEmpty() ? QFileInfo(path_text(Database::get_database_path())).absolutePath() : profile_path) +
@@ -79,28 +80,45 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
     updates.set_channel(settings.value("updates/channel", "stable").toString());
     connect(&updates, &UpdateChecker::channel_changed, this,
             [this] { settings.setValue("updates/channel", updates.channel()); });
-    workspaces = std::make_unique<WorkspaceCoordinator>(
-        make_workspace_window_backend(QGuiApplication::platformName()),
-        [this](const app_record &app, const QString &selected, const bool fresh, const quint64 generation,
-               const WorkspaceCoordinator::launch_token &token,
-               const std::optional<workspace_browser_set> &browser_set) {
-            if (!is_ready() || launching.contains(app.id))
-                return quint64{0};
-            launching.insert(app.id);
-            const auto request = enqueue(
-                "workspace_launch",
-                [id = app.id, context = launch_context{launch_origin::workspace, generation, app.configuration_id},
-                 token, profile = selected, browser_set,
-                 mode = fresh && Application::file_target(app) ? Application::launch_mode::new_instance
-                                                               : Application::launch_mode::launch](Manager &manager) {
-                    manager.launch_record(id, mode, context, token, desktop_platform::launch_application, profile,
-                                          browser_set);
-                },
-                operation_error_source::platform);
-            workspace_launches.insert(request, app.id);
-            return request;
-        },
-        desktop_platform::open_url);
+    if (coordinator) {
+        workspaces = std::move(coordinator);
+    } else {
+        workspaces = std::make_unique<WorkspaceCoordinator>(
+            make_workspace_window_backend(QGuiApplication::platformName()),
+            [this](const app_record &app, const QString &selected, const bool fresh, const quint64 generation,
+                   const WorkspaceCoordinator::launch_token &token,
+                   const std::optional<workspace_browser_set> &browser_set) {
+                if (!is_ready() || launching.contains(app.id))
+                    return quint64{0};
+                launching.insert(app.id);
+                const auto request = enqueue(
+                    "workspace_launch",
+                    [id = app.id, context = launch_context{launch_origin::workspace, generation, app.configuration_id},
+                     token, profile = selected, browser_set, check = workspaces->readiness_guard(),
+                     mode = fresh && Application::file_target(app)
+                                ? Application::launch_mode::new_instance
+                                : Application::launch_mode::launch](Manager &manager) {
+                        const auto launch = [&](const app_record &record,
+                                                const Application::launch_mode effective_mode) {
+                            if (check && (!check() || token->load() != context.generation))
+                                throw std::runtime_error(
+                                    QCoreApplication::translate("Automation",
+                                                                "Readiness was lost. The application was not launched.")
+                                        .toStdString());
+                            return desktop_platform::launch_application(record, effective_mode);
+                        };
+                        manager.launch_record(id, mode, context, token, launch, profile, browser_set);
+                    },
+                    operation_error_source::platform);
+                workspace_launches.insert(request, app.id);
+                return request;
+            },
+            desktop_platform::open_url);
+#ifdef Q_OS_WIN
+        workspaces->set_condition_probe(inspect_workspace_condition);
+#endif
+    }
+    monitor_workspace_permissions(*this);
     qRegisterMetaType<launch_context>();
     qRegisterMetaType<QVector<app_record>>();
     qRegisterMetaType<QVector<discovery_issue>>();
@@ -777,7 +795,7 @@ quint64 DesktopService::capture_workspace() {
     return workspaces->capture(snapshot.applications);
 }
 
-quint64 DesktopService::prepare_workspace(const qint64 id) {
+quint64 DesktopService::prepare_workspace(const qint64 id, const qint64 retry_item_id) {
     if (!is_ready() || profile_busy() || restart_pending || is_scenario_active() || workspaces->active() ||
         is_discovering()) {
         notify(QCoreApplication::translate("Workspaces", "Finish the current operation before running a workspace."));
@@ -788,7 +806,9 @@ quint64 DesktopService::prepare_workspace(const qint64 id) {
         notify(QCoreApplication::translate("Workspaces", "The workspace was removed."));
         return 0;
     }
-    const auto run_id = workspaces->prepare(*found, snapshot.applications);
+    if (retry_item_id && !workspaces->matches_catalog(snapshot))
+        return 0;
+    const auto run_id = workspaces->prepare(*found, snapshot.applications, retry_item_id);
     if (run_id)
         emit workspace_prepared(id);
     return run_id;
@@ -797,23 +817,10 @@ quint64 DesktopService::prepare_workspace(const qint64 id) {
 quint64 DesktopService::export_workspace_diagnostics(const QString &path) {
     if (path.isEmpty() || workspaces->outcome() == workspace_outcome::none)
         return 0;
-    QJsonArray steps;
-    for (const auto &step : workspaces->report()) {
-        steps.append(QJsonObject{{"status", static_cast<int>(step.state)},
-                                 {"duration_ms", step.duration_ms},
-                                 {"opened", step.opened},
-                                 {"reused", step.reused},
-                                 {"placement_requested", step.placement_requested},
-                                 {"placement_attempted", step.placement_attempted},
-                                 {"placement_verified", step.placement_verified}});
-    }
-    const auto report = QJsonDocument(QJsonObject{{"format", 1},
-                                                  {"application_version", QCoreApplication::applicationVersion()},
-                                                  {"session", QGuiApplication::platformName()},
-                                                  {"duration_ms", workspaces->duration_ms()},
-                                                  {"outcome", static_cast<int>(workspaces->outcome())},
-                                                  {"steps", steps}})
-                            .toJson();
+    auto diagnostics = workspaces->diagnostics();
+    diagnostics.insert("application_version", QCoreApplication::applicationVersion());
+    diagnostics.insert("session", QGuiApplication::platformName());
+    const auto report = QJsonDocument(diagnostics).toJson();
     return enqueue(
         "diagnostics",
         [path, report, settings_path = settings.fileName()](Manager &manager) {

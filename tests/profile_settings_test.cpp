@@ -45,6 +45,13 @@ private slots:
         QVERIFY_THROWS_EXCEPTION(std::runtime_error, profile_settings::decode(encoded));
     }
 
+    void transfer_rejects_local_capabilities() {
+        for (const auto *key : {"ai/enabled", "AI/openai/credential", "automation/login", "Automation/approval"}) {
+            const profile_settings::values injected{{key, true}};
+            QVERIFY_THROWS_EXCEPTION(std::runtime_error, profile_settings::validate_keys(injected));
+        }
+    }
+
     void restore_keeps_local_token_state_data() {
         QTest::addColumn<bool>("local_marker");
         QTest::newRow("destination-with-token") << true;
@@ -64,6 +71,9 @@ private slots:
         {
             QSettings source(ini_path, QSettings::IniFormat);
             source.setValue("window/geometry", geometry);
+            source.setValue("ai/enabled", true);
+            source.setValue("ai/permissions", QStringList{"apps.edit"});
+            source.setValue("automation/login", "42");
             source.setValue(profile_settings::token_marker, !local_marker);
             source.sync();
             QCOMPARE(source.status(), QSettings::NoError);
@@ -82,6 +92,9 @@ private slots:
         const QDir recovery(ProfileBackup::restore(backup_path, db_path, ini_path, preview.fingerprint));
         QSettings restored(ini_path, QSettings::IniFormat);
         QCOMPARE(restored.value("window/geometry").toByteArray(), geometry);
+        QVERIFY(!restored.contains("ai/enabled"));
+        QVERIFY(!restored.contains("ai/permissions"));
+        QVERIFY(!restored.contains("automation/login"));
         QCOMPARE(restored.value(profile_settings::token_marker).toBool(), local_marker);
         QVERIFY(!restored.contains("local/only"));
         QSettings previous(recovery.filePath("settings.ini"), QSettings::IniFormat);

@@ -36,6 +36,7 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 | `plugin_package_test`, `plugin_catalog_test`, `plugin_presentation_test`, `plugin_javascript_test`, and `plugin_runner_test` | Verified package bytes, catalog permissions and confirmations, scoped presentation, the JavaScript examples including Violet Mark in the library, isolation and protocol behavior. |
 | `plugin_native_test` | C++ approval and loading with a shared profile staging fixture, ignoring original UI modules, and rejecting an unsafe temporary directory on Linux. |
 | `mcp_test` | Runs the actual `--mcp` process with isolated data directories. Checks handshake and discovery, descriptors, resource access, SDK parity, frame bounds and error recovery. |
+| `automation_test` | Covers recording controls, readiness, dependencies, sign-in consent, migration and restoration. Windows also uses two disposable native clients. |
 | `system_monitor_test` | Exercises whole-system sampling, process identity, bounded history, window selection and action checks with controlled child processes. |
 | `plugin_manual_test` (Windows) | Compares the manual beside `foradeck.exe` byte for byte with the [plugin authoring guide](plugin-authoring.md). |
 
@@ -49,6 +50,10 @@ file replacement failures. They check SQLite integrity and links to applications
 `workspaces_test` uses a fake window backend for capture confidence, normalized geometry,
 preflight, typed resource dispatch, ambiguity, PID filtering, cancellation, stale results and readiness timeouts.
 `desktop_motion_test` exercises `@` search through the quick-search keyboard path and imports saved sessions from fixtures.
+Its `workspace_browser_report` cases use the same coordinator from the main page and quick search, with a
+controlled window backend and synthetic cold and warm Chromium sessions. They check late partial evidence,
+placement on a second monitor and the final on-screen status. `workspaces_test` also covers cancellation during
+verification and a timeout followed by an observation-only recheck.
 Both browser import dialogs are checked for local icons, standard icons, tab selection and absence of favicon requests.
 With `FORADECK_ENABLE_BROWSER_EXTENSION=ON`, it also sends test snapshots through the native host for capture and import.
 The Windows and Linux extension jobs repeat those cases using the executable from the CMake install tree.
@@ -56,6 +61,17 @@ The Windows and Linux extension jobs repeat those cases using the executable fro
 Use the [interactive import checks](workspaces.md#browser-set-import) for real Chrome and Edge and a Mozilla-signed Firefox XPI.
 Run the [interactive matrix](workspaces.md#interactive-matrix) and [pilot](workspaces.md#five-person-opt-in-pilot)
 for release verification.
+
+## Automation and system activity
+
+Use the [recording walkthrough](automation.md) and [activity checks](monitoring.md) with a temporary profile.
+On Windows run the two UI Automation clients in an unlocked session without covering their windows.
+Record human trials separately using the [pilot worksheet](pilot.md).
+
+On Linux with XCB, RandR and XRes, use a dedicated local X11 display with an EWMH window manager and run
+`FORADECK_TEST_X11_WINDOWS=1 QT_QPA_PLATFORM=xcb ./cmake-build-linux-debug/tests/system_monitor_test native_x11_window_pair`.
+This moves a fixture window, rejects a stale process identity and closes each of its two windows independently.
+The Wayland backend test verifies its launch-only limits separately.
 
 ## Startup checks
 

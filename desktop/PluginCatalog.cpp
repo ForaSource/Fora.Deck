@@ -286,8 +286,27 @@ QJsonObject project(const record &value, const bool sensitive) {
         value);
 }
 
-QJsonObject exact_record(const record &value) {
+// Keep selectors out of the v1 plugin read API. Local previews and transaction guards need the full rule.
+QJsonObject review_record(const record &value) {
     auto fields = project(value, true);
+    if (const auto *workspace = std::get_if<workspace_record>(&value)) {
+        auto items = fields.value("items").toArray();
+        for (qsizetype i = 0; i < items.size(); ++i) {
+            const auto &resource = workspace->items.at(i);
+            auto item = items.at(i).toObject();
+            if (resource.condition)
+                item.insert("condition", foradeck::workspace_condition_json(*resource.condition));
+            if (resource.requires_ready)
+                item.insert("requiresReady", true);
+            items[i] = item;
+        }
+        fields.insert("items", items);
+    }
+    return fields;
+}
+
+QJsonObject exact_record(const record &value) {
+    auto fields = review_record(value);
     if (const auto *app = std::get_if<app_record>(&value)) {
         fields.insert("configurationId", QString::number(app->configuration_id));
         fields.insert("sources", QJsonArray::fromStringList(app->discovery_sources));
@@ -697,7 +716,7 @@ QJsonArray application_links(const catalog_snapshot &snapshot, const qint64 id, 
             for (auto &item : updated.items)
                 if (item.application_id == id)
                     item.application_id = 0;
-        auto entry = update_preview(project(workspace, true), project(updated, true));
+        auto entry = update_preview(review_record(workspace), review_record(updated));
         entry.insert("collection", collection_name(collection::workspaces));
         links.append(entry);
     }
@@ -977,10 +996,17 @@ void PluginCatalog::call(const QString &method, const QJsonObject &params, const
             (!read || target.revision != revision(project(before, sensitive), kind, profile, revision_key)))
             throw api_error("stale_target");
         const auto after = operation == action::remove ? record{} : prepare_draft(snapshot, kind, before, draft);
+        const auto automated = [](const record &value) {
+            const auto *space = std::get_if<workspace_record>(&value);
+            return space && std::ranges::any_of(space->items,
+                                                [](const auto &item) { return item.condition || item.requires_ready; });
+        };
+        if (draft.contains("items") && (automated(before) || automated(after)))
+            throw api_error("permission_denied");
         const auto links = impacted_records(snapshot, before, after, operation, launch_targets);
         const auto new_tags = created_tags(snapshot, after);
 
-        auto preview = update_preview(project(before, true), project(after, true));
+        auto preview = update_preview(review_record(before), review_record(after));
         preview.insert("collection", name);
         if (!links.isEmpty())
             preview.insert("linkedRecords", links);

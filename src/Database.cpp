@@ -903,6 +903,15 @@ qint64 Database::save_workspace(const workspace_record &record, const catalog_wr
         insert.bind(10, item.reuse_existing);
         insert.next();
         const auto item_id = sqlite3_last_insert_rowid(connection);
+        if (item.condition || item.requires_ready) {
+            foradeck::SqliteStatement rule(connection, "INSERT INTO workspace_condition(item_id,rule) VALUES(?,?);");
+            rule.bind(1, item_id);
+            rule.bind(2, item.condition
+                             ? QString::fromUtf8(QJsonDocument(foradeck::workspace_condition_json(*item.condition))
+                                                     .toJson(QJsonDocument::Compact))
+                             : QStringLiteral("requires_ready"));
+            rule.next();
+        }
         if (item.browser_set) {
             foradeck::SqliteStatement browser(connection, "INSERT INTO workspace_browser_set VALUES(?,?,?);");
             browser.bind(1, item_id);

@@ -58,7 +58,33 @@ private slots:
     void confirmed_edits_recheck_records_and_revocation();
     void tag_rename_preview_includes_saved_filters();
     void application_removal_preview_includes_launch_links();
+    void replacing_resources_cannot_drop_a_recorded_condition();
 };
+
+void PluginCatalogTest::replacing_resources_cannot_drop_a_recorded_condition() {
+    fixture test;
+    workspace_item client;
+    client.application_id = test.db.save_application(steam_app("Fixture", "111"));
+    client.condition = workspace_condition{};
+    workspace_item link;
+    link.kind = workspace_item_kind::url;
+    link.target = "https://example.invalid/";
+    link.requires_ready = true;
+    const auto id = test.db.save_workspace({0, "Client", {client, link}});
+    DesktopService service(nullptr, test.profile, test.path);
+    QTRY_VERIFY(service.is_ready());
+    PluginCatalog catalog(service, &test.window);
+    const QJsonArray replacements{QJsonObject{{"kind", "url"}, {"target", link.target}}};
+    QJsonObject response;
+    catalog.call("workspaces.proposeUpdate",
+                 {{"target", QString::number(id)}, {"patch", QJsonObject{{"items", replacements}}}},
+                 {"workspaces.read", "workspaces.edit", "workspaces.changeTargets"}, test.active,
+                 [&](const auto &result) { response = result; });
+    QCOMPARE(error_code(response), "permission_denied");
+    QVERIFY(!test.buttons());
+    QVERIFY(service.catalog().workspaces.first().items.first().condition);
+    QVERIFY(service.catalog().workspaces.first().items.last().requires_ready);
+}
 
 void PluginCatalogTest::read_permission_and_pagination() {
     fixture test;

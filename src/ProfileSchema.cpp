@@ -205,7 +205,9 @@ void validate_columns(sqlite3 *const connection, const int version) {
         require_reference(connection, "workspace_window", "item_id", "workspace_item", "CASCADE");
         if (version >= 11)
             require_reference(connection, "workspace_browser_set", "item_id", "workspace_item", "CASCADE");
-        foradeck::read_workspaces(connection, version >= 11);
+        if (version >= 13)
+            require_reference(connection, "workspace_condition", "item_id", "workspace_item", "CASCADE");
+        foradeck::read_workspaces(connection, version >= 11, version >= 13);
     }
     if (version >= 12) {
         SqliteStatement state(connection, "SELECT id=1 AND first_run IN (0,1) FROM profile_state;");
@@ -498,6 +500,14 @@ void foradeck::migrate_profile(sqlite3 *const connection, const std::filesystem:
                         first_run INTEGER NOT NULL DEFAULT 1 CHECK(first_run IN (0,1))
                     ) STRICT;
                     INSERT INTO profile_state(id) VALUES(1);
+                )");
+                break;
+            case 12:
+                sqlite_execute(connection, R"(
+                    CREATE TABLE workspace_condition(
+                        item_id INTEGER PRIMARY KEY REFERENCES workspace_item(id) ON DELETE CASCADE,
+                        rule TEXT NOT NULL CHECK(length(rule) BETWEEN 1 AND 32768)
+                    ) STRICT;
                 )");
                 break;
             default:

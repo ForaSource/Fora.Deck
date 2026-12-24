@@ -46,6 +46,8 @@ private:
     void next_launch_profiles();
     void warm_launch_profiles();
     std::unique_ptr<WorkspaceCoordinator> workspaces;
+    friend void schedule_login_workspace(DesktopService &service);
+    quint64 login_workspace_run = 0;
     QTimer scenario_timer;
     QVector<scenario_step> pending_steps;
     QStringList step_states;
@@ -141,7 +143,7 @@ public:
     FileManager *files = nullptr;
     UpdateChecker updates;
     explicit DesktopService(QObject *parent = nullptr, const QString &profile_path = {},
-                            const QString &database_path = {});
+                            const QString &database_path = {}, std::unique_ptr<WorkspaceCoordinator> coordinator = {});
     ~DesktopService() override;
     operation_state library_state() const { return library_status; }
     const operation_error &last_error() const { return last_failure; }
@@ -242,8 +244,9 @@ public:
     Q_INVOKABLE quint64 save_tag(const QString &old_name, const QString &new_name);
     Q_INVOKABLE void remove_tag(const QString &name);
     WorkspaceCoordinator &workspace_runs() { return *workspaces; }
+    quint64 login_run() const { return login_workspace_run; }
     quint64 capture_workspace();
-    quint64 prepare_workspace(qint64 id);
+    quint64 prepare_workspace(qint64 id, qint64 retry_item_id = 0);
     quint64 export_workspace_diagnostics(const QString &path);
     quint64 save_workspace(workspace_record record);
     quint64 remove_workspace(qint64 id);
@@ -295,6 +298,7 @@ signals:
     void application_resolved(quint64 request_id, const QString &requested_path, const app_record &record);
     void workspace_saved(quint64 request_id, qint64 id);
     void workspace_prepared(qint64 id);
+    void workspace_creation_requested();
     void scenario_saved(quint64 request_id, qint64 id);
     void discovery_changed();
     void discovery_progress_changed();

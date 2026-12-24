@@ -18,6 +18,7 @@
 #include "desktop/MainWindow.h"
 #include "desktop/PlatformIntegration.h"
 #include "desktop/PluginRunner.h"
+#include "desktop/workspace_automation.h"
 #include "src/ApplicationPaths.h"
 #include "src/LaunchArguments.h"
 #include "src/PathHelpers.h"
@@ -264,6 +265,9 @@ int main(int argc, char *argv[]) {
                                    [handle_invocation, request = std::move(request)] { handle_invocation(request); });
             });
         window.start(activation_token, theme_deadline);
+        if (!check_startup && arguments.contains("--background") && !arguments.contains("--wait-for-profile") &&
+            !service.safe_mode() && invocation->value("command") == "show")
+            schedule_login_workspace(service);
         if (invocation->value("command") == "launch" || invocation->value("command") == "scenario")
             handle_invocation(*invocation);
         return application.exec();

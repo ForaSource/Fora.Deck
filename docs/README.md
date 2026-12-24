@@ -8,6 +8,7 @@ for your first search. If you already use a release candidate, see [upgrading to
 | Guide | Contents |
 | --- | --- |
 | [User guide](usage.md) | Search, file indexing, shortcuts, Linux setup, scenarios and workspaces. |
+| [Record actions](automation.md) | Record a client action, check readiness and choose which resources wait. |
 | [System activity](monitoring.md) | Process groups, current load, optional history and safe window controls. |
 | [Catalog management](catalog.md) | Discovery, import/export, duplicate handling, bulk editing, and removal. |
 | [Profiles and recovery](profile.md) | Storage modes, complete backups, moved applications, and diagnostics. |
@@ -28,6 +29,7 @@ Report suspected vulnerabilities privately through the [security policy](../SECU
 | [Continuous integration](ci.md) | Workflows, artifacts, required checks, and repository settings. |
 | [Architecture](architecture.md) | Backend and desktop responsibilities and data flow. |
 | [Workspaces](workspaces.md) | Platform capabilities, verification, and the five-person pilot. |
+| [Pilot worksheet](pilot.md) | An opt-in testing protocol and blank records for the first week. |
 | [Interface design](design.md) | Palettes, typography, interactions and [brand assets](../assets/README.md). |
 
 [AGENTS.md](../AGENTS.md) owns agent working rules and documentation conventions.

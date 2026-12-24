@@ -24,6 +24,11 @@ constexpr qsizetype max_value_bytes = 16 * 1024 * 1024;
 constexpr int max_depth = 32;
 constexpr qsizetype max_items = 100000;
 
+bool local_grant(const QString &key) {
+    // Machine-local approvals must neither travel with a backup nor be injected on restore.
+    return key.startsWith("ai/", Qt::CaseInsensitive) || key.startsWith("automation/", Qt::CaseInsensitive);
+}
+
 [[noreturn]] void invalid_setting() {
     throw std::runtime_error("Unsupported or malformed profile setting");
 }
@@ -370,7 +375,7 @@ profile_settings::values profile_settings::read(const QString &path) {
     settings.setFallbacksEnabled(false);
     values result;
     for (const auto &key : settings.allKeys()) {
-        if (key.compare(QLatin1String(token_marker), Qt::CaseInsensitive) != 0 &&
+        if (!local_grant(key) && key.compare(QLatin1String(token_marker), Qt::CaseInsensitive) != 0 &&
             key.compare(QLatin1String(previous_token_profile), Qt::CaseInsensitive) != 0)
             result.insert(key, settings.value(key));
     }
@@ -419,7 +424,7 @@ void profile_settings::validate_keys(const values &settings) {
         // Отказ предотвращает тихое слияние настроек и обход локального маркера токена.
         if (key.isEmpty() || key.size() > 32768 || key.contains(QChar::Null) || key.startsWith('/') ||
             key.endsWith('/') || key.contains("//") || key.contains('\\') || portable_keys.contains(folded) ||
-            folded == QLatin1String(token_marker))
+            folded == QLatin1String(token_marker) || local_grant(key))
             invalid_setting();
         portable_keys.insert(folded);
     }

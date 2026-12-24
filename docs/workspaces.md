@@ -7,8 +7,8 @@ can be active at a time.
 
 ## Persistence and ownership
 
-The catalog worker performs workspace CRUD. The workspace, item, placement and
-browser set tables use the existing migration, rollback and pre-migration
+The catalog worker performs workspace CRUD. The workspace, item, placement, browser set and
+[readiness rule](automation.md) tables use the existing migration, rollback and pre-migration
 backup. Complete profile backups include these tables. A deleted application clears its link and leaves the item and display
 name available for repair. A display name never becomes an executable target.
 Updates preserve assigned item IDs and replace the ordered contents atomically.
@@ -88,11 +88,18 @@ unambiguously. Fora.Deck only positions forwarded windows if it observed each on
 its launch step. It never uses the order of the saved windows to assign desktop positions.
 
 The check runs in the background without holding up subsequent resources and updates **Last run** as soon as the
-browser writes usable evidence, at most 30 seconds after the launch step. Starting a new run supersedes it.
+browser writes usable evidence, at most 30 seconds after the launch step. The run stays active and cancellable
+until checks end, including any placement read-back. A second run cannot start during this interval.
+The report can count a partial set when the fresh snapshot and desktop each identify one new window.
+Repeated addresses require separate matching tabs. Several simultaneous sets still require a unique complete
+match for every set. An unreadable snapshot has no confirmed count. If the count of existing desktop windows and the initial
+session disagree, the run cannot attribute newly saved tabs to this request.
 If the file is absent, delayed, encrypted, locked, the profile is ambiguous, or the browser redirects an address
 before saving it, the links remain unconfirmed. This does not mean they failed to open. Fora.Deck does not start
 remote debugging, use the import extension in the background, decrypt sessions, or write browser files.
 Finding URLs in a snapshot does not prove that the websites finished loading.
+After a timeout, **Verify tabs again** can check the same baseline against a late snapshot. It issues no
+launch or move request. Starting another run discards the previous evidence.
 
 Fora.Deck checks all regular windows, irrespective of focus or order. It polls for session changes every
 100 ms while waiting, but the browser controls when its session is saved. If the browser forwards the request
@@ -111,19 +118,29 @@ several library entries match the same executable, the preview requires an
 explicit choice. An unmatched window can open the application editor with
 its verified executable path or offer an existing library entry through the
 manual picker. Saving the detected file to the library selects it in the
-preview. A different manual target has no captured placement. Saving the
-workspace requires confirmation.
+preview. A different manual target has no captured placement. Switching between snapshots preserves
+individual tab choices. Saving two sets for the same browser requires distinct snapshots. Returning from
+review retains the draft and applies subsequent changes to the corresponding capture rows.
 
 Preflight prepares a report before the run starts. Invalid items can be skipped
 after reviewing the report. The coordinator runs one item at a time. It records
 launch acceptance separately from verified window readiness and reports a
-timeout as unverified. Multiple equally suitable windows cause a skip when
-reuse is enabled. Opting out of reuse requests a fresh launch and permits
+timeout as unverified. Multiple equally suitable windows default to a skip.
+The user can choose a specific eligible window. Before reuse, the coordinator rechecks its handle, process,
+executable, title, geometry and maximized state. Opting out of reuse requests a fresh launch and permits
 placement only on a newly identified window. Profiles and custom arguments
 restrict reuse where window identity cannot prove the selected configuration.
 Cancellation invalidates pending work using its run ID and leaves opened
 applications running. Each restart begins a fresh run session. New window placement requires the executable
 identity and the launched process ID, except for [verified browser handoffs](#browser-launch-verification).
+
+**Retry resource** limits the new run to one unchanged, enabled resource that was skipped, refused or cancelled
+before acceptance. Pending launches with an uncertain result and workspaces with readiness dependencies are
+excluded. **Edit resource** opens the original workspace at the selected resource and leaves launching to the user.
+The diagnostic export uses the coordinator's structured report. Per-step timings such as `accepted_ms`,
+`window_ms`, `placement_ms` and `tabs_ms` record elapsed milliseconds from preflight when the fact was observed.
+An absent field means the corresponding evidence was unavailable. The export omits names, paths, URLs,
+window titles and launch parameters.
 
 ## Platform capabilities
 
@@ -157,7 +174,7 @@ Report build, CTest, startup, installation and interactive checks separately. Ma
 
 | Source or artifact | Environment | Checks |
 | --- | --- | --- |
-| Candidate source and CMake install tree | [Windows Build](../.github/workflows/windows-build.yml), [Linux Build](../.github/workflows/linux-build.yml) | Build and CTest. Verify browser host and extension contents for `ON` and `OFF`. With `ON`, run both import paths through the installed host. |
+| Candidate source and CMake install tree | [Windows and Linux CI](../.github/workflows/ci.yml) | Build and CTest. Verify browser host and extension contents for `ON` and `OFF`. With `ON`, run both import paths through the installed host. |
 | Windows MinGW ZIP | Clean Windows, Unicode path with spaces | Verify package metadata, dependencies and startup. Open portable normally, save data, move the entire folder, then restart and verify persistence. |
 | Windows MinGW setup EXE | [Windows Release Packages](../.github/workflows/windows-release-packages.yml) and clean interactive Windows | Check XLibrary and Fora.Deck upgrades with profile fixtures, startup after migration, restart, shortcuts and uninstall. Verify the input profile remains available. |
 | Linux DEB | [Debian 13 runtime job](../.github/workflows/deb-runtime.yml), without Qt SDK or build packages | Install, check startup offscreen, in Xvfb and in headless Weston, then remove the package. |
@@ -183,6 +200,8 @@ delete the app from the catalog and restore the backup. The workspace
 should show its missing application after deletion and regain the link and layout after restore.
 
 ### Five-person opt-in pilot
+
+Use the [weekly pilot and recording sheets](pilot.md) to compare the original routine with repeat runs.
 
 Use packages from the candidate commit and assign one tester to each interactive matrix row.
 Record the package, commit, OS/session, display count and scale for each participant, plus any unrepresented environment.
