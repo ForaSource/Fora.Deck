@@ -102,8 +102,8 @@ After a timeout, **Verify tabs again** can check the same baseline against a lat
 launch or move request. Starting another run discards the previous evidence.
 
 When a running browser accepts a forwarded launch but its session cannot be read, select the resource
-in **Last run** and choose **Review window placement…** if available. Check the title, PID, current rectangle
-and destination before choosing **Move window**. This option requires exactly one new, distinguishable window
+in **Last run** and choose **Review window placement…** if available. Check the title and destination
+before choosing **Move window**. This option requires exactly one new, distinguishable window
 of a previously verified browser process and the original windows still present. A changed window or destination
 stops the move. Placement is read back independently. This action never reopens links or confirms addresses.
 

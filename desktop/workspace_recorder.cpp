@@ -45,23 +45,27 @@ bool record_workspace_actions(DesktopService &service, const ui_context &context
     QDialog dialog(parent);
     dialog.setObjectName("workspace_recorder");
     dialog.setWindowTitle(QCoreApplication::translate("Automation", "Record actions"));
-    ui_helpers::prepare_dialog(&dialog, context, {710, 750}, {370, 420});
+    ui_helpers::prepare_dialog(&dialog, context, {690, 660}, {360, 380});
+    const auto recording_height = dialog.height();
     auto *outer = new QVBoxLayout(&dialog);
     auto *state = label({}, "subheading");
     state->setObjectName("automation_state");
     outer->addWidget(state);
+    auto *guide = label({});
+    guide->setObjectName("automation_guide");
+    outer->addWidget(guide);
     auto *body = new QWidget;
     auto *layout = new QVBoxLayout(body);
     layout->setContentsMargins(8, 8, 8, 8);
+    layout->setSpacing(8);
     outer->addWidget(ui_helpers::scroll(body), 1);
-    layout->addWidget(label(
-        QCoreApplication::translate(
-            "Automation", "Only the selected client and resources you add participate. Pick public button and status "
-                          "labels. Do not select private text or codes. No keystrokes or screenshots are recorded."),
-        "muted"));
     auto *client = new QComboBox;
     client->setObjectName("automation_client");
-    field(layout, QCoreApplication::translate("Automation", "Client to open or reuse"), client);
+    auto *client_field = new QWidget;
+    auto *client_layout = new QVBoxLayout(client_field);
+    client_layout->setContentsMargins(0, 0, 0, 0);
+    field(client_layout, QCoreApplication::translate("Automation", "Application to connect with"), client);
+    layout->addWidget(client_field);
     int existing = -1;
     for (int i = 0; i < draft.items.size(); ++i) {
         const auto &item = draft.items[i];
@@ -72,72 +76,94 @@ bool record_workspace_actions(DesktopService &service, const ui_context &context
     }
     if (existing >= 0 && client->findData(existing) >= 0)
         client->setCurrentIndex(client->findData(existing));
-    auto *manual = new QCheckBox(QCoreApplication::translate("Automation", "I will confirm readiness on each run"));
+    auto *manual = new QCheckBox(QCoreApplication::translate("Automation", "I will confirm the connection each time"));
     manual->setObjectName("automation_manual");
-    layout->addWidget(manual);
 #ifdef Q_OS_WIN
     const bool interactive = QGuiApplication::platformName() == "windows";
 #else
     const bool interactive = false;
 #endif
-    if (!interactive)
-        layout->addWidget(label(
-            QCoreApplication::translate(
-                "Automation",
-                "This session supports manual checks. Windows UI Automation requires an interactive Windows desktop."),
-            "muted"));
-    auto *open = button(QCoreApplication::translate("Automation", "Open client now"), nullptr, "play");
+    layout->addWidget(manual);
+    manual->setVisible(interactive);
+    layout->addWidget(label(QCoreApplication::translate(
+                                "Automation", "Only the items you choose are recorded. No screenshots or keystrokes "
+                                              "are saved. Never select private messages, passwords or codes."),
+                            "muted"));
+    auto *open = button(QCoreApplication::translate("Automation", "Open application now"), nullptr, "play");
     layout->addWidget(open, 0, Qt::AlignLeft);
     auto *automatic = new QWidget;
     auto *automatic_layout = new QVBoxLayout(automatic);
     automatic_layout->setContentsMargins(0, 0, 0, 0);
-    automatic_layout->addWidget(label(
-        QCoreApplication::translate(
-            "Automation", "Choose a picker, then point to the control in the client for four seconds. Pick the button "
-                          "and disconnected status first. Connect in the client, then pick the same status again."),
-        "muted"));
-    auto *action = button(QCoreApplication::translate("Automation", "Pick button"));
-    auto *idle = button(QCoreApplication::translate("Automation", "Pick disconnected text"));
-    auto *ready = button(QCoreApplication::translate("Automation", "Pick ready text"));
+    auto *action = button(QCoreApplication::translate("Automation", "1. Choose button"));
+    auto *idle = button(QCoreApplication::translate("Automation", "2. Before connecting"));
+    auto *ready = button(QCoreApplication::translate("Automation", "3. After connecting"));
     settings_actions(automatic_layout, {action, idle, ready});
     auto *selectors = label({});
+    selectors->setObjectName("automation_selection");
     automatic_layout->addWidget(selectors);
-    auto *ready_text = new QLineEdit;
-    ready_text->setObjectName("automation_ready");
-    ready_text->setMaxLength(128);
-    field(automatic_layout, QCoreApplication::translate("Automation", "Exact ready text"), ready_text);
-    auto *placement = new QCheckBox(QCoreApplication::translate("Automation", "Save the selected window position"));
-    automatic_layout->addWidget(placement);
     layout->addWidget(automatic);
-    auto *timeout = new QSpinBox;
-    timeout->setRange(1, 600);
-    timeout->setObjectName("automation_timeout");
-    field(layout, QCoreApplication::translate("Automation", "Readiness timeout in seconds"), timeout);
-    layout->addWidget(label(
-        QCoreApplication::translate("Automation", "Check resources that must wait. Select the entire browser profile "
-                                                  "if it restores tabs. This only controls what Fora.Deck opens."),
-        "muted"));
+    auto *following = new QWidget;
+    auto *following_layout = new QVBoxLayout(following);
+    following_layout->setContentsMargins(0, 0, 0, 0);
+    ui_helpers::settings_section(following_layout,
+                                 QCoreApplication::translate("Automation", "What should open after connecting?"));
     auto *dependencies = new QTreeWidget;
     dependencies->setObjectName("automation_dependencies");
-    dependencies->setAccessibleName(QCoreApplication::translate("Automation", "Resources that wait for readiness"));
+    dependencies->setAccessibleName(
+        QCoreApplication::translate("Automation", "Wait for a connection before opening these items"));
     dependencies->setRootIsDecorated(false);
     dependencies->setHeaderHidden(true);
-    dependencies->setMinimumHeight(appearance::scaled(service.settings, 90));
-    layout->addWidget(dependencies);
+    auto *wait_hint =
+        label(QCoreApplication::translate(
+                  "Automation", "Only checked items will wait. Unchecked items can open even if the connection fails."),
+              "muted");
+    following_layout->addWidget(wait_hint);
+    following_layout->addWidget(dependencies);
     auto *add = new QComboBox;
     add->addItems(
         {QCoreApplication::translate("Workspaces", "Application"), QCoreApplication::translate("Workspaces", "File"),
          QCoreApplication::translate("Workspaces", "Folder"), QCoreApplication::translate("Workspaces", "Link"),
          QCoreApplication::translate("Workspaces", "Browser set")});
-    add->setAccessibleName(QCoreApplication::translate("Automation", "Resource type"));
-    auto *include = button(QCoreApplication::translate("Automation", "Add for replay"), nullptr, "add");
+    add->setAccessibleName(QCoreApplication::translate("Automation", "What to add"));
+    auto *include = button(QCoreApplication::translate("Automation", "Add to list"), nullptr, "add");
     auto *add_row = new ui_helpers::AdaptiveToolbar;
     add_row->addWidget(add);
     add_row->addWidget(include);
-    layout->addLayout(add_row);
-    auto *clear = button(QCoreApplication::translate("Automation", "Remove check and dependencies"), "quiet", "trash");
-    clear->setVisible(existing >= 0);
+    following_layout->addLayout(add_row);
+    following_layout->addWidget(label(
+        QCoreApplication::translate(
+            "Automation",
+            "If your browser restores tabs, include the whole profile. This rule only affects what Fora.Deck opens."),
+        "muted"));
+    layout->addWidget(following);
+    auto *options = button(QCoreApplication::translate("Automation", "More options"), "quiet", "settings");
+    options->setObjectName("automation_options");
+    options->setCheckable(true);
+    layout->addWidget(options, 0, Qt::AlignLeft);
+    auto *advanced = new QWidget;
+    auto *advanced_layout = new QVBoxLayout(advanced);
+    advanced_layout->setContentsMargins(0, 0, 0, 0);
+    auto *timeout = new QSpinBox;
+    timeout->setRange(1, 600);
+    timeout->setObjectName("automation_timeout");
+    field(advanced_layout, QCoreApplication::translate("Automation", "How long to wait, in seconds"), timeout);
+    auto *automatic_options = new QWidget;
+    auto *fields = new QVBoxLayout(automatic_options);
+    fields->setContentsMargins(0, 0, 0, 0);
+    auto *ready_text = new QLineEdit;
+    ready_text->setObjectName("automation_ready");
+    ready_text->setMaxLength(128);
+    field(fields,
+          QCoreApplication::translate("Automation", "Text shown when connected (you can enter it instead of step 3)"),
+          ready_text);
+    auto *placement = new QCheckBox(QCoreApplication::translate("Automation", "Remember the window position"));
+    fields->addWidget(placement);
+    advanced_layout->addWidget(automatic_options);
+    advanced->hide();
+    layout->addWidget(advanced);
+    auto *clear = button(QCoreApplication::translate("Automation", "Stop waiting for a connection"), "quiet", "trash");
     layout->addWidget(clear, 0, Qt::AlignLeft);
+    layout->addStretch();
     auto *note = label({}, "muted");
     outer->addWidget(note);
     auto *start = button(QCoreApplication::translate("Automation", "Start recording"), "primary", "play");
@@ -166,32 +192,91 @@ bool record_workspace_actions(DesktopService &service, const ui_context &context
             row->setCheckState(0, item.requires_ready || existing < 0 ? Qt::Checked : Qt::Unchecked);
         }
     };
+    const auto instructions = [&]() -> QString {
+        if (paused)
+            return QCoreApplication::translate("Automation",
+                                               "Resume to continue choosing items. Cancel to discard this recording.");
+        if (!interactive && !recording)
+            return QCoreApplication::translate("Automation",
+                                               "Here you’ll confirm the connection yourself. To record a button, "
+                                               "open Fora.Deck on a Windows desktop.");
+        if (manual->isChecked())
+            return QCoreApplication::translate("Automation",
+                                               "Each time you run this workspace, connect in the application and "
+                                               "confirm here. Only then will the checked items open.");
+        if (!recording)
+            return QCoreApplication::translate(
+                "Automation",
+                "Choose the application you use to connect. Next, show Fora.Deck how to tell when you’re connected.");
+        if (rule.button.label.isEmpty())
+            return QCoreApplication::translate(
+                       "Automation",
+                       "Open one window of “%1”. Choose step 1 and point to its connect button without clicking.")
+                .arg(client->currentText());
+        if (rule.status.label.isEmpty())
+            return QCoreApplication::translate(
+                "Automation", "Before connecting, choose step 2 and point to the text that shows you’re offline.");
+        if (ready_text->text().trimmed().isEmpty() || ready_text->text() == rule.status.label)
+            return QCoreApplication::translate("Automation", "Click “%1” in the application. Once connected, choose "
+                                                             "step 3 and point to the same status again.")
+                .arg(rule.button.label);
+        return QCoreApplication::translate(
+            "Automation", "Check the button and both messages. Add what should open next, then finish recording.");
+    };
     const auto sync = [&] {
         const auto active = recording && !paused && !picking;
-        state->setText(!recording ? QCoreApplication::translate("Automation", "Review the recording scope")
-                       : paused
-                           ? QCoreApplication::translate("Automation", "Recording paused")
-                           : QCoreApplication::translate("Automation", "Recording · %1").arg(client->currentText()));
+        const auto automatic_mode = !manual->isChecked();
+        const auto has_items = dependencies->topLevelItemCount() > 0;
+        state->setText(
+            !recording ? QCoreApplication::translate("Automation", "How should Fora.Deck check the connection?")
+            : paused   ? QCoreApplication::translate("Automation", "Recording paused")
+                       : QCoreApplication::translate("Automation", "Recording · %1").arg(client->currentText()));
+        if (!picking)
+            guide->setText(instructions());
         start->setVisible(!recording);
-        client->setEnabled(!recording);
-        manual->setEnabled(interactive && !recording);
-        automatic->setVisible(!manual->isChecked());
-        automatic->setEnabled(active);
+        client_field->setVisible(!recording);
+        manual->setEnabled(interactive && (!recording || active));
+        automatic->setVisible(automatic_mode && (recording || !rule.button.label.isEmpty()));
+        automatic->setEnabled(!recording || active);
+        action->setVisible(recording);
+        idle->setVisible(recording);
+        ready->setVisible(recording);
+        idle->setEnabled(!rule.button.label.isEmpty());
+        ready->setEnabled(!rule.status.label.isEmpty());
+        open->setVisible(recording);
         open->setEnabled(active);
-        timeout->setEnabled(!recording || active);
+        following->setVisible(recording || has_items);
+        wait_hint->setVisible(has_items);
+        dependencies->setVisible(has_items);
+        dependencies->setFixedHeight(
+            appearance::scaled(service.settings, qBound(48, 40 * dependencies->topLevelItemCount() + 8, 128)));
         dependencies->setEnabled(active);
+        include->setVisible(recording);
+        add->setVisible(recording);
         include->setEnabled(active && draft.items.size() < foradeck::workspace_item_limit);
         add->setEnabled(include->isEnabled());
-        clear->setEnabled(!recording);
+        options->setEnabled(!recording || active);
+        advanced->setEnabled(!recording || active);
+        automatic_options->setVisible(recording && automatic_mode);
+        placement->setVisible(service.workspace_runs().desktop().can_place);
+        placement->setEnabled(selected_window.has_value());
+        clear->setVisible(existing >= 0 && !recording);
         pause->setVisible(recording);
         pause->setText(paused ? QCoreApplication::translate("Automation", "Resume")
                               : QCoreApplication::translate("Automation", "Pause"));
         stop->setVisible(recording);
-        stop->setEnabled(!picking);
-        placement->setEnabled(selected_window && service.workspace_runs().desktop().can_place);
-        selectors->setText(QCoreApplication::translate("Automation", "Button “%1” · Disconnected “%2”")
-                               .arg(rule.button.label.isEmpty() ? QStringLiteral("—") : rule.button.label,
-                                    rule.status.label.isEmpty() ? QStringLiteral("—") : rule.status.label));
+        const auto complete = !rule.button.label.isEmpty() && !rule.status.label.isEmpty() &&
+                              !ready_text->text().trimmed().isEmpty() && ready_text->text() != rule.status.label;
+        stop->setEnabled(!picking && (!automatic_mode || complete));
+        QStringList selected;
+        if (!rule.button.label.isEmpty())
+            selected << QCoreApplication::translate("Automation", "Button “%1”").arg(rule.button.label);
+        if (!rule.status.label.isEmpty())
+            selected << QCoreApplication::translate("Automation", "Before “%1”").arg(rule.status.label);
+        if (!ready_text->text().isEmpty())
+            selected << QCoreApplication::translate("Automation", "After “%1”").arg(ready_text->text());
+        selectors->setText(selected.join(QStringLiteral("  ·  ")));
+        selectors->setVisible(!selected.isEmpty());
     };
     const auto select_client = [&] {
         rule = draft.items[source()].condition.value_or(workspace_condition{});
@@ -204,11 +289,22 @@ bool record_workspace_actions(DesktopService &service, const ui_context &context
         sync();
     };
     QObject::connect(client, &QComboBox::currentIndexChanged, &dialog, select_client);
-    QObject::connect(manual, &QCheckBox::toggled, &dialog, sync);
+    QObject::connect(manual, &QCheckBox::toggled, &dialog, [&] {
+        note->clear();
+        sync();
+    });
+    QObject::connect(options, &QPushButton::toggled, advanced, &QWidget::setVisible);
+    QObject::connect(ready_text, &QLineEdit::textChanged, &dialog, sync);
     QObject::connect(start, &QPushButton::clicked, &dialog, [&] {
         recording = true;
         note->clear();
         sync();
+        if (!dialog.isMaximized() && dialog.height() < recording_height) {
+            const auto extra = recording_height - dialog.height();
+            const auto top = dialog.screen()->availableGeometry().top();
+            dialog.resize(dialog.width(), recording_height);
+            dialog.move(dialog.x(), qMax(top, dialog.y() - extra / 2));
+        }
     });
     QObject::connect(pause, &QPushButton::clicked, &dialog, [&] {
         paused = !paused;
@@ -223,8 +319,9 @@ bool record_workspace_actions(DesktopService &service, const ui_context &context
         const auto request = item.launch_profile.isEmpty()
                                  ? service.request_launch(item.application_id)
                                  : service.request_launch_profile(item.application_id, item.launch_profile);
-        note->setText(request ? QCoreApplication::translate("Automation", "Launch requested. Check the client window.")
-                              : QCoreApplication::translate("Automation", "Could not request the client launch."));
+        note->setText(request ? QCoreApplication::translate("Automation", "Check that the application opened.")
+                              : QCoreApplication::translate("Automation",
+                                                            "Couldn’t open the application. Try opening it yourself."));
     });
     const auto pick = [&](const pick_target target) {
         const auto *app = service.model.find(draft.items[source()].application_id);
@@ -233,11 +330,25 @@ bool record_workspace_actions(DesktopService &service, const ui_context &context
         const auto token = ++generation;
         picking = true;
         sync();
-        note->setText(
-            QCoreApplication::translate("Automation", "Point to the selected control now. Picking in 4 seconds…"));
+        note->clear();
+        const auto countdown = [&, token, target](int seconds) {
+            if (token != generation)
+                return;
+            guide->setText((target == pick_target::button
+                                ? QCoreApplication::translate(
+                                      "Automation", "Point to the connect button. Keep the pointer there for %1 s.")
+                                : QCoreApplication::translate(
+                                      "Automation", "Point to the connection status. Keep the pointer there for %1 s."))
+                               .arg(seconds));
+        };
+        countdown(4);
+        for (int elapsed = 1; elapsed < 4; ++elapsed)
+            QTimer::singleShot(1000 * elapsed, Qt::PreciseTimer, &dialog,
+                               [countdown, elapsed] { countdown(4 - elapsed); });
         QTimer::singleShot(4000, Qt::PreciseTimer, &dialog, [&, token, target, app = *app] {
             if (token != generation)
                 return;
+            guide->setText(QCoreApplication::translate("Automation", "Checking your selection…"));
             using pick_result = std::pair<std::optional<workspace_selection>, QString>;
             auto *watcher = new QFutureWatcher<pick_result>(&dialog);
             QObject::connect(watcher, &QFutureWatcherBase::finished, &dialog, [&, watcher, token, target] {
@@ -249,12 +360,15 @@ bool record_workspace_actions(DesktopService &service, const ui_context &context
                 if (!picked || (selected_window && !same_workspace_window(*selected_window, picked->window))) {
                     note->setText(issue.isEmpty()
                                       ? QCoreApplication::translate(
-                                            "Automation", "No unique accessible control in this client window. Check "
-                                                          "the selection or use manual confirmation.")
+                                            "Automation",
+                                            "Choose an item in the same window, or confirm the connection yourself.")
                                       : issue);
                 } else if (target == pick_target::ready && !same_indicator(picked->control, rule.status)) {
-                    note->setText(
-                        QCoreApplication::translate("Automation", "Pick the same status control in its ready state."));
+                    note->setText(QCoreApplication::translate("Automation",
+                                                              "Point to the same text you chose before connecting."));
+                } else if (target == pick_target::ready && picked->control.label == rule.status.label) {
+                    note->setText(QCoreApplication::translate(
+                        "Automation", "The text hasn’t changed. Wait until you’re connected, then try step 3 again."));
                 } else {
                     selected_window = picked->window;
                     rule.application_key = workspace_application_key(picked->window.executable);
@@ -262,12 +376,12 @@ bool record_workspace_actions(DesktopService &service, const ui_context &context
                     rule.window_id = picked->window_id;
                     if (target == pick_target::button)
                         rule.button = picked->control;
-                    else if (target == pick_target::disconnected)
+                    else if (target == pick_target::disconnected) {
+                        if (!rule.status.label.isEmpty() && !same_indicator(rule.status, picked->control))
+                            ready_text->clear();
                         rule.status = picked->control;
-                    else
+                    } else
                         ready_text->setText(picked->control.label);
-                    note->setText(
-                        QCoreApplication::translate("Automation", "Recorded. Review the labels before saving."));
                 }
                 sync();
             });
@@ -297,8 +411,9 @@ bool record_workspace_actions(DesktopService &service, const ui_context &context
     });
     QObject::connect(clear, &QPushButton::clicked, &dialog, [&] {
         if (!ui_helpers::confirm(
-                &dialog, QCoreApplication::translate("Automation", "Remove readiness check"),
-                QCoreApplication::translate("Automation", "All resources will open without waiting for readiness.")))
+                &dialog, QCoreApplication::translate("Automation", "Remove the connection check?"),
+                QCoreApplication::translate(
+                    "Automation", "Everything in this workspace will open without waiting for the connection.")))
             return;
         for (auto &item : workspace.items) {
             item.condition.reset();
@@ -314,13 +429,13 @@ bool record_workspace_actions(DesktopService &service, const ui_context &context
             result.ready_text = ready_text->text();
         if (!foradeck::valid_workspace_condition(result)) {
             note->setText(QCoreApplication::translate(
-                "Automation", "Pick the button and disconnected status. Provide a different ready status."));
+                "Automation", "Choose the button and the two different messages shown before and after connecting."));
             return;
         }
         for (int i = 0; i < draft.items.size(); ++i) {
             if (draft.items[i].requires_ready && i <= source()) {
-                note->setText(
-                    QCoreApplication::translate("Automation", "Move the client before every dependent resource."));
+                note->setText(QCoreApplication::translate(
+                    "Automation", "Move the connection application before all items that should wait for it."));
                 return;
             }
         }
@@ -341,5 +456,7 @@ bool record_workspace_actions(DesktopService &service, const ui_context &context
         dialog.accept();
     });
     select_client();
+    if (existing < 0 && dependencies->topLevelItemCount() == 0)
+        dialog.resize(dialog.width(), qMin(recording_height, appearance::scaled(service.settings, 410)));
     return dialog.exec() == QDialog::Accepted;
 }

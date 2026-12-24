@@ -9,9 +9,11 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QDragEnterEvent>
 #include <QFile>
 #include <QFileDialog>
+#include <QGroupBox>
 #include <QHash>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -2124,6 +2126,73 @@ private slots:
         QVERIFY(desktop.service->catalog().workspaces.isEmpty());
     }
 
+    void window_layout_presets_keep_numbers_optional() {
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        workspace_desktop screens{
+            true,
+            true,
+            {},
+            {{"native-screen-a", {0, 0, 1200, 900}, true}, {"native-screen-b", {-1600, 0, 1600, 900}, false}},
+            {}};
+        auto coordinator = std::make_unique<WorkspaceCoordinator>(
+            std::make_unique<FakeBackend>(screens), [](const auto &...) { return 0; },
+            [](const auto &) { return false; });
+        TestDesktop desktop(std::move(coordinator));
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        service.navigate("workspaces");
+        service.workspace_runs().check_capabilities();
+        QTRY_VERIFY(service.workspace_runs().desktop().can_place);
+        bool reviewed = false;
+        QTimer::singleShot(0, this, [&] {
+            auto *workspace = desktop.window->findChild<QDialog *>("workspace_editor");
+            QVERIFY(workspace);
+            const auto cleanup = qScopeGuard([&] { workspace->reject(); });
+            auto *add = workspace->findChild<QPushButton *>("add_browser_set");
+            QVERIFY(add);
+            QTimer::singleShot(0, this, [&] {
+                auto *editor = desktop.window->findChild<QDialog *>("browser_set_editor");
+                QVERIFY(editor);
+                const auto dismiss = qScopeGuard([&] { editor->reject(); });
+                auto *placement = editor->findChild<QGroupBox *>("workspace_placement");
+                auto *preset = editor->findChild<QComboBox *>("workspace_layout_choice");
+                QVERIFY(placement && preset);
+                QVERIFY(!placement->isChecked() && !preset->isVisible());
+                placement->setChecked(true);
+                QVERIFY(preset->isVisible());
+                const auto values = placement->findChildren<QDoubleSpinBox *>();
+                QCOMPARE(values.size(), 4);
+                for (auto *spin : values)
+                    QVERIFY(!spin->isVisible());
+                auto *screen = placement->findChild<QComboBox *>();
+                QVERIFY(screen && screen != preset);
+                screen->setCurrentIndex(2);
+                QVERIFY(!screen->currentText().contains("native-screen"));
+                QCOMPARE(screen->currentText(), QCoreApplication::translate("Workspaces", "Left screen"));
+                preset->setCurrentIndex(1);
+                QCOMPARE(preset->currentData().toRectF(), QRectF(0, 0, 0.5, 1));
+                QCoreApplication::processEvents();
+                editor->findChild<QScrollArea *>()->ensureWidgetVisible(placement);
+                capture_widget(editor, "simple-placement.png");
+                preset->setCurrentIndex(preset->count() - 1);
+                for (auto *spin : values)
+                    QVERIFY(spin->isVisible());
+                preset->setCurrentIndex(3);
+                QVERIFY(preset->currentData(Qt::UserRole + 1).toBool());
+                for (auto *spin : values)
+                    QVERIFY(!spin->isVisible());
+                reviewed = true;
+            });
+            add->click();
+        });
+        emit service.workspace_creation_requested();
+        QVERIFY(reviewed);
+    }
+
     void workspace_browser_report_data() {
         QTest::addColumn<bool>("quick");
         QTest::addColumn<bool>("warm");
@@ -2274,7 +2343,9 @@ private slots:
                 if (!box)
                     return;
                 approve.stop();
-                previewed = box->text().contains(added.title) && box->text().contains("side") &&
+                previewed = box->text().contains(added.title) &&
+                            box->text().contains(QCoreApplication::translate("Workspaces", "Left screen")) &&
+                            !box->text().contains("PID") && !box->text().contains("-1920") &&
                             box->defaultButton() == box->button(QMessageBox::Cancel);
                 capture_widget(box, "workspace-review-placement.png");
                 box->button(QMessageBox::Yes)->click();

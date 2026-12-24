@@ -251,6 +251,27 @@ const workspace_monitor *workspace_find_monitor(const QString &id, const QVector
     return nullptr;
 }
 
+QString workspace_monitor_label(const QString &id, const QVector<workspace_monitor> &monitors) {
+    const auto found = std::ranges::find(monitors, id, &workspace_monitor::id);
+    if (found == monitors.cend())
+        return QCoreApplication::translate("Workspaces", "Disconnected screen");
+    if (found->primary)
+        return QCoreApplication::translate("Workspaces", "Main screen");
+    if (monitors.size() == 2) {
+        const auto *main = workspace_find_monitor({}, monitors);
+        if (main && main->primary) {
+            const auto delta = found->work_area.center() - main->work_area.center();
+            if (qAbs(delta.x()) > qAbs(delta.y()))
+                return delta.x() < 0 ? QCoreApplication::translate("Workspaces", "Left screen")
+                                     : QCoreApplication::translate("Workspaces", "Right screen");
+            if (delta.y())
+                return delta.y() < 0 ? QCoreApplication::translate("Workspaces", "Upper screen")
+                                     : QCoreApplication::translate("Workspaces", "Lower screen");
+        }
+    }
+    return QCoreApplication::translate("Workspaces", "Screen %1").arg(found - monitors.cbegin() + 1);
+}
+
 QRect workspace_restore_frame(const workspace_placement &placement, const QRect &area) {
     if (!area.isValid())
         return {};

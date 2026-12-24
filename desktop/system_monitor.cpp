@@ -531,13 +531,12 @@ bool SystemMonitor::request_action(QString window_id, QString action, QWidget *p
         return true;
     }
 
-    auto *prompt =
-        new QMessageBox(QMessageBox::Warning, message("Force quit this process?"),
-                        message("End one process (%1, PID %2)? It owns %3 visible window(s), including “%4”. "
-                                "Unsaved work in this process may be lost.")
-                            .arg(QFileInfo(target.executable).fileName(), QString::number(target.pid),
-                                 QString::number(affected.size()), target.title),
-                        QMessageBox::Yes | QMessageBox::Cancel, parent);
+    auto *prompt = new QMessageBox(
+        QMessageBox::Warning, message("Force quit this application?"),
+        message("Force quit %1? This affects %2 open window(s), including “%3”. Unsaved work may be lost.")
+            .arg(QFileInfo(target.executable).fileName(), QString::number(affected.size()), target.title),
+        QMessageBox::Yes | QMessageBox::Cancel, parent);
+    prompt->setDetailedText(message("PID %1").arg(target.pid));
     prompt->setAttribute(Qt::WA_DeleteOnClose);
     prompt->setObjectName("monitor_confirm_termination");
     prompt->setProperty("foradeckPluginProtected", true);
@@ -741,7 +740,8 @@ class SystemMonitor::State::Panel final : public QDialog {
                 const auto title = window->window.unresponsive.value_or(false)
                                        ? message("%1 · Not responding").arg(window->window.title)
                                        : window->window.title;
-                auto *child = new QTreeWidgetItem(item, {title, message("PID %1").arg(window->window.pid)});
+                auto *child = new QTreeWidgetItem(item, {title});
+                child->setToolTip(0, (title + " · " + message("PID %1").arg(window->window.pid)).toHtmlEscaped());
                 child->setData(0, Qt::UserRole, window->id);
                 if (previous == window->id)
                     selected = child;

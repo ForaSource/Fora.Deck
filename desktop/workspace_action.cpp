@@ -148,29 +148,34 @@ std::optional<workspace_selection> pick_workspace_control(const QString &executa
         return {};
     const auto owner = GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT);
     if (!owner || executable.isEmpty())
-        return fail(QCoreApplication::translate("Automation", "Select an accessible desktop application."));
+        return fail(QCoreApplication::translate("Automation", "Open the application and point inside its window."));
     const auto window = workspace_action_window(reinterpret_cast<quintptr>(owner));
     if (workspace_application_key(window.executable) != workspace_application_key(executable))
-        return fail(QCoreApplication::translate("Automation", "The pointer is outside the selected client."));
+        return fail(QCoreApplication::translate("Automation", "Point inside the application you chose."));
     const AutomationSession session(window);
     const auto role = button ? UIA_ButtonControlTypeId : UIA_TextControlTypeId;
     element picked;
     if (!session.root || session.window_class.isEmpty())
         return fail(
-            QCoreApplication::translate("Automation", "Windows cannot inspect this window. Try manual confirmation."));
+            QCoreApplication::translate("Automation", "Windows can’t read this window. Choose manual confirmation."));
     if (FAILED(session.automation->ElementFromPoint(point, picked.GetAddressOf())) ||
         !AutomationSession::eligible(picked, window.pid, role))
-        return fail(QCoreApplication::translate("Automation", "Point to a visible button or plain status text."));
+        return fail(QCoreApplication::translate(
+            "Automation", "Point directly at the button or the text that shows the connection status."));
     auto control = session.describe(picked);
     control.label = AutomationSession::property(picked, &IUIAutomationElement::get_CurrentName);
     const auto unique = session.unique_control(window, control, role);
     BOOL same = FALSE;
     if (!unique || FAILED(session.automation->CompareElements(picked.Get(), unique.Get(), &same)) || !same)
-        return fail(QCoreApplication::translate("Automation", "The control cannot be uniquely identified."));
+        return fail(QCoreApplication::translate(
+            "Automation", "Several items look alike. Choose a different one or confirm the connection yourself."));
     if (button && !invoke_pattern(unique))
-        return fail(QCoreApplication::translate("Automation", "The button is disabled or cannot be invoked."));
+        return fail(QCoreApplication::translate(
+            "Automation",
+            "This button can’t be clicked. Check that it’s available or confirm the connection yourself."));
     if (control.label.trimmed().isEmpty() || control.label.size() > 128 || !valid_workspace_action_window(window))
-        return fail(QCoreApplication::translate("Automation", "Check the window and select a short, visible label."));
+        return fail(
+            QCoreApplication::translate("Automation", "Keep the window open and choose a short, visible label."));
     return workspace_selection{window, session.window_class, session.window_id, std::move(control)};
 }
 

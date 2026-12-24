@@ -1,31 +1,35 @@
 # Record a workspace that waits for a connection
 
-Use **Workspaces → Record actions** to open a client and wait before opening another
-resource. For example, a browser set can wait for a particular connection while an editor
-opens independently. The rule runs locally, including when AI is disabled.
+Use **Workspaces → Record actions** to wait for a connection before opening an app,
+file or link. For example, open an editor right away and wait until you’re connected
+to open a group of browser tabs. The rule runs on your computer, even with AI turned off.
 
 ## Record a client action
 
-1. Pick a client from the library or use **Add file to library…**. To add a check to an
-   existing [workspace](workspaces.md), open its editor and choose **Record actions**.
-   The recorder can use an enabled client with window reuse. Keep a single client window
-   visible and choose the correct connection inside it.
-2. Review the selected client and choose **Start recording**. **Open client now** requests a
-   real launch. Use it only if needed. You can pause, resume or cancel. Cancelling discards
-   this recording and leaves any opened applications running.
-3. On an interactive Windows desktop, choose **Pick button** and point at the client's
-   connection button for four seconds. Use **Pick disconnected text** on the status label
-   before connecting. Connect in the client, then use **Pick ready text** on that same
-   label, or enter its exact ready value. Select **Save the selected window position** to
-   reuse the captured layout when supported.
-4. Choose how long to wait, between 1 and 600 seconds. Select **Add for replay** for
-   applications, files, folders, web links and [browser sets](workspaces.md#browser-set-import).
-   They are added to the draft without being opened. Check the resources that must wait.
+1. Pick the app you use to connect from the library or use **Add file to library…**.
+   For an existing [workspace](workspaces.md), choose **Record actions** in its editor.
+   Keep the app enabled. The recorder turns on window reuse for the selected app.
+2. Check the app name and choose **Start recording**. Keep just one window of that app
+   visible. **Open application now** launches it if you need it. You can pause, resume
+   or cancel. Cancelling discards the recording and leaves open apps running.
+3. On a Windows desktop, follow the three prompts. Each time, keep the pointer over the
+   chosen item until the four-second countdown ends.
+   - **1. Choose button** — point at the app’s connect button without clicking it.
+   - **2. Before connecting** — point at the text showing you’re offline.
+   - Click the connect button in the app. Once connected, choose **3. After connecting**
+     and point at the same text again. If you already know the exact words, you can
+     enter them under **More options** instead of picking them in step 3.
+4. Choose what to open next and select **Add to list**. Apps, files, folders, links and
+   [browser sets](workspaces.md#browser-set-import) go into the draft without opening.
+   Check every item that should wait. **More options** lets you change how long to wait
+   (1 to 600 seconds) and remember the window position when supported.
 5. Choose **Finish recording** and review the ordered steps. Use the workspace editor to
    change a launch profile, edit a layout, remove a resource or move it. Keep the client
    before its dependent resources. **Edit recorded actions** lets you change the check.
-6. **Run once** tests the draft with real applications and links. Review the proposed
-   action and use harmless test links first. **Save workspace** stores your changes.
+6. **Run once** tests the draft with real apps and links. The confirmation shows the
+   action and what will open. It uses file names and website names to keep the list short.
+   Expand **Show Details** for full file paths, web addresses and launch
+   options before confirming. Use harmless test links first. **Save workspace** stores your changes.
    Run a saved workspace from the list or by typing its name after `@` in quick search.
 
 Recording is explicit. Only the controls you select in the chosen client and the resources
@@ -51,11 +55,12 @@ is left alone. Otherwise Fora.Deck can invoke it once, only from the recorded di
 state. The client must then show the ready text. Each dependent request checks the status
 again. A title, a visible window, a delay or a running process cannot establish connectivity.
 
-Choose **I will confirm readiness on each run** if controls are ambiguous or inaccessible,
-the client uses a different language or version, or the indicator cannot identify the
-specific connection. On Linux, both X11 and Wayland use manual confirmation. In this mode,
-verify the connection yourself. **Ready now** permits dependent requests for the current
-run only. A timeout, refusal or lost automatic signal keeps dependent steps closed.
+Choose **I will confirm the connection each time** to skip the button and text selection.
+Use this if Fora.Deck can’t find the right button or the text doesn’t identify the
+connection you need. On Linux, both X11 and Wayland use manual confirmation. Connect in
+the app yourself, then choose **I’m connected**. This applies to the current run only.
+If you decline or the wait expires, checked items stay closed. In manual mode, you’re
+responsible for checking that the connection is still active.
 **Cancel run** cancels pending work and leaves open windows alone.
 
 ## Run at login

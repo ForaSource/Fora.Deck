@@ -13,8 +13,8 @@ It lists processes visible to your account, including background tasks and appli
    window or use **Switch to** to request activation.
 3. Choose **Close window** to ask that window to close normally. The app can ask to save, hide in the
    tray or ignore the request. A window disappearing from the list does not prove that the process exited.
-4. Use **Force quit** only if you accept losing unsaved work. Review the process, PID and number of
-   visible windows in the confirmation. The command targets one process. It may affect every document
+4. Use **Force quit** only if you accept losing unsaved work. Review the app and number of visible
+   windows in the confirmation. Expand the details to check the process ID. The command targets one process. It may affect every document
    or window served by that process. Other processes in the group are not selected automatically.
 
 A new reading can reorder the list. Fora.Deck follows the selected window across updates and rechecks its

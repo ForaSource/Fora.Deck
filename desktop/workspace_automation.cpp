@@ -1,9 +1,11 @@
 #include <algorithm>
 #include <QCryptographicHash>
 #include <QDataStream>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QMessageBox>
 #include <QSysInfo>
+#include <QUrl>
 
 #include "DesktopService.h"
 #include "UiHelpers.h"
@@ -101,20 +103,48 @@ bool consent(QWidget *parent, const QString &title, const QString &summary, cons
 }
 
 QString action_summary(const DesktopService &service, const workspace_record &workspace) {
+    QStringList lines;
+    QStringList waiting;
+    bool independent = false;
     for (const auto &item : workspace.items) {
-        if (!item.condition)
+        if (!item.enabled)
             continue;
-        const auto client = workspace_item_label(item, service.catalog().applications);
-        const auto &rule = *item.condition;
-        if (rule.manual)
-            return QCoreApplication::translate("Automation",
-                                               "Confirm readiness manually in %1 before dependent resources open.")
-                .arg(client);
-        return QCoreApplication::translate("Automation",
-                                           "In %1, press “%2” only when the status reads “%3”. Wait for “%4”.")
-            .arg(client, rule.button.label, rule.status.label, rule.ready_text);
+        const auto name = workspace_item_label(item, service.catalog().applications);
+        if (item.condition) {
+            const auto &rule = *item.condition;
+            if (rule.manual)
+                lines << QCoreApplication::translate("Automation",
+                                                     "Connect in “%1” and confirm the connection yourself.")
+                             .arg(name);
+            else
+                lines << QCoreApplication::translate(
+                             "Automation",
+                             "In “%1”, Fora.Deck will click “%2” only if it sees “%3”. It will wait for “%4”.")
+                             .arg(name, rule.button.label, rule.status.label, rule.ready_text);
+        } else if (item.requires_ready) {
+            // Keep the full destination and launch options available in the protected details.
+            auto target = name;
+            if (item.kind == workspace_item_kind::url)
+                target = QUrl(item.target).host();
+            else if (item.kind == workspace_item_kind::file || item.kind == workspace_item_kind::folder)
+                target = QFileInfo(item.target).fileName();
+            waiting << QCoreApplication::translate("Automation", "“%1”").arg(target.isEmpty() ? name : target);
+        } else {
+            independent = true;
+        }
     }
-    return {};
+    if (lines.isEmpty())
+        return {};
+    if (!waiting.isEmpty()) {
+        const auto first = waiting.mid(0, 2).join(QStringLiteral(", "));
+        lines << (waiting.size() <= 2
+                      ? QCoreApplication::translate("Automation", "Once connected, open %1.").arg(first)
+                      : QCoreApplication::translate("Automation", "Once connected, open %1 and %2 more.")
+                            .arg(first, QString::number(waiting.size() - 2)));
+    }
+    if (independent)
+        lines << QCoreApplication::translate("Automation", "Unchecked items may open even if the connection fails.");
+    return lines.join('\n');
 }
 
 QString details_for(const DesktopService &service, const workspace_record &workspace) {
@@ -188,12 +218,14 @@ bool set_login_workspace(DesktopService &service, QWidget *parent, const qint64 
         return false;
     const auto key = local_consent(service, *record);
     if (key.isEmpty() || login_session().isEmpty()) {
-        service.notify(QCoreApplication::translate("Automation", "Check the client, saved targets and login session."));
+        service.notify(QCoreApplication::translate(
+            "Automation",
+            "Couldn’t set up automatic runs. Check that the saved applications are available and try again."));
         return false;
     }
     const auto summary =
-        QCoreApplication::translate("Automation", "Run “%1” once per login on this computer? This replaces any "
-                                                  "previous login workspace. Review all targets in Details.\n%2")
+        QCoreApplication::translate("Automation", "Run “%1” each time you sign in on this computer? This replaces the "
+                                                  "previous choice. Check everything that will open in Details.\n%2")
             .arg(record->name, action_summary(service, *record));
     if (!consent(parent, QCoreApplication::translate("Automation", "Run at login"), summary,
                  details_for(service, *record), QCoreApplication::translate("Automation", "Allow automatic runs")) ||
@@ -273,7 +305,7 @@ bool confirm_workspace_automation(DesktopService &service, QWidget *parent, cons
     if (service.login_run() == run_id && record.id && login_workspace_id(service) == record.id)
         return true;
     const auto key = fingerprint(service, record);
-    if (!consent(parent, QCoreApplication::translate("Automation", "Review recorded actions"),
+    if (!consent(parent, QCoreApplication::translate("Automation", "Check before running"),
                  action_summary(service, record), details_for(service, record),
                  QCoreApplication::translate("Automation", "Run once")))
         return false;
@@ -284,18 +316,16 @@ void request_workspace_readiness(DesktopService &service, QWidget *parent, const
                                  const int timeout_seconds) {
     auto *runs = &service.workspace_runs();
     auto *dialog = new QMessageBox(
-        QMessageBox::Question, QCoreApplication::translate("Automation", "Confirm readiness"),
-        QCoreApplication::translate(
-            "Automation",
-            "Verify the connection in %1 yourself. Continue only when ready. You have %2 s to confirm for this run.")
-            .arg(client)
-            .arg(timeout_seconds),
+        QMessageBox::Question, QCoreApplication::translate("Automation", "Are you connected?"),
+        QCoreApplication::translate("Automation", "Check the connection in “%1”. Confirm only if connected. You have "
+                                                  "%2 seconds. This applies to this run only.")
+            .arg(client, QString::number(timeout_seconds)),
         QMessageBox::Yes | QMessageBox::Cancel, parent);
     dialog->setObjectName("workspace_readiness");
     dialog->setProperty("foradeckPluginProtected", true);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setTextFormat(Qt::PlainText);
-    dialog->button(QMessageBox::Yes)->setText(QCoreApplication::translate("Automation", "Ready now"));
+    dialog->button(QMessageBox::Yes)->setText(QCoreApplication::translate("Automation", "I’m connected"));
     dialog->setDefaultButton(QMessageBox::Cancel);
     dialog->setEscapeButton(QMessageBox::Cancel);
     QObject::connect(dialog, &QMessageBox::finished, runs,

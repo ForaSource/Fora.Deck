@@ -1,7 +1,10 @@
 #include <QCheckBox>
+#include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QSpinBox>
 #include <QtConcurrentRun>
 #include <QTemporaryDir>
 #include <QTreeWidget>
@@ -326,13 +329,33 @@ private slots:
                 auto *cancel = dialog->findChild<QPushButton *>("automation_cancel");
                 auto *manual = dialog->findChild<QCheckBox *>("automation_manual");
                 auto *list = dialog->findChild<QTreeWidget *>("automation_dependencies");
-                QVERIFY(start && pause && stop && cancel && manual && list);
+                auto *options = dialog->findChild<QPushButton *>("automation_options");
+                auto *timeout = dialog->findChild<QSpinBox *>("automation_timeout");
+                auto *ready = dialog->findChild<QLineEdit *>("automation_ready");
+                auto *guide = dialog->findChild<QLabel *>("automation_guide");
+                QVERIFY(start && pause && stop && cancel && manual && list && options && timeout && ready && guide);
+                QVERIFY(!timeout->isVisible());
+                QVERIFY(!ready->isVisible());
+                QVERIFY(!guide->text().isEmpty());
                 manual->setChecked(true);
                 QCOMPARE(list->topLevelItemCount(), 1);
                 QCOMPARE(list->topLevelItem(0)->checkState(0), Qt::Checked);
                 QVERIFY(!list->isEnabled());
                 QTest::keyClick(start, Qt::Key_Space);
                 QVERIFY(list->isEnabled());
+                if (manual->isVisible() && manual->isEnabled()) {
+                    manual->click();
+                    QVERIFY(!stop->isEnabled());
+                    manual->click();
+                }
+                QVERIFY(stop->isEnabled());
+                QVERIFY(options->isVisible() && !timeout->isVisible());
+                options->click();
+                QVERIFY(timeout->isVisible() && timeout->isEnabled());
+                QVERIFY(!ready->isVisible());
+                timeout->setValue(45);
+                options->click();
+                QVERIFY(!timeout->isVisible());
                 pause->click();
                 QVERIFY(!list->isEnabled());
                 pause->click();
@@ -365,6 +388,7 @@ private slots:
                 QCOMPARE(draft, original);
         }
         QVERIFY(draft.items[0].condition && draft.items[0].condition->manual);
+        QCOMPARE(draft.items[0].condition->timeout_seconds, 45);
         QVERIFY(draft.items[1].requires_ready);
         QVERIFY(service.catalog().workspaces.isEmpty());
     }
@@ -403,6 +427,10 @@ private slots:
             });
             QVERIFY(box->property("foradeckPluginProtected").toBool());
             QCOMPARE(box->defaultButton(), box->button(QMessageBox::Cancel));
+            QVERIFY(box->text().contains("Client"));
+            QVERIFY(box->text().contains("example.invalid"));
+            QVERIFY(!box->text().contains("/after"));
+            QVERIFY(box->detailedText().contains("https://example.invalid/after"));
             box->button(QMessageBox::Yes)->click();
         };
         QTimer::singleShot(0, &parent, allow);
@@ -456,7 +484,7 @@ private slots:
             }
         });
         process.start(program, {});
-        QVERIFY(process.waitForStarted());
+        QVERIFY2(process.waitForStarted(), qPrintable(process.errorString()));
         QTRY_VERIFY(process.canReadLine());
         const auto fields = process.readLine().trimmed().split(' ');
         QCOMPARE(fields.size(), 5);
@@ -516,7 +544,7 @@ private slots:
             if (!warm) {
                 QTRY_COMPARE(launches, 1);
                 process.start(program, {"moved"});
-                QVERIFY(process.waitForStarted());
+                QVERIFY2(process.waitForStarted(), qPrintable(process.errorString()));
                 QTRY_VERIFY(process.canReadLine());
                 const auto moved = process.readLine().trimmed().split(' ');
                 const auto relocated = workspace_action_window(moved.first().toULongLong());

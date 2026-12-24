@@ -17,6 +17,7 @@
 #include <QItemSelectionModel>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QProgressBar>
@@ -241,9 +242,47 @@ QFrame *empty_card(const QString &title, const QString &hint, const QString &ico
     return card;
 }
 
+class PlacementPreview final : public QWidget {
+    QRectF relative;
+    QSize screen_size;
+
+public:
+    PlacementPreview() {
+        setFixedHeight(82);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setAccessibleName(QCoreApplication::translate("Workspaces", "Window preview"));
+    }
+    void show_layout(const QRectF &rect, const QSize &size) {
+        relative = rect;
+        screen_size = size;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        if (screen_size.isEmpty() || width() < 12)
+            return;
+        QPainter paint(this);
+        paint.setRenderHint(QPainter::Antialiasing);
+        const auto extent = screen_size.scaled(width() - 8, height() - 10, Qt::KeepAspectRatio);
+        const QRectF screen(4, 4, extent.width(), extent.height());
+        paint.setPen(QPen(palette().color(QPalette::PlaceholderText), 1.5));
+        paint.setBrush(palette().base());
+        paint.drawRoundedRect(screen, 5, 5);
+        const auto area = screen.adjusted(3, 3, -3, -3);
+        const QRectF frame(area.x() + area.width() * relative.x(), area.y() + area.height() * relative.y(),
+                           area.width() * relative.width(), area.height() * relative.height());
+        auto color = palette().color(QPalette::Link);
+        paint.setPen(QPen(color, 1.5));
+        color.setAlpha(96);
+        paint.setBrush(color);
+        paint.drawRoundedRect(frame.intersected(area), 2, 2);
+    }
+};
+
 class PlacementEditor final : public QGroupBox {
     QComboBox *monitor = new QComboBox;
-    QCheckBox *maximized = new QCheckBox(QCoreApplication::translate("Workspaces", "Maximized"));
+    QComboBox *positions = new QComboBox;
     QDoubleSpinBox *left;
     QDoubleSpinBox *top;
     QDoubleSpinBox *frame_width;
@@ -252,10 +291,12 @@ class PlacementEditor final : public QGroupBox {
     QRectF initial;
 
     QRectF geometry_fraction() const {
-        return maximized->isChecked() ? QRectF(0, 0, 1, 1)
-                                      : QRectF(left->value() / 100, top->value() / 100, frame_width->value() / 100,
-                                               frame_height->value() / 100);
+        if (positions->currentData().isValid())
+            return positions->currentData().toRectF();
+        return QRectF(left->value() / 100, top->value() / 100, frame_width->value() / 100, frame_height->value() / 100);
     }
+
+    bool maximized() const { return positions->currentData(Qt::UserRole + 1).toBool(); }
 
 public:
     PlacementEditor(const workspace_desktop &capabilities, const std::optional<workspace_placement> &saved)
@@ -266,24 +307,40 @@ public:
         if (!capabilities.can_place)
             hide();
         setAccessibleName(title());
-        auto *form = new QFormLayout(this);
+        auto *body = new QWidget;
+        auto *outer = new QVBoxLayout(this);
+        outer->addWidget(body);
+        auto *form = new QFormLayout(body);
+        form->setContentsMargins(0, 0, 0, 0);
+        body->setVisible(isChecked());
+        connect(this, &QGroupBox::toggled, body, &QWidget::setVisible);
         form->setRowWrapPolicy(QFormLayout::WrapLongRows);
-        monitor->addItem(QCoreApplication::translate("Workspaces", "Primary monitor"), QString{});
+        monitor->addItem(QCoreApplication::translate("Workspaces", "Always use the main screen"), QString{});
         for (const auto &screen : capabilities.monitors)
-            monitor->addItem(QStringLiteral("%1 · %2 × %3")
-                                 .arg(screen.id)
-                                 .arg(screen.work_area.width())
-                                 .arg(screen.work_area.height()),
-                             screen.id);
+            monitor->addItem(workspace_monitor_label(screen.id, capabilities.monitors), screen.id);
         const auto geometry = saved ? saved->geometry : QRectF(0.05, 0.05, 0.7, 0.8);
         if (saved) {
             const auto &id = saved->monitor_id;
             if (monitor->findData(id) < 0)
-                monitor->addItem(QCoreApplication::translate("Workspaces", "Unavailable monitor · %1").arg(id), id);
+                monitor->addItem(QCoreApplication::translate("Workspaces", "Disconnected screen"), id);
             monitor->setCurrentIndex(monitor->findData(id));
-            maximized->setChecked(saved->maximized);
         }
         form->addRow(QCoreApplication::translate("Workspaces", "&Monitor"), monitor);
+        form->setRowVisible(monitor, capabilities.monitors.size() > 1 || (saved && !saved->monitor_id.isEmpty()));
+        positions->setObjectName("workspace_layout_choice");
+        if (saved && !saved->maximized)
+            positions->addItem(QCoreApplication::translate("Workspaces", "Saved position"), saved->geometry);
+        positions->addItem(QCoreApplication::translate("Workspaces", "Centered"), QRectF(0.15, 0.1, 0.7, 0.8));
+        positions->addItem(QCoreApplication::translate("Workspaces", "Left half"), QRectF(0, 0, 0.5, 1));
+        positions->addItem(QCoreApplication::translate("Workspaces", "Right half"), QRectF(0.5, 0, 0.5, 1));
+        positions->addItem(QCoreApplication::translate("Workspaces", "Maximized"), QRectF(0, 0, 1, 1));
+        positions->setItemData(positions->count() - 1, true, Qt::UserRole + 1);
+        if (saved && saved->maximized)
+            positions->setCurrentIndex(positions->count() - 1);
+        positions->addItem(QCoreApplication::translate("Workspaces", "Custom size and position"));
+        form->addRow(QCoreApplication::translate("Workspaces", "Window position"), positions);
+        auto *diagram = new PlacementPreview;
+        form->addRow(QString{}, diagram);
         const auto spin = [&](const QString &caption, const double value, const double minimum) {
             auto *control = new QDoubleSpinBox;
             control->setDecimals(2);
@@ -299,33 +356,31 @@ public:
         frame_width = spin(QCoreApplication::translate("Workspaces", "Width"), geometry.width(), 0.01);
         frame_height = spin(QCoreApplication::translate("Workspaces", "Height"), geometry.height(), 0.01);
         initial = geometry_fraction();
-        form->addRow(maximized);
         auto *preview = label({}, "muted");
         preview->setTextFormat(Qt::PlainText);
         form->addRow(preview);
-        const auto update_preview = [this, preview, monitors = capabilities.monitors] {
+        const auto update_preview = [this, form, diagram, preview, monitors = capabilities.monitors] {
             for (auto *spin_box : {left, top, frame_width, frame_height})
-                spin_box->setEnabled(!maximized->isChecked());
+                form->setRowVisible(spin_box, !positions->currentData().isValid());
             const auto *screen = workspace_find_monitor(monitor->currentData().toString(), monitors);
             const auto layout = value();
             if (!screen || !layout) {
                 preview->clear();
                 return;
             }
-            const auto frame = workspace_restore_frame(*layout, screen->work_area);
-            preview->setText(layout->geometry.right() > 1.000001 || layout->geometry.bottom() > 1.000001
-                                 ? QCoreApplication::translate("Workspaces", "Invalid window placement.")
-                                 : QCoreApplication::translate("Workspaces", "Target on %1 · %2 × %3 at (%4, %5)")
-                                       .arg(screen->id)
-                                       .arg(frame.width())
-                                       .arg(frame.height())
-                                       .arg(frame.x())
-                                       .arg(frame.y()));
+            diagram->show_layout(layout->geometry, screen->work_area.size());
+            const bool invalid = layout->geometry.right() > 1.000001 || layout->geometry.bottom() > 1.000001;
+            const bool fallback = !layout->monitor_id.isEmpty() && screen->id != layout->monitor_id;
+            preview->setVisible(invalid || fallback);
+            preview->setText(invalid
+                                 ? QCoreApplication::translate("Workspaces", "The window must fit on the screen.")
+                                 : QCoreApplication::translate(
+                                       "Workspaces", "The main screen will be used until this screen is reconnected."));
         };
         for (auto *spin_box : {left, top, frame_width, frame_height})
             connect(spin_box, &QDoubleSpinBox::valueChanged, this, update_preview);
         connect(monitor, &QComboBox::currentIndexChanged, this, update_preview);
-        connect(maximized, &QCheckBox::toggled, this, update_preview);
+        connect(positions, &QComboBox::currentIndexChanged, this, update_preview);
         connect(this, &QGroupBox::toggled, this, update_preview);
         update_preview();
     }
@@ -335,9 +390,9 @@ public:
             return {};
         auto frame = geometry_fraction();
         // Do not round a captured layout when only editing the name, profile or monitor.
-        if (original && initial == frame && original->maximized == maximized->isChecked())
+        if (original && initial == frame && original->maximized == maximized())
             frame = original->geometry;
-        return workspace_placement{monitor->currentData().toString(), frame, maximized->isChecked()};
+        return workspace_placement{monitor->currentData().toString(), frame, maximized()};
     }
 };
 
@@ -752,8 +807,8 @@ std::optional<workspace_item> edit_browser_set(DesktopService &service, const ui
     QObject::connect(placement, &QGroupBox::toggled, &dialog, refresh_status);
     for (auto *spin : placement->findChildren<QDoubleSpinBox *>())
         QObject::connect(spin, &QDoubleSpinBox::valueChanged, &dialog, refresh_status);
-    for (auto *check : placement->findChildren<QCheckBox *>())
-        QObject::connect(check, &QCheckBox::toggled, &dialog, refresh_status);
+    for (auto *choice : placement->findChildren<QComboBox *>())
+        QObject::connect(choice, &QComboBox::currentIndexChanged, &dialog, refresh_status);
     QObject::connect(urls, &QPlainTextEdit::textChanged, &dialog, refresh_status);
     QObject::connect(add_browser, &QPushButton::clicked, &dialog, [&] {
         const auto path = QFileDialog::getOpenFileName(&dialog, tr("Choose the browser application"));
@@ -2157,7 +2212,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
             return;
         runs->review_placement(
             step, [service, runs, id, owner = QPointer<QWidget>(page)](
-                      const workspace_window &window, const QString &monitor, const QRect &frame, bool maximize) {
+                      const workspace_window &window, const QString &monitor, const QRect &, bool maximize) {
                 const auto still_valid = [&] {
                     return owner && runs->run_id() == id && runs->active() && service->is_ready() &&
                            !service->profile_busy() && !service->restart_required() && !service->is_scenario_active() &&
@@ -2165,21 +2220,14 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
                 };
                 if (!still_valid())
                     return false;
-                const auto destination = maximize
-                                             ? QCoreApplication::translate("Workspaces", "Maximized on %1").arg(monitor)
-                                             : QStringLiteral("%1 · %2 × %3 (%4, %5)")
-                                                   .arg(monitor)
-                                                   .arg(frame.width())
-                                                   .arg(frame.height())
-                                                   .arg(frame.x())
-                                                   .arg(frame.y());
+                const auto destination = workspace_monitor_label(monitor, runs->desktop().monitors);
                 const auto message =
+                    (maximize ? QCoreApplication::translate("Workspaces", "Move and maximize “%1” on %2?")
+                              : QCoreApplication::translate("Workspaces", "Move “%1” to its saved position on %2?"))
+                        .arg(window.title, destination) +
+                    "\n\n" +
                     QCoreApplication::translate("Workspaces",
-                                                "Check the new browser window before moving it. This will not open or "
-                                                "verify tabs.\n\n%1\nPID %2 · %3 × %4 (%5, %6)\n\nMove to %7")
-                        .arg(window.title, QString::number(window.pid), QString::number(window.frame.width()),
-                             QString::number(window.frame.height()), QString::number(window.frame.x()),
-                             QString::number(window.frame.y()), destination);
+                                                "Check that this is the right window. Its tabs will stay as they are.");
                 return ui_helpers::confirm(owner, QCoreApplication::translate("Workspaces", "Review window placement"),
                                            message, QCoreApplication::translate("Workspaces", "Move window")) &&
                        still_valid();

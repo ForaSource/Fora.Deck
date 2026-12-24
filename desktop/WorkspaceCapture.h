@@ -31,4 +31,5 @@ QVector<qsizetype> workspace_browser_snapshots(const workspace_window &window,
 std::optional<workspace_placement> workspace_capture_placement(const workspace_window &window,
                                                                const QVector<workspace_monitor> &monitors);
 const workspace_monitor *workspace_find_monitor(const QString &id, const QVector<workspace_monitor> &monitors);
+QString workspace_monitor_label(const QString &id, const QVector<workspace_monitor> &monitors);
 QRect workspace_restore_frame(const workspace_placement &placement, const QRect &area);

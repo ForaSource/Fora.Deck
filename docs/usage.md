@@ -255,8 +255,8 @@ the capture dialog. **Create manually** works without selecting any windows. For
 choose a separate tab snapshot for each. Additional windows without tab sets request a new instance. Check which
 project each entry will open. An application can redirect a launch to an existing instance.
 
-Use **Restore window placement** in an application or browser set to check the destination monitor and target
-rectangle, change the offsets and size, or maximize the window. Placement uses fractions of the monitor's
+Use **Restore window placement** to choose a screen and preview a centered, left, right or maximized
+window. Choose **Custom size and position** for fine adjustments. Placement uses fractions of the monitor's
 usable area. When a saved monitor is disconnected, Fora.Deck tries the primary monitor.
 
 In window capture, choose the browser snapshot under the desktop window and check the tabs to reopen.

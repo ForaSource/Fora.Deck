@@ -4,16 +4,140 @@
 <context>
     <name>Automation</name>
     <message>
-        <source>Confirm readiness manually in %1 before dependent resources open.</source>
-        <translation>Подтвердите готовность в приложении «%1» вручную, чтобы открыть зависимые ресурсы.</translation>
+        <source>Readiness was lost. The application was not launched.</source>
+        <translation>Подключение не подтверждено. Приложение не запущено.</translation>
     </message>
     <message>
-        <source>In %1, press “%2” only when the status reads “%3”. Wait for “%4”.</source>
-        <translation>В приложении «%1» нажать «%2» только при статусе «%3». Дождаться статуса «%4».</translation>
+        <source>Choose an enabled client with window reuse and a valid readiness check.</source>
+        <translation>Выберите приложение, разрешите использовать уже открытое окно и проверьте условие подключения.</translation>
+    </message>
+    <message>
+        <source>Move the client before every dependent resource.</source>
+        <translation>Переместите приложение для подключения выше всех пунктов, которые должны его ждать.</translation>
+    </message>
+    <message>
+        <source>A workspace can have one readiness check.</source>
+        <translation>В одном пространстве можно проверить только одно подключение.</translation>
+    </message>
+    <message>
+        <source>Confirmed manually for this run.</source>
+        <translation>Подтверждено вручную для этого запуска.</translation>
+    </message>
+    <message>
+        <source>Manual confirmation was declined.</source>
+        <translation>Вы не подтвердили подключение.</translation>
+    </message>
+    <message>
+        <source>Readiness verified.</source>
+        <translation>Подключение подтверждено.</translation>
+    </message>
+    <message>
+        <source>Could not verify the selected window or action. Record again or use a manual check.</source>
+        <translation>Не удалось проверить окно или кнопку. Повторите запись или подтвердите подключение вручную.</translation>
+    </message>
+    <message>
+        <source>Button invoked once. Waiting for the selected status. Enter any code in the client.</source>
+        <translation>Кнопка нажата один раз. Ждём подключения. Если нужен код, введите его в приложении.</translation>
+    </message>
+    <message>
+        <source>Readiness timed out. Check the client, button and status before trying again.</source>
+        <translation>Время ожидания истекло. Проверьте приложение, кнопку и надпись о подключении.</translation>
+    </message>
+    <message>
+        <source>Readiness was not confirmed or was lost. No request was sent.</source>
+        <translation>Подключение не подтверждено или прервалось. Этот пункт не открыт.</translation>
+    </message>
+    <message>
+        <source>Confirm readiness in the client for this run.</source>
+        <translation>Проверьте подключение и подтвердите его для этого запуска.</translation>
+    </message>
+    <message>
+        <source>Waiting for the selected client status.</source>
+        <translation>Ждём подтверждения подключения.</translation>
+    </message>
+    <message>
+        <source>Readiness timed out.</source>
+        <translation>Время ожидания подключения истекло.</translation>
+    </message>
+    <message>
+        <source>No unique client window was verified.</source>
+        <translation>Не удалось найти нужное окно. Оставьте открытым только одно окно приложения.</translation>
+    </message>
+    <message>
+        <source>Record actions</source>
+        <translation>Записать действия</translation>
+    </message>
+    <message>
+        <source>Run once</source>
+        <translation>Выполнить один раз</translation>
+    </message>
+    <message>
+        <source>Edit recorded actions</source>
+        <translation>Изменить запись</translation>
+    </message>
+    <message>
+        <source>Run at login</source>
+        <translation>Запускать при входе</translation>
+    </message>
+    <message>
+        <source>Stop running at login</source>
+        <translation>Отменить запуск при входе</translation>
+    </message>
+    <message>
+        <source>Open the application and point inside its window.</source>
+        <translation>Откройте приложение и наведите указатель на его окно.</translation>
+    </message>
+    <message>
+        <source>Point inside the application you chose.</source>
+        <translation>Наведите указатель на окно выбранного приложения.</translation>
+    </message>
+    <message>
+        <source>Windows can’t read this window. Choose manual confirmation.</source>
+        <translation>Windows не может прочитать это окно. Включите подтверждение вручную.</translation>
+    </message>
+    <message>
+        <source>Point directly at the button or the text that shows the connection status.</source>
+        <translation>Наведите указатель прямо на кнопку или на надпись о состоянии подключения.</translation>
+    </message>
+    <message>
+        <source>Several items look alike. Choose a different one or confirm the connection yourself.</source>
+        <translation>Не удалось точно определить выбранный элемент. Выберите другой или включите подтверждение вручную.</translation>
+    </message>
+    <message>
+        <source>This button can’t be clicked. Check that it’s available or confirm the connection yourself.</source>
+        <translation>Эту кнопку нельзя нажать. Проверьте, доступна ли она, или включите подтверждение вручную.</translation>
+    </message>
+    <message>
+        <source>Keep the window open and choose a short, visible label.</source>
+        <translation>Оставьте окно открытым и выберите короткую надпись.</translation>
+    </message>
+    <message>
+        <source>Connect in “%1” and confirm the connection yourself.</source>
+        <translation>Подключитесь в приложении «%1» и подтвердите это вручную.</translation>
+    </message>
+    <message>
+        <source>In “%1”, Fora.Deck will click “%2” only if it sees “%3”. It will wait for “%4”.</source>
+        <translation>В приложении «%1» Fora.Deck нажмёт «%2» только при надписи «%3». Затем дождётся надписи «%4».</translation>
+    </message>
+    <message>
+        <source>“%1”</source>
+        <translation>«%1»</translation>
+    </message>
+    <message>
+        <source>Once connected, open %1.</source>
+        <translation>После подключения открыть %1.</translation>
+    </message>
+    <message>
+        <source>Once connected, open %1 and %2 more.</source>
+        <translation>После подключения открыть %1 и ещё %2.</translation>
+    </message>
+    <message>
+        <source>Unchecked items may open even if the connection fails.</source>
+        <translation>Пункты без отметки могут открыться, даже если подключиться не удастся.</translation>
     </message>
     <message>
         <source>After readiness</source>
-        <translation>После подтверждения</translation>
+        <translation>После подключения</translation>
     </message>
     <message>
         <source>Manual check</source>
@@ -24,12 +148,8 @@
         <translation>%1 → %2</translation>
     </message>
     <message>
-        <source>Stop running at login</source>
-        <translation>Отменить запуск при входе</translation>
-    </message>
-    <message>
         <source>Stop running the selected workspace at login?</source>
-        <translation>Отменить запуск выбранного пространства при входе в систему?</translation>
+        <translation>Больше не запускать это пространство при входе?</translation>
     </message>
     <message>
         <source>Stop repeating</source>
@@ -40,18 +160,14 @@
         <translation>Сначала включите «Запускать при входе в систему» в настройках.</translation>
     </message>
     <message>
-        <source>Check the client, saved targets and login session.</source>
-        <translation>Проверьте клиент, сохранённые ресурсы и текущий сеанс.</translation>
+        <source>Couldn’t set up automatic runs. Check that the saved applications are available and try again.</source>
+        <translation>Не удалось включить автозапуск. Убедитесь, что сохранённые приложения доступны, и попробуйте снова.</translation>
     </message>
     <message>
-        <source>Run “%1” once per login on this computer? This replaces any previous login workspace. Review all targets in Details.
+        <source>Run “%1” each time you sign in on this computer? This replaces the previous choice. Check everything that will open in Details.
 %2</source>
-        <translation>Запускать «%1» один раз при каждом входе в систему на этом компьютере? Это заменит ранее выбранное пространство. Проверьте список ресурсов в подробностях.
+        <translation>Запускать «%1» при каждом входе на этом компьютере? Это заменит прежний выбор. В подробностях проверьте всё, что откроется.
 %2</translation>
-    </message>
-    <message>
-        <source>Run at login</source>
-        <translation>Запускать при входе</translation>
     </message>
     <message>
         <source>Allow automatic runs</source>
@@ -59,103 +175,95 @@
     </message>
     <message>
         <source>Login workspace changed. Review it and approve automatic runs again.</source>
-        <translation>Пространство для запуска при входе изменилось. Проверьте его и снова разрешите автозапуск.</translation>
+        <translation>Пространство изменилось. Проверьте его и заново разрешите запуск при входе.</translation>
     </message>
     <message>
-        <source>Review recorded actions</source>
-        <translation>Проверьте записанные действия</translation>
+        <source>Check before running</source>
+        <translation>Проверьте перед запуском</translation>
     </message>
     <message>
-        <source>Run once</source>
-        <translation>Выполнить один раз</translation>
+        <source>Are you connected?</source>
+        <translation>Подключение установлено?</translation>
     </message>
     <message>
-        <source>Confirm readiness</source>
-        <translation>Подтвердите готовность</translation>
+        <source>Check the connection in “%1”. Confirm only if connected. You have %2 seconds. This applies to this run only.</source>
+        <translation>Проверьте подключение в приложении «%1». Подтвердите только после подключения. У вас %2 с. Подтверждение действует один раз.</translation>
     </message>
     <message>
-        <source>Verify the connection in %1 yourself. Continue only when ready. You have %2 s to confirm for this run.</source>
-        <translation>Проверьте соединение в приложении «%1». Продолжайте только после подключения. На подтверждение для этого запуска отведено %2 с.</translation>
-    </message>
-    <message>
-        <source>Ready now</source>
+        <source>I’m connected</source>
         <translation>Подключение есть</translation>
     </message>
     <message>
-        <source>Record actions</source>
-        <translation>Записать действия</translation>
+        <source>Application to connect with</source>
+        <translation>Приложение для подключения</translation>
     </message>
     <message>
-        <source>Only the selected client and resources you add participate. Pick public button and status labels. Do not select private text or codes. No keystrokes or screenshots are recorded.</source>
-        <translation>В записи участвуют только выбранный клиент и добавленные вами ресурсы. Выбирайте общедоступные подписи кнопки и статуса. Не указывайте личный текст и коды. Нажатия клавиш и снимки экрана не сохраняются.</translation>
+        <source>I will confirm the connection each time</source>
+        <translation>Подтверждать подключение вручную</translation>
     </message>
     <message>
-        <source>Client to open or reuse</source>
-        <translation>Клиент для запуска или повторного использования</translation>
+        <source>Only the items you choose are recorded. No screenshots or keystrokes are saved. Never select private messages, passwords or codes.</source>
+        <translation>В запись попадёт только то, что вы выберете. Снимки экрана и нажатия клавиш не сохраняются. Не выбирайте личные сообщения, пароли и коды.</translation>
     </message>
     <message>
-        <source>I will confirm readiness on each run</source>
-        <translation>Подтверждать готовность вручную при каждом запуске</translation>
+        <source>Open application now</source>
+        <translation>Открыть приложение сейчас</translation>
     </message>
     <message>
-        <source>This session supports manual checks. Windows UI Automation requires an interactive Windows desktop.</source>
-        <translation>В этом сеансе доступна ручная проверка. Для UI Automation нужен интерактивный рабочий стол Windows.</translation>
+        <source>1. Choose button</source>
+        <translation>1. Выбрать кнопку</translation>
     </message>
     <message>
-        <source>Open client now</source>
-        <translation>Открыть клиент сейчас</translation>
+        <source>2. Before connecting</source>
+        <translation>2. До подключения</translation>
     </message>
     <message>
-        <source>Choose a picker, then point to the control in the client for four seconds. Pick the button and disconnected status first. Connect in the client, then pick the same status again.</source>
-        <translation>Нажмите кнопку выбора и наведите указатель на элемент клиента на четыре секунды. Сначала выберите кнопку и статус до подключения. Подключитесь в клиенте и снова выберите тот же индикатор.</translation>
+        <source>3. After connecting</source>
+        <translation>3. После подключения</translation>
     </message>
     <message>
-        <source>Pick button</source>
-        <translation>Выбрать кнопку</translation>
+        <source>What should open after connecting?</source>
+        <translation>Что открыть после подключения?</translation>
     </message>
     <message>
-        <source>Pick disconnected text</source>
-        <translation>Статус до подключения</translation>
+        <source>Wait for a connection before opening these items</source>
+        <translation>Дождаться подключения перед открытием</translation>
     </message>
     <message>
-        <source>Pick ready text</source>
-        <translation>Статус готовности</translation>
+        <source>Only checked items will wait. Unchecked items can open even if the connection fails.</source>
+        <translation>Только отмеченные пункты будут ждать. Остальные могут открыться, даже если подключиться не удастся.</translation>
     </message>
     <message>
-        <source>Exact ready text</source>
-        <translation>Точный текст при готовности</translation>
+        <source>What to add</source>
+        <translation>Что добавить</translation>
     </message>
     <message>
-        <source>Save the selected window position</source>
-        <translation>Сохранить положение выбранного окна</translation>
+        <source>Add to list</source>
+        <translation>Добавить в список</translation>
     </message>
     <message>
-        <source>Readiness timeout in seconds</source>
-        <translation>Время ожидания готовности в секундах</translation>
+        <source>If your browser restores tabs, include the whole profile. This rule only affects what Fora.Deck opens.</source>
+        <translation>Если браузер восстанавливает вкладки, отметьте весь профиль. Правило действует только на то, что открывает Fora.Deck.</translation>
     </message>
     <message>
-        <source>Check resources that must wait. Select the entire browser profile if it restores tabs. This only controls what Fora.Deck opens.</source>
-        <translation>Отметьте ресурсы, которым нужно дождаться готовности. Если браузер восстанавливает вкладки, отметьте весь профиль браузера. Правило действует только на запуски из Fora.Deck.</translation>
+        <source>More options</source>
+        <translation>Дополнительно</translation>
     </message>
     <message>
-        <source>Button “%1” · Disconnected “%2”</source>
-        <translation>Кнопка «%1» · До подключения «%2»</translation>
+        <source>How long to wait, in seconds</source>
+        <translation>Сколько секунд ждать подключения</translation>
     </message>
     <message>
-        <source>Resources that wait for readiness</source>
-        <translation>Ресурсы, ожидающие готовности</translation>
+        <source>Text shown when connected (you can enter it instead of step 3)</source>
+        <translation>Надпись после подключения (можно ввести вместо шага 3)</translation>
     </message>
     <message>
-        <source>Resource type</source>
-        <translation>Тип ресурса</translation>
+        <source>Remember the window position</source>
+        <translation>Запомнить положение окна</translation>
     </message>
     <message>
-        <source>Add for replay</source>
-        <translation>Добавить для повтора</translation>
-    </message>
-    <message>
-        <source>Remove check and dependencies</source>
-        <translation>Убрать проверку и зависимости</translation>
+        <source>Stop waiting for a connection</source>
+        <translation>Убрать ожидание подключения</translation>
     </message>
     <message>
         <source>Start recording</source>
@@ -170,8 +278,40 @@
         <translation>Завершить запись</translation>
     </message>
     <message>
-        <source>Review the recording scope</source>
-        <translation>Проверьте, что попадёт в запись</translation>
+        <source>Resume to continue choosing items. Cancel to discard this recording.</source>
+        <translation>Нажмите «Продолжить», чтобы вернуться к записи. «Отмена» удалит эту запись.</translation>
+    </message>
+    <message>
+        <source>Here you’ll confirm the connection yourself. To record a button, open Fora.Deck on a Windows desktop.</source>
+        <translation>Здесь подключение можно подтвердить только вручную. Чтобы записать нажатие кнопки, откройте Fora.Deck на рабочем столе Windows.</translation>
+    </message>
+    <message>
+        <source>Each time you run this workspace, connect in the application and confirm here. Only then will the checked items open.</source>
+        <translation>При каждом запуске подключитесь в приложении и подтвердите это в Fora.Deck. Только после этого откроются отмеченные пункты.</translation>
+    </message>
+    <message>
+        <source>Choose the application you use to connect. Next, show Fora.Deck how to tell when you’re connected.</source>
+        <translation>Выберите приложение для подключения. Затем покажите Fora.Deck, как определить, что вы подключились.</translation>
+    </message>
+    <message>
+        <source>Open one window of “%1”. Choose step 1 and point to its connect button without clicking.</source>
+        <translation>Откройте одно окно «%1». Нажмите «1. Выбрать кнопку» и наведите указатель на кнопку подключения. Пока не нажимайте её.</translation>
+    </message>
+    <message>
+        <source>Before connecting, choose step 2 and point to the text that shows you’re offline.</source>
+        <translation>Нажмите «2. До подключения» и наведите указатель на надпись о том, что подключения пока нет.</translation>
+    </message>
+    <message>
+        <source>Click “%1” in the application. Once connected, choose step 3 and point to the same status again.</source>
+        <translation>Нажмите «%1» в приложении. После подключения нажмите «3. После подключения» и снова наведите указатель на ту же надпись.</translation>
+    </message>
+    <message>
+        <source>Check the button and both messages. Add what should open next, then finish recording.</source>
+        <translation>Проверьте кнопку и обе надписи. Добавьте то, что нужно открыть после подключения, и завершите запись.</translation>
+    </message>
+    <message>
+        <source>How should Fora.Deck check the connection?</source>
+        <translation>Как проверить подключение?</translation>
     </message>
     <message>
         <source>Recording paused</source>
@@ -186,115 +326,75 @@
         <translation>Продолжить</translation>
     </message>
     <message>
-        <source>Launch requested. Check the client window.</source>
-        <translation>Запуск запрошен. Проверьте окно клиента.</translation>
+        <source>Button “%1”</source>
+        <translation>Кнопка «%1»</translation>
     </message>
     <message>
-        <source>Could not request the client launch.</source>
-        <translation>Не удалось запросить запуск клиента.</translation>
+        <source>Before “%1”</source>
+        <translation>До подключения «%1»</translation>
     </message>
     <message>
-        <source>Point to the selected control now. Picking in 4 seconds…</source>
-        <translation>Наведите указатель на нужный элемент. Выбор через 4 секунды…</translation>
+        <source>After “%1”</source>
+        <translation>После подключения «%1»</translation>
     </message>
     <message>
-        <source>No unique accessible control in this client window. Check the selection or use manual confirmation.</source>
-        <translation>Не удалось однозначно определить доступный элемент в этом окне клиента. Проверьте выбор или включите ручное подтверждение.</translation>
+        <source>Check that the application opened.</source>
+        <translation>Убедитесь, что приложение открылось.</translation>
     </message>
     <message>
-        <source>Pick the same status control in its ready state.</source>
-        <translation>Выберите тот же индикатор в состоянии готовности.</translation>
+        <source>Couldn’t open the application. Try opening it yourself.</source>
+        <translation>Не удалось открыть приложение. Попробуйте открыть его самостоятельно.</translation>
     </message>
     <message>
-        <source>Recorded. Review the labels before saving.</source>
-        <translation>Записано. Проверьте подписи перед сохранением.</translation>
+        <source>Point to the connect button. Keep the pointer there for %1 s.</source>
+        <translation>Наведите указатель на кнопку подключения. До выбора осталось %1 с.</translation>
     </message>
     <message>
-        <source>Remove readiness check</source>
-        <translation>Убрать проверку готовности</translation>
+        <source>Point to the connection status. Keep the pointer there for %1 s.</source>
+        <translation>Наведите указатель на надпись о подключении. До выбора осталось %1 с.</translation>
     </message>
     <message>
-        <source>All resources will open without waiting for readiness.</source>
-        <translation>Все ресурсы будут открываться без ожидания готовности.</translation>
+        <source>Checking your selection…</source>
+        <translation>Проверяем ваш выбор…</translation>
     </message>
     <message>
-        <source>Pick the button and disconnected status. Provide a different ready status.</source>
-        <translation>Выберите кнопку и статус до подключения. Укажите другой статус для готовности.</translation>
+        <source>Choose an item in the same window, or confirm the connection yourself.</source>
+        <translation>Выберите элемент в том же окне или включите подтверждение вручную.</translation>
     </message>
     <message>
-        <source>Move the client before every dependent resource.</source>
-        <translation>Поместите клиент перед всеми зависимыми ресурсами.</translation>
+        <source>Point to the same text you chose before connecting.</source>
+        <translation>Укажите ту же надпись, которую выбрали до подключения.</translation>
     </message>
     <message>
-        <source>Readiness was lost. The application was not launched.</source>
-        <translation>Клиент больше не готов. Приложение не запущено.</translation>
+        <source>The text hasn’t changed. Wait until you’re connected, then try step 3 again.</source>
+        <translation>Надпись не изменилась. Дождитесь подключения и повторите шаг 3.</translation>
     </message>
     <message>
-        <source>Confirmed manually for this run.</source>
-        <translation>Подтверждено вручную для этого запуска.</translation>
+        <source>Remove the connection check?</source>
+        <translation>Убрать проверку подключения?</translation>
     </message>
     <message>
-        <source>Manual confirmation was declined.</source>
-        <translation>Ручное подтверждение отклонено.</translation>
+        <source>Everything in this workspace will open without waiting for the connection.</source>
+        <translation>Всё в этом пространстве будет открываться без ожидания подключения.</translation>
     </message>
     <message>
-        <source>Readiness verified.</source>
-        <translation>Готовность подтверждена.</translation>
+        <source>Choose the button and the two different messages shown before and after connecting.</source>
+        <translation>Выберите кнопку и две разные надписи, которые видны до и после подключения.</translation>
     </message>
     <message>
-        <source>Could not verify the selected window or action. Record again or use a manual check.</source>
-        <translation>Не удалось проверить выбранное окно или действие. Повторите запись или включите ручную проверку.</translation>
-    </message>
-    <message>
-        <source>Button invoked once. Waiting for the selected status. Enter any code in the client.</source>
-        <translation>Кнопка нажата один раз. Ожидается выбранный статус. Если нужен код, введите его в клиенте.</translation>
-    </message>
-    <message>
-        <source>Readiness timed out. Check the client, button and status before trying again.</source>
-        <translation>Время ожидания готовности истекло. Перед повтором проверьте клиент, кнопку и статус.</translation>
-    </message>
-    <message>
-        <source>Readiness was not confirmed or was lost. No request was sent.</source>
-        <translation>Готовность не подтверждена или потеряна. Запрос не отправлен.</translation>
-    </message>
-    <message>
-        <source>Confirm readiness in the client for this run.</source>
-        <translation>Подтвердите готовность в клиенте для этого запуска.</translation>
-    </message>
-    <message>
-        <source>Waiting for the selected client status.</source>
-        <translation>Ожидается выбранный статус клиента.</translation>
-    </message>
-    <message>
-        <source>Readiness timed out.</source>
-        <translation>Время ожидания готовности истекло.</translation>
-    </message>
-    <message>
-        <source>No unique client window was verified.</source>
-        <translation>Не удалось однозначно определить окно клиента.</translation>
-    </message>
-    <message>
-        <source>Edit recorded actions</source>
-        <translation>Изменить запись</translation>
-    </message>
-    <message>
-        <source>Choose an enabled client with window reuse and a valid readiness check.</source>
-        <translation>Выберите включённый клиент с повторным использованием окна и укажите корректную проверку готовности.</translation>
-    </message>
-    <message>
-        <source>A workspace can have one readiness check.</source>
-        <translation>В пространстве может быть одна проверка готовности.</translation>
+        <source>Move the connection application before all items that should wait for it.</source>
+        <translation>Переместите приложение для подключения выше всех пунктов, которые должны его ждать.</translation>
     </message>
 </context>
 <context>
     <name>SystemMonitor</name>
     <message>
-        <source>Force quit this process?</source>
-        <translation>Принудительно завершить процесс?</translation>
+        <source>Force quit this application?</source>
+        <translation>Завершить приложение принудительно?</translation>
     </message>
     <message>
-        <source>End one process (%1, PID %2)? It owns %3 visible window(s), including “%4”. Unsaved work in this process may be lost.</source>
-        <translation>Завершить один процесс (%1, PID %2)? Число видимых окон процесса — %3, включая «%4». Несохранённые данные могут быть потеряны.</translation>
+        <source>Force quit %1? This affects %2 open window(s), including “%3”. Unsaved work may be lost.</source>
+        <translation>Завершить %1? Закроются все его окна (%2), включая «%3». Несохранённые данные могут быть потеряны.</translation>
     </message>
     <message>
         <source>Force quit</source>
@@ -5148,6 +5248,98 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
 <context>
     <name>Workspaces</name>
     <message>
+        <source>On the left</source>
+        <translation>Слева</translation>
+    </message>
+    <message>
+        <source>On the right</source>
+        <translation>Справа</translation>
+    </message>
+    <message>
+        <source>In the center</source>
+        <translation>По центру</translation>
+    </message>
+    <message>
+        <source>Disconnected screen</source>
+        <translation>Экран отключён</translation>
+    </message>
+    <message>
+        <source>Main screen</source>
+        <translation>Основной экран</translation>
+    </message>
+    <message>
+        <source>Left screen</source>
+        <translation>Левый экран</translation>
+    </message>
+    <message>
+        <source>Right screen</source>
+        <translation>Правый экран</translation>
+    </message>
+    <message>
+        <source>Upper screen</source>
+        <translation>Верхний экран</translation>
+    </message>
+    <message>
+        <source>Lower screen</source>
+        <translation>Нижний экран</translation>
+    </message>
+    <message>
+        <source>Screen %1</source>
+        <translation>Экран %1</translation>
+    </message>
+    <message>
+        <source>Window preview</source>
+        <translation>Предпросмотр окна</translation>
+    </message>
+    <message>
+        <source>Always use the main screen</source>
+        <translation>Всегда на основном экране</translation>
+    </message>
+    <message>
+        <source>Saved position</source>
+        <translation>Как при сохранении</translation>
+    </message>
+    <message>
+        <source>Centered</source>
+        <translation>По центру</translation>
+    </message>
+    <message>
+        <source>Left half</source>
+        <translation>Левая половина</translation>
+    </message>
+    <message>
+        <source>Right half</source>
+        <translation>Правая половина</translation>
+    </message>
+    <message>
+        <source>Custom size and position</source>
+        <translation>Свой размер и положение</translation>
+    </message>
+    <message>
+        <source>Window position</source>
+        <translation>Расположение окна</translation>
+    </message>
+    <message>
+        <source>The window must fit on the screen.</source>
+        <translation>Окно должно помещаться на экране.</translation>
+    </message>
+    <message>
+        <source>The main screen will be used until this screen is reconnected.</source>
+        <translation>Пока экран отключён, окно откроется на основном.</translation>
+    </message>
+    <message>
+        <source>Move and maximize “%1” on %2?</source>
+        <translation>Перенести и развернуть окно «%1»? Выбран экран — %2.</translation>
+    </message>
+    <message>
+        <source>Move “%1” to its saved position on %2?</source>
+        <translation>Вернуть окно «%1» на сохранённое место? Выбран экран — %2.</translation>
+    </message>
+    <message>
+        <source>Check that this is the right window. Its tabs will stay as they are.</source>
+        <translation>Проверьте, что это нужное окно. Вкладки останутся как есть.</translation>
+    </message>
+    <message>
         <source>New window found. Review it before moving it if the tabs cannot be verified.</source>
         <translation>Найдено новое окно. Если вкладки не подтвердятся, проверьте окно перед переносом.</translation>
     </message>
@@ -5162,24 +5354,6 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
     <message>
         <source>Checking the selected window…</source>
         <translation>Проверка выбранного окна…</translation>
-    </message>
-    <message>
-        <source>Maximized on %1</source>
-        <translation>На весь экран на мониторе %1</translation>
-    </message>
-    <message>
-        <source>Check the new browser window before moving it. This will not open or verify tabs.
-
-%1
-PID %2 · %3 × %4 (%5, %6)
-
-Move to %7</source>
-        <translation>Проверьте новое окно браузера перед переносом. Вкладки не будут открыты повторно или отмечены как подтверждённые.
-
-%1
-PID %2 · %3 × %4 (%5, %6)
-
-Куда перенести — %7</translation>
     </message>
     <message>
         <source>Review window placement</source>
@@ -5216,10 +5390,6 @@ PID %2 · %3 × %4 (%5, %6)
     <message>
         <source>Verification cancelled. Open windows stay open.</source>
         <translation>Проверка отменена. Открытые окна сохранены.</translation>
-    </message>
-    <message>
-        <source>Target on %1 · %2 × %3 at (%4, %5)</source>
-        <translation>Положение на %1 · %2 × %3 в точке (%4, %5)</translation>
     </message>
     <message>
         <source>Choose a different tab snapshot for each window.</source>
@@ -5966,16 +6136,8 @@ PID %2 · %3 × %4 (%5, %6)
         <translation>Восстановить положение окна</translation>
     </message>
     <message>
-        <source>Primary monitor</source>
-        <translation>Основной монитор</translation>
-    </message>
-    <message>
         <source>Maximized</source>
         <translation>Развёрнуто</translation>
-    </message>
-    <message>
-        <source>Unavailable monitor · %1</source>
-        <translation>Монитор недоступен · %1</translation>
     </message>
     <message>
         <source>&amp;Monitor</source>

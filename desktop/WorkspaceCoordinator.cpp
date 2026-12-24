@@ -386,14 +386,26 @@ QVector<workspace_window_choice> WorkspaceCoordinator::window_choices() const {
                 const auto title = candidate.title.isEmpty()
                                        ? QCoreApplication::translate("Workspaces", "Untitled window")
                                        : candidate.title;
-                const auto dimensions = QStringLiteral("%1 × %2 (%3, %4) · PID %5")
-                                            .arg(candidate.frame.width())
-                                            .arg(candidate.frame.height())
-                                            .arg(candidate.frame.x())
-                                            .arg(candidate.frame.y())
-                                            .arg(candidate.pid);
-                choice.windows.append(title + " · " + dimensions);
+                auto description = title;
+                if (const auto layout = workspace_capture_placement(candidate, capabilities.monitors)) {
+                    if (capabilities.monitors.size() > 1)
+                        description += " · " + workspace_monitor_label(layout->monitor_id, capabilities.monitors);
+                    if (std::ranges::count_if(entry.candidates, [&](const auto &other) {
+                            return candidate.title.simplified() == other.title.simplified();
+                        }) > 1) {
+                        const auto x = layout->geometry.center().x();
+                        description += " · " + (x < 0.4   ? QCoreApplication::translate("Workspaces", "On the left")
+                                                : x > 0.6 ? QCoreApplication::translate("Workspaces", "On the right")
+                                                          : QCoreApplication::translate("Workspaces", "In the center"));
+                    }
+                }
+                choice.windows.append(description);
             }
+            // Never make users guess between two identical labels.
+            const auto labels = choice.windows;
+            for (auto &label : choice.windows)
+                if (labels.count(label) != 1)
+                    label.clear();
         }
         choices.append(std::move(choice));
     }
@@ -879,7 +891,8 @@ void WorkspaceCoordinator::verify_placement(PlacementCheck check) {
             if (verified)
                 step.placement_ms = run_clock.elapsed();
             const auto detail =
-                verified ? QCoreApplication::translate("Workspaces", "Window positioned on %1.").arg(check.monitor)
+                verified ? QCoreApplication::translate("Workspaces", "Window positioned on %1.")
+                               .arg(workspace_monitor_label(check.monitor, desktop.monitors))
                          : QCoreApplication::translate("Workspaces",
                                                        "The window manager did not confirm the requested placement.");
             const auto state = verified      ? workspace_step_state::positioned
