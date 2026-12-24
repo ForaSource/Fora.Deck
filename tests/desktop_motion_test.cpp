@@ -2131,11 +2131,13 @@ private slots:
         QTest::newRow("quick-cold") << true << false;
         QTest::newRow("main-warm") << false << true;
         QTest::newRow("quick-warm") << true << true;
+        QTest::newRow("quick-warm-locked") << true << true;
     }
 
     void workspace_browser_report() {
         QFETCH(bool, quick);
         QFETCH(bool, warm);
+        const auto locked = QByteArray(QTest::currentDataTag()) == "quick-warm-locked";
         QTranslator translator;
         if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
             QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
@@ -2161,7 +2163,8 @@ private slots:
         QVERIFY(QDir().mkpath(root + "/Default/Sessions"));
         QVERIFY(write("Local State", R"({"profile":{"info_cache":{"Default":{}}}})"));
         const auto old_window = chromium_window_fixture(1, 10, {"https://example.org/a"});
-        QVERIFY(write("Default/Sessions/Session_100", old_window));
+        if (!locked)
+            QVERIFY(write("Default/Sessions/Session_100", old_window));
         auto backend = std::make_unique<FakeBackend>(workspace_desktop{
             true, true, {}, {{"main", {0, 0, 1200, 900}, true}, {"side", {-1920, 30, 1920, 1000}, false}}, {}});
         auto *controlled = backend.get();
@@ -2197,6 +2200,8 @@ private slots:
         workspace_window old{1, 42, 44, browser.path, "Study", {80, 90, 800, 600}};
         auto added = old;
         added.handle = 2;
+        if (locked)
+            added.title = "New tutorial page";
         if (warm)
             controlled->windows({old});
         auto &runs = desktop.service->workspace_runs();
@@ -2258,6 +2263,34 @@ private slots:
         QCOMPARE(runs.workspace_id(), desktop.service->catalog().workspaces.front().id);
         controlled->windows(warm ? QVector<workspace_window>{added, old} : QVector<workspace_window>{added});
         runs.launch_finished({1, "workspace_launch", operation_state::completed, {}}, warm ? 43 : added.pid);
+        if (locked) {
+            QTRY_COMPARE(runs.outcome(), workspace_outcome::partial);
+            auto *place = desktop.window->findChild<QPushButton *>("workspace_review_placement");
+            QVERIFY(place && place->isVisible() && place->isEnabled());
+            bool previewed = false;
+            QTimer approve;
+            connect(&approve, &QTimer::timeout, &approve, [&] {
+                auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                if (!box)
+                    return;
+                approve.stop();
+                previewed = box->text().contains(added.title) && box->text().contains("side") &&
+                            box->defaultButton() == box->button(QMessageBox::Cancel);
+                capture_widget(box, "workspace-review-placement.png");
+                box->button(QMessageBox::Yes)->click();
+            });
+            approve.start(20);
+            QTest::keyClick(place, Qt::Key_Space);
+            QTRY_VERIFY(runs.report().front().placement_verified);
+            QVERIFY(previewed);
+            QCOMPARE(launches, 1);
+            QCOMPARE(runs.outcome(), workspace_outcome::partial);
+            QVERIFY(runs.report().front().browser_tabs_unconfirmed);
+            QCOMPARE(controlled->snapshot().windows.front().frame, QRect(-1920, 30, 960, 1000));
+            QCOMPARE(controlled->snapshot().windows.back().frame, old.frame);
+            QVERIFY(!place->isVisible());
+            return;
+        }
         QTRY_VERIFY(runs.report().front().checking_tabs);
         QVERIFY(runs.report().front().opened);
         QCOMPARE(runs.report().front().placement_verified, !warm);

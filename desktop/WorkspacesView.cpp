@@ -18,6 +18,7 @@
 #include <QLineEdit>
 #include <QMimeData>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProgressBar>
 #include <QScopedValueRollback>
 #include <QScrollBar>
@@ -1906,6 +1907,8 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     retry->setObjectName("workspace_retry");
     auto *recheck = button(QCoreApplication::translate("Workspaces", "Verify tabs again"));
     recheck->setObjectName("workspace_recheck");
+    auto *place = button(QCoreApplication::translate("Workspaces", "Review window placement…"));
+    place->setObjectName("workspace_review_placement");
     auto *repair = button(QCoreApplication::translate("Workspaces", "Edit resource"), nullptr, "edit");
     repair->setObjectName("workspace_repair");
     auto *export_report =
@@ -1913,6 +1916,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     auto *run_actions = new ui_helpers::AdaptiveToolbar;
     run_actions->addWidget(retry);
     run_actions->addWidget(recheck);
+    run_actions->addWidget(place);
     run_actions->addWidget(repair);
     run_actions->addWidget(export_report);
     run_layout->addLayout(run_actions);
@@ -1959,6 +1963,9 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
         retry->setEnabled(!locked && !busy);
         recheck->setVisible(runs->can_recheck_tabs());
         recheck->setEnabled(!locked && !busy);
+        place->setVisible(runs->can_review_placement(report->currentIndex().row()) && workspace &&
+                          runs->matches_catalog(service->catalog()));
+        place->setEnabled(!locked && !busy);
         repair->setVisible(!runs->active() && workspace && item_id &&
                            std::ranges::find(workspace->items, item_id, &workspace_item::id) !=
                                workspace->items.cend());
@@ -2045,6 +2052,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
             int processed = 0;
             bool checking_tabs = false;
             bool checking_placement = false;
+            bool reviewing_placement = false;
             for (int index = 0; index < steps.size(); ++index) {
                 const auto &step = steps[index];
                 auto *item = report->topLevelItem(index);
@@ -2071,10 +2079,12 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
                             : QCoreApplication::translate("Workspaces",
                                                           "Addresses verified. Checking window placement…");
                 }
+                reviewing_placement |= step.checking_placement;
                 if (step.opened && step.requested_tabs && step.placement_requested)
                     status +=
                         " · " + (step.placement_verified ? workspace_step_text(workspace_step_state::positioned)
-                                 : step.checking_tabs && (!step.placement_attempted || !step.browser_tabs_unconfirmed)
+                                 : step.checking_placement || (step.checking_tabs && (!step.placement_attempted ||
+                                                                                      !step.browser_tabs_unconfirmed))
                                      ? QCoreApplication::translate("Workspaces", "Placement pending")
                                      : QCoreApplication::translate("Workspaces", "Position not verified"));
                 const QStringList texts{step.label, status, detail};
@@ -2082,7 +2092,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
                     item->setText(column, texts[column]);
                     item->setToolTip(column, texts[column].toHtmlEscaped());
                 }
-                if (!step.checking_tabs &&
+                if (!step.checking_tabs && !step.checking_placement &&
                     (step.state == workspace_step_state::disabled ||
                      (step.state >= workspace_step_state::opened && step.state != workspace_step_state::cancelled)))
                     ++processed;
@@ -2095,7 +2105,8 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
             progress_count->setText(
                 QCoreApplication::translate("Workspaces", "%1 / %2 steps processed").arg(processed).arg(steps.size()));
             const auto status =
-                checking_tabs ? QCoreApplication::translate("Workspaces", "Checking tabs")
+                reviewing_placement ? QCoreApplication::translate("Workspaces", "Checking the selected window…")
+                : checking_tabs     ? QCoreApplication::translate("Workspaces", "Checking tabs")
                 : checking_placement
                     ? QCoreApplication::translate("Workspaces", "Addresses verified. Checking window placement…")
                 : runs->active() ? QCoreApplication::translate("Workspaces", "Opening workspace…")
@@ -2137,6 +2148,42 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
         if (service->is_ready() && !service->profile_busy() && !service->restart_required() &&
             !service->is_scenario_active())
             runs->recheck_tabs();
+    });
+    QObject::connect(place, &QPushButton::clicked, page, [=] {
+        const auto step = report->currentIndex().row();
+        const auto id = runs->run_id();
+        if (!runs->can_review_placement(step) || !runs->matches_catalog(service->catalog()) ||
+            service->is_scenario_active() || service->profile_busy() || service->restart_required())
+            return;
+        runs->review_placement(
+            step, [service, runs, id, owner = QPointer<QWidget>(page)](
+                      const workspace_window &window, const QString &monitor, const QRect &frame, bool maximize) {
+                const auto still_valid = [&] {
+                    return owner && runs->run_id() == id && runs->active() && service->is_ready() &&
+                           !service->profile_busy() && !service->restart_required() && !service->is_scenario_active() &&
+                           runs->matches_catalog(service->catalog());
+                };
+                if (!still_valid())
+                    return false;
+                const auto destination = maximize
+                                             ? QCoreApplication::translate("Workspaces", "Maximized on %1").arg(monitor)
+                                             : QStringLiteral("%1 · %2 × %3 (%4, %5)")
+                                                   .arg(monitor)
+                                                   .arg(frame.width())
+                                                   .arg(frame.height())
+                                                   .arg(frame.x())
+                                                   .arg(frame.y());
+                const auto message =
+                    QCoreApplication::translate("Workspaces",
+                                                "Check the new browser window before moving it. This will not open or "
+                                                "verify tabs.\n\n%1\nPID %2 · %3 × %4 (%5, %6)\n\nMove to %7")
+                        .arg(window.title, QString::number(window.pid), QString::number(window.frame.width()),
+                             QString::number(window.frame.height()), QString::number(window.frame.x()),
+                             QString::number(window.frame.y()), destination);
+                return ui_helpers::confirm(owner, QCoreApplication::translate("Workspaces", "Review window placement"),
+                                           message, QCoreApplication::translate("Workspaces", "Move window")) &&
+                       still_valid();
+            });
     });
     QObject::connect(repair, &QPushButton::clicked, page, [=] {
         if (const auto *workspace = report_workspace())

@@ -304,6 +304,41 @@ private slots:
         QCOMPARE(launches, 0);
     }
 
+    void corrects_only_the_initial_dpi_resize_data() {
+        QTest::addColumn<bool>("manual");
+        QTest::addColumn<bool>("delayed");
+        QTest::newRow("150-to-100") << false << false;
+        QTest::newRow("transient-success") << false << true;
+        QTest::newRow("user-moved") << true << true;
+    }
+
+    void corrects_only_the_initial_dpi_resize() {
+        QFETCH(bool, manual);
+        QFETCH(bool, delayed);
+        auto source = window();
+        source.dpi = 144;
+        auto desktop = desktop_with_windows({source});
+        desktop.monitors.append({"side", {-1500, 0, 1500, 900}, false});
+        auto backend = std::make_unique<FakeBackend>(desktop);
+        auto *controlled = backend.get();
+        controlled->destination_dpi = 96;
+        controlled->defer_dpi = delayed;
+        if (manual)
+            controlled->manual_offset = QPoint(5, 20);
+        WorkspaceCoordinator runs(
+            std::move(backend), [](const auto &...) { return 0; }, [](const auto &) { return false; });
+        auto item = app_item();
+        item.placement = workspace_placement{"side", {0, 0, 0.8, 0.8}};
+        const auto id = runs.prepare({1, "Mixed scale", {item}}, {application()});
+        QTRY_VERIFY(runs.awaiting_confirmation());
+        QVERIFY(runs.start(id));
+        QTRY_VERIFY(!runs.active());
+        QCOMPARE(runs.report()[0].placement_verified, !manual);
+        QCOMPARE(controlled->placement_count.load(), manual ? 1 : 2);
+        QCOMPARE(controlled->snapshot().windows.first().frame,
+                 manual ? QRect(-1495, 20, 800, 480) : QRect(-1500, 0, 1200, 720));
+    }
+
     void conflicting_catalog_configurations_prevent_reuse() {
         auto backend = std::make_unique<FakeBackend>(desktop_with_windows({window()}));
         int launches = 0;
@@ -829,6 +864,10 @@ private slots:
         QTest::newRow("chrome-same-pid-handoff") << QString("chrome") << QString("same-pid");
         QTest::newRow("chrome-no-pid-handoff") << QString("chrome") << QString("no-pid");
         QTest::newRow("chrome-lagging-baseline") << QString("chrome") << QString("lagging");
+        QTest::newRow("chrome-locked-confirm") << QString("chrome") << QString("locked-confirm");
+        QTest::newRow("chrome-locked-moved") << QString("chrome") << QString("locked-moved");
+        QTest::newRow("chrome-locked-replaced") << QString("chrome") << QString("locked-replaced");
+        QTest::newRow("chrome-locked-cancel") << QString("chrome") << QString("locked-cancel");
         QTest::newRow("edge-forwarded") << QString("edge") << QString("forwarded");
         QTest::newRow("brave-forwarded") << QString("brave") << QString("forwarded");
         QTest::newRow("opera-forwarded") << QString("opera") << QString("forwarded");
@@ -902,7 +941,9 @@ private slots:
         };
         const QByteArray a = "https://example.org/a?q=1", b = "https://example.org/b#top";
         const auto old_window = chromium_window_fixture(1, 10, {a});
-        QVERIFY(save("Session_100", old_window));
+        const auto locked = mode.startsWith("locked-");
+        if (!locked)
+            QVERIFY(save("Session_100", old_window));
         if (mode.startsWith("batch")) {
             check_browser_sets(browser, mode, [&](const QStringList &left, const QStringList &right) {
                 const auto first = chromium_window_fixture(2, 20, {left[0].toUtf8(), left[1].toUtf8()});
@@ -952,6 +993,8 @@ private slots:
         QTRY_VERIFY(launched);
         auto forwarded = existing;
         forwarded.handle = 2;
+        if (locked)
+            forwarded.title = "Fixture browser";
         controlled->windows(mode == "lagging" ? QVector<workspace_window>{existing, unflushed, forwarded}
                             : cold            ? QVector<workspace_window>{forwarded}
                                               : QVector<workspace_window>{existing, forwarded});
@@ -960,6 +1003,50 @@ private slots:
                                                                                            ? existing.pid
                                                                                            : existing.pid + 1);
         QTRY_COMPARE_WITH_TIMEOUT(other, 1, 1200);
+        if (locked) {
+            QTRY_VERIFY(!runs.active());
+            QVERIFY(!runs.report().front().placement_attempted);
+            QVERIFY(runs.can_review_placement(0));
+            int confirmations = 0;
+            runs.review_placement(0, [&](const auto &, const auto &, const auto &, bool) {
+                ++confirmations;
+                return false;
+            });
+            QTRY_VERIFY(!runs.active());
+            QCOMPARE(confirmations, 1);
+            QCOMPARE(controlled->snapshot().windows.back().frame, forwarded.frame);
+            QVERIFY(runs.can_review_placement(0));
+            bool exact = false;
+            runs.review_placement(
+                0, [&](const workspace_window &candidate, const QString &monitor, const QRect &frame, bool maximized) {
+                    ++confirmations;
+                    exact = same_workspace_window(candidate, forwarded) && monitor == "primary" &&
+                            frame == QRect(500, 0, 500, 800) && !maximized;
+                    if (mode == "locked-moved")
+                        forwarded.frame.translate(30, 40);
+                    if (mode == "locked-replaced")
+                        ++forwarded.process_birth;
+                    if (mode == "locked-cancel")
+                        runs.cancel();
+                    controlled->windows({existing, forwarded});
+                    return true;
+                });
+            QTRY_VERIFY(!runs.active());
+            QCOMPARE(confirmations, 2);
+            QVERIFY(exact);
+            const auto placed = mode == "locked-confirm";
+            QCOMPARE(runs.report().front().placement_approved, placed);
+            QCOMPARE(runs.report().front().placement_verified, placed);
+            QVERIFY(!runs.can_review_placement(0));
+            QVERIFY(runs.report().front().browser_tabs_unconfirmed);
+            QVERIFY(!runs.report().front().tabs_observed);
+            QCOMPARE(runs.outcome(),
+                     mode == "locked-cancel" ? workspace_outcome::cancelled : workspace_outcome::partial);
+            QCOMPARE(controlled->snapshot().windows.front().frame, existing.frame);
+            QCOMPARE(controlled->snapshot().windows.back().frame, placed ? QRect(500, 0, 500, 800) : forwarded.frame);
+            QCOMPARE(other, 1);
+            return;
+        }
         if (mode == "same-pid") {
             QVERIFY(runs.report().front().checking_tabs);
             QVERIFY(!runs.report().front().placement_attempted);

@@ -119,6 +119,11 @@ BOOL collect_window(HWND window, LPARAM context, bool monitoring) {
 
     result.title = QString::fromWCharArray(title.data(), length);
     result.maximized = IsZoomed(window);
+    // GetDpiForWindow is available from Windows 10 version 1607.
+    static const auto window_dpi =
+        std::bit_cast<decltype(&GetDpiForWindow)>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
+    if (window_dpi)
+        result.dpi = window_dpi(window);
     if (monitoring) {
         result.minimized = IsIconic(window);
         result.unresponsive = IsHungAppWindow(window);

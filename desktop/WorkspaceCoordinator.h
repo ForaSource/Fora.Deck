@@ -44,6 +44,8 @@ struct workspace_step_report {
     bool placement_requested = false;
     bool placement_attempted = false;
     bool placement_verified = false;
+    bool checking_placement = false;
+    bool placement_approved = false;
     bool checking_tabs = false;
     bool browser_tabs_unconfirmed = false;
     bool tabs_observed = false;
@@ -100,6 +102,9 @@ public:
     bool matches_catalog(const catalog_snapshot &catalog) const;
     bool can_recheck_tabs() const { return !active() && !late_checks.isEmpty(); }
     void recheck_tabs();
+    using placement_confirmation = std::function<bool(const workspace_window &, const QString &, const QRect &, bool)>;
+    bool can_review_placement(qsizetype step) const;
+    void review_placement(qsizetype step, placement_confirmation confirm);
     void cancel();
     void launch_finished(const operation_result &result, qint64 process_id = 0);
 
@@ -138,6 +143,7 @@ private:
         bool launch_fresh = false;
         QVector<workspace_window> candidates;
         std::optional<workspace_window> chosen;
+        std::optional<workspace_window> handoff;
     };
 
     struct BrowserEvidence {
@@ -153,6 +159,7 @@ private:
         QString monitor;
         bool forwarded;
         QDeadlineTimer deadline{2000};
+        bool scale_checked = false;
     };
     struct BrowserBatch {
         browser_tab_check before;

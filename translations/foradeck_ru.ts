@@ -5148,6 +5148,48 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
 <context>
     <name>Workspaces</name>
     <message>
+        <source>New window found. Review it before moving it if the tabs cannot be verified.</source>
+        <translation>Найдено новое окно. Если вкладки не подтвердятся, проверьте окно перед переносом.</translation>
+    </message>
+    <message>
+        <source>Window selected manually.</source>
+        <translation>Окно выбрано вручную.</translation>
+    </message>
+    <message>
+        <source>Review window placement…</source>
+        <translation>Проверить и перенести окно…</translation>
+    </message>
+    <message>
+        <source>Checking the selected window…</source>
+        <translation>Проверка выбранного окна…</translation>
+    </message>
+    <message>
+        <source>Maximized on %1</source>
+        <translation>На весь экран на мониторе %1</translation>
+    </message>
+    <message>
+        <source>Check the new browser window before moving it. This will not open or verify tabs.
+
+%1
+PID %2 · %3 × %4 (%5, %6)
+
+Move to %7</source>
+        <translation>Проверьте новое окно браузера перед переносом. Вкладки не будут открыты повторно или отмечены как подтверждённые.
+
+%1
+PID %2 · %3 × %4 (%5, %6)
+
+Куда перенести — %7</translation>
+    </message>
+    <message>
+        <source>Review window placement</source>
+        <translation>Проверка расположения окна</translation>
+    </message>
+    <message>
+        <source>Move window</source>
+        <translation>Перенести окно</translation>
+    </message>
+    <message>
         <source>Keep the recorded client selected. To replace it, remove the check in the editor first.</source>
         <translation>Оставьте записанный клиент выбранным. Для его замены сначала удалите проверку в редакторе.</translation>
     </message>

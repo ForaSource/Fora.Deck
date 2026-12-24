@@ -21,6 +21,8 @@ constexpr qsizetype session_file_limit = 64 * 1024 * 1024;
 constexpr qsizetype firefox_json_limit = 128 * 1024 * 1024;
 
 QByteArray read_session_file(const QString &path) {
+    if (path.isEmpty())
+        return {};
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || file.size() > session_file_limit)
         return {};

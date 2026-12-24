@@ -101,6 +101,12 @@ Finding URLs in a snapshot does not prove that the websites finished loading.
 After a timeout, **Verify tabs again** can check the same baseline against a late snapshot. It issues no
 launch or move request. Starting another run discards the previous evidence.
 
+When a running browser accepts a forwarded launch but its session cannot be read, select the resource
+in **Last run** and choose **Review window placement…** if available. Check the title, PID, current rectangle
+and destination before choosing **Move window**. This option requires exactly one new, distinguishable window
+of a previously verified browser process and the original windows still present. A changed window or destination
+stops the move. Placement is read back independently. This action never reopens links or confirms addresses.
+
 Fora.Deck checks all regular windows, irrespective of focus or order. It polls for session changes every
 100 ms while waiting, but the browser controls when its session is saved. If the browser forwards the request
 to an existing process, placement waits for both the requested tabs and a unique new desktop window. The
@@ -109,6 +115,10 @@ window must belong to a previously observed browser process with the expected ex
 creation time. Fora.Deck checks the window identity and geometry again before moving it and verifies the
 result with the window manager. If the user moved the window, the evidence is ambiguous or placement fails,
 the report can confirm the tabs without claiming the saved position. A cold start uses the usual window timeout.
+
+On Windows a per-monitor-aware browser may [resize itself on a DPI change](https://learn.microsoft.com/en-us/windows/win32/hidpi/wm-dpichanged).
+If both dimensions match the DPI ratio and the window reached the requested origin, Fora.Deck can make one
+immediate size correction. It rechecks the target, geometry and display first. A different position prevents the correction.
 
 ## Capture and execution
 

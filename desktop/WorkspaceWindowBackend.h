@@ -22,6 +22,7 @@ struct workspace_window {
     bool maximized = false;
     bool minimized = false;
     std::optional<bool> unresponsive{};
+    quint32 dpi = 0;
 };
 
 struct workspace_desktop {
