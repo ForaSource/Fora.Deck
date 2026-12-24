@@ -214,7 +214,7 @@ private slots:
         QCOMPARE(buffer.frames().size(), 1u);
     }
 
-    void independent_retention_and_live_data() {
+    void retention_is_independent_of_live_readings() {
         UsageHistory buffer;
         QVERIFY(!buffer.set_retention(9999));
         QVERIFY(buffer.set_retention(15));
@@ -460,7 +460,7 @@ private slots:
         QCOMPARE(response.value("process_still_running").toBool(true), false);
     }
 
-#ifdef _WIN32
+#ifdef Q_OS_WIN
     void native_close_preserves_sibling_window() {
         const auto name = QStringLiteral("ForaDeckTest-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
         QProcess child;
