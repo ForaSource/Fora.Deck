@@ -8,6 +8,7 @@ for your first search. If you already use a release candidate, see [upgrading to
 | Guide | Contents |
 | --- | --- |
 | [User guide](usage.md) | Search, file indexing, shortcuts, Linux setup, scenarios and workspaces. |
+| [System activity](monitoring.md) | Process groups, current load, optional history and safe window controls. |
 | [Catalog management](catalog.md) | Discovery, import/export, duplicate handling, bulk editing, and removal. |
 | [Profiles and recovery](profile.md) | Storage modes, complete backups, moved applications, and diagnostics. |
 | [Updates](updates.md) | Stable/Preview channels, installers, portable upgrades, and optional GitHub tokens. |

@@ -141,7 +141,7 @@ add_library(foradeck_core STATIC
         src/Manager.cpp
         src/Manager.h
 
-        src/Heartbeat.h
+        src/Heartbeat.h src/Heartbeat.cpp
 
         src/Database.cpp
         src/Database.h
@@ -202,6 +202,7 @@ add_library(foradeck_desktop STATIC
         desktop/PlatformIntegration.h
         desktop/localization.h desktop/localization.cpp
         desktop/LibraryModel.h desktop/LibraryModel.cpp
+        desktop/system_monitor.h desktop/system_monitor.cpp
         desktop/SearchTools.h desktop/SearchTools.cpp
         desktop/SearchResults.h desktop/SearchResults.cpp
         desktop/SearchOverlay.h desktop/SearchOverlay.cpp
@@ -301,7 +302,8 @@ qt_add_resources(foradeck application_translations
         FILES ${foradeck_qm_files}
 )
 if(WIN32)
-    target_sources(foradeck_desktop PRIVATE desktop/WindowsIntegration.cpp desktop/WindowsWorkspaceBackend.cpp)
+    target_sources(foradeck_desktop PRIVATE desktop/WindowsIntegration.cpp desktop/WindowsWorkspaceBackend.cpp
+            desktop/native_dpi_scope.h)
     target_sources(foradeck PRIVATE assets/application_icon.rc)
     target_include_directories(foradeck PRIVATE "$<$<COMPILE_LANGUAGE:RC>:${CMAKE_CURRENT_SOURCE_DIR}>")
     set_source_files_properties(assets/application_icon.rc PROPERTIES

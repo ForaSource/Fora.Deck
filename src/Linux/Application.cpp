@@ -1,3 +1,4 @@
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -646,7 +647,8 @@ QString exec_quote(QString value) {
     return desktop_escape('"' + value + '"');
 }
 
-Heartbeat::process_sample read_process_sample(const quint32 pid, const bool memory, const bool cpu) {
+Heartbeat::process_sample read_process_sample(const quint32 pid, const bool memory, const bool cpu,
+                                              QString *name = nullptr) {
     Heartbeat::process_sample sample;
     sample.pid = pid;
     QFile stat_file("/proc/" + QString::number(pid) + "/stat");
@@ -657,6 +659,9 @@ Heartbeat::process_sample read_process_sample(const quint32 pid, const bool memo
     const auto end = stat.lastIndexOf(')');
     if (end < 0)
         return sample;
+    const auto begin = stat.indexOf('(');
+    if (name && begin >= 0 && end > begin)
+        *name = QString::fromLocal8Bit(stat.sliced(begin + 1, end - begin - 1));
     const auto fields = stat.mid(end + 1).simplified().split(' ');
     if (fields.size() < 22)
         return sample;
@@ -681,6 +686,115 @@ Heartbeat::process_sample read_process_sample(const quint32 pid, const bool memo
     return sample;
 }
 
+void read_system_cpu(Heartbeat::system_sample &sample) {
+    const auto ticks = sysconf(_SC_CLK_TCK);
+    QFile cpu("/proc/stat");
+    if (ticks <= 0 || !cpu.open(QIODevice::ReadOnly))
+        return;
+    const auto fields = cpu.readLine(512).simplified().split(' ');
+    if (fields.size() < 9 || fields.first() != "cpu")
+        return;
+    double total = 0;
+    double idle = 0;
+    // guest and guest_nice are already included in user and nice.
+    for (int i = 1; i <= 8; ++i) {
+        bool ok = false;
+        const auto value = fields[i].toULongLong(&ok);
+        if (!ok)
+            return;
+        total += double(value);
+        if (i == 4 || i == 5)
+            idle += double(value);
+    }
+    sample.cpu_seconds = total / double(ticks);
+    sample.idle_seconds = idle / double(ticks);
+}
+
+void read_system_memory(Heartbeat::system_sample &sample) {
+    QFile memory("/proc/meminfo");
+    if (!memory.open(QIODevice::ReadOnly))
+        return;
+    qint64 total = -1;
+    qint64 available = -1;
+    for (const auto &line : memory.read(4096).split('\n')) {
+        const auto fields = line.simplified().split(' ');
+        if (fields.size() != 3 || fields[2] != "kB")
+            continue;
+        bool ok = false;
+        const auto value = fields[1].toLongLong(&ok);
+        if (!ok || value < 0 || value > std::numeric_limits<qint64>::max() / 1024)
+            continue;
+        if (fields[0] == "MemTotal:")
+            total = value * 1024;
+        if (fields[0] == "MemAvailable:")
+            available = value * 1024;
+    }
+    if (available >= 0 && total >= available) {
+        sample.total_memory_bytes = total;
+        sample.memory_bytes = total - available;
+    }
+}
+
+}
+
+Heartbeat::system_sample Heartbeat::sample_system(const bool memory, const bool cpu) {
+    system_sample result;
+    const QDir proc("/proc");
+    if (!QFileInfo::exists("/proc/self/exe"))
+        return result;
+    if (memory)
+        read_system_memory(result);
+    if (cpu)
+        read_system_cpu(result);
+    for (const auto &entry : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Unsorted)) {
+        const auto pid = entry.toUInt();
+        if (!pid)
+            continue;
+        QString name;
+        const auto reading = read_process_sample(pid, memory, cpu, &name);
+        if (!reading.start_time)
+            continue;
+        const auto path = QFileInfo(proc.filePath(entry + "/exe")).symLinkTarget();
+        if (!path.isEmpty()) {
+            if (read_process_sample(pid, false, false).start_time != reading.start_time)
+                continue;
+            name = QFileInfo(path).fileName();
+        }
+        name.removeIf([](QChar ch) { return ch.category() == QChar::Other_Control; });
+        result.processes.append({reading, name.isEmpty() ? entry : name, path});
+    }
+    result.available = !result.processes.isEmpty();
+    return result;
+}
+
+bool Heartbeat::can_control(quint32 pid, quint64 start_time, const QString &executable) {
+    if (pid <= 1 || pid > std::numeric_limits<pid_t>::max() || pid == static_cast<quint32>(getpid()) || !start_time ||
+        executable.isEmpty() || !geteuid())
+        return false;
+    const auto proc = QStringLiteral("/proc/") + QString::number(pid);
+    struct stat owner {};
+    if (::stat(QFile::encodeName(proc).constData(), &owner) || owner.st_uid != geteuid())
+        return false;
+    QFile groups(proc + "/cgroup");
+    if (!groups.open(QIODevice::ReadOnly))
+        return false;
+    const auto membership = groups.read(8192);
+    if (membership.isEmpty() || membership.contains("/system.slice/") || membership.contains(".service\n"))
+        return false;
+    const auto path = QFileInfo(proc + "/exe").symLinkTarget();
+    return !path.isEmpty() && !path.endsWith(" (deleted)") && QFileInfo(path).canonicalFilePath() == executable &&
+           read_process_sample(pid, false, false).start_time == start_time;
+}
+
+bool Heartbeat::terminate_one(quint32 pid, quint64 start_time, const QString &executable) {
+    if (!can_control(pid, start_time, executable))
+        return false;
+    const auto descriptor = syscall(SYS_pidfd_open, pid, 0);
+    if (descriptor < 0)
+        return false;
+    const auto cleanup = qScopeGuard([&] { close(static_cast<int>(descriptor)); });
+    return can_control(pid, start_time, executable) &&
+           syscall(SYS_pidfd_send_signal, descriptor, SIGKILL, nullptr, 0) == 0;
 }
 
 Heartbeat::process_snapshot Heartbeat::sample_processes(const QVector<app_record> &applications, const bool memory,

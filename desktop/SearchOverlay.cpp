@@ -64,6 +64,17 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
     auto *search_icon = input->addAction(appearance::icon("search"), QLineEdit::LeadingPosition);
     search_icon->setObjectName("overlay_search_icon");
     row->addWidget(input, 1);
+    auto *monitor = new QToolButton;
+    monitor->setObjectName("overlay_monitor");
+    monitor->setAccessibleName(QCoreApplication::translate("SystemMonitor", "System activity"));
+    monitor->setToolTip(monitor->accessibleName());
+    monitor->setCursor(Qt::PointingHandCursor);
+    monitor->setFocusPolicy(Qt::StrongFocus);
+    row->addWidget(monitor);
+    connect(monitor, &QToolButton::clicked, this, [this] {
+        hide();
+        emit open_monitor();
+    });
     open_button->setIcon(appearance::icon("external"));
     open_button->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Open Fora.Deck"));
     open_button->setToolTip(open_button->accessibleName());
@@ -165,6 +176,10 @@ void SearchOverlay::refresh_appearance() {
     input->setFixedHeight(header_height);
     open_button->setFixedSize(appearance::scaled(service.settings, 40), appearance::scaled(service.settings, 40));
     open_button->setIconSize(QSize(appearance::scaled(service.settings, 20), appearance::scaled(service.settings, 20)));
+    auto *monitor = findChild<QToolButton *>("overlay_monitor");
+    monitor->setIcon(appearance::icon("running"));
+    monitor->setFixedSize(open_button->size());
+    monitor->setIconSize(open_button->iconSize());
     for (auto *control : input->findChildren<QAbstractButton *>())
         control->setIconSize(open_button->iconSize());
     auto font = input->font();

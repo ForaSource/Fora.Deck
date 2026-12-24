@@ -2,6 +2,157 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="ru_RU" sourcelanguage="en">
 <context>
+    <name>SystemMonitor</name>
+    <message>
+        <source>Force quit this process?</source>
+        <translation>Принудительно завершить процесс?</translation>
+    </message>
+    <message>
+        <source>End one process (%1, PID %2)? It owns %3 visible window(s), including “%4”. Unsaved work in this process may be lost.</source>
+        <translation>Завершить один процесс (%1, PID %2)? Число видимых окон процесса — %3, включая «%4». Несохранённые данные могут быть потеряны.</translation>
+    </message>
+    <message>
+        <source>Force quit</source>
+        <translation>Завершить принудительно</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Peak</source>
+        <translation>Пик</translation>
+    </message>
+    <message>
+        <source>Last launch</source>
+        <translation>Последний запуск</translation>
+    </message>
+    <message>
+        <source>Live</source>
+        <translation>Сейчас</translation>
+    </message>
+    <message>
+        <source>CPU</source>
+        <translation>ЦП</translation>
+    </message>
+    <message>
+        <source>Memory</source>
+        <translation>Память</translation>
+    </message>
+    <message>
+        <source>Switch to</source>
+        <translation>Перейти</translation>
+    </message>
+    <message>
+        <source>Close window</source>
+        <translation>Закрыть окно</translation>
+    </message>
+    <message>
+        <source>The window changed or access was denied. Select it again.</source>
+        <translation>Окно изменилось или доступ запрещён. Выберите окно заново.</translation>
+    </message>
+    <message>
+        <source>Close requested. The window is still visible.</source>
+        <translation>Отправлен запрос на закрытие. Окно ещё видно.</translation>
+    </message>
+    <message>
+        <source>Close requested. The window is no longer listed. The app may still be running.</source>
+        <translation>Запрошено закрытие. Окно исчезло из списка, но приложение может продолжать работу.</translation>
+    </message>
+    <message>
+        <source>Termination requested. Exit could not be verified.</source>
+        <translation>Отправлен запрос на завершение. Выход процесса пока не подтверждён.</translation>
+    </message>
+    <message>
+        <source>The selected process exited.</source>
+        <translation>Выбранный процесс завершился.</translation>
+    </message>
+    <message>
+        <source>CPU %1    Memory %2 / %3</source>
+        <translation>ЦП %1    Память %2 / %3</translation>
+    </message>
+    <message>
+        <source>Waiting for a system sample…</source>
+        <translation>Ожидание показателей системы…</translation>
+    </message>
+    <message>
+        <source>%1 · History (read only)</source>
+        <translation>%1 · История (только просмотр)</translation>
+    </message>
+    <message>
+        <source>%1 · Live</source>
+        <translation>%1 · Текущие показатели</translation>
+    </message>
+    <message>
+        <source>Sampling gap</source>
+        <translation>Пропуск измерений</translation>
+    </message>
+    <message>
+        <source>Workspace started</source>
+        <translation>Запущено рабочее пространство</translation>
+    </message>
+    <message>
+        <source>Scenario started</source>
+        <translation>Запущен сценарий</translation>
+    </message>
+    <message>
+        <source>App launch requested</source>
+        <translation>Запрошен запуск приложения</translation>
+    </message>
+    <message>
+        <source>No controllable windows on this desktop</source>
+        <translation>Нет доступных для управления окон</translation>
+    </message>
+    <message>
+        <source>Expand an app to select a window</source>
+        <translation>Разверните строку приложения и выберите окно</translation>
+    </message>
+    <message>
+        <source>%1 · Not responding</source>
+        <translation>%1 · Не отвечает</translation>
+    </message>
+    <message>
+        <source>PID %1</source>
+        <translation>PID %1</translation>
+    </message>
+    <message>
+        <source>System activity</source>
+        <translation>Нагрузка системы</translation>
+    </message>
+    <message>
+        <source>History in memory</source>
+        <translation>История в оперативной памяти</translation>
+    </message>
+    <message>
+        <source>History off</source>
+        <translation>История отключена</translation>
+    </message>
+    <message>
+        <source>History · %1 min</source>
+        <translation>История · %1 мин</translation>
+    </message>
+    <message>
+        <source>Time of sample</source>
+        <translation>Время измерения</translation>
+    </message>
+    <message>
+        <source>Find an app, process or window</source>
+        <translation>Поиск приложения, процесса или окна</translation>
+    </message>
+    <message>
+        <source>Application or process</source>
+        <translation>Приложение или процесс</translation>
+    </message>
+    <message>
+        <source>— means unavailable. Shared memory may be counted more than once.</source>
+        <translation>Прочерк означает, что измерение недоступно. Общая память может учитываться несколько раз.</translation>
+    </message>
+    <message>
+        <source>Could not save the selected history duration.</source>
+        <translation>Не удалось сохранить выбранную длительность истории.</translation>
+    </message>
+</context>
+<context>
     <name>Fora.Deck</name>
     <message>
         <source>Quick actions</source>

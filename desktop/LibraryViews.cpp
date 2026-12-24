@@ -934,6 +934,8 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
             service->remove_tag(tag);
     });
     layout->addSpacing(8);
+    if (auto *monitor = context.actions.value("system_monitor"))
+        layout->addWidget(action_button(monitor, true));
     layout->addWidget(action_button(context.actions.value("settings"), true));
     layout->addWidget(action_button(context.actions.value("tutorial"), true));
     rebuild();

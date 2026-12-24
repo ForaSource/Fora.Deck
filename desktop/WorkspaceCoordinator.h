@@ -78,6 +78,7 @@ signals:
     void capabilities_changed();
     void capture_ready(quint64 id, const QVector<workspace_capture_candidate> &candidates);
     void preflight_ready(quint64 id, const QStringList &warnings);
+    void started(quint64 id);
     void changed();
 
 private:

@@ -8,41 +8,12 @@
 #include <QFileInfo>
 #include <string_view>
 
+#include "native_dpi_scope.h"
 #include "WorkspaceWindowBackend.h"
 
 namespace {
 
 using process_handle = std::unique_ptr<void, decltype(&CloseHandle)>;
-
-class NativeDpiScope {
-    using set_dpi_context = decltype(&SetThreadDpiAwarenessContext);
-
-    // Early Windows 10 builds lack this API. Keep the thread's existing context on those builds.
-    static set_dpi_context setter() {
-        static const auto function = std::bit_cast<set_dpi_context>(
-            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext"));
-        return function;
-    }
-
-    DPI_AWARENESS_CONTEXT previous_ = nullptr;
-
-public:
-    NativeDpiScope() {
-        if (const auto set_context = setter()) {
-            previous_ = set_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            if (!previous_)
-                previous_ = set_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE);
-        }
-    }
-
-    NativeDpiScope(const NativeDpiScope &) = delete;
-    NativeDpiScope &operator=(const NativeDpiScope &) = delete;
-
-    ~NativeDpiScope() {
-        if (previous_)
-            setter()(previous_);
-    }
-};
 
 struct window_owner {
     DWORD thread = 0;
@@ -56,10 +27,11 @@ window_owner owner_of(HWND window) {
     return owner;
 }
 
-bool eligible_window(HWND window, window_owner owner) {
+bool eligible_window(HWND window, window_owner owner, bool include_minimized = false) {
     if (!owner.thread || !owner.pid || owner.pid == GetCurrentProcessId() || window == GetShellWindow() ||
-        window == GetDesktopWindow() || !IsWindowVisible(window) || !IsWindowEnabled(window) || IsIconic(window) ||
-        GetAncestor(window, GA_ROOT) != window || GetWindow(window, GW_OWNER)) {
+        window == GetDesktopWindow() || !IsWindowVisible(window) || !IsWindowEnabled(window) ||
+        (!include_minimized && IsIconic(window)) || GetAncestor(window, GA_ROOT) != window ||
+        GetWindow(window, GW_OWNER)) {
         return false;
     }
 
@@ -122,9 +94,9 @@ QRect to_frame(const RECT &rect) {
     return {rect.left, rect.top, static_cast<int>(width), static_cast<int>(height)};
 }
 
-BOOL CALLBACK collect_windows(HWND window, LPARAM context) {
+BOOL collect_window(HWND window, LPARAM context, bool monitoring) {
     const auto owner = owner_of(window);
-    if (!eligible_window(window, owner))
+    if (!eligible_window(window, owner, monitoring))
         return TRUE;
 
     std::array<wchar_t, 1024> title{};
@@ -138,7 +110,7 @@ BOOL CALLBACK collect_windows(HWND window, LPARAM context) {
         return TRUE;
 
     RECT rect{};
-    if (!GetWindowRect(window, &rect) || owner_of(window) != owner || IsIconic(window))
+    if (!GetWindowRect(window, &rect) || owner_of(window) != owner || (!monitoring && IsIconic(window)))
         return TRUE;
     result.frame = to_frame(rect);
     if (!result.frame.isValid())
@@ -146,9 +118,28 @@ BOOL CALLBACK collect_windows(HWND window, LPARAM context) {
 
     result.title = QString::fromWCharArray(title.data(), length);
     result.maximized = IsZoomed(window);
+    if (monitoring) {
+        result.minimized = IsIconic(window);
+        result.unresponsive = IsHungAppWindow(window);
+    }
     auto &windows = *reinterpret_cast<QVector<workspace_window> *>(context);
     windows.append(std::move(result));
     return TRUE;
+}
+
+BOOL CALLBACK collect_windows(HWND window, LPARAM context) {
+    return collect_window(window, context, false);
+}
+
+BOOL CALLBACK collect_monitored(HWND window, LPARAM context) {
+    return collect_window(window, context, true);
+}
+
+bool matches_monitored(const workspace_window &expected) {
+    QVector<workspace_window> current;
+    collect_monitored(reinterpret_cast<HWND>(expected.handle), reinterpret_cast<LPARAM>(&current));
+    return current.size() == 1 && same_workspace_window(expected, current.front()) &&
+           expected.title == current.front().title;
 }
 
 BOOL CALLBACK collect_monitors(HMONITOR monitor, HDC, LPRECT, LPARAM context) {
@@ -182,6 +173,27 @@ class WindowsWorkspaceBackend final : public WorkspaceWindowBackend {
 
 public:
     explicit WindowsWorkspaceBackend(bool native_desktop) : native_desktop_(native_desktop) {}
+
+    QVector<workspace_window> monitor_windows() override {
+        QVector<workspace_window> result;
+        if (native_desktop_ && EnumWindows(collect_monitored, reinterpret_cast<LPARAM>(&result)))
+            return result;
+        return {};
+    }
+
+    bool activate_monitored(const workspace_window &expected) override {
+        if (!native_desktop_ || !matches_monitored(expected))
+            return false;
+        const auto window = reinterpret_cast<HWND>(expected.handle);
+        if (IsIconic(window) && !ShowWindowAsync(window, SW_RESTORE))
+            return false;
+        return matches_monitored(expected) && (GetForegroundWindow() == window || SetForegroundWindow(window));
+    }
+
+    bool request_close(const workspace_window &expected) override {
+        return native_desktop_ && matches_monitored(expected) &&
+               PostMessageW(reinterpret_cast<HWND>(expected.handle), WM_CLOSE, 0, 0);
+    }
 
     workspace_desktop snapshot() override {
         workspace_desktop desktop;

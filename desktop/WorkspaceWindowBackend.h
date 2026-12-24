@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <QRect>
 
 #include "WorkspaceTypes.h"
@@ -20,6 +21,7 @@ struct workspace_window {
     QRect frame;
     bool maximized = false;
     bool minimized = false;
+    std::optional<bool> unresponsive{};
 };
 
 struct workspace_desktop {
@@ -36,10 +38,13 @@ public:
     virtual workspace_desktop snapshot() = 0;
     virtual bool activate(const workspace_window &window) = 0;
     virtual bool place(const workspace_window &window, const QRect &frame, bool maximized) = 0;
+    virtual QVector<workspace_window> monitor_windows() { return snapshot().windows; }
+    virtual bool activate_monitored(const workspace_window &window) { return activate(window); }
+    virtual bool request_close(const workspace_window &) { return false; }
 };
 
-// Called on the GUI thread with the actual Qt platform name. All backend
-// methods are called serially from the workspace background executor.
+// Create on the GUI thread with the actual Qt platform name. Each owner serializes
+// calls to its own instance on its background executor.
 std::unique_ptr<WorkspaceWindowBackend> make_workspace_window_backend(const QString &qt_platform);
 
 bool same_workspace_window(const workspace_window &left, const workspace_window &right);

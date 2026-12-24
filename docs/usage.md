@@ -67,6 +67,9 @@ an unknown exclusion hides nothing. If an app is missing from results, clear the
 
 ## Running applications
 
+Choose [**System activity**](monitoring.md) in the sidebar, tray menu or quick search for an overview of
+the whole computer. It also works with an empty library. You can enable a limited history in that panel.
+
 The **Running applications** section lists monitored catalog entries. Running entries show current CPU and RAM
 usage in cards, details and tooltips. Values refresh about every 2.5 seconds. CPU is a percentage of total logical
 processor capacity measured between samples; the first reading needs two samples. RAM is the sum of resident

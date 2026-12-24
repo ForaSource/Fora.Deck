@@ -84,6 +84,8 @@ endif()
 foradeck_add_test(file_manager_test file_manager_test.cpp)
 foradeck_add_test(launch_test launch_test.cpp)
 target_link_libraries(launch_test PRIVATE Qt6::Network)
+foradeck_add_test(system_monitor_test system_monitor_test.cpp)
+target_link_libraries(system_monitor_test PRIVATE foradeck_desktop)
 foradeck_add_test(profile_settings_test profile_settings_test.cpp)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -129,6 +131,9 @@ option(FORADECK_BUILD_BENCHMARKS "Build optional local poll timing tool (not ins
 if(FORADECK_BUILD_BENCHMARKS)
     add_executable(poll_benchmark poll_benchmark.cpp)
     target_link_libraries(poll_benchmark PRIVATE foradeck_core)
+    add_executable(monitor_benchmark monitor_benchmark.cpp)
+    target_include_directories(monitor_benchmark PRIVATE "${PROJECT_SOURCE_DIR}/desktop")
+    target_link_libraries(monitor_benchmark PRIVATE foradeck_desktop)
 endif()
 
 foradeck_add_test(workspaces_test workspaces_test.cpp

@@ -53,6 +53,7 @@ public:
 signals:
     void open_library(const QString &query);
     void open_workspaces();
+    void open_monitor();
 };
 
 #endif

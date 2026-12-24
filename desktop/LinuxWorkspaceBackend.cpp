@@ -202,6 +202,31 @@ public:
                             {2, XCB_CURRENT_TIME, active.value(0)});
     }
 
+    bool request_close(const workspace_window &window) override {
+        const auto state = desktop_state();
+        if (!state)
+            return false;
+        const auto current = verified_window(window, *state);
+        if (!current || window.title != current->window.title)
+            return false;
+        const auto id = static_cast<xcb_window_t>(window.handle);
+        const auto close = atom("WM_DELETE_WINDOW", true);
+        // A WM may kill a client without WM_DELETE_WINDOW in response to _NET_CLOSE_WINDOW.
+        if (close == XCB_NONE || !property32(id, atoms.wm_protocols, XCB_ATOM_ATOM).contains(close))
+            return false;
+        xcb_client_message_event_t event{};
+        event.response_type = XCB_CLIENT_MESSAGE;
+        event.format = 32;
+        event.window = id;
+        event.type = atoms.wm_protocols;
+        event.data.data32[0] = close;
+        event.data.data32[1] = XCB_CURRENT_TIME;
+        const auto cookie = xcb_send_event_checked(connection.get(), false, id, XCB_EVENT_MASK_NO_EVENT,
+                                                   reinterpret_cast<const char *>(&event));
+        const auto error = take_reply(xcb_request_check(connection.get(), cookie));
+        return !error && !xcb_connection_has_error(connection.get());
+    }
+
     bool place(const workspace_window &window, const QRect &frame, bool maximized) override {
         const auto state = desktop_state();
         if (!frame.isValid() || !state || !supports_placement(*state))

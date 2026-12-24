@@ -25,6 +25,7 @@
 #include "PluginManager.h"
 #include "ProfileView.h"
 #include "SettingsView.h"
+#include "system_monitor.h"
 #include "UiHelpers.h"
 
 namespace {
@@ -244,6 +245,7 @@ MainWindow::MainWindow(DesktopService &service)
     registry.add_default("shell", shell);
     create_actions();
     plugin_manager = std::make_unique<PluginManager>(service, *this, true);
+    SystemMonitor::for_service(service);
     connect(service.findChild<PluginPresentation *>(), &PluginPresentation::changed, this, [this] {
         apply_theme_images();
         refresh_actions();
@@ -255,6 +257,7 @@ MainWindow::MainWindow(DesktopService &service)
     auto *show_action = tray_menu->addAction(QCoreApplication::translate("Fora.Deck", "Open Fora.Deck"));
     connect(show_action, &QAction::triggered, this, &MainWindow::show_library);
     tray_menu->addAction(context.actions.value("settings"));
+    tray_menu->addAction(context.actions.value("system_monitor"));
     if (!findChild<QWidget *>("plugins_page"))
         tray_menu->addAction(context.actions.value("plugins"));
     tray_menu->addSeparator();
@@ -283,6 +286,7 @@ MainWindow::MainWindow(DesktopService &service)
         if (auto *search = findChild<QLineEdit *>("search_input"))
             search->setText(query);
     });
+    connect(overlay.get(), &SearchOverlay::open_monitor, context.actions.value("system_monitor"), &QAction::trigger);
     connect(overlay.get(), &SearchOverlay::open_workspaces, this, [this] {
         show_library();
         this->service.navigate("workspaces");
@@ -362,6 +366,8 @@ void MainWindow::create_actions() {
     add("terminate", QCoreApplication::translate("Fora.Deck", "Terminate"), "stop",
         [this] { confirm_application_termination(service, service.selection(), this); });
     add("focus_search", QCoreApplication::translate("Fora.Deck", "Search"), "search", [] {});
+    add("system_monitor", QCoreApplication::translate("SystemMonitor", "System activity"), "running",
+        [this] { SystemMonitor::for_service(service).show_panel(this); });
     add("settings", QCoreApplication::translate("Fora.Deck", "Settings"), "settings", [this] {
         if (!isVisible())
             show_library();

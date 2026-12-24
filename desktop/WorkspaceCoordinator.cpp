@@ -286,6 +286,9 @@ bool WorkspaceCoordinator::start(const quint64 id) {
     if (id != generation || phase != Phase::confirm)
         return false;
     phase = Phase::running;
+    emit started(id);
+    if (generation != id || phase != Phase::running)
+        return false;
     next();
     return true;
 }
