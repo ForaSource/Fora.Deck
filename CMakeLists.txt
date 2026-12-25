@@ -52,6 +52,7 @@ option(FORADECK_NATIVE_CPU
 
 option(FORADECK_ENABLE_CLANG_TIDY "Analyze the project's C++ sources with clang-tidy" OFF)
 option(FORADECK_ENABLE_BROWSER_EXTENSION "Build and bundle the optional browser extension" OFF)
+option(FORADECK_ENABLE_SMART_SEARCH "Include the local CPU image search runtime on x86-64" ON)
 
 # ------------------------------------------------------------
 # Dependencies
@@ -96,6 +97,7 @@ FetchContent_MakeAvailable(sqlite3)
 add_library(sqlite3 STATIC
         "${sqlite3_SOURCE_DIR}/sqlite3.c"
 )
+target_compile_definitions(sqlite3 PRIVATE SQLITE_ENABLE_FTS5)
 
 target_include_directories(sqlite3 SYSTEM PUBLIC
         "${sqlite3_SOURCE_DIR}"
@@ -139,6 +141,11 @@ add_library(foradeck_core STATIC
         src/Application.h
 
         src/FileManager.h src/FileManager.cpp
+        src/ContentModels.h src/ContentModels.cpp
+        src/ContentIndex.h src/ContentIndex.cpp
+        src/ContentDocuments.h src/ContentDocuments.cpp
+        src/ContentVideo.h src/ContentVideo.cpp
+        src/ContentWorker.h src/ContentWorker.cpp
         src/Manager.cpp
         src/Manager.h
 
@@ -176,6 +183,7 @@ else()
 endif()
 target_include_directories(foradeck_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set_target_properties(foradeck_core PROPERTIES AUTOMOC ON)
+include(cmake/smart_search.cmake)
 qt_add_resources(foradeck_core plugin_registry
         PREFIX "/"
         FILES assets/plugin_market.json

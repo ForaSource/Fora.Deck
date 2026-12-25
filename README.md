@@ -83,7 +83,7 @@ what to share with an assistant. The interface supports English and Russian.
 | **One library** | Discover installed applications and Steam games, or add your own launch configurations. |
 | **Tags and favorites** | Organize apps your way and combine text search with tag filters and exclusions. |
 | **Quick search** | Find apps by name, filename, or alias, with typo and English/Russian keyboard layout correction. |
-| **Files and calculations** | Search supported documents and media by filename, save them to My files, browse folders, or calculate an expression. |
+| **Files and calculations** | Find files by name, save them to My files, browse folders, or calculate an expression. [Smart search](docs/usage.md#smart-search) also finds document text and scenes in photos and videos in folders you choose. |
 | **Launch scenarios** | Open a group of apps in a defined order, with optional delays and browser profiles. |
 | **[Workspaces](docs/usage.md#workspaces)** | Open apps, files, folders and browser tabs together. Restore window positions on Windows and compatible X11 desktops. |
 | **[Recorded actions](docs/automation.md)** | Wait for a client to connect before opening selected resources. Use accessible controls on Windows or confirm readiness yourself. |

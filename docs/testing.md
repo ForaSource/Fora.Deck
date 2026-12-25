@@ -135,6 +135,22 @@ Use a disposable profile or copy. Catalog JSON format 1 contains applications an
 
 ## Search and files
 
+For [smart search](usage.md#smart-search), `content_search_test` exercises folder boundaries, image decoding,
+cache reuse and invalidation. `content_formats_test` creates small documents and checks text matches, invalid inputs,
+program-file exclusions and reindexing after edits. In a disposable profile, save a folder, download the model and
+search for an image with a numeric filename in both windows. Switch between names and descriptions,
+change the query while the first result is pending, then pause, clear and disable indexing. Confirm
+that a stale selection cannot be opened, and that filename search and favorites still work.
+
+Optional CPU integration cases use `FORADECK_SIGLIP_FIXTURES` pointing to a private fixture directory
+with the three verified files under `model/` and the reference photos under `photos/` (dog and balloon
+as `0332.jpg`, two partial matches and one unrelated image). For the video cases, provide a silent clip
+under `video/0481.mp4` with a two-second black intro followed by that image until second eight. Additional
+containers with the same scene can be placed in the same folder. Run `content_formats_test`, `content_search_test` and
+`desktop_motion_test smart_search_uses_both_windows` directly. The separate network check is opt-in.
+Set `FORADECK_TEST_MODEL_DOWNLOAD=1` and `QTEST_FUNCTION_TIMEOUT=1500000`, then run
+`content_search_test install_from_pinned_source` directly to allow time for the 1.43 GiB transfer.
+
 Use a disposable profile and a small folder of documents, images, unsupported executables, and hidden/build subdirectories.
 
 1. Check names, aliases, tag combinations, exclusions, initials, typo suggestions, and English/Russian layout correction in both search surfaces.

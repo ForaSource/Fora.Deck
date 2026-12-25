@@ -123,6 +123,10 @@ private:
     QString selected_file_path;
     QString selected_file_volume_root;
     QString selected_file_volume_device;
+    QString selected_match_detail;
+    qint64 selected_match_size = -1;
+    qint64 selected_match_modified = 0;
+    file_search_target search_target = file_search_target::everywhere;
     QString current_section = "library";
     QStringList current_tags;
     void refresh_tag_filter(bool mode_changed = false);
@@ -148,6 +152,12 @@ public:
     explicit DesktopService(QObject *parent = nullptr, const QString &profile_path = {},
                             const QString &database_path = {}, std::unique_ptr<WorkspaceCoordinator> coordinator = {});
     ~DesktopService() override;
+    void apply_file_settings();
+    QStringList approved_content_folders() const;
+    file_search_target file_target() const {
+        return files->content_available() ? search_target : file_search_target::names;
+    }
+    void set_file_target(file_search_target target);
     operation_state library_state() const { return library_status; }
     const operation_error &last_error() const { return last_failure; }
     const QHash<qint64, QString> &launch_errors() const { return launch_failures; }
@@ -198,7 +208,9 @@ public:
     qint64 selection() const { return selected_id; }
     const app_record *selected() const { return model.find(selected_id); }
     const QString &selected_file() const { return selected_file_path; }
-    void select_file(const QString &path, const QString &volume_root = {}, const QString &volume_device = {});
+    void select_file(const QString &path, const QString &volume_root = {}, const QString &volume_device = {},
+                     const QString &match_detail = {}, qint64 size = -1, qint64 modified = 0);
+    const QString &file_match_detail() const { return selected_match_detail; }
     struct file_details {
         QString type;
         QDateTime modified;
@@ -207,7 +219,8 @@ public:
     };
     QFuture<file_details> inspect_selected_file() const;
     bool selected_file_available() const {
-        return FileManager::can_open(selected_file_path, selected_file_volume_root, selected_file_volume_device);
+        return files->can_open_match(selected_file_path, selected_file_volume_root, selected_file_volume_device,
+                                     !selected_match_detail.isEmpty(), selected_match_size, selected_match_modified);
     }
     const catalog_snapshot &catalog() const { return snapshot; }
     const QVector<qint64> &selections() const { return selected_ids; }
@@ -284,6 +297,7 @@ public:
     void notify(const QString &message);
 
 signals:
+    void file_target_changed();
     void processes_sampled(qint64 timestamp_ms);
     void library_open_requested(quint64 request_id);
     void library_restore_requested(quint64 request_id, const QString &path);

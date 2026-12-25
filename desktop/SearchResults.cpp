@@ -67,6 +67,8 @@ public:
                            : QString::fromUtf8("—");
             if (index.column() == 4)
                 return QDir::toNativeSeparators(QFileInfo(entry.path).absolutePath());
+            if (!entry.match_detail.isEmpty())
+                return entry.title + " · " + entry.match_detail;
             return entry.available
                        ? entry.title
                        : entry.title + " · " + QCoreApplication::translate("Fora.Deck", "Source or file unavailable");
@@ -89,6 +91,7 @@ public:
         }
         if (role == Qt::ToolTipRole)
             return (entry.path.isEmpty() ? entry.title : QDir::toNativeSeparators(entry.path)) +
+                   (entry.match_detail.isEmpty() ? QString{} : '\n' + entry.match_detail) +
                    (entry.available ? QString{}
                                     : '\n' + QCoreApplication::translate("Fora.Deck", "Source or file unavailable"));
         return {};
@@ -357,14 +360,33 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
         if (!pending_path.isEmpty())
             read_path();
     });
-    connect(service.files, &FileManager::index_refreshed, this, [this] {
+    const auto refresh_index = [this] {
         // Keep the current rows and selection while replacing any query that read the unfinished index.
         if (search_active && files_enabled && !special && !file_delay.isActive()) {
             ++*generation;
             update_files();
         }
+    };
+    connect(service.files, &FileManager::index_refreshed, this, refresh_index);
+    connect(service.files, &FileManager::content_index_changed, this, refresh_index);
+    const auto invalidate_content = [this] {
+        rendered_file_query.reset();
+        if (action_menu)
+            action_menu->close();
+        if (std::ranges::any_of(file_matches, &file_match::by_content)) {
+            file_matches.clear();
+            if (files_enabled && !special)
+                replace_entries({});
+        }
+    };
+    connect(service.files, &FileManager::configuration_changed, this, invalidate_content);
+    connect(&service, &DesktopService::file_target_changed, this, [this, invalidate_content] {
+        invalidate_content();
+        if (files_enabled && search_active) {
+            file_matches.clear();
+            update_query();
+        }
     });
-    connect(service.files, &FileManager::configuration_changed, this, [this] { rendered_file_query.reset(); });
     connect(service.files, &FileManager::changed, this, [this] {
         ++*generation;
         // A favorite, tag or saved-link edit can refresh the same query without losing its selected row.
@@ -410,7 +432,8 @@ void SearchResults::sync_file_selection(const QModelIndex &index) {
         entry && (entry->type == search_entry::kind::file || entry->type == search_entry::kind::working_file)
             ? entry->path
             : QString{},
-        entry ? entry->volume_root : QString{}, entry ? entry->volume_device : QString{});
+        entry ? entry->volume_root : QString{}, entry ? entry->volume_device : QString{},
+        entry ? entry->match_detail : QString{}, entry ? entry->size : -1, entry ? entry->modified : 0);
 }
 
 void SearchResults::replace_entries(QVector<search_entry> entries) {
@@ -660,24 +683,23 @@ SearchResults::file_query SearchResults::current_file_query() const {
                 : qBound(1, service.settings.value("files/result_limit", FileManager::default_result_limit).toInt(),
                          FileManager::max_result_limit);
     // A sort change starts a new search but can keep the previous rows visible until it finishes.
-    return {input.text(), compact ? QStringList{} : service.tags(), !compact && service.section() == "favorites",
-            limit};
+    return {input.text(), compact ? QStringList{} : service.tags(), !compact && service.section() == "favorites", limit,
+            service.file_target()};
 }
 
 void SearchResults::update_files() {
     const auto expected = generation->load();
     const auto query = current_file_query();
-    service.files->search(
-        query.text, expected, this,
-        [this, query](quint64 request, QVector<file_match> matches) {
-            if (request != generation->load() || !files_enabled)
-                return;
-            if (file_workspace)
-                rendered_file_query = query;
-            file_matches = std::move(matches);
-            update_entries(false);
-        },
-        generation, service.catalog().file_usage, query.tags, query.favorites_only, query.limit, sort_mode);
+    const auto display = [this, query](quint64 request, QVector<file_match> matches) {
+        if (request != generation->load() || !files_enabled || !search_active || current_file_query() != query)
+            return;
+        if (file_workspace)
+            rendered_file_query = query;
+        file_matches = std::move(matches);
+        update_entries(false);
+    };
+    service.files->search(query.text, expected, this, display, generation, service.catalog().file_usage, query.tags,
+                          query.favorites_only, query.limit, sort_mode, query.target, display);
 }
 
 void SearchResults::update_entries(const bool refine_files) {
@@ -686,9 +708,16 @@ void SearchResults::update_entries(const bool refine_files) {
         return;
     }
     // Refine the last completed file search while its replacement is still pending.
-    const auto matches = refine_files ? FileManager::filter_matches(input.text(), file_matches) : file_matches;
+    const auto matches = !refine_files ? file_matches
+                         : service.file_target() == file_search_target::content
+                             ? QVector<file_match>{}
+                             : FileManager::filter_matches(input.text(), file_matches);
     if (matches.isEmpty()) {
-        replace_entries({});
+        if (refine_files && service.file_target() != file_search_target::names && !input.text().trimmed().isEmpty())
+            replace_entries(
+                {{search_entry::kind::message, QCoreApplication::translate("Fora.Deck", "Searching…"), {}, 0}});
+        else
+            replace_entries({});
         return;
     }
     QVector<search_entry> entries;
@@ -710,6 +739,15 @@ void SearchResults::update_entries(const bool refine_files) {
         entries.last().available = match.available;
         entries.last().volume_root = match.volume_root;
         entries.last().volume_device = match.volume_device;
+        if (!match.excerpt.isEmpty())
+            entries.last().match_detail =
+                QCoreApplication::translate("Fora.Deck", "Document text · %1").arg(match.excerpt);
+        else if (match.moment_ms >= 0) {
+            const auto time = QTime(0, 0).addSecs(static_cast<int>(match.moment_ms / 1000));
+            entries.last().match_detail =
+                QCoreApplication::translate("Fora.Deck", "Video · %1").arg(time.toString("hh:mm:ss"));
+        } else if (match.image_score > 0)
+            entries.last().match_detail = QCoreApplication::translate("Fora.Deck", "Image content");
     }
     // A user can edit a preview row before the background search finishes.
     if (file_workspace && refine_files && !entries.isEmpty())
@@ -771,8 +809,10 @@ void SearchResults::activate_current() {
         } else if (service.prepare_workspace(entry.workspace_id))
             emit workspace_activated();
     } else if ((entry.type == search_entry::kind::file || entry.type == search_entry::kind::working_file)) {
-        if (!entry.available || (entry.type == search_entry::kind::working_file &&
-                                 !FileManager::can_open(entry.path, entry.volume_root, entry.volume_device))) {
+        if (!entry.available ||
+            (entry.type == search_entry::kind::working_file &&
+             !service.files->can_open_match(entry.path, entry.volume_root, entry.volume_device,
+                                            !entry.match_detail.isEmpty(), entry.size, entry.modified))) {
             service.notify(
                 QCoreApplication::translate("Fora.Deck", "The file is unavailable or its type is excluded."));
             update_query();
@@ -801,8 +841,10 @@ void SearchResults::show_actions() {
         auto *open = menu->addAction(QCoreApplication::translate("Fora.Deck", "Open"));
         open->setEnabled(entry.available);
         connect(open, &QAction::triggered, this, [this, entry] {
-            if (!entry.available || (entry.type == search_entry::kind::working_file &&
-                                     !FileManager::can_open(entry.path, entry.volume_root, entry.volume_device))) {
+            if (!entry.available ||
+                (entry.type == search_entry::kind::working_file &&
+                 !service.files->can_open_match(entry.path, entry.volume_root, entry.volume_device,
+                                                !entry.match_detail.isEmpty(), entry.size, entry.modified))) {
                 service.notify(
                     QCoreApplication::translate("Fora.Deck", "The file is unavailable or its type is excluded."));
                 return;

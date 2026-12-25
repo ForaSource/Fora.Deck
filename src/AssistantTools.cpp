@@ -1,13 +1,12 @@
 #include <algorithm>
 #include <QCryptographicHash>
-#include <QFileInfo>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSettings>
-#include <QSysInfo>
 
 #include "AssistantTools.h"
 #include "PluginProtocol.h"
+#include "ProfileSettings.h"
 #include "WorkspaceTypes.h"
 
 namespace foradeck::ai {
@@ -176,7 +175,7 @@ QList<tool> registry() {
 }
 
 QString profile_identity(const QSettings &settings) {
-    return digest(QSysInfo::machineUniqueId() + '\0' + QFileInfo(settings.fileName()).absoluteFilePath().toUtf8());
+    return profile_settings::profile_identity(settings);
 }
 
 QString model_key(const QString &provider, const QString &model) {

@@ -89,6 +89,16 @@ through `DesktopService`; queries receive metadata snapshots and apply tag/favor
 limits live in [`CatalogTypes.h`](../src/CatalogTypes.h) and
 [`OperationTypes.h`](../src/OperationTypes.h).
 
+For [smart search](usage.md#smart-search), `FileManager` intersects explicitly approved directories
+with current file-index rows. [ContentIndex](../src/ContentIndex.cpp) stores versioned, normalized
+visual vectors and a local SQLite FTS5 index of document text in a separate database. It joins those
+records to the current file index at query time. Document extraction and visual indexing run outside
+the filename and text-query queues. PDFium reads local PDF bytes, miniz reads selected Office and EPUB
+parts in memory, and an optional FFmpeg process supplies sampled frames and timestamps.
+[ContentModels](../src/ContentModels.cpp) checks pinned downloads and [ContentWorker](../src/ContentWorker.cpp)
+loads the CPU runtime on demand. The desktop requests visual results explicitly. Other callers of
+`FileManager::search` retain name-only behavior by default.
+
 ## UI extension boundary
 
 The [plugin SDK](../sdk/foradeck/plugin_v1.h) exposes catalog collections and a

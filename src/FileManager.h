@@ -14,7 +14,11 @@
 #include <QVector>
 
 #include "CatalogTypes.h"
+#include "ContentIndex.h"
 #include "SearchQuery.h"
+
+class ContentModels;
+class ContentWorker;
 
 struct file_match {
     QString path;
@@ -34,10 +38,30 @@ struct file_match {
     qint64 added = 0;
     QString volume_root{};
     QString volume_device{};
+    float image_score = 0;
+    qint64 moment_ms = -1;
+    QString excerpt{};
+    bool by_content() const { return image_score > 0 || !excerpt.isEmpty(); }
 };
 Q_DECLARE_METATYPE(QVector<file_match>)
 
 enum class file_search_mode { off, basic, full };
+enum class file_search_target { names, everywhere, content };
+using file_search_callback = std::function<void(quint64, QVector<file_match>)>;
+
+struct content_settings {
+    bool enabled = true;
+    QStringList roots{};
+    bool paused = false;
+};
+
+struct content_scope {
+    QString database;
+    QString key;
+    QStringList roots;
+    QStringList exclusions;
+    bool allows(const QString &path) const;
+};
 
 struct file_index_source {
     QString root;
@@ -63,6 +87,21 @@ class FileManager : public QObject {
     QString database_path;
     QStringList custom_roots;
     QStringList excluded_paths;
+    content_settings content;
+    ContentModels *model_files;
+    QThreadPool content_pool;
+    QThreadPool text_pool;
+    std::shared_ptr<ContentWorker> language;
+    std::atomic<quint64> content_generation{0};
+    content_progress progress;
+    QString analysis_error;
+    bool analyzing = false;
+    bool clearing = false;
+    void refresh_content();
+    void reset_content(bool clear);
+    void search_names(const QString &text, quint64 request, QObject *receiver, file_search_callback completed,
+                      std::shared_ptr<std::atomic<quint64>> field_generation, const QHash<QString, usage_record> &usage,
+                      const QStringList &tags, bool favorites_only, int limit, int sort_mode);
     file_search_mode mode = file_search_mode::off;
     QString scope;
     QVariantMap metadata;
@@ -98,17 +137,26 @@ public:
     explicit FileManager(const QString &profile_directory, const QStringList &saved_paths = {},
                          QObject *parent = nullptr);
     ~FileManager() override;
-    void configure(file_search_mode selected_mode, const QStringList &roots = {}, const QStringList &exclusions = {});
+    void configure(file_search_mode selected_mode, const QStringList &roots = {}, const QStringList &exclusions = {},
+                   content_settings analysis = {});
+    content_scope analysis_scope() const;
+    ContentModels *models() const { return model_files; }
+    bool content_available() const;
+    bool content_paused() const { return content.paused; }
+    content_progress analysis_progress() const { return progress; }
+    QString content_status() const;
+    void pause_content(bool paused);
+    void clear_content_index();
     bool is_enabled() const { return mode != file_search_mode::off; }
     static file_search_mode mode_from_setting(const QString &value);
     void rescan();
     void shutdown();
     QStringList persisted_saved_paths() const;
     const QSet<QString> &saved_path_keys() const { return saved_keys; }
-    void search(const QString &text, quint64 request, QObject *receiver,
-                std::function<void(quint64, QVector<file_match>)> completed,
+    void search(const QString &text, quint64 request, QObject *receiver, file_search_callback completed,
                 std::shared_ptr<std::atomic<quint64>> field_generation, const QHash<QString, usage_record> &usage = {},
-                const QStringList &tags = {}, bool favorites_only = false, int limit = 30, int sort_mode = 0);
+                const QStringList &tags = {}, bool favorites_only = false, int limit = 30, int sort_mode = 0,
+                file_search_target target = file_search_target::names, file_search_callback preview = {});
     static QVector<file_match> filter_matches(const QString &text, QVector<file_match> matches);
     static int compare_file_order(const QString &left_extension, qint64 left_added, const QString &right_extension,
                                   qint64 right_added, int sort_mode);
@@ -137,8 +185,13 @@ public:
     static bool supports_file_extension(const QString &extension);
     static bool accepts_file(const QString &path);
     static bool can_open(const QString &path, const QString &volume_root = {}, const QString &volume_device = {});
+    bool can_open_match(const QString &path, const QString &root, const QString &device, bool content_match,
+                        qint64 size, qint64 modified) const;
     static QStringList volume_roots();
 signals:
+    void content_status_changed();
+    void content_index_changed();
+    void content_pause_changed(bool paused);
     void changed();
     void configuration_changed();
     void busy_changed();

@@ -1,0 +1,28 @@
+#ifndef FORADECK_CONTENT_WORKER_H
+#define FORADECK_CONTENT_WORKER_H
+
+#include <memory>
+#include <QString>
+#include <QVector>
+class QImage;
+
+// Each worker belongs to a single background queue. Load only the encoder that queue uses.
+class ContentWorker {
+    struct implementation;
+    std::unique_ptr<implementation> data;
+
+public:
+    static constexpr int dimensions = 768;
+    explicit ContentWorker(const QString &directory);
+    ~ContentWorker();
+    static bool available();
+    static bool supports_image(const QString &format);
+    static QVector<float> pixels(const QString &path);
+    QVector<float> image(const QString &path);
+    QVector<float> frame(const QImage &image);
+    QVector<float> text(const QString &phrase);
+
+private:
+    QVector<float> encode_image(QVector<float> values);
+};
+#endif

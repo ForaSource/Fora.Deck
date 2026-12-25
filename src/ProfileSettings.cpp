@@ -1,5 +1,6 @@
 #include <limits>
 #include <QColor>
+#include <QCryptographicHash>
 #include <QDataStream>
 #include <QDateTime>
 #include <QFileInfo>
@@ -13,6 +14,7 @@
 #include <QSet>
 #include <QSettings>
 #include <QSize>
+#include <QSysInfo>
 #include <QTimeZone>
 #include <QUrl>
 #include <stdexcept>
@@ -26,7 +28,8 @@ constexpr qsizetype max_items = 100000;
 
 bool local_grant(const QString &key) {
     // Machine-local approvals must neither travel with a backup nor be injected on restore.
-    return key.startsWith("ai/", Qt::CaseInsensitive) || key.startsWith("automation/", Qt::CaseInsensitive);
+    return key.startsWith("ai/", Qt::CaseInsensitive) || key.startsWith("automation/", Qt::CaseInsensitive) ||
+           key.startsWith("content/", Qt::CaseInsensitive);
 }
 
 [[noreturn]] void invalid_setting() {
@@ -366,6 +369,12 @@ QVariant unpack(const QJsonObject &object, const int depth, qsizetype &items) {
         return QVariant::fromValue(QKeySequence::fromString(value.toString(), QKeySequence::PortableText));
     invalid_setting();
 }
+}
+
+QString profile_settings::profile_identity(const QSettings &settings) {
+    const auto location =
+        QSysInfo::machineUniqueId() + '\0' + QFileInfo(settings.fileName()).absoluteFilePath().toUtf8();
+    return QString::fromLatin1(QCryptographicHash::hash(location, QCryptographicHash::Sha256).toHex());
 }
 
 profile_settings::values profile_settings::read(const QString &path) {

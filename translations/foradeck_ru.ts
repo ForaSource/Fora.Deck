@@ -1830,7 +1830,213 @@
     </message>
 </context>
 <context>
+    <name>ContentModels</name>
+    <message>
+        <source>Cannot create the model folder or there is not enough free space.</source>
+        <translation>Не удалось создать папку модели или недостаточно места на диске.</translation>
+    </message>
+    <message>
+        <source>Cannot write the model files.</source>
+        <translation>Не удалось записать файлы модели.</translation>
+    </message>
+    <message>
+        <source>Could not save the model. Check the disk space and try again.</source>
+        <translation>Не удалось сохранить модель. Проверьте свободное место и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Model download failed. Check your connection and try again.</source>
+        <translation>Не удалось скачать модель. Проверьте подключение и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Model verification failed. Please download it again.</source>
+        <translation>Модель не прошла проверку. Скачайте её заново.</translation>
+    </message>
+    <message>
+        <source>Some model files could not be removed.</source>
+        <translation>Часть файлов модели не удалось удалить.</translation>
+    </message>
+</context>
+<context>
+    <name>FileManager</name>
+    <message>
+        <source>Clearing the content index…</source>
+        <translation>Очищаем индекс содержимого…</translation>
+    </message>
+    <message>
+        <source>Smart search is off. The index stays on disk until you clear it.</source>
+        <translation>Умный поиск выключен. Данные останутся на диске до очистки индекса.</translation>
+    </message>
+    <message>
+        <source>Choose folders and save your settings.</source>
+        <translation>Выберите папки и сохраните настройки.</translation>
+    </message>
+    <message>
+        <source>Enable Basic or Full in File search to index these folders.</source>
+        <translation>Включите базовый или полный режим в разделе «Файловый поиск».</translation>
+    </message>
+    <message>
+        <source>Paused. You can still search indexed files.</source>
+        <translation>Индексация приостановлена. Уже обработанные файлы доступны для поиска.</translation>
+    </message>
+    <message>
+        <source>Waiting for the file index…</source>
+        <translation>Ожидание индекса файлов…</translation>
+    </message>
+    <message>
+        <source>No supported files found. Check folder access and exclusions.</source>
+        <translation>Нет подходящих файлов. Проверьте доступ к папкам и список исключений.</translation>
+    </message>
+    <message>
+        <source>Indexing files. %1 of %2 ready, %3 skipped.</source>
+        <translation>Идёт индексация. Готово %1 из %2, пропущено %3.</translation>
+    </message>
+    <message>
+        <source>Files indexed. %1 of %2 ready, %3 skipped.</source>
+        <translation>Индексация завершена. Готово %1 из %2, пропущено %3.</translation>
+    </message>
+    <message>
+        <source>Could not clear the content index. Try again.</source>
+        <translation>Не удалось очистить индекс содержимого. Повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Not enough disk space for the content index.</source>
+        <translation>Недостаточно места для индекса содержимого.</translation>
+    </message>
+    <message>
+        <source>Content indexing failed. Check the model and folder access.</source>
+        <translation>Ошибка индексации содержимого. Проверьте модель и доступ к папкам.</translation>
+    </message>
+    <message>
+        <source>Content search failed. Check the index and try again.</source>
+        <translation>Поиск по содержимому не удался. Проверьте индекс и повторите попытку.</translation>
+    </message>
+</context>
+<context>
     <name>Fora.Deck</name>
+    <message>
+        <source>Select the original folder instead of a link.</source>
+        <translation>Выберите саму папку, а не ссылку на неё.</translation>
+    </message>
+    <message>
+        <source>Document text · %1</source>
+        <translation>Текст документа · %1</translation>
+    </message>
+    <message>
+        <source>Video · %1</source>
+        <translation>Видео · %1</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>Идёт поиск…</translation>
+    </message>
+    <message>
+        <source>Videos are sampled every 5 seconds with FFmpeg. Document search needs no model.</source>
+        <translation>FFmpeg берёт из видео по кадру каждые 5 секунд. Для поиска по документам модель не нужна.</translation>
+    </message>
+    <message>
+        <source>Add FFmpeg to PATH and restart to search videos. Document search needs no model.</source>
+        <translation>Для поиска по видео добавьте FFmpeg в PATH и перезапустите приложение. Для документов модель не нужна.</translation>
+    </message>
+    <message>
+        <source>Smart search</source>
+        <translation>Умный поиск</translation>
+    </message>
+    <message>
+        <source>Search file contents</source>
+        <translation>Искать по содержимому файлов</translation>
+    </message>
+    <message>
+        <source>In Files, enter words from a document or describe a photo or video scene. Processing stays local. Source code, programs and system files are excluded.</source>
+        <translation>Во вкладке «Файлы» введите слова из документа или опишите сцену на фото или видео. Обработка идёт на компьютере. Исходный код, программы и системные файлы исключены.</translation>
+    </message>
+    <message>
+        <source>Folders to index</source>
+        <translation>Папки для индексации</translation>
+    </message>
+    <message>
+        <source>No folders selected yet</source>
+        <translation>Папки пока не выбраны</translation>
+    </message>
+    <message>
+        <source>Save to index these folders and their subfolders. File search exclusions apply.</source>
+        <translation>После сохранения поиск охватит выбранные папки и их подпапки с учётом исключений из раздела «Файловый поиск».</translation>
+    </message>
+    <message>
+        <source>Saving your first folder also enables Basic file search. It indexes names in Desktop, Documents, Downloads and the top levels of local drives.</source>
+        <translation>При сохранении первой папки включится базовый поиск файлов по именам на рабочем столе, в документах, загрузках и на верхних уровнях локальных дисков.</translation>
+    </message>
+    <message>
+        <source>Photos and videos</source>
+        <translation>Фотографии и видео</translation>
+    </message>
+    <message>
+        <source>SigLIP 2 Base 224 · CPU · %1</source>
+        <translation>SigLIP 2 Base 224 · Процессор · %1</translation>
+    </message>
+    <message>
+        <source>Model download</source>
+        <translation>Загрузка модели</translation>
+    </message>
+    <message>
+        <source>Download model</source>
+        <translation>Скачать модель</translation>
+    </message>
+    <message>
+        <source>Remove model</source>
+        <translation>Удалить модель</translation>
+    </message>
+    <message>
+        <source>Content index</source>
+        <translation>Индекс содержимого</translation>
+    </message>
+    <message>
+        <source>Clear content index</source>
+        <translation>Очистить индекс содержимого</translation>
+    </message>
+    <message>
+        <source>This build has no image search runtime.</source>
+        <translation>В этой сборке нет движка поиска по фотографиям.</translation>
+    </message>
+    <message>
+        <source>Downloading %1 of %2</source>
+        <translation>Загружено %1 из %2</translation>
+    </message>
+    <message>
+        <source>Installed in this profile. Search works offline.</source>
+        <translation>Модель установлена в этом профиле. Поиск работает без интернета.</translation>
+    </message>
+    <message>
+        <source>Download from Hugging Face to this profile. Allow 1.5 GiB of free space plus the index.</source>
+        <translation>Модель загрузится с Hugging Face в этот профиль. Понадобится 1,5 ГиБ и место для индекса.</translation>
+    </message>
+    <message>
+        <source>Resume indexing</source>
+        <translation>Продолжить индексацию</translation>
+    </message>
+    <message>
+        <source>Pause indexing</source>
+        <translation>Приостановить индексацию</translation>
+    </message>
+    <message>
+        <source>Search files by</source>
+        <translation>Способ поиска файлов</translation>
+    </message>
+    <message>
+        <source>Everywhere</source>
+        <translation>Везде</translation>
+    </message>
+    <message>
+        <source>By content</source>
+        <translation>По содержимому</translation>
+    </message>
+    <message>
+        <source>Describe a scene or enter words from a document</source>
+        <translation>Опишите сцену или введите слова из документа</translation>
+    </message>
+    <message>
+        <source>Image content</source>
+        <translation>Сюжет фотографии</translation>
+    </message>
     <message>
         <source>Quick actions</source>
         <translation>Быстрые действия</translation>

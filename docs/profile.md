@@ -16,6 +16,12 @@ Use these displayed paths when locating your profile; operating-system configura
 The file index is a separate, rebuildable `file-index.sqlite` cache. Saved file paths, file favorites/tags and usage history are durable profile data;
 the index is not a copy of the documents themselves.
 
+[Smart search](usage.md#smart-search) stores its model under `smart-search/` and its index in
+`content-index.sqlite` next to the settings file. Each indexed photo or sampled video frame uses
+3 KiB of vector data plus database overhead. The database also contains readable document text.
+Copying an entire portable folder also copies this data. Clear the content index and remove the model in
+**Settings → Smart search** before sharing a portable copy. A moved profile requires a fresh folder selection.
+
 On the first launch after upgrading from an installed XLibrary build, Fora.Deck copies the previous catalog and settings to the new profile directory.
 For portable copies it creates `foradeck.db` in the existing `data/` directory. Close the previous build before migrating.
 The previous catalog stays available as a safety copy. If you rename or replace an AppImage, move its adjacent profile directory to match the new filename before launching it.
@@ -33,6 +39,7 @@ copy documents separately when moving computers. Native plugin binaries, local [
 and OS-stored credentials are excluded. [Recorded actions](automation.md) include their chosen labels,
 selectors and dependent resources. Treat these details as private. [AI](assistant.md) settings, approvals,
 activity, provider keys, monitoring samples and permission to run at sign-in stay outside the backup.
+Smart search folder approvals, pause state, downloaded weights and the derived content index are also excluded.
 See [updating portable copies](updates.md#upgrading-to-100) before replacing a ZIP or AppImage.
 
 ## Restoring a profile

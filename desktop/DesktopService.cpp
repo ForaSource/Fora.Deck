@@ -16,6 +16,7 @@
 #include <QUrl>
 
 #include "ApplicationPaths.h"
+#include "ContentModels.h"
 #include "Database.h"
 #include "DesktopService.h"
 #include "GithubTokenStore.h"
@@ -71,11 +72,13 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
         if (settings.status() != QSettings::NoError)
             notify(QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
     });
-    QTimer::singleShot(0, this, [this] {
-        files->configure(FileManager::mode_from_setting(settings.value("files/mode", "off").toString()),
-                         settings.value("files/roots").toStringList(),
-                         settings.value("files/exclusions").toStringList());
+    connect(files, &FileManager::content_pause_changed, this, [this](bool paused) {
+        settings.setValue("content/paused", paused);
+        settings.sync();
+        if (settings.status() != QSettings::NoError)
+            notify(QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
     });
+    QTimer::singleShot(0, this, &DesktopService::apply_file_settings);
     startup_inventory_pending = settings.value("onboarding/completed", false).toBool();
     updates.set_channel(settings.value("updates/channel", "stable").toString());
     connect(&updates, &UpdateChecker::channel_changed, this,
@@ -191,6 +194,7 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
     connect(worker, &Manager::paths_inspected, this, &DesktopService::paths_preview_ready);
     connect(worker, &Manager::profile_replaced, this, [this](const QString &recovery, const bool previous_autostart) {
         restart_pending = true;
+        files->configure(file_search_mode::off);
         settings.sync();
         QString failure;
         const auto restored_autostart = settings.value("behavior/autostart", false).toBool();
@@ -525,6 +529,8 @@ void DesktopService::publish_result(const operation_result &result) {
             profile_request_id = result.id;
         if (result.id == profile_request_id) {
             profile_status = result.state;
+            if (result.operation == "profile_restore" && !restart_pending && result.state != operation_state::loading)
+                apply_file_settings();
             GithubTokenStore::lock_profile(settings, profile_busy() || restart_pending);
             emit profile_state_changed();
         }
@@ -627,13 +633,39 @@ void DesktopService::select(const qint64 id) {
     }
 }
 
-void DesktopService::select_file(const QString &path, const QString &volume_root, const QString &volume_device) {
+QStringList DesktopService::approved_content_folders() const {
+    const auto roots = settings.value("content/roots").toStringList();
+    if (roots.isEmpty() || settings.value("content/binding").toString() != profile_settings::profile_identity(settings))
+        return {};
+    return roots;
+}
+
+void DesktopService::apply_file_settings() {
+    files->configure(FileManager::mode_from_setting(settings.value("files/mode", "off").toString()),
+                     settings.value("files/roots").toStringList(), settings.value("files/exclusions").toStringList(),
+                     {settings.value("content/enabled", true).toBool() && !application_paths::startup_check(),
+                      approved_content_folders(), settings.value("content/paused", false).toBool()});
+}
+
+void DesktopService::set_file_target(file_search_target target) {
+    if (search_target == target)
+        return;
+    search_target = target;
+    emit file_target_changed();
+}
+
+void DesktopService::select_file(const QString &path, const QString &volume_root, const QString &volume_device,
+                                 const QString &match_detail, qint64 size, qint64 modified) {
     if (selected_file_path == path && selected_file_volume_root == volume_root &&
-        selected_file_volume_device == volume_device)
+        selected_file_volume_device == volume_device && selected_match_detail == match_detail &&
+        (match_detail.isEmpty() || (selected_match_size == size && selected_match_modified == modified)))
         return;
     selected_file_path = path;
     selected_file_volume_root = volume_root;
     selected_file_volume_device = volume_device;
+    selected_match_detail = match_detail;
+    selected_match_size = size;
+    selected_match_modified = modified;
     emit file_selection_changed();
 }
 
@@ -656,6 +688,7 @@ void DesktopService::navigate(const QString &section, const QString &tag) {
 
 void DesktopService::navigate_tags(const QString &section, const QStringList &tags) {
     selected_file_path.clear();
+    selected_match_detail.clear();
     current_section = section;
     current_tags = tags;
     current_tags.removeDuplicates();
@@ -680,6 +713,7 @@ void DesktopService::set_searching_files(const bool selected) {
         return;
     files_selected = enabled;
     selected_file_path.clear();
+    selected_match_detail.clear();
     if (enabled)
         navigate("library");
     else
@@ -1541,6 +1575,8 @@ quint64 DesktopService::restore_profile(const QString &path, const QByteArray &f
     const auto settings_ok = settings.status() != QSettings::AccessError;
     const auto library_id = begin_operation("library");
     const auto db_path = library_file;
+    files->models()->cancel();
+    files->configure(file_search_mode::off, {}, {}, {false, approved_content_folders()});
     return enqueue(
         "profile_restore",
         [path, fingerprint, database_path = db_path, settings_path = settings.fileName(), settings_ok, library_id,
@@ -1651,6 +1687,8 @@ bool DesktopService::reset_settings() {
     }
     ++*catalog_profile_revision;
     restart_pending = true;
+    files->models()->cancel();
+    files->configure(file_search_mode::off);
     GithubTokenStore::lock_profile(settings, true);
     emit profile_state_changed();
     notify(QCoreApplication::translate(

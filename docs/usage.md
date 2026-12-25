@@ -126,7 +126,7 @@ Deleting an application or scenario removes its assignment. Complete profile bac
 
 ## File search and My files
 
-File search is **Off** by default. Enable it in **Settings → File search** to reveal the **Applications / Files** choice
+File search starts **Off**. Enable it in **Settings → File search** or [add a folder for smart search](#smart-search) to reveal the **Applications / Files** choice
 in the main window and quick search. Select **Applications** or **Files**;
 the two result types are never mixed. Both windows share the selection, starting with applications.
 Selecting files opens the main **Files** workspace instead of the application list.
@@ -145,7 +145,7 @@ is supported by Qt or the Windows thumbnail provider. Other files use their asso
 (or its Shell file icon for packaged applications), and the system file-type icon on Linux. Unavailable icons/previews
 use the generic file symbol.
 
-The default **Recommended** file order groups extensions alphabetically (ignoring case), with the newest additions
+For filename searches, the default **Recommended** order groups extensions alphabetically (ignoring case), with the newest additions
 first inside each group. This also applies to quick search and to the presentation of matching search results.
 Choose **By extension** or **By date added** in the sort menu, or click the corresponding list header;
 name, recent opens, favorites and tag sorting remain available. An explicit saved sort choice is retained.
@@ -195,7 +195,7 @@ You do not need to type the query again.
 
 Supported formats include documents, spreadsheets, images, design files, and media. Unsupported, hidden, temporary and executable
 files remain excluded. Directory traversal does not follow symbolic links or Windows reparse points; unavailable locations and
-virtual/network filesystems are skipped. Search is by filename; document contents are not indexed or uploaded.
+virtual/network filesystems are skipped. Document text is not indexed or uploaded.
 
 Right-click a result, or use Shift+F10, to open it, open its folder, copy its path, or **Save to My files**.
 Use **Add** to choose or drop documents. Review the list in the **My files** draft, remove unwanted selections
@@ -209,6 +209,46 @@ cached files after completely reading their parent directory on the recorded loc
 or disconnected locations retain their cached matches. Changing indexing scope still removes ordinary
 cached entries outside that scope; saved paths are retained.
 Use **Settings → Library → Clear usage history** to clear application and file usage counts and recent launch history.
+
+### Smart search
+
+Search for words in a document or describe a photo or video scene in English or Russian.
+**Search file contents** is enabled by default. Analysis only covers folders you explicitly add.
+
+1. Open **Settings → Smart search**, choose **Add folder**, then **Save**. Saving your first folder
+   while file search is off also enables **Basic** filename indexing. Subfolders are included. File search
+   exclusions still apply. Saving a link in **My files** alone does not grant access.
+2. Documents are indexed immediately after the filename scan. For photos and videos, choose **Download model**
+   on the same settings page. This downloads [SigLIP 2 Base 224](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX)
+   from Hugging Face into the current profile (1.43 GiB). You can cancel and retry. Completed files
+   are verified and reused. For video, install [FFmpeg](https://ffmpeg.org/download.html) on the system
+   PATH and restart Fora.Deck. The model and FFmpeg are optional for text searches.
+3. Check **Content index** for progress. Use **Settings → File search → Refresh file index** to pick up changes.
+   Select **Files** in the library or quick search. Try `lemon orchard .pdf`,
+   `dog with a balloon .mp4` or `собака с воздушным шариком .jpg #party`.
+4. **Everywhere** combines names and contents. **By content** restricts descriptions and text to indexed content.
+   **By name** uses filename search. Both windows share the choice. Masks, paths and filters without a
+   description keep their usual behavior. Recommended order uses relevance for content matches.
+
+| Source | What you can find |
+| --- | --- |
+| Documents | Words in TXT, Markdown, CSV, TSV, SRT, VTT, basic RTF, DOCX, PPTX, XLSX, ODT, ODP, ODS, ODG, EPUB and PDFs with a text layer. Results show a short excerpt. Text search matches words and word prefixes across the document. |
+| Photos | Visual descriptions in JPEG, PNG, GIF, BMP, WebP, TIFF, HEIC, HEIF and AVIF when the relevant Qt image decoder is available. Animated images use the first frame. |
+| Videos | Scenes in MP4, MKV, MOV, M4V, AVI, WebM, WMV, MPG, MPEG, M2TS, FLV, OGV and 3GP when the installed FFmpeg supports the codecs. The result shows the best frame's time. Opening the file uses your default player. |
+
+This prototype samples video about every five seconds, up to 1,440 frames per clip. Short scenes may be missed.
+Similar scenes can produce false matches. The first visual query loads the text encoder and may take a few seconds.
+There is no speech transcription or OCR. Scanned pages without text, protected files and older binary Office
+formats are skipped. The content index uses an allowlist that excludes source files, executables, libraries and
+unknown binaries. Plain text must be UTF-8 or Unicode with a byte-order mark. Large files may be skipped
+(8 MiB for plain text and RTF, 64 MiB for other documents or images, 40 megapixels per image,
+512 PDF pages and about two million characters per document).
+
+Files and queries stay on the computer. **Pause indexing** keeps existing results available.
+**Clear content index** deletes the derived text and vectors and pauses indexing until you resume.
+Uncheck **Search file contents** and save to stop analysis and hide content matches. The selected folders
+are still available for filename searches. **Remove model** frees space separately. These actions leave
+original files, tags and favorites intact. See [profile storage](profile.md#storage-modes).
 
 ## Calculator and folder browsing
 

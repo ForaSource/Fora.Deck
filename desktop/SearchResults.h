@@ -44,6 +44,7 @@ struct search_entry {
     QString volume_root{};
     QString volume_device{};
     qint64 workspace_id = 0;
+    QString match_detail{};
     bool operator==(const search_entry &) const = default;
 };
 
@@ -199,6 +200,7 @@ class SearchResults : public QTreeView {
         QStringList tags;
         bool favorites_only;
         int limit;
+        file_search_target target;
         bool operator==(const file_query &) const = default;
     };
     std::optional<file_query> rendered_file_query;

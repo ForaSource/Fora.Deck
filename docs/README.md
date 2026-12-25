@@ -7,7 +7,7 @@ for your first search. If you already use a release candidate, see [upgrading to
 
 | Guide | Contents |
 | --- | --- |
-| [User guide](usage.md) | Search, file indexing, shortcuts, Linux setup, scenarios and workspaces. |
+| [User guide](usage.md) | Search, [smart search for document text and visual scenes](usage.md#smart-search), file indexing, shortcuts, Linux setup, scenarios and workspaces. |
 | [Record actions](automation.md) | Record a client action, check readiness and choose which resources wait. |
 | [System activity](monitoring.md) | Process groups, current load, optional history and safe window controls. |
 | [AI and connected MCP](assistant.md) | Permissions, confirmation, cloud providers, request limits and the [command reference](assistant.md#command-reference). |

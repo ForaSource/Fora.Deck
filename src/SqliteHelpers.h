@@ -46,6 +46,10 @@ public:
             throw std::runtime_error(sqlite3_errmsg(connection));
     }
     double real(const int column) const { return sqlite3_column_double(statement.get(), column); }
+    void bind_blob(const int index, const QByteArray &value) {
+        if (sqlite3_bind_blob64(statement.get(), index, value.constData(), value.size(), SQLITE_TRANSIENT) != SQLITE_OK)
+            throw std::runtime_error(sqlite3_errmsg(connection));
+    }
     QByteArray blob(const int column) const {
         const auto *value = sqlite3_column_blob(statement.get(), column);
         return value ? QByteArray(static_cast<const char *>(value), sqlite3_column_bytes(statement.get(), column))

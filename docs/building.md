@@ -17,6 +17,15 @@ CTest is enabled by default. Use `-DBUILD_TESTING=OFF` if you only need the appl
 
 The authoritative options and dependencies are in [CMakeLists.txt](../CMakeLists.txt), [CMakePresets.json](../CMakePresets.json) and [cmake/qtkeychain.cmake](../cmake/qtkeychain.cmake).
 
+On Windows and Linux x86-64, [smart search](usage.md#smart-search) uses the pinned
+[ONNX Runtime CPU archive](../cmake/smart_search.cmake). CMake verifies its SHA-256 and installs
+the runtime and license notices. Use `-DFETCHCONTENT_SOURCE_DIR_ONNXRUNTIME=/path/to/extracted/archive`
+for a preverified local copy. The same build file pins PDFium and miniz for PDF and zipped document formats.
+Use `-DFETCHCONTENT_SOURCE_DIR_PDFIUM=...` and `-DFETCHCONTENT_SOURCE_DIR_MINIZ=...` for their extracted trees.
+`-DFORADECK_ENABLE_SMART_SEARCH=OFF` omits those libraries and the model runtime. Plain text and basic RTF
+remain available. Video analysis requires an FFmpeg executable on PATH at runtime.
+The model is downloaded separately from Settings. Building and running the regular tests do not fetch weights.
+
 ## Windows
 
 Windows CI uses Qt **6.8.3**, MSVC 2022 x64 and MinGW **13.1.0**. Match `mingw_64` with the corresponding MinGW, or `msvc2022_64` with Visual Studio 2022 / Build Tools and Desktop development with C++. Do not mix compiler ABIs or architectures. Packaging and package checks require **PowerShell 7** (`pwsh`).

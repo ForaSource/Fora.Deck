@@ -1214,11 +1214,15 @@ QWidget *search_bar(const ui_context &context, QWidget *const parent) {
     const auto update_mode = [=] {
         const auto active = service->file_search_active();
         results->setVisible(!active && results->model()->rowCount() > 0);
-        search->setToolTip(active ? QCoreApplication::translate("Fora.Deck", "Search indexed files by filename")
-                                  : QCoreApplication::translate(
-                                        "Fora.Deck", "#tag includes a tag; -#tag excludes it. All conditions apply."));
+        search->setToolTip(
+            active && service->file_target() != file_search_target::names
+                ? QCoreApplication::translate("Fora.Deck", "Describe a scene or enter words from a document")
+            : active ? QCoreApplication::translate("Fora.Deck", "Search indexed files by filename")
+                     : QCoreApplication::translate("Fora.Deck",
+                                                   "#tag includes a tag; -#tag excludes it. All conditions apply."));
     };
     QObject::connect(service->files, &FileManager::configuration_changed, widget, update_mode);
+    QObject::connect(service, &DesktopService::file_target_changed, widget, update_mode);
     QObject::connect(service, &DesktopService::navigation_changed, widget, update_mode);
     update_mode();
     apply_plugin_region(service, "search_bar", widget,
@@ -2407,6 +2411,8 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
             file_name->setText(info.fileName());
             file_status->setText(!ready || details.available ? info.suffix().toUpper()
                                                              : QCoreApplication::translate("Fora.Deck", "Unavailable"));
+            if (!service->file_match_detail().isEmpty())
+                file_status->setText(file_status->text() + " · " + service->file_match_detail());
             file_type->setText(details.type);
             file_size->setText(details.available ? QLocale{}.formattedDataSize(details.size) : QString::fromUtf8("—"));
             file_modified->setText(details.available ? QLocale{}.toString(details.modified, QLocale::ShortFormat)

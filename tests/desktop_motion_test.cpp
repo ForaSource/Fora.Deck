@@ -68,6 +68,8 @@
 #include "browser_import.h"
 #include "browser_session_fixture.h"
 #include "BrowserImportProtocol.h"
+#include "content_search_fixture.h"
+#include "ContentModels.h"
 #include "DesktopService.h"
 #include "MainWindow.h"
 #include "PathHelpers.h"
@@ -5010,6 +5012,178 @@ private slots:
         auto *update = dialog->findChild<QWidget *>("settings_update");
         QVERIFY(update && update->isVisible());
         dialog->reject();
+    }
+
+    void smart_search_settings_require_saved_folders() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        const auto open = [&] {
+            desktop.trigger("settings");
+            auto *dialog = desktop.window->findChild<QDialog *>("settings");
+            if (dialog)
+                if (auto *category = dialog->findChild<QAbstractButton *>("settings_smart_search_category")) {
+                    category->click();
+                    return dialog;
+                }
+            return static_cast<QDialog *>(nullptr);
+        };
+        auto *dialog = open();
+        QVERIFY(dialog);
+        auto *enabled = dialog->findChild<QCheckBox *>("smart_search_enabled");
+        auto *folders = dialog->findChild<QListWidget *>("smart_search_roots");
+        QVERIFY(enabled && enabled->isChecked() && folders && folders->count() == 0);
+        QVERIFY(!service.files->models()->downloading());
+        QVERIFY(!service.files->models()->installed());
+        folders->addItem(QDir::tempPath());
+        enabled->setChecked(false);
+        dialog->reject();
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
+        QVERIFY(!service.settings.contains("content/roots"));
+        QVERIFY(!service.settings.contains("content/enabled"));
+        dialog = open();
+        QVERIFY(dialog);
+        enabled = dialog->findChild<QCheckBox *>("smart_search_enabled");
+        QVERIFY(enabled && enabled->isChecked());
+        enabled->setChecked(false);
+        dialog->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
+        QCOMPARE(service.settings.value("content/enabled", true).toBool(), false);
+        desktop.reopen();
+        QTRY_VERIFY(desktop.service->is_ready());
+        dialog = open();
+        QVERIFY(dialog);
+        QVERIFY(!dialog->findChild<QCheckBox *>("smart_search_enabled")->isChecked());
+        QVERIFY(!desktop.service->files->models()->downloading());
+    }
+
+    void smart_search_requires_local_folder_approval() {
+        QTemporaryDir photos;
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        auto &settings = desktop.service->settings;
+        settings.setValue("files/mode", "basic");
+        settings.setValue("files/exclusions", FileManager::volume_roots());
+        settings.setValue("content/enabled", true);
+        settings.setValue("content/binding", "different profile");
+        settings.setValue("content/roots", QStringList{photos.path()});
+        settings.sync();
+        desktop.reopen();
+        QTRY_VERIFY(desktop.service->files->is_enabled());
+        QVERIFY(desktop.service->files->analysis_scope().roots.isEmpty());
+        desktop.trigger("settings");
+        auto *dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        auto *category = dialog->findChild<QPushButton *>("settings_smart_search_category");
+        QVERIFY(category);
+        category->click();
+        auto *folders = dialog->findChild<QListWidget *>("smart_search_roots");
+        QVERIFY(folders && folders->count() == 0);
+    }
+
+    void smart_search_uses_both_windows() {
+        const auto root = qEnvironmentVariable("FORADECK_SIGLIP_FIXTURES");
+        if (root.isEmpty())
+            QSKIP("Local model and reference photographs required.");
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        QVERIFY(install_test_model(root, service.files->models()->directory()));
+        const auto photos = root + "/photos";
+        QTemporaryDir other(root + "/contents-XXXXXX");
+        QVERIFY(other.isValid());
+        QFile note(other.filePath("1928.txt"));
+        QVERIFY(note.open(QIODevice::WriteOnly));
+        QVERIFY(note.write(QStringLiteral("Обсуждение проекта перенесли на пятницу").toUtf8()) > 0);
+        note.close();
+        const auto clip = other.filePath("0481.mp4");
+        const bool video = QFileInfo::exists(root + "/video/0481.mp4");
+        if (video)
+            QVERIFY(QFile::copy(root + "/video/0481.mp4", clip));
+        auto excluded = FileManager::volume_roots();
+        const auto allowed = FileManager::saved_path_identity(root);
+        excluded.removeIf(
+            [&](const auto &volume) { return allowed.startsWith(volume.endsWith('/') ? volume : volume + '/'); });
+        for (const auto location :
+             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
+            excluded.append(QStandardPaths::writableLocation(location));
+        service.settings.setValue("files/exclusions", excluded);
+        desktop.trigger("settings");
+        auto *dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        auto *category = dialog->findChild<QPushButton *>("settings_smart_search_category");
+        QVERIFY(category);
+        category->click();
+        auto *folders = dialog->findChild<QListWidget *>("smart_search_roots");
+        QVERIFY(folders);
+        folders->addItem(photos);
+        folders->addItem(other.path());
+        QVERIFY(service.files->analysis_scope().roots.isEmpty());
+        dialog->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
+        QTRY_VERIFY_WITH_TIMEOUT(service.files->analysis_progress().ready >= (video ? 6 : 5), 60000);
+        QVERIFY(!service.settings.value("content/binding").toString().isEmpty());
+        service.set_searching_files(true);
+        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *library = desktop.window->findChild<SearchResults *>("file_list");
+        auto *mode = desktop.window->findChild<QComboBox *>("file_search_target");
+        QVERIFY(input && library && mode && mode->isVisible());
+        const auto photo = FileManager::saved_path_identity(photos + "/0332.jpg");
+        input->setText(QStringLiteral("собака с воздушным шариком .jpg"));
+        QTRY_COMPARE_WITH_TIMEOUT(service.selected_file(), photo, 30000);
+        QVERIFY(library->model()->index(0, 0).data().toString().contains("0332.jpg"));
+        capture_widget(desktop.window.get(), "smart-search-library.png");
+        input->setText(QStringLiteral("перенесли на пятницу .txt"));
+        QTRY_COMPARE(service.selected_file(), FileManager::saved_path_identity(note.fileName()));
+        QVERIFY(service.file_match_detail().contains(QStringLiteral("перенесли")));
+        capture_widget(desktop.window.get(), "smart-search-document.png");
+        if (video) {
+            input->setText(QStringLiteral("собака с воздушным шариком .mp4"));
+            QTRY_COMPARE(service.selected_file(), FileManager::saved_path_identity(clip));
+            QVERIFY(service.file_match_detail().contains("00:00:05"));
+            capture_widget(desktop.window.get(), "smart-search-video.png");
+        }
+        input->setText("no_such_image_493857.pdf");
+        QVERIFY(service.selected_file() != photo);
+        mode->setCurrentIndex(mode->findData("names"));
+        input->setText("dog with a balloon .jpg");
+        QTest::qWait(250);
+        QVERIFY(service.selected_file() != photo);
+        mode->setCurrentIndex(mode->findData("content"));
+        QTRY_COMPARE(service.selected_file(), photo);
+        desktop.window->show_overlay();
+        QWidget *overlay = nullptr;
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (widget->objectName() == "search_overlay" && widget->isVisible())
+                overlay = widget;
+        QVERIFY(overlay);
+        auto *quick = overlay->findChild<SearchResults *>();
+        auto *quick_input = overlay->findChild<QLineEdit *>("overlay_search_input");
+        auto *quick_mode = overlay->findChild<QComboBox *>("file_search_target");
+        QVERIFY(quick && quick_input && quick_mode);
+        QCOMPARE(quick_mode->currentData().toString(), "content");
+        quick_input->setText("snowy mountains");
+        QTest::qWait(110);
+        quick_input->setText(QStringLiteral("собака с шариком .jpg"));
+        QTRY_VERIFY(quick->model()->index(0, 0).data().toString().contains("0332.jpg"));
+        capture_widget(overlay, "smart-search-quick.png");
+        quick_input->setText(QStringLiteral("перенесли на пятницу"));
+        QTRY_VERIFY(quick->model()->index(0, 0).data().toString().contains("1928.txt"));
+        if (video) {
+            quick_input->setText("dog with a balloon .mp4");
+            QTRY_VERIFY(quick->model()->index(0, 0).data().toString().contains("00:00:05"));
+            capture_widget(overlay, "smart-search-video-quick.png");
+        }
+        service.files->configure(file_search_mode::basic, {}, excluded, {false, {photos, other.path()}});
+        QTRY_VERIFY(!quick->model()->index(0, 0).data().toString().contains("0332.jpg"));
+        QTRY_VERIFY(service.selected_file() != photo);
+        QTRY_VERIFY(service.file_match_detail().isEmpty());
+        QVERIFY(!quick->model()->index(0, 0).data().toString().contains("00:00:05"));
     }
 
     void file_search_folders_only_remove_selected_entries() {
