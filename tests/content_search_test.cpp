@@ -34,8 +34,19 @@ QVector<float> unit_vector() {
 class ContentSearchTest : public QObject {
     Q_OBJECT
 private slots:
+    void protected_installation_paths() {
+        for (const auto *path :
+             {"C:/Windows/Web/Wallpaper/img.jpg", "C:/Windows/WinSxS/component/license.txt",
+              "C:/Users/Example/AppData/Local/Programs/Editor/help.pdf", "/usr/local/share/pkg/icon.png",
+              "/opt/application/readme.txt", "/etc/service/help.md", "/usr/lib64/package/notes.md",
+              "D:/Program Files/Tool/license.txt", "/home/user/.config/editor/cache.png"})
+            QVERIFY2(!content_index::supported(path), path);
+        QVERIFY(content_index::supported("C:/Users/Example/Documents/Windows/history.txt"));
+        QVERIFY(content_index::supported("/home/user/notes/book.md"));
+    }
+
     void content_requires_explicit_scope() {
-        QTemporaryDir directory;
+        QTemporaryDir directory(QDir::current().filePath("content-scope-XXXXXX"));
         const auto root = directory.filePath("photos");
         const auto path = root + "/04.png";
         const auto elsewhere = directory.filePath("photos-other/04.png");
@@ -54,6 +65,9 @@ private slots:
         QVERIFY(!files.analysis_scope().allows(path));
         files.configure(file_search_mode::basic, {}, exclusions(root) + QStringList{root + "/private"}, {true, {root}});
         QVERIFY(files.analysis_scope().allows(path));
+        auto other_volume = files.analysis_scope();
+        other_volume.volumes.insert(FileManager::saved_path_identity(root), "another-drive");
+        QVERIFY(!other_volume.allows(path));
         QVERIFY(!files.analysis_scope().allows(elsewhere));
         QVERIFY(!files.analysis_scope().allows(root + "/private/06.png"));
         QVERIFY(!QFileInfo::exists(directory.filePath("profile/content-index.sqlite")));
@@ -62,6 +76,23 @@ private slots:
                         {false, {root}});
         QVERIFY(!files.analysis_scope().allows(path));
         QCOMPARE(files.analysis_scope().key, key);
+    }
+
+    void replacement_never_inherits_a_stale_excerpt() {
+        file_match old;
+        old.path = "file.txt";
+        old.size = 12;
+        old.modified = 10;
+        old.volume_device = "drive-a";
+        old.excerpt = "previous text";
+        auto current = old;
+        current.excerpt.clear();
+        QVERIFY(FileManager::merge_content({current}, {old}, 1, 0).first().by_content());
+        current.modified = 20;
+        QVERIFY(!FileManager::merge_content({current}, {old}, 1, 0).first().by_content());
+        current.modified = 10;
+        current.volume_device = "drive-b";
+        QVERIFY(!FileManager::merge_content({current}, {old}, 1, 0).first().by_content());
     }
 
     void image_search_does_not_substitute_names() {

@@ -132,10 +132,18 @@ bool content_index::supported(const QString &path) {
     if (!ContentWorker::supports_image(suffix) && !content_video::supported(suffix) &&
         !content_documents::supported(suffix))
         return false;
-    const auto lower = QDir::fromNativeSeparators(path).toLower();
+    const auto lower = QDir::cleanPath(QDir::fromNativeSeparators(path)).toLower();
+    // Exclude OS roots, while allowing a user's own folders such as Documents/Windows.
+    const auto relative = lower.size() > 2 && lower[1] == ':' ? lower.mid(2) : lower;
+    for (const auto *root :
+         {"/windows/", "/windows.old/", "/usr/", "/opt/", "/etc/", "/bin/", "/sbin/", "/lib/", "/lib64/", "/boot/",
+          "/proc/", "/sys/", "/dev/", "/run/", "/var/lib/", "/var/cache/", "/var/log/", "/snap/"})
+        if (relative.startsWith(QLatin1String(root)))
+            return false;
     for (const auto *folder : {"/.git/", "/.svn/", "/.venv/", "/node_modules/", "/cmakefiles/", "/__pycache__/",
-                               "/windows/system32/", "/windows/syswow64/", "/program files/", "/program files (x86)/",
-                               "/programdata/", "/usr/bin/", "/usr/lib/", "/usr/share/", "/system/library/"})
+                               "/.config/", "/.cache/", "/.local/share/", "/site-packages/", "/dist-packages/",
+                               "/appdata/", "/windowsapps/", "/system volume information/", "/$recycle.bin/",
+                               "/program files/", "/program files (x86)/", "/programdata/", "/system/library/"})
         if (lower.contains(QLatin1String(folder)))
             return false;
     const auto name = file.fileName().toLower();

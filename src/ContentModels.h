@@ -14,6 +14,7 @@ class ContentModels : public QObject {
     QNetworkAccessManager *network = nullptr;
     QString folder;
     QString failure;
+    bool invalid = false;
     void next_file();
     void fetch();
     void finish(const QString &error);
@@ -31,6 +32,7 @@ public:
     qint64 received() const;
     const QString &error() const { return failure; }
     void install();
+    void report_invalid();
     void cancel();
     void remove();
 signals:

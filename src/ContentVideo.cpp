@@ -9,6 +9,9 @@
 #include <QScopeGuard>
 #include <QStandardPaths>
 
+#ifdef __linux__
+#include "Application.h"
+#endif
 #include "ContentVideo.h"
 #include "ContentWorker.h"
 
@@ -50,7 +53,11 @@ QVector<content_index::frame> content_video::extract(const QString &path, Conten
     constexpr int frame_bytes = side * side * 3;
     constexpr int frame_limit = 1440;
     QProcess process;
+#ifdef __linux__
+    auto environment = Application::environment();
+#else
     auto environment = QProcessEnvironment::systemEnvironment();
+#endif
     environment.remove("FFREPORT");
     process.setProcessEnvironment(environment);
     process.setWorkingDirectory(QCoreApplication::applicationDirPath());

@@ -634,9 +634,14 @@ void DesktopService::select(const qint64 id) {
 }
 
 QStringList DesktopService::approved_content_folders() const {
-    const auto roots = settings.value("content/roots").toStringList();
+    auto roots = settings.value("content/roots").toStringList();
     if (roots.isEmpty() || settings.value("content/binding").toString() != profile_settings::profile_identity(settings))
         return {};
+    const auto volumes = settings.value("content/volumes").toMap();
+    roots.removeIf([&](const auto &root) {
+        const auto approved = volumes.value(FileManager::saved_path_identity(root)).toString();
+        return approved.isEmpty() || approved != FileManager::content_volume(root);
+    });
     return roots;
 }
 
@@ -644,7 +649,8 @@ void DesktopService::apply_file_settings() {
     files->configure(FileManager::mode_from_setting(settings.value("files/mode", "off").toString()),
                      settings.value("files/roots").toStringList(), settings.value("files/exclusions").toStringList(),
                      {settings.value("content/enabled", true).toBool() && !application_paths::startup_check(),
-                      approved_content_folders(), settings.value("content/paused", false).toBool()});
+                      approved_content_folders(), settings.value("content/paused", false).toBool(),
+                      settings.value("content/volumes").toMap()});
 }
 
 void DesktopService::set_file_target(file_search_target target) {

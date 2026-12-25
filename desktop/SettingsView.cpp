@@ -567,6 +567,14 @@ QListWidget *folder_setting(const ui_context &context, QWidget *widget, const QS
     paths->setAccessibleName(title);
     paths->setFixedHeight(appearance::scaled(*context.settings, 90));
     paths->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    if (key == "content/roots")
+        QObject::connect(paths->model(), &QAbstractItemModel::rowsInserted, paths,
+                         [paths](const QModelIndex &, int first, int last) {
+                             for (int i = first; i <= last; ++i) {
+                                 auto *item = paths->item(i);
+                                 item->setData(Qt::UserRole, FileManager::content_volume(item->text()));
+                             }
+                         });
     paths->addItems(key == "content/roots" ? static_cast<DesktopService *>(context.service)->approved_content_folders()
                                            : context.settings->value(key).toStringList());
     widget->layout()->addWidget(paths);
@@ -731,6 +739,11 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
         "caption"));
     auto *folders = folder_setting(context, widget, QCoreApplication::translate("Fora.Deck", "Folders to index"),
                                    "content/roots", false);
+    if (folders->count() < context.settings->value("content/roots").toStringList().size())
+        layout->addWidget(
+            label(QCoreApplication::translate(
+                      "Fora.Deck", "Some folders are unavailable or have moved. Select them again to allow indexing."),
+                  "caption"));
     layout->addWidget(
         label(QCoreApplication::translate(
                   "Fora.Deck", "Save to index these folders and their subfolders. File search exclusions apply."),
@@ -1415,6 +1428,7 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             }
             if (auto *list = qobject_cast<QListWidget *>(control)) {
                 QStringList paths;
+                QVariantMap volumes;
                 for (int i = 0; i < list->count(); ++i) {
                     const QFileInfo entry(list->item(i)->text());
                     if (!entry.isAbsolute() ||
@@ -1430,9 +1444,21 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                             QCoreApplication::translate("Fora.Deck", "Select the original folder instead of a link."));
                         return;
                     }
+                    if (key == "content/roots") {
+                        const auto volume = list->item(i)->data(Qt::UserRole).toString();
+                        if (volume.isEmpty() || volume != FileManager::content_volume(entry.absoluteFilePath())) {
+                            show_error(QCoreApplication::translate(
+                                "Fora.Deck",
+                                "Folder unavailable or drive changed. Remove the folder and select it again."));
+                            return;
+                        }
+                        volumes.insert(FileManager::saved_path_identity(entry.absoluteFilePath()), volume);
+                    }
                     paths.append(canonical.isEmpty() ? QDir::cleanPath(entry.absoluteFilePath()) : canonical);
                 }
                 paths.removeDuplicates();
+                if (key == "content/roots")
+                    values.insert("content/volumes", volumes);
                 values.insert(key, paths);
             }
             if (auto *edit = qobject_cast<QKeySequenceEdit *>(control)) {
@@ -1541,6 +1567,7 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             previous.value("files/mode") != values.value("files/mode") ||
             previous.value("content/enabled") != values.value("content/enabled") ||
             previous.value("content/roots") != values.value("content/roots") ||
+            previous.value("content/volumes") != values.value("content/volumes") ||
             previous.value("content/binding") != values.value("content/binding"))
             service->apply_file_settings();
         if (!ai_changes.isEmpty())

@@ -62,11 +62,27 @@ def startup_check(binary, stage):
     run([binary, "--check-startup"], cwd=stage, env=environment, timeout=60)
 
 
+def preserve_search_libraries(appdir, config):
+    # linuxdeploy scans these private libraries for dependencies and rewrites their RPATH.
+    # Preserve the verified binaries for the final AppDir and its license manifest.
+    originals = {}
+    for record in config.get("search_libraries", []):
+        library = appdir / record["file"]
+        if (library.is_symlink() or not library.resolve().is_relative_to(appdir.resolve())
+                or sha256(library) != record["sha256"]):
+            raise RuntimeError(f"Unverified search library: {library.name}")
+        original = appdir.parent / library.name
+        shutil.copy2(library, original)
+        originals[library] = original
+    return originals
+
+
 def build_appimage(repository, build, stage, cache, config):
     tools_manifest = json.loads((repository / "packaging/appimage_tools.json").read_text())
     tools = {name: download_tool(cache, name, entry) for name, entry in tools_manifest.items()}
     appdir = stage / "AppDir"
     run(["cmake", "--install", build, "--config", "Release", "--prefix", appdir / "usr"])
+    search_libraries = preserve_search_libraries(appdir, config)
     qmake = config["qmake"]
     plugins = Path(capture([qmake, "-query", "QT_INSTALL_PLUGINS"]))
     environment = os.environ.copy()
@@ -90,6 +106,10 @@ def build_appimage(repository, build, stage, cache, config):
             shutil.copytree(plugins / name, appdir / "usr/plugins" / name, dirs_exist_ok=True)
     run([tools["linuxdeploy-x86_64.AppImage"], "--appdir", appdir,
          "--deploy-deps-only", appdir / "usr/plugins"], env=environment)
+    for library, original in search_libraries.items():
+        if library.is_symlink() or not library.resolve().is_relative_to(appdir.resolve()):
+            raise RuntimeError(f"Unexpected library path after deployment: {library}")
+        original.replace(library)
     # A Qt plugin may wrap AppRun; preserve the environment before any changes.
     shutil.copyfile(repository / "packaging/AppRun", appdir / "AppRun")
     # The directory inside squashfs is read-only; the profile lives next to the AppImage.

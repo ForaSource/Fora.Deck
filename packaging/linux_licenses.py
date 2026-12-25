@@ -168,6 +168,7 @@ def collect_licenses(appdir: Path, config: dict, cache: Path, repository: Path) 
             for basename in (name.split()[0], original.name, original.resolve().name):
                 original_files.setdefault(basename, original)
     packages, libraries, qt_packages, modules = {}, [], {}, {"qtbase"}
+    private = {item["file"]: item for item in config.get("search_libraries", [])}
     bundled = sorted(set((appdir / "usr/lib").rglob("*")) |
                      set((appdir / "usr/plugins").rglob("*")))
     for path in bundled:
@@ -180,6 +181,17 @@ def collect_licenses(appdir: Path, config: dict, cache: Path, repository: Path) 
         with path.open("rb") as stream:
             if stream.read(4) != b"\x7fELF":
                 continue
+        item = private.pop(path.relative_to(appdir).as_posix(), None)
+        if item:
+            component = item["component"]
+            if component not in {"onnxruntime", "pdfium"} or _sha256(path) != item["sha256"]:
+                raise RuntimeError(f"Unverified search library: {path.name}")
+            notices = Path("usr/share/licenses/Fora.Deck") / component
+            required = ["LICENSE", "ThirdPartyNotices.txt" if component == "onnxruntime" else "licenses"]
+            if not all((appdir / notices / name).exists() for name in required):
+                raise RuntimeError(f"Missing notices for {component}")
+            libraries.append(dict(item, notices=notices.as_posix()))
+            continue
         original = original_files.get(path.name)
         if original is None:
             raise RuntimeError(f"Cannot locate origin/license for bundled library {path.name}")
@@ -207,6 +219,8 @@ def collect_licenses(appdir: Path, config: dict, cache: Path, repository: Path) 
             if is_qt:
                 qt_packages[info["source_package"]] = info
         libraries.append(record)
+    if private:
+        raise RuntimeError(f"Missing private search libraries: {sorted(private)}")
     source_records = []
     if distro_qt:
         if not qt_packages:
@@ -235,6 +249,8 @@ def collect_licenses(appdir: Path, config: dict, cache: Path, repository: Path) 
                "Debian library copyright notices are in licenses/debian/; their referenced "
                "/usr/share/common-licenses texts are included in licenses/common-licenses/.\n"
                "GCC runtime libraries use the GCC Runtime Library Exception; see their copyright notices.\n")
+    if config.get("search_libraries"):
+        notices += "ONNX Runtime, PDFium and miniz notices are in ../licenses/Fora.Deck/.\n"
     (destination / "THIRD_PARTY_NOTICES.txt").write_text(notices, encoding="utf-8")
     result = {"qt_version": config["qt_version"], "qt_source_kind": "debian" if distro_qt else "upstream",
               "sources": source_records, "bundled_libraries": libraries}

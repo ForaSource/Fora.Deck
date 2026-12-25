@@ -10,6 +10,7 @@
 
 #include "content_search_fixture.h"
 #include "ContentModels.h"
+#include "ContentWorker.h"
 #include "FileManager.h"
 
 namespace {
@@ -155,6 +156,34 @@ private slots:
         names.sort();
         QCOMPARE(names, QDir(root).entryList(QDir::Files, QDir::Name));
         QCOMPARE(find_files(files, "dog with a balloon .mp4", 1).value(0).name, QString("0481.mp4"));
+    }
+
+    void corrupt_tokenizer_keeps_document_search() {
+        const auto fixture = qEnvironmentVariable("FORADECK_SIGLIP_FIXTURES");
+        if (fixture.isEmpty())
+            QSKIP("Local model and reference photographs required.");
+        QTemporaryDir temp(fixture + "/damaged-XXXXXX");
+        QVERIFY(temp.isValid());
+        FileManager files(temp.path());
+        const auto models = files.models()->directory();
+        QVERIFY(install_test_model(fixture, models));
+        // Replace the temporary link instead of modifying the reference weights.
+        const auto tokenizer = models + "/tokenizer.json";
+        const auto length = QFileInfo(tokenizer).size();
+        QVERIFY(QFile::remove(tokenizer));
+        QFile bad(tokenizer);
+        QVERIFY(bad.open(QIODevice::WriteOnly) && bad.resize(length));
+        bad.close();
+        const auto root = temp.filePath("content");
+        QVERIFY(QDir().mkpath(root));
+        QVERIFY(write_file(root + "/073.txt", "unusual document words"));
+        QVERIFY(QFile::copy(fixture + "/photos/0332.jpg", root + "/092.jpg"));
+        files.configure(file_search_mode::basic, {}, excluded_from_scan(root), {true, {root}});
+        QTRY_COMPARE_WITH_TIMEOUT(files.analysis_progress().ready, 2, 30000);
+        QCOMPARE(find_files(files, "unusual document words").value(0).name, QString("073.txt"));
+        QVERIFY(!files.models()->installed());
+        QVERIFY(!files.models()->error().isEmpty());
+        QCOMPARE(find_files(files, "unusual document words").value(0).name, QString("073.txt"));
     }
 };
 QTEST_MAIN(ContentFormatsTest)

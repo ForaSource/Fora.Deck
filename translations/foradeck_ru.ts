@@ -1914,6 +1914,14 @@
 <context>
     <name>Fora.Deck</name>
     <message>
+        <source>Some folders are unavailable or have moved. Select them again to allow indexing.</source>
+        <translation>Некоторые папки перемещены или недоступны. Выберите их заново, чтобы разрешить индексацию.</translation>
+    </message>
+    <message>
+        <source>Folder unavailable or drive changed. Remove the folder and select it again.</source>
+        <translation>Папка недоступна или диск сменился. Уберите папку из списка и выберите её заново.</translation>
+    </message>
+    <message>
         <source>Select the original folder instead of a link.</source>
         <translation>Выберите саму папку, а не ссылку на неё.</translation>
     </message>

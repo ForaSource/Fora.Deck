@@ -446,15 +446,24 @@ bool content_scope::allows(const QString &path) const {
         const QFileInfo info(directory.absolutePath());
         if (!traversable_directory(info) || info.isHidden())
             return false;
-        if (roots.contains(identity(info.absoluteFilePath())))
-            return true;
+        const auto root = identity(info.absoluteFilePath());
+        if (roots.contains(root)) {
+            const auto approved = volumes.value(root).toString();
+            return !approved.isEmpty() && FileManager::content_volume(path) == approved;
+        }
         if (!directory.cdUp())
             return false;
     }
 }
 
 content_scope FileManager::analysis_scope() const {
-    return {database_path, scope, is_enabled() && content.enabled ? content.roots : QStringList{}, excluded_paths};
+    return {database_path, scope, is_enabled() && content.enabled ? content.roots : QStringList{}, excluded_paths,
+            content.volumes};
+}
+
+QString FileManager::content_volume(const QString &path) {
+    const auto volume = volume_identity(path);
+    return volume.size() == 2 ? volume.last() : QString{};
 }
 
 void FileManager::configure(const file_search_mode selected_mode, const QStringList &roots,
@@ -481,6 +490,10 @@ void FileManager::configure(const file_search_mode selected_mode, const QStringL
     const auto old_exclusions = excluded_paths;
     content = std::move(analysis);
     content.roots = normalized_paths(content.roots, true);
+    // Keep an analysis approval independent of later filename scans on a replacement volume.
+    if (content.volumes.isEmpty())
+        for (const auto &root : std::as_const(content.roots))
+            content.volumes.insert(root, content_volume(root));
     // Pausing or disabling analysis must not remove filename matches from an approved folder.
     custom_roots = normalized_paths(roots + content.roots);
     excluded_paths = normalized_paths(exclusions);
@@ -630,16 +643,18 @@ void FileManager::refresh_content() {
         if (cancelled())
             return;
         const auto report = [this, revision](const content_progress &value, bool finished = false,
-                                             const QString &failure = {}) {
+                                             const QString &failure = {}, bool model_failed = false) {
             QMetaObject::invokeMethod(
                 this,
-                [this, revision, value, finished, failure] {
+                [this, revision, value, finished, failure, model_failed] {
                     if (revision != content_generation.load())
                         return;
                     const bool first = progress.ready == 0 && value.ready > 0;
                     progress = value;
                     analyzing = !finished;
                     analysis_error = failure;
+                    if (model_failed)
+                        model_files->report_invalid();
                     emit content_status_changed();
                     if (first || finished)
                         emit content_index_changed();
@@ -665,8 +680,7 @@ void FileManager::refresh_content() {
                 };
             const auto stats = content_index::refresh(area, analyze, cancelled, report);
             if (!cancelled())
-                report(stats, true,
-                       failed ? tr("Content indexing failed. Check the model and folder access.") : QString{});
+                report(stats, true, {}, failed);
         } catch (const std::exception &) {
             report({}, true,
                    QStorageInfo(area.database).bytesAvailable() < 32 * 1024 * 1024
@@ -1166,8 +1180,8 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
         }));
 }
 
-namespace {
-QVector<file_match> merge_content(QVector<file_match> names, QVector<file_match> contents, int limit, int sort_mode) {
+QVector<file_match> FileManager::merge_content(QVector<file_match> names, QVector<file_match> contents, int limit,
+                                               int sort_mode) {
     if (contents.isEmpty())
         return names;
     // The scores have different scales. Fuse positions, giving an exact filename first priority.
@@ -1180,12 +1194,16 @@ QVector<file_match> merge_content(QVector<file_match> names, QVector<file_match>
     }
     for (qsizetype i = 0; i < contents.size(); ++i) {
         auto &hit = contents[i];
-        weights[hit.path] += 1.0 / (61 + i);
         const auto found = positions.constFind(hit.path);
-        if (found == positions.cend())
+        if (found == positions.cend()) {
+            weights[hit.path] = 1.0 / (61 + i);
             names.append(std::move(hit));
-        else {
+        } else {
             auto &match = names[found.value()];
+            if (!match.available || match.size != hit.size || match.modified != hit.modified ||
+                match.volume_root != hit.volume_root || match.volume_device != hit.volume_device)
+                continue;
+            weights[hit.path] += 1.0 / (61 + i);
             match.image_score = hit.image_score;
             match.moment_ms = hit.moment_ms;
             match.excerpt = hit.excerpt;
@@ -1207,7 +1225,6 @@ QVector<file_match> merge_content(QVector<file_match> names, QVector<file_match>
         std::sort(names.begin(), names.end(),
                   [sort_mode](const auto &a, const auto &b) { return ordered_file(a, b, sort_mode, false); });
     return names;
-}
 }
 
 void FileManager::search(const QString &text, const quint64 request, QObject *receiver, file_search_callback completed,
@@ -1234,16 +1251,37 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
     struct response {
         std::optional<QVector<file_match>> names;
         std::optional<QVector<file_match>> content_matches;
+        bool waited_for_names = false;
     };
     const auto pending = std::make_shared<response>();
     const auto cancelled = [generation = query_generation, expected = query_generation->load(), field_generation,
                             request] { return generation->load() != expected || field_generation->load() != request; };
     // Both completions run on the receiver thread. A cold text encoder must not delay name matches.
-    const auto deliver = [pending, request, limit, sort_mode, cancelled, completed = std::move(completed),
-                          preview = std::move(preview)] {
+    const auto deliver = [this, receiver, pending, request, limit, sort_mode, cancelled,
+                          completed = std::move(completed), preview = std::move(preview)] {
         if (cancelled() || !pending->names)
             return;
-        if (pending->content_matches)
+        if (pending->waited_for_names && !pending->content_matches->isEmpty()) {
+            // A long filename search can outlive the file version the content worker inspected.
+            auto *check = new QFutureWatcher<QVector<file_match>>(receiver);
+            connect(check, &QFutureWatcher<QVector<file_match>>::finished, receiver,
+                    [check, completed, cancelled, request] {
+                        check->deleteLater();
+                        if (!cancelled())
+                            completed(request, check->result());
+                    });
+            check->setFuture(
+                QtConcurrent::run(&text_pool, [area = analysis_scope(), pending, cancelled, limit, sort_mode] {
+                    pending->content_matches->removeIf([&](const auto &hit) {
+                        const QFileInfo file(hit.path);
+                        return cancelled() || !area.allows(hit.path) || file.size() != hit.size ||
+                               file.lastModified().toMSecsSinceEpoch() != hit.modified ||
+                               !FileManager::can_open(hit.path, hit.volume_root, hit.volume_device);
+                    });
+                    return merge_content(std::move(*pending->names), std::move(*pending->content_matches), limit,
+                                         sort_mode);
+                }));
+        } else if (pending->content_matches)
             completed(request, merge_content(std::move(*pending->names), std::move(*pending->content_matches), limit,
                                              sort_mode));
         else if (preview && !pending->names->isEmpty())
@@ -1264,7 +1302,11 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
         (extension.isEmpty() || ContentWorker::supports_image(extension) || content_video::supported(extension));
     if (visual && !language)
         language = std::make_shared<ContentWorker>(model_files->directory());
-    using content_reply = std::optional<QVector<file_match>>;
+    struct content_reply {
+        QVector<file_match> hits;
+        bool model_failed = false;
+        bool index_failed = false;
+    };
     auto *watcher = new QFutureWatcher<content_reply>(receiver);
     connect(watcher, &QFutureWatcher<content_reply>::finished, receiver,
             [watcher, pending, deliver, cancelled, owner = QPointer<FileManager>(this)] {
@@ -1272,31 +1314,35 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
                 watcher->deleteLater();
                 if (cancelled() || !owner)
                     return;
-                if (!result) {
+                if (result.model_failed)
+                    owner->model_files->report_invalid();
+                if (result.index_failed) {
                     owner->analysis_error = tr("Content search failed. Check the index and try again.");
                     emit owner->content_status_changed();
                 }
-                pending->content_matches = result.value_or(QVector<file_match>{});
+                pending->waited_for_names = !pending->names.has_value();
+                pending->content_matches = std::move(result.hits);
                 deliver();
             });
     watcher->setFuture(QtConcurrent::run(
         &text_pool,
         [area = analysis_scope(), encoder = visual ? language : nullptr, phrase, extension, required = parts.second,
          metadata = metadata, tags, usage, favorites_only, cancelled, limit]() -> content_reply {
+            content_reply result;
             try {
                 if (cancelled())
-                    return QVector<file_match>{};
+                    return result;
                 QVector<float> vector;
                 if (encoder && content_index::has_visuals(area.database)) {
                     try {
                         vector = encoder->text(phrase);
                     } catch (const std::exception &) {
                         // A damaged visual model must not disable local document search.
-                        vector.clear();
+                        result.model_failed = true;
                     }
                 }
                 if (cancelled())
-                    return QVector<file_match>{};
+                    return result;
                 const SearchQuery conditions(required);
                 const auto accept = [&](file_match &match) {
                     if (!extension.isEmpty() && match.extension != extension)
@@ -1315,11 +1361,12 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
                 const auto cyrillic =
                     std::ranges::any_of(phrase, [](QChar ch) { return ch.script() == QChar::Script_Cyrillic; });
                 // Strict thresholds calibrated for the two FP32 encoders, not probabilities.
-                return content_index::find(area, vector, cyrillic ? 0.08103769f : 0.10962532f, limit, accept, cancelled,
-                                           phrase);
+                result.hits = content_index::find(area, vector, cyrillic ? 0.08103769f : 0.10962532f, limit, accept,
+                                                  cancelled, phrase);
             } catch (const std::exception &) {
-                return std::nullopt;
+                result.index_failed = true;
             }
+            return result;
         }));
 }
 

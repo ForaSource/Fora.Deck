@@ -49,6 +49,12 @@ target_compile_definitions(foradeck_core PRIVATE FORADECK_ORT_LIBRARY="${ort_lib
 if(NOT WIN32)
     file(RELATIVE_PATH ort_relative "/${CMAKE_INSTALL_BINDIR}" "/${ort_destination}")
     target_compile_definitions(foradeck_core PRIVATE FORADECK_ORT_DIRECTORY="${ort_relative}")
+    # These private libraries have no dpkg owner on the AppImage builder.
+    file(SHA256 "${onnxruntime_SOURCE_DIR}/lib/${ort_library}" ort_file_sha256)
+    file(SHA256 "${pdfium_SOURCE_DIR}/${pdfium_binary}" pdfium_file_sha256)
+    set(foradeck_search_libraries
+        "{\"file\":\"usr/${ort_destination}/${ort_library}\",\"component\":\"onnxruntime\",\"sha256\":\"${ort_file_sha256}\"},
+        {\"file\":\"usr/${ort_destination}/${pdfium_library}\",\"component\":\"pdfium\",\"sha256\":\"${pdfium_file_sha256}\"}")
 endif()
 set(search_libraries "${onnxruntime_SOURCE_DIR}/lib/${ort_library}" "${pdfium_SOURCE_DIR}/${pdfium_binary}")
 add_custom_command(TARGET foradeck_core POST_BUILD

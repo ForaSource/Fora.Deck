@@ -1,5 +1,6 @@
 {
   "secret_library": "@foradeck_secret_library@",
+  "search_libraries": [@foradeck_search_libraries@],
   "version": "@FORADECK_RELEASE_VERSION@",
   "debian_version": "@FORADECK_DEBIAN_VERSION@",
   "system_name": "@CMAKE_SYSTEM_NAME@",

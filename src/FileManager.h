@@ -53,6 +53,7 @@ struct content_settings {
     bool enabled = true;
     QStringList roots{};
     bool paused = false;
+    QVariantMap volumes{};
 };
 
 struct content_scope {
@@ -60,6 +61,7 @@ struct content_scope {
     QString key;
     QStringList roots;
     QStringList exclusions;
+    QVariantMap volumes{};
     bool allows(const QString &path) const;
 };
 
@@ -140,6 +142,9 @@ public:
     void configure(file_search_mode selected_mode, const QStringList &roots = {}, const QStringList &exclusions = {},
                    content_settings analysis = {});
     content_scope analysis_scope() const;
+    static QString content_volume(const QString &path);
+    static QVector<file_match> merge_content(QVector<file_match> names, QVector<file_match> contents, int limit,
+                                             int sort_mode);
     ContentModels *models() const { return model_files; }
     bool content_available() const;
     bool content_paused() const { return content.paused; }

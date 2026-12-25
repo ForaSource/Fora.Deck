@@ -75,8 +75,14 @@ qint64 ContentModels::received() const {
 }
 
 bool ContentModels::installed() const {
-    return std::ranges::all_of(files,
-                               [&](const auto &file) { return matches(QFileInfo(folder + '/' + file.name), file); });
+    return !invalid && std::ranges::all_of(
+                           files, [&](const auto &file) { return matches(QFileInfo(folder + '/' + file.name), file); });
+}
+
+void ContentModels::report_invalid() {
+    invalid = true;
+    failure = tr("Model verification failed. Please download it again.");
+    emit progress();
 }
 
 bool ContentModels::has_files() const {
@@ -117,6 +123,7 @@ void ContentModels::install() {
 
 void ContentModels::next_file() {
     if (active->index == files.size()) {
+        invalid = false;
         finish({});
         emit changed();
         return;
@@ -238,6 +245,7 @@ void ContentModels::cancel() {
 
 void ContentModels::remove() {
     cancel();
+    invalid = false;
     for (const auto &file : files) {
         QFile local(folder + '/' + file.name);
         if (local.exists() && !local.remove())

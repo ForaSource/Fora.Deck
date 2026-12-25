@@ -195,7 +195,7 @@ You do not need to type the query again.
 
 Supported formats include documents, spreadsheets, images, design files, and media. Unsupported, hidden, temporary and executable
 files remain excluded. Directory traversal does not follow symbolic links or Windows reparse points; unavailable locations and
-virtual/network filesystems are skipped. Document text is not indexed or uploaded.
+virtual/network filesystems are skipped. Only [smart search](#smart-search) reads document text for its local index.
 
 Right-click a result, or use Shift+F10, to open it, open its folder, copy its path, or **Save to My files**.
 Use **Add** to choose or drop documents. Review the list in the **My files** draft, remove unwanted selections
@@ -217,7 +217,8 @@ Search for words in a document or describe a photo or video scene in English or 
 
 1. Open **Settings → Smart search**, choose **Add folder**, then **Save**. Saving your first folder
    while file search is off also enables **Basic** filename indexing. Subfolders are included. File search
-   exclusions still apply. Saving a link in **My files** alone does not grant access.
+   exclusions still apply. Saving a link in **My files** alone does not grant access. If the drive changes,
+   select the folder again to approve the new volume. Refreshing names alone cannot grant this access.
 2. Documents are indexed immediately after the filename scan. For photos and videos, choose **Download model**
    on the same settings page. This downloads [SigLIP 2 Base 224](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX)
    from Hugging Face into the current profile (1.43 GiB). You can cancel and retry. Completed files
