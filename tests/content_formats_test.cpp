@@ -57,6 +57,38 @@ QVector<file_match> find_files(FileManager &manager, const QString &text, int li
 class ContentFormatsTest : public QObject {
     Q_OBJECT
 private slots:
+    void restart_reuses_documents_and_checks_missing_links() {
+        QTemporaryDir directory(QDir::current().filePath("restart-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("documents");
+        const auto profile = directory.filePath("profile");
+        QVERIFY(QDir().mkpath(root));
+        QVERIFY(write_file(root + "/001.txt", "persistent phrase"));
+        QVERIFY(write_file(root + "/002.txt", "replaceable phrase"));
+        QVERIFY(write_file(root + "/003.txt", "discarded phrase"));
+        const auto configure = [&](FileManager &files) {
+            files.configure(file_search_mode::basic, {}, excluded_from_scan(root), {true, {root}});
+        };
+        {
+            FileManager files(profile);
+            configure(files);
+            QTRY_COMPARE_WITH_TIMEOUT(files.analysis_progress().ready, 3, 30000);
+        }
+        QVERIFY(write_file(root + "/002.txt", "updated document text"));
+        QVERIFY(QFile::remove(root + "/003.txt"));
+        FileManager reopened(profile);
+        QSignalSpy scans(&reopened, &FileManager::index_refreshed);
+        configure(reopened);
+        QCOMPARE(find_files(reopened, "persistent phrase").value(0).name, QString("001.txt"));
+        QVERIFY(find_files(reopened, "discarded").isEmpty());
+        QVERIFY(find_files(reopened, "replaceable").isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(reopened.analysis_progress().ready, 2, 20000);
+        QCOMPARE(reopened.analysis_progress().reused, 1);
+        QCOMPARE(find_files(reopened, "updated document").value(0).name, QString("002.txt"));
+        QTRY_COMPARE_WITH_TIMEOUT(reopened.analysis_progress().total, 2, 15000);
+        QVERIFY(scans.isEmpty());
+    }
+
     void documents_without_a_model() {
         QTemporaryDir directory(QDir::current().filePath("docs-test-XXXXXX"));
         QVERIFY(directory.isValid());
@@ -124,6 +156,9 @@ private slots:
             QCOMPARE(QFileInfo(hits.front().name).baseName().toInt(), i + 1);
         }
         QCOMPARE(find_files(files, "750 .csv").value(0).name, QString("003.csv"));
+        QVERIFY(find_files(files, QStringLiteral("\"поездки План\"")).isEmpty());
+        QCOMPARE(find_files(files, QStringLiteral("\"План поездки\"")).value(0).name, QString("001.txt"));
+        QVERIFY(find_files(files, "\"purple words\"").isEmpty());
         QCOMPARE(find_files(files, QStringLiteral("вечер .rtf")).value(0).name, QString("011.rtf"));
         QVERIFY(find_files(files, "hiddenmarker").isEmpty());
         files.update_metadata(root + "/006.docx", {"work"}, true);

@@ -118,10 +118,13 @@ QString text_query(const QString &phrase) {
     static const QRegularExpression word(R"([\p{L}\p{M}\p{N}]+)");
     auto matches = word.globalMatch(phrase.left(512));
     QStringList terms;
+    const bool literal = phrase.size() >= 2 && phrase.front() == '"' && phrase.back() == '"';
     while (matches.hasNext() && terms.size() < 32) {
         const auto term = matches.next().captured();
-        terms.append('"' + term + (term.size() >= 3 ? "\"*" : "\""));
+        terms.append(literal ? term : '"' + term + (term.size() >= 3 ? "\"*" : "\""));
     }
+    if (literal && !terms.isEmpty())
+        return '"' + terms.join(' ') + '"';
     return terms.join(' ');
 }
 }
@@ -229,7 +232,7 @@ content_progress content_index::refresh(const content_scope &area, const encoder
                 if (!supported(item.path))
                     continue;
                 const bool document = content_documents::supported(QFileInfo(item.path).suffix().toLower());
-                if ((!document && !encode) || !item.valid(area)) {
+                if (!area.allows(item.path)) {
                     ++status.skipped;
                     continue;
                 }
@@ -246,7 +249,13 @@ content_progress content_index::refresh(const content_scope &area, const encoder
                     cached = check.next() && check.number(0) == item.size && check.number(1) == item.modified &&
                              check.number(2) == item.created;
                 }
-                if (!cached) {
+                if (cached) {
+                    ++status.reused;
+                } else {
+                    if ((!document && !encode) || !item.valid(area)) {
+                        ++status.skipped;
+                        continue;
+                    }
                     if (QStorageInfo(area.database).bytesAvailable() < 32 * 1024 * 1024)
                         throw std::runtime_error("Not enough disk space");
                     QString text;

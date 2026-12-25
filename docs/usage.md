@@ -175,8 +175,10 @@ In **Settings → File search**, select a mode and choose **Save**:
 - **Excluded folders and files** are checked after selecting the scope. Exclusions always win, including inside additional folders;
   excluding a folder prunes its whole subtree. They also hide matching saved paths from indexed search without deleting saved entries.
 
-The index stores paths and metadata locally and survives restart. A completed index refreshes automatically no sooner than
-six hours later; restarting the application does not reset that age. Changing scope builds the newly selected index.
+The index stores paths and metadata locally and survives restart. At startup Fora.Deck checks existing links
+in the background and reuses unchanged content. Missing files are removed only when their original directory
+can be checked on the same volume. Offline drives retain their cached records. New files are discovered
+on the scheduled six-hour scan or a manual refresh. Changing scope builds the newly selected index.
 **Refresh file index** bypasses the interval manually. Apply settings before using it.
 The diagnostics below the status show each source's last attempt, last complete scan and unavailable folders
 (up to 200 paths displayed per source). These records survive restart. A partial or interrupted scan does not
@@ -213,12 +215,12 @@ Use **Settings → Library → Clear usage history** to clear application and fi
 ### Smart search
 
 Search for words in a document or describe a photo or video scene in English or Russian.
-**Search file contents** is enabled by default. Analysis only covers folders you explicitly add.
+**Search file contents** is enabled by default. It follows the active **File search** scope automatically.
 
-1. Open **Settings → Smart search**, choose **Add folder**, then **Save**. Saving your first folder
-   while file search is off also enables **Basic** filename indexing. Subfolders are included. File search
-   exclusions still apply. Saving a link in **My files** alone does not grant access. If the drive changes,
-   select the folder again to approve the new volume. Refreshing names alone cannot grant this access.
+1. Enable **Basic** or **Full** under **Settings → File search**. There is no second folder list to fill in.
+   **Full** includes indexed files across all local drives. To narrow analysis, select **Limit to selected folders**
+   in **Smart search**, add folders and save. This preserves existing manual selections and enables **Basic** if
+   file search was off. File search exclusions always apply. Saving a link in **My files** alone does not add it.
 2. Documents are indexed immediately after the filename scan. For photos and videos, choose **Download model**
    on the same settings page. This downloads [SigLIP 2 Base 224](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX)
    from Hugging Face into the current profile (1.43 GiB). You can cancel and retry. Completed files
@@ -226,7 +228,9 @@ Search for words in a document or describe a photo or video scene in English or 
    PATH and restart Fora.Deck. The model and FFmpeg are optional for text searches.
 3. Check **Content index** for progress. Use **Settings → File search → Refresh file index** to pick up changes.
    Select **Files** in the library or quick search. Try `lemon orchard .pdf`,
-   `dog with a balloon .mp4` or `собака с воздушным шариком .jpg #party`.
+   `dog with a balloon .mp4`, `самолет фото` or `собака с воздушным шариком .jpg #party`.
+   Put `photo`, `фото`, `video` or `видео` before or after a description to narrow the visual matches.
+   Enclose document text in double quotes to search for consecutive words in order.
 4. **Everywhere** combines names and contents. **By content** restricts descriptions and text to indexed content.
    **By name** uses filename search. Both windows share the choice. Masks, paths and filters without a
    description keep their usual behavior. Recommended order uses relevance for content matches.

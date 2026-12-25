@@ -154,6 +154,7 @@ public:
     ~DesktopService() override;
     void apply_file_settings();
     QStringList approved_content_folders() const;
+    bool limit_content_folders() const;
     file_search_target file_target() const {
         return files->content_available() ? search_target : file_search_target::names;
     }

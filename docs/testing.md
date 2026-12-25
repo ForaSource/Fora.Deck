@@ -137,7 +137,9 @@ Use a disposable profile or copy. Catalog JSON format 1 contains applications an
 
 For [smart search](usage.md#smart-search), `content_search_test` exercises folder boundaries, image decoding,
 cache reuse and invalidation. `content_formats_test` creates small documents and checks text matches, invalid inputs,
-program-file exclusions and reindexing after edits. In a disposable profile, save a folder, download the model and
+program-file exclusions and reindexing after edits. Restart with an unchanged, an edited and a removed document.
+Check the reuse count and confirm that the original scope did not trigger a new full scan.
+In a disposable profile, enable Basic, leave Smart search unrestricted, download the model and
 search for an image with a numeric filename in both windows. Switch between names and descriptions,
 change the query while the first result is pending, then pause, clear and disable indexing. Confirm
 that a stale selection cannot be opened, and that filename search and favorites still work.
@@ -147,7 +149,9 @@ with the three verified files under `model/` and the reference photos under `pho
 as `0332.jpg`, two partial matches and one unrelated image). For the video cases, provide a silent clip
 under `video/0481.mp4` with a two-second black intro followed by that image until second eight. Additional
 containers with the same scene can be placed in the same folder. Run `content_formats_test`, `content_search_test` and
-`desktop_motion_test smart_search_uses_both_windows` directly. The separate network check is opt-in.
+`desktop_motion_test smart_search_uses_both_windows` directly. Set `FORADECK_TEST_PLANE` to the absolute path
+of a test photo of an airplane to exercise Russian and English queries in both search windows.
+The separate network check is opt-in.
 Set `FORADECK_TEST_MODEL_DOWNLOAD=1` and `QTEST_FUNCTION_TIMEOUT=1500000`, then run
 `content_search_test install_from_pinned_source` directly to allow time for the 1.43 GiB transfer.
 

@@ -1867,6 +1867,18 @@
         <translation>Умный поиск выключен. Данные останутся на диске до очистки индекса.</translation>
     </message>
     <message>
+        <source> Reused from disk: %1.</source>
+        <translation> Из кэша на диске — %1.</translation>
+    </message>
+    <message>
+        <source>Checking indexed files…</source>
+        <translation>Проверяем проиндексированные файлы…</translation>
+    </message>
+    <message>
+        <source>Indexed files checked.</source>
+        <translation>Проиндексированные файлы проверены.</translation>
+    </message>
+    <message>
         <source>Choose folders and save your settings.</source>
         <translation>Выберите папки и сохраните настройки.</translation>
     </message>
@@ -1956,6 +1968,14 @@
     <message>
         <source>In Files, enter words from a document or describe a photo or video scene. Processing stays local. Source code, programs and system files are excluded.</source>
         <translation>Во вкладке «Файлы» введите слова из документа или опишите сцену на фото или видео. Обработка идёт на компьютере. Исходный код, программы и системные файлы исключены.</translation>
+    </message>
+    <message>
+        <source>Uses the same folders and exclusions as File search. Full mode includes all indexed local drives.</source>
+        <translation>Папки и исключения берутся из раздела «Файловый поиск». В полном режиме поиск охватывает все проиндексированные локальные диски.</translation>
+    </message>
+    <message>
+        <source>Limit to selected folders</source>
+        <translation>Ограничить поиск выбранными папками</translation>
     </message>
     <message>
         <source>Folders to index</source>

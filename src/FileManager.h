@@ -54,6 +54,7 @@ struct content_settings {
     QStringList roots{};
     bool paused = false;
     QVariantMap volumes{};
+    bool follow_files = false;
 };
 
 struct content_scope {
@@ -62,6 +63,7 @@ struct content_scope {
     QStringList roots;
     QStringList exclusions;
     QVariantMap volumes{};
+    QHash<QString, int> depths{};
     bool allows(const QString &path) const;
 };
 
@@ -117,6 +119,7 @@ class FileManager : public QObject {
     QTimer progress_timer;
     QTimer source_poll;
     bool checking_sources = false;
+    bool checking_links = false;
     std::shared_ptr<std::atomic<quint64>> scan_generation = std::make_shared<std::atomic<quint64>>(0);
     std::shared_ptr<std::atomic<quint64>> query_generation = std::make_shared<std::atomic<quint64>>(0);
     std::shared_ptr<std::atomic<quint64>> indexed = std::make_shared<std::atomic<quint64>>(0);
@@ -130,6 +133,7 @@ class FileManager : public QObject {
     void load_source_states();
     void start_scan(const QStringList &only_roots = {}, bool allow_volume_change = false);
     void check_sources();
+    void verify_cached_links();
     void schedule_refresh();
 
 public:

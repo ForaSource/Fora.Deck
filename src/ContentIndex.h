@@ -12,6 +12,7 @@ struct content_progress {
     qint64 ready = 0;
     qint64 skipped = 0;
     qint64 total = 0;
+    qint64 reused = 0;
 };
 
 // A rebuildable cache. The ordinary file index remains authoritative for every read.

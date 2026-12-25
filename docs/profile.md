@@ -20,7 +20,9 @@ the index is not a copy of the documents themselves.
 `content-index.sqlite` next to the settings file. Each indexed photo or sampled video frame uses
 3 KiB of vector data plus database overhead. The database also contains readable document text.
 Copying an entire portable folder also copies this data. Clear the content index and remove the model in
-**Settings → Smart search** before sharing a portable copy. A moved profile requires a fresh folder selection.
+**Settings → Smart search** before sharing a portable copy. Review the search scope after moving a profile.
+The default follows File search. A local folder restriction stays restricted if a folder or volume disappears.
+At startup the app checks cached links and reuses matching file versions, including document text and image vectors.
 
 On the first launch after upgrading from an installed XLibrary build, Fora.Deck copies the previous catalog and settings to the new profile directory.
 For portable copies it creates `foradeck.db` in the existing `data/` directory. Close the previous build before migrating.

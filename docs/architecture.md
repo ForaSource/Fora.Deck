@@ -89,8 +89,9 @@ through `DesktopService`; queries receive metadata snapshots and apply tag/favor
 limits live in [`CatalogTypes.h`](../src/CatalogTypes.h) and
 [`OperationTypes.h`](../src/OperationTypes.h).
 
-For [smart search](usage.md#smart-search), `FileManager` intersects explicitly approved directories
-with current file-index rows. [ContentIndex](../src/ContentIndex.cpp) stores versioned, normalized
+For [smart search](usage.md#smart-search), `FileManager` takes the roots, depths and volume identities
+from the active file index or restricts content analysis to a smaller local selection.
+On restart it checks cached paths in a background worker. [ContentIndex](../src/ContentIndex.cpp) stores versioned, normalized
 visual vectors and a local SQLite FTS5 index of document text in a separate database. It joins those
 records to the current file index at query time. Document extraction and visual indexing run outside
 the filename and text-query queues. PDFium reads local PDF bytes, miniz reads selected Office and EPUB

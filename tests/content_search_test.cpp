@@ -301,6 +301,8 @@ private slots:
         const auto query = QStringLiteral("собака с воздушным шариком");
         QVERIFY(search(query, file_search_target::names).isEmpty());
         QCOMPARE(search(query).value(0).path, path);
+        QCOMPARE(search(query + QStringLiteral(" фото")).value(0).path, path);
+        QVERIFY(search(query + QStringLiteral(" видео"), file_search_target::content).isEmpty());
         QCOMPARE(search("dog with a balloon", file_search_target::content).value(0).path, path);
         QCOMPARE(search(query + " .jpg #party -#draft").value(0).path, path);
         QVERIFY(search(query + " .png #party").isEmpty());

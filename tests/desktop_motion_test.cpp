@@ -5014,7 +5014,7 @@ private slots:
         dialog->reject();
     }
 
-    void smart_search_settings_require_saved_folders() {
+    void smart_search_follows_file_search_by_default() {
         TestDesktop desktop;
         auto &service = *desktop.service;
         QTRY_VERIFY(service.is_ready());
@@ -5033,6 +5033,8 @@ private slots:
         auto *enabled = dialog->findChild<QCheckBox *>("smart_search_enabled");
         auto *folders = dialog->findChild<QListWidget *>("smart_search_roots");
         QVERIFY(enabled && enabled->isChecked() && folders && folders->count() == 0);
+        auto *limited = dialog->findChild<QCheckBox *>("smart_search_limited");
+        QVERIFY(limited && !limited->isChecked());
         QVERIFY(!service.files->models()->downloading());
         QVERIFY(!service.files->models()->installed());
         folders->addItem(QDir::tempPath());
@@ -5097,6 +5099,10 @@ private slots:
         const auto photos = root + "/photos";
         QTemporaryDir other(root + "/contents-XXXXXX");
         QVERIFY(other.isValid());
+        const auto example = qEnvironmentVariable("FORADECK_TEST_PLANE");
+        const auto plane = other.filePath("777-2.bmp");
+        if (!example.isEmpty())
+            QVERIFY(QFile::copy(example, plane));
         QFile note(other.filePath("1928.txt"));
         QVERIFY(note.open(QIODevice::WriteOnly));
         QVERIFY(note.write(QStringLiteral("Обсуждение проекта перенесли на пятницу").toUtf8()) > 0);
@@ -5113,6 +5119,8 @@ private slots:
              {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
             excluded.append(QStandardPaths::writableLocation(location));
         service.settings.setValue("files/exclusions", excluded);
+        service.settings.setValue("files/mode", "basic");
+        service.settings.setValue("files/roots", QStringList{photos, other.path()});
         desktop.trigger("settings");
         auto *dialog = desktop.window->findChild<QDialog *>("settings");
         QVERIFY(dialog);
@@ -5121,18 +5129,30 @@ private slots:
         category->click();
         auto *folders = dialog->findChild<QListWidget *>("smart_search_roots");
         QVERIFY(folders);
-        folders->addItem(photos);
-        folders->addItem(other.path());
+        QCOMPARE(folders->count(), 0);
         QVERIFY(service.files->analysis_scope().roots.isEmpty());
         dialog->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save)->click();
         QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
-        QTRY_VERIFY_WITH_TIMEOUT(service.files->analysis_progress().ready >= (video ? 6 : 5), 60000);
+        QTRY_VERIFY_WITH_TIMEOUT(service.files->content_available(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(service.files->analysis_progress().ready >= (video ? 6 : 5) + !example.isEmpty(),
+                                 60000);
         QVERIFY(!service.settings.value("content/binding").toString().isEmpty());
         service.set_searching_files(true);
         auto *input = desktop.window->findChild<QLineEdit *>("search_input");
         auto *library = desktop.window->findChild<SearchResults *>("file_list");
         auto *mode = desktop.window->findChild<QComboBox *>("file_search_target");
         QVERIFY(input && library && mode && mode->isVisible());
+        if (!example.isEmpty()) {
+            for (const auto &query : QStringList{QStringLiteral("самолет фото"), QStringLiteral("самолёт"),
+                                                 QStringLiteral("фото самолета"), QStringLiteral("airplane photo")}) {
+                input->setText(query);
+                QTRY_COMPARE_WITH_TIMEOUT(service.selected_file(), FileManager::saved_path_identity(plane), 30000);
+                QVERIFY(library->model()->index(0, 0).data().toString().contains("777-2.bmp"));
+            }
+            input->setText(QStringLiteral("самолет фото"));
+            QTRY_VERIFY(!service.file_match_detail().isEmpty());
+            capture_widget(desktop.window.get(), "smart-search-airplane.png");
+        }
         const auto photo = FileManager::saved_path_identity(photos + "/0332.jpg");
         input->setText(QStringLiteral("собака с воздушным шариком .jpg"));
         QTRY_COMPARE_WITH_TIMEOUT(service.selected_file(), photo, 30000);
@@ -5167,6 +5187,11 @@ private slots:
         auto *quick_mode = overlay->findChild<QComboBox *>("file_search_target");
         QVERIFY(quick && quick_input && quick_mode);
         QCOMPARE(quick_mode->currentData().toString(), "content");
+        if (!example.isEmpty()) {
+            quick_input->setText(QStringLiteral("самолет фото"));
+            QTRY_VERIFY_WITH_TIMEOUT(quick->model()->index(0, 0).data().toString().contains("777-2.bmp"), 15000);
+            capture_widget(overlay, "smart-search-airplane-quick.png");
+        }
         quick_input->setText("snowy mountains");
         QTest::qWait(110);
         quick_input->setText(QStringLiteral("собака с шариком .jpg"));

@@ -737,14 +737,30 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
                                     "In Files, enter words from a document or describe a photo or video scene. "
                                     "Processing stays local. Source code, programs and system files are excluded."),
         "caption"));
-    auto *folders = folder_setting(context, widget, QCoreApplication::translate("Fora.Deck", "Folders to index"),
+    layout->addWidget(
+        label(QCoreApplication::translate(
+                  "Fora.Deck",
+                  "Uses the same folders and exclusions as File search. Full mode includes all indexed local drives."),
+              "caption"));
+    auto *limited = new SettingsCheckBox(QCoreApplication::translate("Fora.Deck", "Limit to selected folders"));
+    limited->setObjectName("smart_search_limited");
+    limited->setProperty("setting_key", "content/limited");
+    limited->setChecked(service->limit_content_folders());
+    layout->addWidget(limited);
+    auto *selection = new QWidget;
+    auto *selection_layout = new QVBoxLayout(selection);
+    selection_layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(selection);
+    selection->setVisible(limited->isChecked());
+    QObject::connect(limited, &QCheckBox::toggled, selection, &QWidget::setVisible);
+    auto *folders = folder_setting(context, selection, QCoreApplication::translate("Fora.Deck", "Folders to index"),
                                    "content/roots", false);
     if (folders->count() < context.settings->value("content/roots").toStringList().size())
-        layout->addWidget(
+        selection_layout->addWidget(
             label(QCoreApplication::translate(
                       "Fora.Deck", "Some folders are unavailable or have moved. Select them again to allow indexing."),
                   "caption"));
-    layout->addWidget(
+    selection_layout->addWidget(
         label(QCoreApplication::translate(
                   "Fora.Deck", "Save to index these folders and their subfolders. File search exclusions apply."),
               "caption"));
@@ -753,7 +769,7 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
                                          "names in Desktop, Documents, Downloads and the top levels of local drives."),
                         "caption");
     basic->setVisible(!files->is_enabled() && !folders->count());
-    layout->addWidget(basic);
+    selection_layout->addWidget(basic);
     settings_section(layout, QCoreApplication::translate("Fora.Deck", "Photos and videos"));
     const auto size = QLocale{}.formattedDataSize(model->download_bytes(), 2);
     auto *description = label(QCoreApplication::translate("Fora.Deck", "SigLIP 2 Base 224 · CPU · %1").arg(size));
@@ -1429,7 +1445,8 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             if (auto *list = qobject_cast<QListWidget *>(control)) {
                 QStringList paths;
                 QVariantMap volumes;
-                for (int i = 0; i < list->count(); ++i) {
+                const bool automatic = key == "content/roots" && !values.value("content/limited").toBool();
+                for (int i = 0; !automatic && i < list->count(); ++i) {
                     const QFileInfo entry(list->item(i)->text());
                     if (!entry.isAbsolute() ||
                         ((key == "files/roots" || key == "content/roots") && entry.exists() && !entry.isDir())) {
@@ -1566,6 +1583,7 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             previous.value("files/exclusions") != values.value("files/exclusions") ||
             previous.value("files/mode") != values.value("files/mode") ||
             previous.value("content/enabled") != values.value("content/enabled") ||
+            previous.value("content/limited") != values.value("content/limited") ||
             previous.value("content/roots") != values.value("content/roots") ||
             previous.value("content/volumes") != values.value("content/volumes") ||
             previous.value("content/binding") != values.value("content/binding"))

@@ -645,12 +645,20 @@ QStringList DesktopService::approved_content_folders() const {
     return roots;
 }
 
+bool DesktopService::limit_content_folders() const {
+    const auto binding = settings.value("content/binding").toString();
+    return (!binding.isEmpty() && binding != profile_settings::profile_identity(settings)) ||
+           settings.value("content/limited", !settings.value("content/roots").toStringList().isEmpty()).toBool();
+}
+
 void DesktopService::apply_file_settings() {
+    const bool limited = limit_content_folders();
     files->configure(FileManager::mode_from_setting(settings.value("files/mode", "off").toString()),
                      settings.value("files/roots").toStringList(), settings.value("files/exclusions").toStringList(),
                      {settings.value("content/enabled", true).toBool() && !application_paths::startup_check(),
-                      approved_content_folders(), settings.value("content/paused", false).toBool(),
-                      settings.value("content/volumes").toMap()});
+                      limited ? approved_content_folders() : QStringList{},
+                      settings.value("content/paused", false).toBool(), settings.value("content/volumes").toMap(),
+                      !limited});
 }
 
 void DesktopService::set_file_target(file_search_target target) {
