@@ -45,6 +45,9 @@ struct search_entry {
     QString volume_device{};
     qint64 workspace_id = 0;
     QString match_detail{};
+    QString excerpt{};
+    QVector<qint64> moments{};
+    qint64 speech_ms = -1;
     bool operator==(const search_entry &) const = default;
 };
 
@@ -195,12 +198,17 @@ class SearchResults : public QTreeView {
     bool search_active = true;
     int sort_mode = 0;
     QTimer file_delay;
+    image_sample sample;
+    QString previous_text;
+    QAction *sample_action = nullptr;
+    void reset_sample(bool restore);
     struct file_query {
         QString text;
         QStringList tags;
         bool favorites_only;
         int limit;
         file_search_target target;
+        image_sample sample{};
         bool operator==(const file_query &) const = default;
     };
     std::optional<file_query> rendered_file_query;
@@ -231,6 +239,7 @@ public:
     void set_search_active(bool active);
     void activate_current();
     void show_actions();
+    void find_similar(const QString &path, bool external = false);
     void toggle_favorite();
     int result_count() const;
     void set_sort_mode(int mode);

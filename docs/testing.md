@@ -151,6 +151,9 @@ under `video/0481.mp4` with a two-second black intro followed by that image unti
 containers with the same scene can be placed in the same folder. Run `content_formats_test`, `content_search_test` and
 `desktop_motion_test smart_search_uses_both_windows` directly. Set `FORADECK_TEST_PLANE` to the absolute path
 of a test photo of an airplane to exercise Russian and English queries in both search windows.
+Set `FORADECK_TEST_OCR=1` on a machine with local English OCR to run the synthetic screenshot check.
+Verify that removing a sample restores the previous query, a manual pause survives game exit and
+resuming a partly indexed clip keeps earlier moments. Test a real multilingual Whisper model separately.
 The separate network check is opt-in.
 Set `FORADECK_TEST_MODEL_DOWNLOAD=1` and `QTEST_FUNCTION_TIMEOUT=1500000`, then run
 `content_search_test install_from_pinned_source` directly to allow time for the 1.43 GiB transfer.

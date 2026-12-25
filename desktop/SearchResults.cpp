@@ -2,6 +2,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -16,6 +17,8 @@
 #include <QUrl>
 
 #include "appearance.h"
+#include "ContentVideo.h"
+#include "ContentWorker.h"
 #include "DesktopService.h"
 #include "editors.h"
 #include "PathHelpers.h"
@@ -23,6 +26,16 @@
 #include "PluginPresentation.h"
 #include "SearchQuery.h"
 #include "SearchResults.h"
+
+namespace {
+QString media_time(qint64 milliseconds) {
+    const auto seconds = milliseconds / 1000;
+    return QStringLiteral("%1:%2:%3")
+        .arg(seconds / 3600, 2, 10, QChar('0'))
+        .arg((seconds / 60) % 60, 2, 10, QChar('0'))
+        .arg(seconds % 60, 2, 10, QChar('0'));
+}
+}
 
 class SearchResultModel : public QAbstractTableModel {
     bool compact;
@@ -290,6 +303,27 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
     setMouseTracking(true);
     setFrameShape(QFrame::NoFrame);
     input.installEventFilter(this);
+    if (compact || file_workspace) {
+        sample_action = input.addAction(appearance::icon("image"), QLineEdit::TrailingPosition);
+        sample_action->setObjectName("search_by_image");
+        sample_action->setText(QCoreApplication::translate("Fora.Deck", "Choose sample image"));
+        sample_action->setVisible(false);
+        connect(sample_action, &QAction::triggered, this, [this] {
+            if (!sample.path.isEmpty()) {
+                reset_sample(true);
+                return;
+            }
+            const auto path = QFileDialog::getOpenFileName(
+                this, sample_action->text(), {},
+                "Images (*.jpg *.jpeg *.png *.bmp *.gif *.webp *.tiff *.tif *.avif *.heic *.heif)");
+            if (!path.isEmpty())
+                find_similar(path, true);
+        });
+        connect(&input, &QLineEdit::textEdited, this, [this] {
+            if (!sample.path.isEmpty())
+                reset_sample(false);
+        });
+    }
     connect(&input, &QLineEdit::textChanged, this, [this] { update_query(true); });
     connect(this, &QTreeView::clicked, this, [this](const QModelIndex &index) {
         if (this->compact)
@@ -370,6 +404,7 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
     connect(service.files, &FileManager::index_refreshed, this, refresh_index);
     connect(service.files, &FileManager::content_index_changed, this, refresh_index);
     const auto invalidate_content = [this] {
+        reset_sample(true);
         rendered_file_query.reset();
         if (action_menu)
             action_menu->close();
@@ -421,6 +456,37 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
 SearchResults::~SearchResults() {
     file_delay.stop();
     ++*generation;
+}
+
+void SearchResults::reset_sample(bool restore) {
+    if (sample.path.isEmpty())
+        return;
+    sample = {};
+    sample_action->setIcon(appearance::icon("image"));
+    sample_action->setText(QCoreApplication::translate("Fora.Deck", "Choose sample image"));
+    const auto text = previous_text;
+    previous_text.clear();
+    if (restore) {
+        input.setText(text);
+        update_query();
+    }
+}
+
+void SearchResults::find_similar(const QString &path, bool external) {
+    if (!sample_action || !files_enabled || !service.files->content_available())
+        return;
+    const auto key = FileManager::saved_path_identity(path);
+    const QFileInfo original(key);
+    if (!ContentWorker::supports_image(original.suffix().toLower()) || !original.isFile() ||
+        (!external && !service.files->analysis_scope().allows(key)))
+        return;
+    if (sample.path.isEmpty())
+        previous_text = input.text();
+    sample = {key, original.size(), original.lastModified().toMSecsSinceEpoch(), external};
+    sample_action->setIcon(service.model.file_icon(key, sample.modified, sample.size));
+    sample_action->setText(QCoreApplication::translate("Fora.Deck", "Remove sample image"));
+    input.clear();
+    update_query();
 }
 
 void SearchResults::sync_file_selection(const QModelIndex &index) {
@@ -573,6 +639,12 @@ void SearchResults::set_search_active(const bool active) {
 }
 
 void SearchResults::update_query(const bool debounce_files) {
+    if (sample_action) {
+        sample_action->setVisible(files_enabled && service.files->content_available() &&
+                                  service.files->analysis_scope().features.photos);
+        if (!files_enabled || !search_active)
+            reset_sample(false);
+    }
     if (action_menu)
         action_menu->close();
     pending_launch = 0;
@@ -683,8 +755,12 @@ SearchResults::file_query SearchResults::current_file_query() const {
                 : qBound(1, service.settings.value("files/result_limit", FileManager::default_result_limit).toInt(),
                          FileManager::max_result_limit);
     // A sort change starts a new search but can keep the previous rows visible until it finishes.
-    return {input.text(), compact ? QStringList{} : service.tags(), !compact && service.section() == "favorites", limit,
-            service.file_target()};
+    return {input.text(),
+            compact ? QStringList{} : service.tags(),
+            !compact && service.section() == "favorites",
+            limit,
+            service.file_target(),
+            sample};
 }
 
 void SearchResults::update_files() {
@@ -699,7 +775,7 @@ void SearchResults::update_files() {
         update_entries(false);
     };
     service.files->search(query.text, expected, this, display, generation, service.catalog().file_usage, query.tags,
-                          query.favorites_only, query.limit, sort_mode, query.target, display);
+                          query.favorites_only, query.limit, sort_mode, query.target, display, query.sample);
 }
 
 void SearchResults::update_entries(const bool refine_files) {
@@ -709,7 +785,9 @@ void SearchResults::update_entries(const bool refine_files) {
     }
     // Refine the last completed file search while its replacement is still pending.
     const auto matches = !refine_files ? file_matches
-                         : service.file_target() == file_search_target::content
+                         : (service.file_target() != file_search_target::names &&
+                            service.file_target() != file_search_target::everywhere) ||
+                                 !sample.path.isEmpty()
                              ? QVector<file_match>{}
                              : FileManager::filter_matches(input.text(), file_matches);
     if (matches.isEmpty()) {
@@ -739,15 +817,35 @@ void SearchResults::update_entries(const bool refine_files) {
         entries.last().available = match.available;
         entries.last().volume_root = match.volume_root;
         entries.last().volume_device = match.volume_device;
-        if (!match.excerpt.isEmpty())
-            entries.last().match_detail =
-                QCoreApplication::translate("Fora.Deck", "Document text · %1").arg(match.excerpt);
-        else if (match.moment_ms >= 0) {
-            const auto time = QTime(0, 0).addSecs(static_cast<int>(match.moment_ms / 1000));
-            entries.last().match_detail =
-                QCoreApplication::translate("Fora.Deck", "Video · %1").arg(time.toString("hh:mm:ss"));
+        auto &row = entries.last();
+        row.moments = match.moments;
+        row.excerpt = match.excerpt;
+        row.speech_ms = match.speech_ms;
+        QStringList details;
+        if (match.moment_ms >= 0) {
+            QStringList times;
+            for (const auto time : match.moments)
+                times.append(media_time(time));
+            details.append(QCoreApplication::translate("Fora.Deck", "Video · %1")
+                               .arg(times.isEmpty() || compact ? media_time(match.moment_ms) : times.join(", ")));
         } else if (match.image_score > 0)
-            entries.last().match_detail = QCoreApplication::translate("Fora.Deck", "Image content");
+            details.append(sample.path.isEmpty() ? QCoreApplication::translate("Fora.Deck", "Image content")
+                                                 : QCoreApplication::translate("Fora.Deck", "Similar image"));
+        if (!match.excerpt.isEmpty()) {
+            if (match.speech_ms >= 0)
+                details.append(
+                    QCoreApplication::translate("Fora.Deck", "Speech at %1").arg(media_time(match.speech_ms)));
+            else if (ContentWorker::supports_image(match.extension))
+                details.append(QCoreApplication::translate("Fora.Deck", "Text in images"));
+            else if (match.extension == "pdf")
+                details.append(QCoreApplication::translate("Fora.Deck", "Page %1").arg(match.text_position));
+            else if (match.extension == "docx" || match.extension == "odt" || match.extension == "rtf")
+                details.append(QCoreApplication::translate("Fora.Deck", "Paragraph %1").arg(match.text_position));
+            else
+                details.append(QCoreApplication::translate("Fora.Deck", "Line %1").arg(match.text_position));
+            details.append(match.excerpt);
+        }
+        row.match_detail = details.join(QStringLiteral(" · "));
     }
     // A user can edit a preview row before the background search finishes.
     if (file_workspace && refine_files && !entries.isEmpty())
@@ -855,6 +953,50 @@ void SearchResults::show_actions() {
             } else
                 service.notify(QCoreApplication::translate("Fora.Deck", "Could not open the file."));
         });
+        const auto current = [this, entry] {
+            return !service.profile_busy() && !service.restart_required() &&
+                   service.files->can_open_match(entry.path, entry.volume_root, entry.volume_device, true, entry.size,
+                                                 entry.modified);
+        };
+        if (entry.available && service.files->content_available() && ContentWorker::supports_image(entry.extension) &&
+            service.files->analysis_scope().features.photos && service.files->analysis_scope().allows(entry.path)) {
+            auto *similar = menu->addAction(QCoreApplication::translate("Fora.Deck", "Find similar"));
+            similar->setObjectName("find_similar");
+            connect(similar, &QAction::triggered, this, [this, entry, current] {
+                if (current())
+                    find_similar(entry.path);
+            });
+        }
+        if (!entry.excerpt.isEmpty())
+            connect(menu->addAction(QCoreApplication::translate("Fora.Deck", "Copy excerpt")), &QAction::triggered,
+                    this, [entry, current] {
+                        if (current())
+                            QApplication::clipboard()->setText(entry.excerpt);
+                    });
+        const auto add_moment = [=, this](qint64 position, bool speech) {
+            const auto stamp = media_time(position);
+            if (content_video::can_seek()) {
+                auto *play = menu->addAction(QCoreApplication::translate("Fora.Deck", "Play from %1").arg(stamp));
+                play->setData(position);
+                connect(play, &QAction::triggered, this, [=, this] {
+                    if (!current())
+                        return;
+                    if (content_video::play_from(entry.path, speech ? qMax<qint64>(0, position - 1000) : position))
+                        service.record_file_use(entry.path);
+                    else
+                        service.notify(QCoreApplication::translate("Fora.Deck", "Could not open the file."));
+                });
+            }
+            connect(menu->addAction(QCoreApplication::translate("Fora.Deck", "Copy time %1").arg(stamp)),
+                    &QAction::triggered, this, [current, stamp] {
+                        if (current())
+                            QApplication::clipboard()->setText(stamp);
+                    });
+        };
+        for (const auto time : entry.moments)
+            add_moment(time, false);
+        if (entry.speech_ms >= 0 && !entry.moments.contains(entry.speech_ms))
+            add_moment(entry.speech_ms, true);
         connect(menu->addAction(QCoreApplication::translate("Fora.Deck", "Open folder")), &QAction::triggered, this,
                 [entry] { desktop_platform::open_url(QUrl::fromLocalFile(QFileInfo(entry.path).absolutePath())); });
         connect(menu->addAction(QCoreApplication::translate("Fora.Deck", "Copy path")), &QAction::triggered, this,

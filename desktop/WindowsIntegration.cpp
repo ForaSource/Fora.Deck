@@ -387,6 +387,11 @@ bool desktop_platform::translucent_windows_supported() {
     return true;
 }
 
+bool desktop_platform::idle_for_indexing() {
+    LASTINPUTINFO input{sizeof(LASTINPUTINFO), 0};
+    return GetLastInputInfo(&input) && GetTickCount() - input.dwTime >= 5UL * 60 * 1000;
+}
+
 bool desktop_platform::animations_enabled() {
     if (qApp->property("foradeck_disable_animations").toBool())
         return false;

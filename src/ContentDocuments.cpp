@@ -48,10 +48,9 @@ QString plain_text(const QByteArray &input, bool markdown) {
             else if (!marker.isEmpty()) {
                 if (part.startsWith(marker))
                     marker.clear();
-            } else {
+            } else
                 prose.append(line);
-                prose.append(' ');
-            }
+            prose.append('\n');
         }
         return prose;
     }
@@ -119,7 +118,7 @@ QString rich_text(const QByteArray &input) {
                     word == "pict" || word == "object" || word == "fldinst" || word == "v")
                     skip = true;
                 if (!skip && (word == "par" || word == "line" || word == "tab"))
-                    result += ' ';
+                    result += word == "tab" ? ' ' : '\n';
                 if (!skip && (word == "u" || word == "uc")) {
                     bool ok = false;
                     const auto value = input.mid(number, i - number).toInt(&ok);
@@ -182,7 +181,7 @@ bool append_xml(QString &text, const QByteArray &xml, const cancellation &cancel
                 ignore = 0;
             if (!ignore && (name == u"p" || name == u"h" || name == u"si" || name == u"c" || name == u"tr" ||
                             name == u"td" || name == u"li" || name == u"div" || name.startsWith(u"h")))
-                text += ' ';
+                text += '\n';
             --depth;
         } else if (!ignore && stream.isCharacters() && !stream.isWhitespace())
             text.append(stream.text());
@@ -263,6 +262,8 @@ public:
             return {};
         QString result;
         for (int i = 0; i < count && !cancelled(); ++i) {
+            if (i)
+                result += '\f';
             const auto page = open_page(document, i);
             if (!page)
                 continue;
@@ -311,16 +312,18 @@ QString content_documents::extract(const QString &path, const cancellation &canc
     if (bytes.size() > limit || bytes.size() != file.size() || cancelled())
         return {};
     if (plain_types.contains(extension))
-        return plain_text(bytes, extension == "md" || extension == "markdown").simplified();
+        return plain_text(bytes, extension == "md" || extension == "markdown")
+            .replace("\r\n", "\n")
+            .replace('\r', '\n');
     if (extension == "rtf")
-        return rich_text(bytes).simplified();
+        return rich_text(bytes);
 #ifdef FORADECK_PDFIUM_LIBRARY
     if (extension == "pdf" && bytes.startsWith("%PDF-")) {
         static PdfText reader;
-        return reader.extract(bytes, cancelled).simplified();
+        return reader.extract(bytes, cancelled);
     }
     if (office_types.contains(extension))
-        return office_text(bytes, extension, cancelled).simplified();
+        return office_text(bytes, extension, cancelled);
 #endif
     return {};
 }

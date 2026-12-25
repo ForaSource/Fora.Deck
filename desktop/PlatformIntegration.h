@@ -45,6 +45,9 @@ file_association default_file_application(const QString &path);
 
 bool set_autostart(bool enabled, QString &error);
 bool animations_enabled();
+#ifdef Q_OS_WIN
+bool idle_for_indexing();
+#endif
 bool translucent_windows_supported();
 void apply_backdrop(QWidget *window, bool dark, bool glass);
 }

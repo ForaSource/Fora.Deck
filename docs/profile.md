@@ -18,7 +18,8 @@ the index is not a copy of the documents themselves.
 
 [Smart search](usage.md#smart-search) stores its model under `smart-search/` and its index in
 `content-index.sqlite` next to the settings file. Each indexed photo or sampled video frame uses
-3 KiB of vector data plus database overhead. The database also contains readable document text.
+3 KiB of vector data plus database overhead. The database also contains readable document text,
+optional screenshot text, speech transcripts, timing data and in-progress video checkpoints.
 Copying an entire portable folder also copies this data. Clear the content index and remove the model in
 **Settings → Smart search** before sharing a portable copy. Review the search scope after moving a profile.
 The default follows File search. A local folder restriction stays restricted if a folder or volume disappears.

@@ -41,12 +41,15 @@ struct file_match {
     float image_score = 0;
     qint64 moment_ms = -1;
     QString excerpt{};
+    QVector<qint64> moments{};
+    int text_position = 0;
+    qint64 speech_ms = -1;
     bool by_content() const { return image_score > 0 || !excerpt.isEmpty(); }
 };
 Q_DECLARE_METATYPE(QVector<file_match>)
 
 enum class file_search_mode { off, basic, full };
-enum class file_search_target { names, everywhere, content };
+enum class file_search_target { names, everywhere, content, photos, video, documents, ocr, speech };
 using file_search_callback = std::function<void(quint64, QVector<file_match>)>;
 
 struct content_settings {
@@ -55,6 +58,8 @@ struct content_settings {
     bool paused = false;
     QVariantMap volumes{};
     bool follow_files = false;
+    content_features features{};
+    bool manual = false;
 };
 
 struct content_scope {
@@ -64,6 +69,7 @@ struct content_scope {
     QStringList exclusions;
     QVariantMap volumes{};
     QHash<QString, int> depths{};
+    content_features features{};
     bool allows(const QString &path) const;
 };
 
@@ -100,6 +106,9 @@ class FileManager : public QObject {
     content_progress progress;
     QString analysis_error;
     bool analyzing = false;
+    bool manual_pending = false;
+    bool waiting_for_idle = false;
+    bool game_running = false;
     bool clearing = false;
     void refresh_content();
     void reset_content(bool clear);
@@ -151,7 +160,9 @@ public:
                                              int sort_mode);
     ContentModels *models() const { return model_files; }
     bool content_available() const;
-    bool content_paused() const { return content.paused; }
+    bool content_paused() const { return content.paused || manual_pending; }
+    bool background_paused() const { return waiting_for_idle || game_running; }
+    void set_background_pause(bool game, bool waiting);
     content_progress analysis_progress() const { return progress; }
     QString content_status() const;
     void pause_content(bool paused);
@@ -165,7 +176,8 @@ public:
     void search(const QString &text, quint64 request, QObject *receiver, file_search_callback completed,
                 std::shared_ptr<std::atomic<quint64>> field_generation, const QHash<QString, usage_record> &usage = {},
                 const QStringList &tags = {}, bool favorites_only = false, int limit = 30, int sort_mode = 0,
-                file_search_target target = file_search_target::names, file_search_callback preview = {});
+                file_search_target target = file_search_target::names, file_search_callback preview = {},
+                image_sample sample = {});
     static QVector<file_match> filter_matches(const QString &text, QVector<file_match> matches);
     static int compare_file_order(const QString &left_extension, qint64 left_added, const QString &right_extension,
                                   qint64 right_added, int sort_mode);

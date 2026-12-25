@@ -111,6 +111,11 @@ QIcon appearance::icon(const QString &name, const QColor &requested_color, const
         painter.drawPolyline(QPolygonF{QPointF(13, 3), QPointF(21, 3), QPointF(21, 11)});
         painter.drawLine(QPointF(21, 3), QPointF(10, 14));
         painter.drawPolyline(QPolygonF{QPointF(9, 5), QPointF(3, 5), QPointF(3, 21), QPointF(19, 21), QPointF(19, 15)});
+    } else if (name == "image") {
+        painter.drawRoundedRect(QRectF(3, 4, 18, 16), 2, 2);
+        painter.drawEllipse(QPointF(8, 9), 1.5, 1.5);
+        painter.drawPolyline(
+            QPolygonF{QPointF(4, 18), QPointF(9, 13), QPointF(12, 16), QPointF(17, 10), QPointF(21, 14)});
     } else if (name == "file") {
         painter.drawPolyline(QPolygonF{QPointF(14, 3), QPointF(14, 9), QPointF(20, 9)});
         painter.drawPolygon(QPolygonF{QPointF(4, 3), QPointF(14, 3), QPointF(20, 9), QPointF(20, 21), QPointF(4, 21)});

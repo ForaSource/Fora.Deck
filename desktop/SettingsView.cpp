@@ -33,6 +33,8 @@
 #include "ai_service.h"
 #include "ApplicationPaths.h"
 #include "ContentModels.h"
+#include "ContentOcr.h"
+#include "ContentSpeech.h"
 #include "ContentVideo.h"
 #include "ContentWorker.h"
 #include "DesktopService.h"
@@ -770,6 +772,45 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
                         "caption");
     basic->setVisible(!files->is_enabled() && !folders->count());
     selection_layout->addWidget(basic);
+    settings_section(layout, QCoreApplication::translate("Fora.Deck", "Search sources"));
+    checkbox(widget, *context.settings, "content/documents", QCoreApplication::translate("Fora.Deck", "Document text"),
+             true);
+    checkbox(widget, *context.settings, "content/photos",
+             QCoreApplication::translate("Fora.Deck", "Photo descriptions"), true);
+    checkbox(widget, *context.settings, "content/video", QCoreApplication::translate("Fora.Deck", "Video scenes"),
+             true);
+    checkbox(widget, *context.settings, "content/ocr", QCoreApplication::translate("Fora.Deck", "Text in images (OCR)"),
+             false);
+    layout->addWidget(label(content_ocr::available()
+                                ? content_ocr::engine()
+                                : QCoreApplication::translate("Fora.Deck", "No local OCR engine found."),
+                            "caption"));
+    checkbox(widget, *context.settings, "content/speech",
+             QCoreApplication::translate("Fora.Deck", "Speech in audio and video"), false);
+    auto *speech_model = new QLineEdit(context.settings->value("content/speech_model").toString());
+    speech_model->setObjectName("speech_model");
+    speech_model->setReadOnly(true);
+    speech_model->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Local Whisper model"));
+    auto *choose_model = button(QCoreApplication::translate("Fora.Deck", "Choose Whisper model"));
+    auto *speech_note = label({}, "caption");
+    const auto refresh_speech = [=] {
+        speech_note->setText(
+            content_speech::available(speech_model->text())
+                ? QCoreApplication::translate("Fora.Deck", "Speech recognition is ready. Processing stays local.")
+                : QCoreApplication::translate("Fora.Deck",
+                                              "Requires FFmpeg, whisper-cli and a local multilingual model (.bin)."));
+    };
+    QObject::connect(choose_model, &QPushButton::clicked, widget, [=] {
+        const auto path = QFileDialog::getOpenFileName(widget, choose_model->text(), {}, "Whisper (*.bin)");
+        if (!path.isEmpty()) {
+            speech_model->setText(path);
+            refresh_speech();
+        }
+    });
+    layout->addWidget(speech_model);
+    settings_actions(layout, {choose_model});
+    layout->addWidget(speech_note);
+    refresh_speech();
     settings_section(layout, QCoreApplication::translate("Fora.Deck", "Photos and videos"));
     const auto size = QLocale{}.formattedDataSize(model->download_bytes(), 2);
     auto *description = label(QCoreApplication::translate("Fora.Deck", "SigLIP 2 Base 224 · CPU · %1").arg(size));
@@ -795,6 +836,42 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
     auto *remove = button(QCoreApplication::translate("Fora.Deck", "Remove model"));
     settings_actions(layout, {download, cancel, remove});
     settings_section(layout, QCoreApplication::translate("Fora.Deck", "Content index"));
+    QList<QPair<QString, QVariant>> policies{
+        {QCoreApplication::translate("Fora.Deck", "In the background"), "background"},
+        {QCoreApplication::translate("Fora.Deck", "Manually"), "manual"}};
+#ifdef Q_OS_WIN
+    policies.append({QCoreApplication::translate("Fora.Deck", "After 5 minutes of inactivity"), "idle"});
+#endif
+    choices(widget, *context.settings, "content/policy", QCoreApplication::translate("Fora.Deck", "When to index"),
+            policies, "background");
+    const auto selected_games = context.settings->value("content/games").toStringList();
+    auto *games = new QListWidget;
+    games->setObjectName("smart_search_games");
+    games->setProperty("setting_key", "content/games");
+    games->setFixedHeight(appearance::scaled(*context.settings, 96));
+    games->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Pause while these applications are running"));
+    for (const auto &app : service->catalog().applications) {
+        const auto id = QString::number(app.id);
+        auto *item = new QListWidgetItem(app.name, games);
+        item->setData(Qt::UserRole, id);
+        item->setCheckState(selected_games.contains(id) ? Qt::Checked : Qt::Unchecked);
+        if (Application::target_kind(app) == "steam")
+            item->setText(app.name + QStringLiteral(" · Steam"));
+    }
+    auto *show_games = new SettingsCheckBox(games->accessibleName());
+    show_games->setChecked(!selected_games.isEmpty());
+    games->setVisible(show_games->isChecked());
+    layout->addWidget(show_games);
+    layout->addWidget(games);
+    QObject::connect(show_games, &QCheckBox::toggled, games, &QWidget::setVisible);
+    auto *quota = new QSpinBox;
+    quota->setObjectName("smart_search_quota");
+    quota->setProperty("setting_key", "content/quota");
+    quota->setRange(1, 256);
+    quota->setValue(context.settings->value("content/quota", 4).toInt());
+    setting_field(layout, QCoreApplication::translate("Fora.Deck", "Index limit (GiB)"), quota);
+    auto *storage = label({}, "caption");
+    layout->addWidget(storage);
     auto *status = label({}, "caption");
     status->setObjectName("smart_search_status");
     layout->addWidget(status);
@@ -831,6 +908,9 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
                           "Fora.Deck",
                           "Download from Hugging Face to this profile. Allow 1.5 GiB of free space plus the index."));
         status->setText(files->content_status());
+        storage->setText(
+            QCoreApplication::translate("Fora.Deck", "Index on disk: %1")
+                .arg(QLocale{}.formattedDataSize(content_index::bytes_used(files->analysis_scope().database))));
         pause->setText(files->content_paused() ? QCoreApplication::translate("Fora.Deck", "Resume indexing")
                                                : QCoreApplication::translate("Fora.Deck", "Pause indexing"));
         pause->setEnabled(writable && files->content_available());
@@ -1443,6 +1523,15 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                 values.insert(key, spin->value());
             }
             if (auto *list = qobject_cast<QListWidget *>(control)) {
+                if (key == "content/games") {
+                    QStringList ids;
+                    if (!list->isHidden())
+                        for (int i = 0; i < list->count(); ++i)
+                            if (list->item(i)->checkState() == Qt::Checked)
+                                ids.append(list->item(i)->data(Qt::UserRole).toString());
+                    values.insert(key, ids);
+                    continue;
+                }
                 QStringList paths;
                 QVariantMap volumes;
                 const bool automatic = key == "content/roots" && !values.value("content/limited").toBool();
@@ -1483,6 +1572,8 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                 values.insert(key, value);
             }
         }
+        if (const auto *model = dialog->findChild<QLineEdit *>("speech_model"))
+            values.insert("content/speech_model", model->text());
         if (values.contains("content/roots"))
             values.insert("content/binding", profile_settings::profile_identity(service->settings));
         if (values.value("content/enabled").toBool() && !values.value("content/roots").toStringList().isEmpty() &&
@@ -1579,14 +1670,13 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             show_error(QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
             return;
         }
-        if (previous.value("files/roots") != values.value("files/roots") ||
+        bool content_changed = false;
+        for (auto it = values.cbegin(); it != values.cend(); ++it)
+            if (it.key().startsWith("content/") && previous.value(it.key()) != it.value())
+                content_changed = true;
+        if (content_changed || previous.value("files/roots") != values.value("files/roots") ||
             previous.value("files/exclusions") != values.value("files/exclusions") ||
-            previous.value("files/mode") != values.value("files/mode") ||
-            previous.value("content/enabled") != values.value("content/enabled") ||
-            previous.value("content/limited") != values.value("content/limited") ||
-            previous.value("content/roots") != values.value("content/roots") ||
-            previous.value("content/volumes") != values.value("content/volumes") ||
-            previous.value("content/binding") != values.value("content/binding"))
+            previous.value("files/mode") != values.value("files/mode"))
             service->apply_file_settings();
         if (!ai_changes.isEmpty())
             if (auto *ai = context.window->findChild<AiService *>(QString{}, Qt::FindDirectChildrenOnly))

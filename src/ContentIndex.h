@@ -8,11 +8,29 @@
 struct content_scope;
 struct file_match;
 
+struct content_features {
+    bool photos = true;
+    bool video = true;
+    bool documents = true;
+    bool ocr = false;
+    QString speech_model{};
+    qint64 quota_bytes = 4LL * 1024 * 1024 * 1024;
+};
+
+struct image_sample {
+    QString path{};
+    qint64 size = -1;
+    qint64 modified = 0;
+    bool external = false;
+    bool operator==(const image_sample &) const = default;
+};
+
 struct content_progress {
     qint64 ready = 0;
     qint64 skipped = 0;
     qint64 total = 0;
     qint64 reused = 0;
+    bool quota_reached = false;
 };
 
 // A rebuildable cache. The ordinary file index remains authoritative for every read.
@@ -23,13 +41,16 @@ struct frame {
     QVector<float> vector;
 };
 using encoder = std::function<QVector<frame>(const QString &)>;
+using video_encoder = std::function<QVector<frame>(const QString &, QVector<frame> &)>;
 bool supported(const QString &path);
 using progress_callback = std::function<void(const content_progress &)>;
 bool exists(const QString &database);
 bool has_visuals(const QString &database);
+qint64 bytes_used(const QString &database);
+QVector<float> sample_vector(const content_scope &area, const image_sample &sample);
 bool clear(const QString &database);
 content_progress refresh(const content_scope &area, const encoder &encode, const cancellation &cancelled,
-                         const progress_callback &progress);
+                         const progress_callback &progress, const video_encoder &encode_video = {});
 QVector<file_match> find(const content_scope &area, const QVector<float> &query, float threshold, int limit,
                          const std::function<bool(file_match &)> &filter, const cancellation &cancelled,
                          const QString &phrase = {});

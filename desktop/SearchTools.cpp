@@ -315,12 +315,22 @@ QWidget *file_search_switch(DesktopService &service, QWidget *parent) {
     target->addItem(QCoreApplication::translate("Fora.Deck", "Everywhere"), "everywhere");
     target->addItem(QCoreApplication::translate("Fora.Deck", "By name"), "names");
     target->addItem(QCoreApplication::translate("Fora.Deck", "By content"), "content");
+    target->addItem(QCoreApplication::translate("Fora.Deck", "Photos"), "photos");
+    target->addItem(QCoreApplication::translate("Fora.Deck", "Video scenes"), "video");
+    target->addItem(QCoreApplication::translate("Fora.Deck", "Document text"), "documents");
+    target->addItem(QCoreApplication::translate("Fora.Deck", "Text in images"), "ocr");
+    target->addItem(QCoreApplication::translate("Fora.Deck", "Speech"), "speech");
     layout->addWidget(target);
     QObject::connect(target, &QComboBox::currentIndexChanged, segments, [target, &service] {
         const auto value = target->currentData();
-        service.set_file_target(value == "names"     ? file_search_target::names
-                                : value == "content" ? file_search_target::content
-                                                     : file_search_target::everywhere);
+        service.set_file_target(value == "names"       ? file_search_target::names
+                                : value == "photos"    ? file_search_target::photos
+                                : value == "video"     ? file_search_target::video
+                                : value == "documents" ? file_search_target::documents
+                                : value == "ocr"       ? file_search_target::ocr
+                                : value == "speech"    ? file_search_target::speech
+                                : value == "content"   ? file_search_target::content
+                                                       : file_search_target::everywhere);
     });
     const auto refresh = [=, &service] {
         const bool enabled = service.files->is_enabled();
@@ -332,9 +342,14 @@ QWidget *file_search_switch(DesktopService &service, QWidget *parent) {
         const QSignalBlocker blocker(target);
         target->setVisible(service.searching_files() && service.files->content_available());
         const auto current = service.file_target();
-        target->setCurrentIndex(target->findData(current == file_search_target::names     ? "names"
-                                                 : current == file_search_target::content ? "content"
-                                                                                          : "everywhere"));
+        target->setCurrentIndex(target->findData(current == file_search_target::names       ? "names"
+                                                 : current == file_search_target::photos    ? "photos"
+                                                 : current == file_search_target::video     ? "video"
+                                                 : current == file_search_target::documents ? "documents"
+                                                 : current == file_search_target::ocr       ? "ocr"
+                                                 : current == file_search_target::speech    ? "speech"
+                                                 : current == file_search_target::content   ? "content"
+                                                                                            : "everywhere"));
     };
     QObject::connect(applications, &QPushButton::clicked, &service, [&service] { service.set_searching_files(false); });
     QObject::connect(files, &QPushButton::clicked, &service, [&service] { service.set_searching_files(true); });

@@ -10,6 +10,7 @@
 
 #include "content_search_fixture.h"
 #include "ContentModels.h"
+#include "ContentOcr.h"
 #include "ContentWorker.h"
 #include "FileManager.h"
 
@@ -57,6 +58,39 @@ QVector<file_match> find_files(FileManager &manager, const QString &text, int li
 class ContentFormatsTest : public QObject {
     Q_OBJECT
 private slots:
+    void ocr_without_visual_model() {
+        if (!qEnvironmentVariableIsSet("FORADECK_TEST_OCR"))
+            QSKIP("Set FORADECK_TEST_OCR to exercise a local OCR engine.");
+        QVERIFY(content_ocr::available());
+        QTemporaryDir directory(QDir::current().filePath("text-image-XXXXXX"));
+        const auto root = directory.filePath("photos");
+        QVERIFY(QDir().mkpath(root));
+        QImage screenshot(750, 150, QImage::Format_RGB32);
+        screenshot.fill(Qt::white);
+        QPainter painter(&screenshot);
+        const int font = QFontDatabase::addApplicationFont(QFINDTESTDATA("../assets/fonts/inter-regular.ttf"));
+        QVERIFY(font >= 0);
+        painter.setFont(QFont(QFontDatabase::applicationFontFamilies(font).first(), 34));
+        painter.drawText(screenshot.rect(), Qt::AlignCenter, "Error LNK2019");
+        painter.end();
+        const auto source = root + "/004.png";
+        QVERIFY(screenshot.save(source));
+        QVERIFY(content_ocr::extract(source, [] { return true; }).isEmpty());
+        content_settings options{true, {root}};
+        options.features.photos = false;
+        options.features.ocr = true;
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::basic, {}, excluded_from_scan(root), options);
+        QTRY_VERIFY_WITH_TIMEOUT(files.analysis_progress().ready + files.analysis_progress().skipped > 0, 30000);
+        QCOMPARE(files.analysis_progress().ready, 1);
+        const auto hits = find_files(files, "LNK2019");
+        QCOMPARE(hits.value(0).name, QString("004.png"));
+        QVERIFY(hits.front().excerpt.contains("LNK2019"));
+        options.features.ocr = false;
+        files.configure(file_search_mode::basic, {}, excluded_from_scan(root), options);
+        QVERIFY(find_files(files, "LNK2019").isEmpty());
+    }
+
     void restart_reuses_documents_and_checks_missing_links() {
         QTemporaryDir directory(QDir::current().filePath("restart-XXXXXX"));
         QVERIFY(directory.isValid());
@@ -89,13 +123,77 @@ private slots:
         QVERIFY(scans.isEmpty());
     }
 
+    void manual_pause_survives_game_exit() {
+        QTemporaryDir directory(QDir::current().filePath("pause-check-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("notes");
+        QVERIFY(QDir().mkpath(root));
+        QVERIFY(write_file(root + "/1.txt", "cached record"));
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::basic, {}, excluded_from_scan(root), {true, {root}});
+        QTRY_COMPARE_WITH_TIMEOUT(files.analysis_progress().ready, 1, 20000);
+        files.set_background_pause(true, false);
+        files.pause_content(true);
+        files.set_background_pause(false, false);
+        QVERIFY(files.content_paused());
+        QCOMPARE(find_files(files, "cached record").size(), 1);
+        files.set_background_pause(false, true);
+        files.pause_content(false);
+        QVERIFY(files.background_paused());
+        files.set_background_pause(false, false);
+        QVERIFY(!files.background_paused());
+        QTRY_COMPARE_WITH_TIMEOUT(files.analysis_progress().reused, 1, 10000);
+    }
+
+    void moments_are_grouped_and_resume_after_interruption() {
+        QTemporaryDir directory(QDir::current().filePath("scene-check-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("clips");
+        QVERIFY(QDir().mkpath(root));
+        QVERIFY(write_file(root + "/000.mp4", "test fixture for controlled decoder"));
+        FileManager files(directory.filePath("profile"));
+        QSignalSpy indexed(&files, &FileManager::index_refreshed);
+        files.configure(file_search_mode::basic, {}, excluded_from_scan(root), {true, {root}, true});
+        QTRY_VERIFY_WITH_TIMEOUT(!indexed.isEmpty(), 20000);
+        auto scope = files.analysis_scope();
+        bool stop = false;
+        bool resumed = false;
+        QVector<float> vector(ContentWorker::dimensions);
+        vector[0] = 1;
+        const auto encode = [&](const QString &, QVector<content_index::frame> &partial) {
+            if (partial.isEmpty()) {
+                partial.append({1000, vector});
+                stop = true;
+                return QVector<content_index::frame>{};
+            }
+            resumed = true;
+            partial += QVector<content_index::frame>{{4500, vector}, {20000, vector}, {40000, vector}};
+            return partial;
+        };
+        const auto update = [&] {
+            return content_index::refresh(scope, {}, [&] { return stop; }, [](auto) {}, encode);
+        };
+        scope.features.quota_bytes = 1;
+        QVERIFY(update().quota_reached);
+        scope.features.quota_bytes = 10000000;
+        QCOMPARE(update().ready, 0);
+        QVERIFY(stop);
+        stop = false;
+        QCOMPARE(update().ready, 1);
+        QVERIFY(resumed);
+        const auto matches =
+            content_index::find(scope, vector, 0.5f, 1, [](auto &) { return true; }, [] { return false; });
+        QCOMPARE(matches.size(), 1);
+        QCOMPARE(matches.front().moments, (QVector<qint64>{1000, 20000, 40000}));
+    }
+
     void documents_without_a_model() {
         QTemporaryDir directory(QDir::current().filePath("docs-test-XXXXXX"));
         QVERIFY(directory.isValid());
         const auto root = directory.filePath("documents");
         QVERIFY(QDir().mkpath(root + "/node_modules"));
         QVERIFY(write_file(root + "/001.txt", QStringLiteral("Первая строка\nПлан поездки в Казань").toUtf8()));
-        QVERIFY(write_file(root + "/002.md", "# Purple meadow\n\nmore words"));
+        QVERIFY(write_file(root + "/002.md", "# Purple meadow\n\nmore words\nC++ reference and foo_bar.cpp"));
         QVERIFY(write_file(root + "/003.csv", "town,value\nMadrid,750"));
         QVERIFY(write_file(root + "/004.srt", "1\n00:00:01,000 --> 00:00:04,000\nOpening credits\n"));
         QVERIFY(write_file(root + "/005.txt", QByteArray::fromHex("fffe10044004310443043704")));
@@ -114,6 +212,8 @@ private slots:
             QVERIFY(painter.isActive());
             painter.setFont(QFont(QFontDatabase::applicationFontFamilies(font).first(), 14));
             painter.drawText(100, 300, "First page");
+            QVERIFY(pdf.newPage());
+            painter.drawText(100, 300, "Second page");
             QVERIFY(pdf.newPage());
             painter.drawText(100, 300, "Lemon orchard");
         }
@@ -156,9 +256,16 @@ private slots:
             QCOMPARE(QFileInfo(hits.front().name).baseName().toInt(), i + 1);
         }
         QCOMPARE(find_files(files, "750 .csv").value(0).name, QString("003.csv"));
+        QCOMPARE(find_files(files, "Lemon orchard").value(0).text_position, 3);
+        QCOMPARE(find_files(files, QStringLiteral("Казань")).value(0).text_position, 2);
+        QCOMPARE(find_files(files, QStringLiteral("поставку")).value(0).text_position, 1);
         QVERIFY(find_files(files, QStringLiteral("\"поездки План\"")).isEmpty());
         QCOMPARE(find_files(files, QStringLiteral("\"План поездки\"")).value(0).name, QString("001.txt"));
         QVERIFY(find_files(files, "\"purple words\"").isEmpty());
+        QVERIFY(find_files(files, "\"foo bar cpp\"").isEmpty());
+        QCOMPARE(find_files(files, "foo_bar.cpp").value(0).name, QString("002.md"));
+        QCOMPARE(find_files(files, "\"C++\"").value(0).name, QString("002.md"));
+        QVERIFY(find_files(files, "\"C--\"").isEmpty());
         QCOMPARE(find_files(files, QStringLiteral("вечер .rtf")).value(0).name, QString("011.rtf"));
         QVERIFY(find_files(files, "hiddenmarker").isEmpty());
         files.update_metadata(root + "/006.docx", {"work"}, true);
@@ -187,6 +294,7 @@ private slots:
         for (const auto &hit : hits) {
             names.append(hit.name);
             QCOMPARE(hit.moment_ms, 5000);
+            QCOMPARE(hit.moments, QVector<qint64>{5000});
         }
         names.sort();
         QCOMPARE(names, QDir(root).entryList(QDir::Files, QDir::Name));

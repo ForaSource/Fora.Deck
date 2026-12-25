@@ -24,6 +24,10 @@ for a preverified local copy. The same build file pins PDFium and miniz for PDF 
 Use `-DFETCHCONTENT_SOURCE_DIR_PDFIUM=...` and `-DFETCHCONTENT_SOURCE_DIR_MINIZ=...` for their extracted trees.
 `-DFORADECK_ENABLE_SMART_SEARCH=OFF` omits those libraries and the model runtime. Plain text and basic RTF
 remain available. Video analysis requires an FFmpeg executable on PATH at runtime.
+FFplay enables playback at a timestamp, with FFprobe for stream timing. Speech recognition also needs
+whisper-cli and a compatible local model. Windows OCR uses the system runtime and installed language packs.
+The Tesseract fallback looks under Program Files on Windows and `/usr/bin` on Linux.
+These external executables and language packs are optional and are not bundled.
 The model is downloaded separately from Settings. Building and running the regular tests do not fetch weights.
 
 ## Windows

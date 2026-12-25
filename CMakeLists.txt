@@ -144,6 +144,8 @@ add_library(foradeck_core STATIC
         src/ContentModels.h src/ContentModels.cpp
         src/ContentIndex.h src/ContentIndex.cpp
         src/ContentDocuments.h src/ContentDocuments.cpp
+        src/ContentOcr.h src/ContentOcr.cpp
+        src/ContentSpeech.h src/ContentSpeech.cpp
         src/ContentVideo.h src/ContentVideo.cpp
         src/ContentWorker.h src/ContentWorker.cpp
         src/Manager.cpp
@@ -173,7 +175,7 @@ if(WIN32)
             NOMINMAX WIN32_LEAN_AND_MEAN
             WINVER=0x0A00 _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000000
     )
-    target_link_libraries(foradeck_core PUBLIC version shell32 advapi32 ole32 uuid PRIVATE cfgmgr32)
+    target_link_libraries(foradeck_core PUBLIC version shell32 advapi32 ole32 uuid PRIVATE cfgmgr32 runtimeobject)
 else()
     target_sources(foradeck_core PRIVATE
             src/Linux/Application.cpp

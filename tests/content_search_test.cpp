@@ -155,6 +155,13 @@ private slots:
         const auto refresh = [&] { return content_index::refresh(scope, encode, cancelled, [](const auto &) {}); };
         QCOMPARE(refresh().ready, 3);
         QCOMPARE(calls, 3);
+        const QFileInfo original(root + "/01.png");
+        const image_sample sample{FileManager::saved_path_identity(original.filePath()), original.size(),
+                                  original.lastModified().toMSecsSinceEpoch()};
+        QCOMPARE(content_index::sample_vector(scope, sample), unit_vector());
+        auto restricted = scope;
+        restricted.exclusions << sample.path;
+        QVERIFY(content_index::sample_vector(restricted, sample).isEmpty());
         manager.update_metadata(root + "/01.png", {"red"}, true);
         QCOMPARE(refresh().ready, 3);
         QCOMPARE(calls, 3);

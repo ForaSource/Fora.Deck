@@ -1859,6 +1859,22 @@
 <context>
     <name>FileManager</name>
     <message>
+        <source>Manual mode. Resume indexing for one pass.</source>
+        <translation>Ручной режим. Возобновите индексацию для одного прохода.</translation>
+    </message>
+    <message>
+        <source>Waiting for the selected applications to close.</source>
+        <translation>Индексация продолжится после закрытия выбранных приложений.</translation>
+    </message>
+    <message>
+        <source>Waiting for five minutes of inactivity.</source>
+        <translation>Ожидание пяти минут бездействия.</translation>
+    </message>
+    <message>
+        <source>Index size limit reached. Raise the limit or clear the index.</source>
+        <translation>Индекс достиг ограничения по размеру. Увеличьте лимит или очистите индекс.</translation>
+    </message>
+    <message>
         <source>Clearing the content index…</source>
         <translation>Очищаем индекс содержимого…</translation>
     </message>
@@ -1925,6 +1941,134 @@
 </context>
 <context>
     <name>Fora.Deck</name>
+    <message>
+        <source>In the background</source>
+        <translation>В фоне</translation>
+    </message>
+    <message>
+        <source>Manually</source>
+        <translation>Вручную</translation>
+    </message>
+    <message>
+        <source>After 5 minutes of inactivity</source>
+        <translation>После 5 минут бездействия</translation>
+    </message>
+    <message>
+        <source>When to index</source>
+        <translation>Когда индексировать</translation>
+    </message>
+    <message>
+        <source>Pause while these applications are running</source>
+        <translation>Приостанавливать при запуске выбранных приложений</translation>
+    </message>
+    <message>
+        <source>Search sources</source>
+        <translation>Где искать</translation>
+    </message>
+    <message>
+        <source>Document text</source>
+        <translation>Текст документов</translation>
+    </message>
+    <message>
+        <source>Photo descriptions</source>
+        <translation>Сюжеты фотографий</translation>
+    </message>
+    <message>
+        <source>Video scenes</source>
+        <translation>Сцены в видео</translation>
+    </message>
+    <message>
+        <source>Text in images (OCR)</source>
+        <translation>Текст на изображениях (OCR)</translation>
+    </message>
+    <message>
+        <source>No local OCR engine found.</source>
+        <translation>Распознавание текста на этом устройстве недоступно.</translation>
+    </message>
+    <message>
+        <source>Speech in audio and video</source>
+        <translation>Речь в аудио и видео</translation>
+    </message>
+    <message>
+        <source>Local Whisper model</source>
+        <translation>Локальная модель Whisper</translation>
+    </message>
+    <message>
+        <source>Choose Whisper model</source>
+        <translation>Выбрать модель Whisper</translation>
+    </message>
+    <message>
+        <source>Speech recognition is ready. Processing stays local.</source>
+        <translation>Распознавание речи доступно. Обработка выполняется на компьютере.</translation>
+    </message>
+    <message>
+        <source>Requires FFmpeg, whisper-cli and a local multilingual model (.bin).</source>
+        <translation>Нужны FFmpeg, whisper-cli и локальная многоязычная модель (.bin).</translation>
+    </message>
+    <message>
+        <source>Index limit (GiB)</source>
+        <translation>Размер индекса до (ГиБ)</translation>
+    </message>
+    <message>
+        <source>Index on disk: %1</source>
+        <translation>Индекс на диске — %1</translation>
+    </message>
+    <message>
+        <source>Photos</source>
+        <translation>Фотографии</translation>
+    </message>
+    <message>
+        <source>Text in images</source>
+        <translation>Текст на изображениях</translation>
+    </message>
+    <message>
+        <source>Speech</source>
+        <translation>Речь</translation>
+    </message>
+    <message>
+        <source>Choose sample image</source>
+        <translation>Выбрать образец</translation>
+    </message>
+    <message>
+        <source>Remove sample image</source>
+        <translation>Убрать образец</translation>
+    </message>
+    <message>
+        <source>Similar image</source>
+        <translation>Похожее изображение</translation>
+    </message>
+    <message>
+        <source>Speech at %1</source>
+        <translation>Речь · %1</translation>
+    </message>
+    <message>
+        <source>Page %1</source>
+        <translation>Страница %1</translation>
+    </message>
+    <message>
+        <source>Paragraph %1</source>
+        <translation>Абзац %1</translation>
+    </message>
+    <message>
+        <source>Line %1</source>
+        <translation>Строка %1</translation>
+    </message>
+    <message>
+        <source>Find similar</source>
+        <translation>Найти похожие</translation>
+    </message>
+    <message>
+        <source>Copy excerpt</source>
+        <translation>Скопировать фрагмент</translation>
+    </message>
+    <message>
+        <source>Play from %1</source>
+        <translation>Смотреть с %1</translation>
+    </message>
+    <message>
+        <source>Copy time %1</source>
+        <translation>Скопировать время %1</translation>
+    </message>
     <message>
         <source>Some folders are unavailable or have moved. Select them again to allow indexing.</source>
         <translation>Некоторые папки перемещены или недоступны. Выберите их заново, чтобы разрешить индексацию.</translation>

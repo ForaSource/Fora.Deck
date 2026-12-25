@@ -5101,6 +5101,8 @@ private slots:
         QVERIFY(other.isValid());
         const auto example = qEnvironmentVariable("FORADECK_TEST_PLANE");
         const auto plane = other.filePath("777-2.bmp");
+        const auto copy = other.filePath("0458.png");
+        QVERIFY(QImage(photos + "/0332.jpg").scaledToWidth(240, Qt::SmoothTransformation).save(copy));
         if (!example.isEmpty())
             QVERIFY(QFile::copy(example, plane));
         QFile note(other.filePath("1928.txt"));
@@ -5115,6 +5117,19 @@ private slots:
         const auto allowed = FileManager::saved_path_identity(root);
         excluded.removeIf(
             [&](const auto &volume) { return allowed.startsWith(volume.endsWith('/') ? volume : volume + '/'); });
+        // Keep the Basic drive-level scan away from unrelated folders on the fixture volume.
+        for (const auto &volume : FileManager::volume_roots()) {
+            if (!allowed.startsWith(volume.endsWith('/') ? volume : volume + '/'))
+                continue;
+            for (const auto &child : QDir(volume).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot)) {
+                const auto key = FileManager::saved_path_identity(child.absoluteFilePath());
+                if (allowed != key && !allowed.startsWith(key + '/'))
+                    excluded.append(key);
+                else if (child.isDir() && allowed != key)
+                    for (const auto &file : QDir(key).entryInfoList(QDir::Files))
+                        excluded.append(file.absoluteFilePath());
+            }
+        }
         for (const auto location :
              {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
             excluded.append(QStandardPaths::writableLocation(location));
@@ -5130,11 +5145,12 @@ private slots:
         auto *folders = dialog->findChild<QListWidget *>("smart_search_roots");
         QVERIFY(folders);
         QCOMPARE(folders->count(), 0);
+        capture_widget(dialog, "smart-search-settings.png");
         QVERIFY(service.files->analysis_scope().roots.isEmpty());
         dialog->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save)->click();
         QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
         QTRY_VERIFY_WITH_TIMEOUT(service.files->content_available(), 10000);
-        QTRY_VERIFY_WITH_TIMEOUT(service.files->analysis_progress().ready >= (video ? 6 : 5) + !example.isEmpty(),
+        QTRY_VERIFY_WITH_TIMEOUT(service.files->analysis_progress().ready >= (video ? 7 : 6) + !example.isEmpty(),
                                  60000);
         QVERIFY(!service.settings.value("content/binding").toString().isEmpty());
         service.set_searching_files(true);
@@ -5158,6 +5174,14 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(service.selected_file(), photo, 30000);
         QVERIFY(library->model()->index(0, 0).data().toString().contains("0332.jpg"));
         capture_widget(desktop.window.get(), "smart-search-library.png");
+        library->find_similar(photo);
+        QTRY_COMPARE_WITH_TIMEOUT(service.selected_file(), FileManager::saved_path_identity(copy), 30000);
+        QVERIFY(!library->model()->index(0, 0).data().toString().contains("0332.jpg"));
+        auto *sample = input->findChild<QAction *>("search_by_image");
+        QVERIFY(sample);
+        sample->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(service.selected_file(), photo, 30000);
+        QCOMPARE(input->text(), QStringLiteral("собака с воздушным шариком .jpg"));
         input->setText(QStringLiteral("перенесли на пятницу .txt"));
         QTRY_COMPARE(service.selected_file(), FileManager::saved_path_identity(note.fileName()));
         QVERIFY(service.file_match_detail().contains(QStringLiteral("перенесли")));

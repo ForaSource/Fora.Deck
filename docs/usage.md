@@ -232,24 +232,36 @@ Search for words in a document or describe a photo or video scene in English or 
    Put `photo`, `фото`, `video` or `видео` before or after a description to narrow the visual matches.
    Enclose document text in double quotes to search for consecutive words in order.
 4. **Everywhere** combines names and contents. **By content** restricts descriptions and text to indexed content.
-   **By name** uses filename search. Both windows share the choice. Masks, paths and filters without a
-   description keep their usual behavior. Recommended order uses relevance for content matches.
+   **By name** uses filename search. Both windows also have filters for photos, video scenes, documents,
+   recognized text and speech. Enable the corresponding source in **Smart search** before filtering by it.
+   Masks, paths and filters without a description keep their usual behavior.
 
 | Source | What you can find |
 | --- | --- |
-| Documents | Words in TXT, Markdown, CSV, TSV, SRT, VTT, basic RTF, DOCX, PPTX, XLSX, ODT, ODP, ODS, ODG, EPUB and PDFs with a text layer. Results show a short excerpt. Text search matches words and word prefixes across the document. |
-| Photos | Visual descriptions in JPEG, PNG, GIF, BMP, WebP, TIFF, HEIC, HEIF and AVIF when the relevant Qt image decoder is available. Animated images use the first frame. |
-| Videos | Scenes in MP4, MKV, MOV, M4V, AVI, WebM, WMV, MPG, MPEG, M2TS, FLV, OGV and 3GP when the installed FFmpeg supports the codecs. The result shows the best frame's time. Opening the file uses your default player. |
+| Documents | Words and word prefixes in TXT, Markdown, CSV, TSV, SRT, VTT, basic RTF, DOCX, PPTX, XLSX, ODT, ODP, ODS, ODG, EPUB and PDFs with a text layer. The excerpt identifies the first matching page, paragraph or extracted line. Use **Copy excerpt** from the result menu. |
+| Photos | Visual descriptions in JPEG, PNG, GIF, BMP, WebP, TIFF, HEIC, HEIF and AVIF when the relevant Qt image decoder is available. Animated images use the first frame. Use **Find similar** on an indexed photo, or choose a sample from the search field. The latter processes one local file without adding its folder. Click the sample again to return to the previous query. |
+| Videos | Scenes in MP4, MKV, MOV, M4V, AVI, WebM, WMV, MPG, MPEG, M2TS, FLV, OGV and 3GP when the installed FFmpeg supports the codecs. The library lists up to three moments per video. Quick search shows the strongest one. Right-click for timestamps, **Copy time** and, with FFplay installed, **Play from**. **Open** still uses your default player. |
+| Text in images | Turn on **Text in images (OCR)** to read screenshots locally. This works independently of photo descriptions, using Windows OCR or a system installation of Tesseract with English or Russian language data. |
+| Speech | Turn on **Speech in audio and video** and choose a local multilingual Whisper model for whisper-cli. Requires FFmpeg and whisper-cli on PATH. The engine processes the preferred audio track in videos and in MP3, WAV, FLAC, OGG, OPUS, M4A and AAC files. Speech playback starts up to one second before the match. |
 
-This prototype samples video about every five seconds, up to 1,440 frames per clip. Short scenes may be missed.
-Similar scenes can produce false matches. The first visual query loads the text encoder and may take a few seconds.
-There is no speech transcription or OCR. Scanned pages without text, protected files and older binary Office
+OCR and speech are optional and off by default. Recognized text is stored in the profile.
+The video decoder samples about every five seconds and at scene changes, skips similar consecutive frames
+and limits each pass to 1,440 sampled frames. Pausing saves completed frame vectors for the current video.
+FFprobe improves seeking in files with nonzero start times. Short scenes may be missed and
+similar scenes can produce false matches. The first visual query loads the text encoder and may take a few seconds.
+Scanned pages without text, protected files and older binary Office
 formats are skipped. The content index uses an allowlist that excludes source files, executables, libraries and
 unknown binaries. Plain text must be UTF-8 or Unicode with a byte-order mark. Large files may be skipped
 (8 MiB for plain text and RTF, 64 MiB for other documents or images, 40 megapixels per image,
 512 PDF pages and about two million characters per document).
 
 Files and queries stay on the computer. **Pause indexing** keeps existing results available.
+Background indexing is the default. Choose **Manually** and resume for one pass, or on Windows
+choose **After 5 minutes of inactivity**. You can pause while selected catalog applications are running.
+A manual pause remains in effect when the last application closes.
+The default index budget is 4 GiB. The limit is checked between files, so the final file and database
+journals can temporarily exceed it. The model is accounted for separately.
+Turning off a source hides its matches. Document text and visual vectors can remain on disk for reuse.
 **Clear content index** deletes the derived text and vectors and pauses indexing until you resume.
 Uncheck **Search file contents** and save to stop analysis and hide content matches. The selected folders
 are still available for filename searches. **Remove model** frees space separately. These actions leave

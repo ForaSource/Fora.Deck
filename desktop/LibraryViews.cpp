@@ -47,6 +47,7 @@
 
 #include "appearance.h"
 #include "Application.h"
+#include "ContentWorker.h"
 #include "DesktopService.h"
 #include "editors.h"
 #include "LibraryViews.h"
@@ -2272,6 +2273,7 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
     auto *file_icon = new QLabel;
     auto *file_name = label({}, "application_title");
     auto *file_status = label({}, "muted");
+    file_status->setTextFormat(Qt::PlainText);
     auto *file_identity = new QHBoxLayout;
     file_identity->setSpacing(12);
     file_identity->addWidget(file_icon, 0, Qt::AlignTop);
@@ -2282,6 +2284,14 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
     file_layout->addLayout(file_identity);
     auto *file_open = button(QCoreApplication::translate("Fora.Deck", "Open"), "primary", "file");
     file_layout->addWidget(file_open);
+    auto *similar = button(QCoreApplication::translate("Fora.Deck", "Find similar"), nullptr, "image");
+    similar->setObjectName("similar_from_details");
+    file_layout->addWidget(similar);
+    QObject::connect(similar, &QPushButton::clicked, file_contents, [=] {
+        if (service->selected_file_available())
+            if (auto *view = file_contents->window()->findChild<SearchResults *>("file_list"))
+                view->find_similar(service->selected_file());
+    });
     const auto selected_file_field = [=](const QString &caption) {
         file_layout->addWidget(label(caption, "muted"));
         auto *value = label({});
@@ -2431,6 +2441,10 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
             file_icon->setPixmap(image.pixmap(size, size));
             const bool enabled = !service->profile_busy() && !service->restart_required();
             file_open->setEnabled(enabled && details.available);
+            similar->setVisible(enabled && details.available && service->files->content_available() &&
+                                ContentWorker::supports_image(info.suffix().toLower()) &&
+                                service->files->analysis_scope().features.photos &&
+                                service->files->analysis_scope().allows(selected_path));
             file_copy->setEnabled(enabled);
             file_folder->setEnabled(enabled);
         }

@@ -78,6 +78,31 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
         if (settings.status() != QSettings::NoError)
             notify(QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
     });
+    auto *activity = new QTimer(this);
+    activity->setInterval(3000);
+    const auto refresh_activity = [this, activity] {
+        const auto games = settings.value("content/games").toStringList();
+        const bool idle_only = settings.value("content/policy").toString() == "idle";
+        const bool monitor = files->content_available() && (idle_only || !games.isEmpty());
+        if (monitor && !activity->isActive())
+            activity->start();
+        else if (!monitor)
+            activity->stop();
+        bool running = false;
+        if (monitor)
+            for (const auto &id : games)
+                if (const auto *app = model.find(id.toLongLong()); app && app->running) {
+                    running = true;
+                    break;
+                }
+#ifdef Q_OS_WIN
+        files->set_background_pause(running, monitor && idle_only && !desktop_platform::idle_for_indexing());
+#else
+        files->set_background_pause(running, false);
+#endif
+    };
+    connect(activity, &QTimer::timeout, this, refresh_activity);
+    connect(files, &FileManager::configuration_changed, this, refresh_activity);
     QTimer::singleShot(0, this, &DesktopService::apply_file_settings);
     startup_inventory_pending = settings.value("onboarding/completed", false).toBool();
     updates.set_channel(settings.value("updates/channel", "stable").toString());
@@ -653,12 +678,20 @@ bool DesktopService::limit_content_folders() const {
 
 void DesktopService::apply_file_settings() {
     const bool limited = limit_content_folders();
+    content_features features;
+    features.photos = settings.value("content/photos", true).toBool();
+    features.video = settings.value("content/video", true).toBool();
+    features.documents = settings.value("content/documents", true).toBool();
+    features.ocr = settings.value("content/ocr", false).toBool();
+    if (settings.value("content/speech", false).toBool())
+        features.speech_model = settings.value("content/speech_model").toString();
+    features.quota_bytes = qBound(1, settings.value("content/quota", 4).toInt(), 256) * 1024LL * 1024 * 1024;
     files->configure(FileManager::mode_from_setting(settings.value("files/mode", "off").toString()),
                      settings.value("files/roots").toStringList(), settings.value("files/exclusions").toStringList(),
                      {settings.value("content/enabled", true).toBool() && !application_paths::startup_check(),
                       limited ? approved_content_folders() : QStringList{},
                       settings.value("content/paused", false).toBool(), settings.value("content/volumes").toMap(),
-                      !limited});
+                      !limited, features, settings.value("content/policy").toString() == "manual"});
 }
 
 void DesktopService::set_file_target(file_search_target target) {

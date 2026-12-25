@@ -96,6 +96,9 @@ visual vectors and a local SQLite FTS5 index of document text in a separate data
 records to the current file index at query time. Document extraction and visual indexing run outside
 the filename and text-query queues. PDFium reads local PDF bytes, miniz reads selected Office and EPUB
 parts in memory, and an optional FFmpeg process supplies sampled frames and timestamps.
+[ContentOcr](../src/ContentOcr.cpp) reads bounded local images. [ContentSpeech](../src/ContentSpeech.cpp)
+feeds overlapping audio blocks to an external local recognizer. These opt-in sources use the same
+FTS index as documents and can be removed without recomputing image vectors.
 [ContentModels](../src/ContentModels.cpp) checks pinned downloads and [ContentWorker](../src/ContentWorker.cpp)
 loads the CPU runtime on demand. The desktop requests visual results explicitly. Other callers of
 `FileManager::search` retain name-only behavior by default.
