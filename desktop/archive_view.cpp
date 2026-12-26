@@ -413,6 +413,7 @@ class ArchiveView final : public QWidget {
     archive::folder album_source;
     archive::folder album_target;
     QPushButton *relocate;
+    QPushButton *relocate_files;
     QFutureWatcher<archive::report> worker;
     QFutureWatcher<bool> availability;
     QFutureWatcher<archive::folder> discovery;
@@ -509,8 +510,12 @@ class ArchiveView final : public QWidget {
             report.operation == task::verify ||
             (report.transferred && (report.operation == task::backup || report.operation == task::restore ||
                                     report.operation == task::resume));
-        relocate->setVisible(populated && transfer && (report.count(status::copied) || report.count(status::verified)));
+        const bool can_recover = populated && transfer && consent->isChecked() &&
+                                 (report.count(status::copied) || report.count(status::verified));
+        relocate->setVisible(can_recover);
         relocate->setEnabled(idle);
+        relocate_files->setVisible(can_recover && !service.files->saved_path_keys().isEmpty());
+        relocate_files->setEnabled(idle && !service.settings.property("profile_locked").toBool());
         select->setVisible(actions);
         select->setText(comparing ? QCoreApplication::translate("Fora.Deck", "Select missing")
                                   : QCoreApplication::translate("Fora.Deck", "Select ready files"));
@@ -1147,6 +1152,9 @@ ArchiveView::ArchiveView(DesktopService &service, QWidget *parent) : QWidget(par
     relocate = button(QCoreApplication::translate("Fora.Deck", "Review application paths…"));
     relocate->setObjectName("archive_relocate");
     actions->addWidget(relocate);
+    relocate_files = button(QCoreApplication::translate("Fora.Deck", "Review My files links…"));
+    relocate_files->setObjectName("archive_relocate_files");
+    actions->addWidget(relocate_files);
     layout->addLayout(actions);
     layout->setAlignment(Qt::AlignTop);
 
@@ -1240,6 +1248,7 @@ ArchiveView::ArchiveView(DesktopService &service, QWidget *parent) : QWidget(par
     connect(table->selectionModel(), &QItemSelectionModel::currentChanged, this, &ArchiveView::update_selection);
     connect(&results, &QAbstractTableModel::dataChanged, this, &ArchiveView::sync_controls);
     connect(&service, &DesktopService::profile_state_changed, this, &ArchiveView::sync_controls);
+    connect(service.files, &FileManager::saved_paths_changed, this, &ArchiveView::sync_controls);
     connect(clear, &QPushButton::clicked, this, [this] { results.select_missing(false); });
     connect(select, &QPushButton::clicked, this, [this] { results.select_missing(true); });
     connect(copy, &QPushButton::clicked, this, &ArchiveView::confirm_copy);
@@ -1261,6 +1270,9 @@ ArchiveView::ArchiveView(DesktopService &service, QWidget *parent) : QWidget(par
     });
     connect(relocate, &QPushButton::clicked, this,
             [this] { preview_transferred_paths(context_for(this->service, this), this, results.result); });
+    connect(relocate_files, &QPushButton::clicked, this, [this] {
+        preview_transferred_paths(context_for(this->service, this), this, results.result, transfer_links::saved_files);
+    });
     connect(compare_pictures, &QPushButton::clicked, this, [this] {
         const int row = selected_row();
         if (row >= 0 && results.result.ready())

@@ -2370,6 +2370,23 @@ void inspect_saved_path(const QString &path, const QSet<QString> &existing, file
         result.added.append(path);
 }
 
+void remember_saved(sqlite3 *db, const QString &path, qint64 now) {
+    foradeck::SqliteStatement insert(db, "INSERT OR IGNORE INTO saved VALUES(?)");
+    insert.bind(1, path);
+    insert.next();
+    foradeck::SqliteStatement remember(db, "INSERT INTO files(path,name,scope,seen,added,observed) "
+                                           "VALUES(?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET "
+                                           "observed=excluded.observed");
+    remember.bind(1, path);
+    remember.bind(2, QFileInfo(path).fileName());
+    // A saved-only file must not claim membership in the current indexed scope.
+    remember.bind(3, "");
+    remember.bind(4, now);
+    remember.bind(5, now);
+    remember.bind(6, now);
+    remember.next();
+}
+
 void normalize_saved_paths(QStringList &paths) {
     paths.removeAll(QString{});
     for (auto &path : paths)
@@ -2409,24 +2426,27 @@ void FileManager::save_files(QStringList paths, QObject *receiver, std::function
     update_saved_files(std::move(paths), true, receiver, std::move(completed));
 }
 
-void FileManager::update_saved_files(QStringList paths, const bool saved, QObject *receiver,
-                                     std::function<void(file_save_result)> completed,
-                                     std::shared_ptr<std::atomic_bool> active) {
-    const bool single = !completed;
+void FileManager::queue_save(QObject *receiver, std::function<void(file_save_result)> completed,
+                             std::function<save_operation()> write) {
     ++pending_saves;
     emit busy_changed();
-    struct save_operation {
-        file_save_result outcome;
-        QStringList paths;
-    };
     auto *watcher = new QFutureWatcher<save_operation>(this);
     connect(watcher, &QFutureWatcher<save_operation>::finished, this,
             [this, watcher, receiver = QPointer<QObject>(receiver), completed = std::move(completed)] {
-                auto [outcome, paths] = watcher->result();
+                auto [outcome, paths, replacements] = watcher->result();
                 watcher->deleteLater();
                 if (outcome.error.isEmpty() && (completed || outcome.rejected.isEmpty())) {
                     saved_keys = QSet<QString>(paths.cbegin(), paths.cend());
+                    bool copied_metadata = false;
+                    for (auto it = replacements.cbegin(); it != replacements.cend(); ++it) {
+                        if (metadata.contains(it.key()) && !metadata.contains(it.value())) {
+                            metadata.insert(it.value(), metadata.value(it.key()));
+                            copied_metadata = true;
+                        }
+                    }
                     emit saved_paths_changed(paths);
+                    if (copied_metadata)
+                        emit metadata_changed();
                 } else if (!completed && !outcome.error.isEmpty())
                     emit error(outcome.error);
                 else if (!completed && !outcome.rejected.isEmpty())
@@ -2437,63 +2457,111 @@ void FileManager::update_saved_files(QStringList paths, const bool saved, QObjec
                 if (receiver && completed)
                     completed(std::move(outcome));
             });
-    watcher->setFuture(QtConcurrent::run(
-        &query_pool,
-        [database = database_path, paths = std::move(paths), saved, single,
-         active = std::move(active)]() mutable -> save_operation {
-            file_save_result result;
-            try {
-                if (active && !active->load())
-                    throw DiscoveryCancelled();
-                normalize_saved_paths(paths);
-                if (single && saved && !accepts_file(paths.value(0))) {
-                    result.rejected.insert(
-                        paths.value(0),
-                        QCoreApplication::translate("Fora.Deck", "The file is unavailable or its type is excluded."));
-                    return {std::move(result), {}};
-                }
-                auto db = open_index(database);
-                foradeck::sqlite_execute(db.get(), "BEGIN IMMEDIATE");
-                if (saved) {
-                    const auto existing = saved_paths(db.get());
-                    const QSet<QString> keys(existing.cbegin(), existing.cend());
-                    const auto now = QDateTime::currentMSecsSinceEpoch();
-                    for (const auto &path : paths) {
-                        const auto added_before = result.added.size();
-                        inspect_saved_path(path, keys, result, single);
-                        if (result.added.size() == added_before)
-                            continue;
-                        foradeck::SqliteStatement insert(db.get(), "INSERT OR IGNORE INTO saved VALUES(?)");
-                        insert.bind(1, path);
-                        insert.next();
-                        foradeck::SqliteStatement remember(db.get(),
-                                                           "INSERT INTO files(path,name,scope,seen,added,observed) "
-                                                           "VALUES(?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET "
-                                                           "observed=excluded.observed");
-                        remember.bind(1, path);
-                        remember.bind(2, QFileInfo(path).fileName());
-                        // A saved-only file must not claim membership in the current indexed scope.
-                        remember.bind(3, "");
-                        remember.bind(4, now);
-                        remember.bind(5, now);
-                        remember.bind(6, now);
-                        remember.next();
-                    }
-                } else {
-                    foradeck::SqliteStatement remove(db.get(), "DELETE FROM saved WHERE path=?");
-                    remove.bind(1, paths.value(0));
-                    remove.next();
-                }
-                auto current = saved_paths(db.get());
-                if (active && !active->load())
-                    throw DiscoveryCancelled();
-                foradeck::sqlite_execute(db.get(), "COMMIT");
-                return {std::move(result), std::move(current)};
-            } catch (const std::exception &error) {
-                // Closing the SQLite connection rolls back an uncommitted transaction.
-                result.added.clear();
-                result.error = QString::fromUtf8(error.what());
-                return {std::move(result), {}};
-            }
-        }));
+    watcher->setFuture(QtConcurrent::run(&query_pool, std::move(write)));
+}
+
+void FileManager::update_saved_files(QStringList paths, const bool saved, QObject *receiver,
+                                     std::function<void(file_save_result)> completed,
+                                     std::shared_ptr<std::atomic_bool> active) {
+    const bool single = !completed;
+    queue_save(receiver, std::move(completed),
+               [database = database_path, paths = std::move(paths), saved, single,
+                active = std::move(active)]() mutable -> save_operation {
+                   file_save_result result;
+                   try {
+                       if (active && !active->load())
+                           throw DiscoveryCancelled();
+                       normalize_saved_paths(paths);
+                       if (single && saved && !accepts_file(paths.value(0))) {
+                           result.rejected.insert(paths.value(0),
+                                                  QCoreApplication::translate(
+                                                      "Fora.Deck", "The file is unavailable or its type is excluded."));
+                           return {std::move(result), {}};
+                       }
+                       auto db = open_index(database);
+                       foradeck::sqlite_execute(db.get(), "BEGIN IMMEDIATE");
+                       if (saved) {
+                           const auto existing = saved_paths(db.get());
+                           const QSet<QString> keys(existing.cbegin(), existing.cend());
+                           const auto now = QDateTime::currentMSecsSinceEpoch();
+                           for (const auto &path : paths) {
+                               const auto added_before = result.added.size();
+                               inspect_saved_path(path, keys, result, single);
+                               if (result.added.size() == added_before)
+                                   continue;
+                               remember_saved(db.get(), path, now);
+                           }
+                       } else {
+                           foradeck::SqliteStatement remove(db.get(), "DELETE FROM saved WHERE path=?");
+                           remove.bind(1, paths.value(0));
+                           remove.next();
+                       }
+                       auto current = saved_paths(db.get());
+                       if (active && !active->load())
+                           throw DiscoveryCancelled();
+                       foradeck::sqlite_execute(db.get(), "COMMIT");
+                       return {std::move(result), std::move(current)};
+                   } catch (const std::exception &error) {
+                       // Closing the SQLite connection rolls back an uncommitted transaction.
+                       result.added.clear();
+                       result.error = QString::fromUtf8(error.what());
+                       return {std::move(result), {}};
+                   }
+               });
+}
+
+void FileManager::replace_saved_paths(QHash<QString, QString> replacements,
+                                      std::function<bool(const QString &)> verified, QObject *receiver,
+                                      std::function<void(file_save_result)> completed) {
+    queue_save(receiver, std::move(completed),
+               [database = database_path, replacements = std::move(replacements),
+                verified = std::move(verified)]() -> save_operation {
+                   file_save_result result;
+                   result.error = QCoreApplication::translate(
+                       "Fora.Deck",
+                       "A saved link or a checked file changed. Check the transfer again. No links were updated.");
+                   if (replacements.isEmpty() || !verified)
+                       return {result, {}};
+                   try {
+                       QHash<QString, QString> links;
+                       QSet<QString> targets;
+                       for (auto it = replacements.cbegin(); it != replacements.cend(); ++it) {
+                           if (!QFileInfo(it.key()).isAbsolute() || !QFileInfo(it.value()).isAbsolute())
+                               return {result, {}};
+                           const auto from = identity(it.key());
+                           const auto to = identity(it.value());
+                           if (from == to || links.contains(from) || targets.contains(to) || !verified(to) ||
+                               identity(QFileInfo(to).canonicalFilePath()) != to || !accepts_file(to))
+                               return {result, {}};
+                           links.insert(from, to);
+                           targets.insert(to);
+                       }
+                       // A queued save or removal can invalidate the preview. Commit the entire selection or none of it.
+                       auto db = open_index(database);
+                       foradeck::sqlite_execute(db.get(), "BEGIN IMMEDIATE");
+                       const auto paths = saved_paths(db.get());
+                       const QSet<QString> existing(paths.cbegin(), paths.cend());
+                       const auto now = QDateTime::currentMSecsSinceEpoch();
+                       foradeck::SqliteStatement remove(db.get(), "DELETE FROM saved WHERE path=?");
+                       for (auto it = links.cbegin(); it != links.cend(); ++it) {
+                           if (!existing.contains(it.key()) || existing.contains(it.value()))
+                               return {result, {}};
+                           remove.bind(1, it.key());
+                           remove.next();
+                           remove.reset();
+                           remember_saved(db.get(), it.value(), now);
+                       }
+                       auto current = saved_paths(db.get());
+                       for (const auto &path : targets)
+                           if (!verified(path))
+                               return {result, {}};
+                       foradeck::sqlite_execute(db.get(), "COMMIT");
+                       result.error.clear();
+                       result.added = links.values();
+                       return {std::move(result), std::move(current), std::move(links)};
+                   } catch (const std::exception &error) {
+                       result.error = QString::fromUtf8(error.what());
+                       return {std::move(result), {}};
+                   }
+               });
 }

@@ -12,6 +12,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSignalSpy>
 #include <QTableView>
 #include <QTableWidget>
 #include <QTabWidget>
@@ -294,6 +295,109 @@ private slots:
         approve();
         QVERIFY(archive::same_content(output + relative, target + "/Files" + relative));
         QVERIFY(!QFileInfo::exists(output + "/private"));
+    }
+
+    void recover_selected_saved_links_without_originals() {
+        QTemporaryDir directory(QDir::current().filePath("archive-links-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto source = directory.filePath("Originals");
+        const auto target = directory.filePath("Transfer");
+        QVERIFY(QDir().mkpath(source + "/Family"));
+        QVERIFY(QDir().mkdir(target));
+        const auto first = source + "/Family/one.txt";
+        const auto second = source + "/Family/two.txt";
+        const auto first_copy = target + "/Files/Family/one.txt";
+        const auto second_copy = target + "/Files/Family/two.txt";
+        QVERIFY(write_file(first, "one"));
+        QVERIFY(write_file(second, "two"));
+        QVERIFY(write_file(source + "/Family/unsaved.txt", "three"));
+        const auto plan = archive::plan_backup(archive::inspect_folder(source), archive::inspect_folder(target));
+        QCOMPARE(archive::copy_selected(plan, {0, 1, 2}).count(archive::status::copied), 3);
+        DesktopService service(nullptr, directory.path(), directory.filePath("fresh.db"));
+        QTRY_VERIFY(service.is_ready());
+        apply_test_theme(service);
+        service.files->set_saved(first, true);
+        service.files->set_saved(second, true);
+        service.files->update_metadata(first, {"Family"}, true);
+        QTRY_VERIFY(!service.profile_busy());
+        QCOMPARE(service.files->saved_path_keys().size(), 2);
+        const auto before = service.settings.value("files/saved").toStringList();
+        const auto scope = service.files->analysis_scope();
+        QVERIFY(QDir().rename(source, source + "-offline"));
+
+        QMainWindow window;
+        auto *page = archive_view(service, &window);
+        window.setCentralWidget(page);
+        window.resize(980, 720);
+        window.show();
+        auto *mode = page->findChild<QComboBox *>("archive_mode");
+        auto *consent = page->findChild<QCheckBox *>("archive_consent");
+        auto *check = page->findChild<QPushButton *>("archive_check");
+        auto *source_field = page->findChild<QComboBox *>("archive_source");
+        auto *links = page->findChild<QPushButton *>("archive_relocate_files");
+        QVERIFY(mode && consent && check && source_field && links);
+        mode->setCurrentIndex(mode->findData(int(archive::task::verify)));
+        source_field->setEditText(target);
+        QVERIFY(!links->isVisible());
+        consent->click();
+        check->click();
+        QTRY_VERIFY(links->isVisible() && links->isEnabled());
+        QSignalSpy updates(service.files, &FileManager::saved_paths_changed);
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            links->click();
+            QPointer<QDialog> dialog = page->findChild<QDialog *>("archive_saved_recovery");
+            QVERIFY(dialog && dialog->isVisible());
+            QVERIFY(dialog->property("foradeckPluginProtected").toBool());
+            auto *previous = dialog->findChild<QLineEdit *>("archive_previous_folder");
+            auto *table = dialog->findChild<QTableWidget *>();
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            QVERIFY(previous && table && buttons);
+            QVERIFY(previous->text().isEmpty());
+            QCOMPARE(table->rowCount(), 0);
+            previous->setText(source.left(source.size() - 1));
+            QCOMPARE(table->rowCount(), 0);
+            previous->setText(QDir::toNativeSeparators(source));
+            QCOMPARE(table->rowCount(), 2);
+            QCOMPARE(table->item(0, 0)->checkState(), Qt::Unchecked);
+            QCOMPARE(table->item(1, 0)->checkState(), Qt::Unchecked);
+            QCOMPARE(FileManager::saved_path_identity(table->item(0, 1)->text()),
+                     FileManager::saved_path_identity(first_copy));
+            QVERIFY(buttons->button(QDialogButtonBox::Cancel)->isDefault());
+            table->item(0, 0)->setCheckState(Qt::Checked);
+            if (!attempt) {
+                verify_table_navigation(table);
+                capture(dialog, "saved-links");
+                previous->setText("relative");
+                QCOMPARE(table->rowCount(), 0);
+                buttons->rejected();
+            } else {
+                if (attempt == 1) {
+                    table->item(1, 0)->setCheckState(Qt::Checked);
+                    QVERIFY(write_file(second_copy, "changed after preview"));
+                }
+                buttons->accepted();
+            }
+            QTRY_VERIFY(!dialog && !service.profile_busy());
+            if (attempt < 2) {
+                QCOMPARE(updates.count(), 0);
+                QCOMPARE(service.settings.value("files/saved").toStringList(), before);
+                QCOMPARE(service.files->persisted_saved_paths(), before);
+            }
+        }
+        QCOMPARE(updates.count(), 1);
+        const QSet<QString> expected{FileManager::saved_path_identity(first_copy),
+                                     FileManager::saved_path_identity(second)};
+        QCOMPARE(service.files->saved_path_keys(), expected);
+        QSettings stored(service.settings.fileName(), QSettings::IniFormat);
+        const auto saved = stored.value("files/saved").toStringList();
+        QCOMPARE(QSet<QString>(saved.cbegin(), saved.cend()), expected);
+        QVERIFY(service.files->is_favorite(first_copy));
+        QCOMPARE(service.files->tags_for(first_copy), QStringList{"Family"});
+        QCOMPARE(service.files->analysis_scope().roots, scope.roots);
+        QCOMPARE(service.files->analysis_scope().volumes, scope.volumes);
+        QVERIFY(!QFileInfo::exists(source));
+        consent->click();
+        QVERIFY(!links->isVisible());
     }
 
     void resume_keeps_skipped_files_in_the_missing_count() {

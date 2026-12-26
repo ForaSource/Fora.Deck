@@ -86,6 +86,71 @@ private slots:
         QCOMPARE(FileManager::can_open(path), accepted);
     }
 
+    void transfer_replaces_only_checked_saved_links_together() {
+        QTemporaryDir temporary;
+        const auto first = temporary.filePath("offline/draft.txt");
+        const auto second = temporary.filePath("local/draft.txt");
+        const auto keep = temporary.filePath("local/keep.txt");
+        const auto first_copy = temporary.filePath("new/draft.txt");
+        const auto second_copy = temporary.filePath("other/draft.txt");
+        const auto blocked = temporary.filePath("other/blocked.txt");
+        QVERIFY(write_file(second));
+        QVERIFY(write_file(keep));
+        QVERIFY(write_file(first_copy));
+        QVERIFY(write_file(second_copy));
+        QVERIFY(write_file(blocked, "MZ"));
+        FileManager manager(temporary.path(), {first, second, keep});
+        manager.update_metadata(first, {"Drafts"}, true);
+        manager.update_metadata(second, {"Old"}, true);
+        manager.update_metadata(second_copy, {"Local"}, false);
+        QSignalSpy updated(&manager, &FileManager::saved_paths_changed);
+        QSignalSpy metadata(&manager, &FileManager::metadata_changed);
+        const auto before = manager.persisted_saved_paths();
+        const auto replace = [&](const QHash<QString, QString> &paths, std::function<bool(const QString &)> check) {
+            return wait_for_result<file_save_result>([&](QObject *receiver, auto completed) {
+                manager.replace_saved_paths(paths, std::move(check), receiver, completed);
+            });
+        };
+        const auto allowed = [](const QString &) { return true; };
+        const QHash<QString, QString> both{{first, first_copy}, {second, second_copy}};
+        QVERIFY(!replace({}, allowed).error.isEmpty());
+        QVERIFY(!replace(both, {}).error.isEmpty());
+        QVERIFY(!replace({{first, first_copy}, {second, first_copy}}, allowed).error.isEmpty());
+        QVERIFY(!replace({{first, first_copy}, {keep, blocked}}, allowed).error.isEmpty());
+        QVERIFY(!replace({{first, keep}}, allowed).error.isEmpty());
+        QVERIFY(!replace({{second, second}}, allowed).error.isEmpty());
+        QVERIFY(!replace({{first_copy, second_copy}}, allowed).error.isEmpty());
+        QVERIFY(!replace({{first, "draft.txt"}}, allowed).error.isEmpty());
+        const auto stale = replace(both, [count = 0](const QString &) mutable { return ++count <= 2; });
+        QVERIFY(!stale.error.isEmpty());
+        QVERIFY(stale.added.isEmpty());
+        QCOMPARE(manager.persisted_saved_paths(), before);
+        QCOMPARE(manager.saved_path_keys(), QSet<QString>(before.cbegin(), before.cend()));
+        QCOMPARE(updated.count(), 0);
+        QCOMPARE(metadata.count(), 0);
+        QVERIFY(!manager.is_favorite(first_copy));
+        const auto success = replace(both, allowed);
+        QVERIFY2(success.error.isEmpty(), qPrintable(success.error));
+        QCOMPARE(success.added.size(), 2);
+        const QSet<QString> expected{FileManager::saved_path_identity(first_copy),
+                                     FileManager::saved_path_identity(second_copy),
+                                     FileManager::saved_path_identity(keep)};
+        QCOMPARE(manager.saved_path_keys(), expected);
+        const auto persisted = manager.persisted_saved_paths();
+        QCOMPARE(QSet<QString>(persisted.cbegin(), persisted.cend()), expected);
+        QCOMPARE(updated.count(), 1);
+        QCOMPARE(metadata.count(), 1);
+        QVERIFY(manager.is_favorite(first));
+        QVERIFY(manager.is_favorite(first_copy));
+        QCOMPARE(manager.tags_for(first_copy), QStringList{"Drafts"});
+        QVERIFY(!manager.is_favorite(second_copy));
+        QCOMPARE(manager.tags_for(second_copy), QStringList{"Local"});
+        QVERIFY(!manager.is_saving());
+        QVERIFY(!manager.is_enabled());
+        QVERIFY(!QFileInfo::exists(first));
+        QVERIFY(QFileInfo::exists(second));
+    }
+
     void batch_save_reports_each_path_and_keeps_overlapping_writes() {
         QTemporaryDir temporary;
         const auto first = temporary.filePath("one/draft.txt");

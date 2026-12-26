@@ -135,8 +135,17 @@ written, start with an empty folder.
   `Fora.Deck.json` using a local checksum tool, then copy the contents of `Files` into an empty folder. Missing files
   require another copy of the original.
 
-After a transfer, verification or restore, **Review application paths…** offers checked application files that match
-known catalog paths. On a new computer, load the appropriate profile first and supply the previous absolute folder
-path when prompted. Select only trusted replacement paths and choose **Apply selected**. The catalog worker rechecks
-file and volume identities before committing changes. No application is launched, and the originals are preserved.
-Use the normal profile recovery tools for paths outside the transfer.
+## Reconnect links after a transfer
+
+After a transfer, verification or restore, review the checked copies. On a new computer load the appropriate
+profile first. If prompted, enter the previous absolute folder path, even if the old drive is disconnected.
+
+- **Review My files links…** appears when the profile has saved files. It matches paths relative to the old folder
+  and skips destinations already in **My files**. Tick the links to update. The copies inherit tags and favorite
+  status unless they already have their own. Search folders, indexing permissions and history stay unchanged.
+- **Review application paths…** matches checked application files to known catalog paths. Select only trusted
+  replacements. The app preserves launch configurations and runs no programs during recovery.
+
+Choose **Apply selected**. Fora.Deck rechecks the files and volume before saving. If a selected link or copy
+changed, check the transfer again. The originals stay in place. Use the normal profile recovery tools for
+application paths outside the transfer.

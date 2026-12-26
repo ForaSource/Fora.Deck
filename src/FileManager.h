@@ -150,6 +150,13 @@ class FileManager : public QObject {
     std::shared_ptr<std::atomic<quint64>> indexed = std::make_shared<std::atomic<quint64>>(0);
     bool scanning = false;
     int pending_saves = 0;
+    struct save_operation {
+        file_save_result outcome;
+        QStringList paths;
+        QHash<QString, QString> replacements{};
+    };
+    void queue_save(QObject *receiver, std::function<void(file_save_result)> completed,
+                    std::function<save_operation()> write);
     bool rescan_pending = false;
     bool pending_volume_change = false;
     QString state;
@@ -211,6 +218,9 @@ public:
     void set_saved(const QString &path, bool saved);
     void inspect_saved_files(QStringList paths, QObject *receiver, std::function<void(file_save_result)> completed);
     void save_files(QStringList paths, QObject *receiver, std::function<void(file_save_result)> completed);
+    // The verifier runs on the query worker. Missing originals must never be opened during recovery.
+    void replace_saved_paths(QHash<QString, QString> replacements, std::function<bool(const QString &)> verified,
+                             QObject *receiver, std::function<void(file_save_result)> completed);
     void update_saved_files(QStringList paths, bool saved, QObject *receiver,
                             std::function<void(file_save_result)> completed = {},
                             std::shared_ptr<std::atomic_bool> active = {});

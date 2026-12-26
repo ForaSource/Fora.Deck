@@ -8058,8 +8058,32 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Несколько новых папок относятся к %1 году. Проверьте пути и отметьте файлы вручную.</translation>
     </message>
     <message>
+        <source>Review My files links…</source>
+        <translation>Проверить ссылки в «Моих файлах»…</translation>
+    </message>
+    <message>
         <source>Remove the sample image to save a smart folder.</source>
         <translation>Уберите образец, чтобы сохранить умную папку.</translation>
+    </message>
+    <message>
+        <source>Update links in My files</source>
+        <translation>Обновление ссылок в «Моих файлах»</translation>
+    </message>
+    <message>
+        <source>Choose checked copies for My files. Originals and search permissions stay unchanged. Existing tags and favorites on the copies take priority.</source>
+        <translation>Выберите проверенные копии для «Моих файлов». Оригиналы и доступ к папкам для поиска не изменятся. Если у копий уже есть свои теги или отметки избранного, они сохранятся.</translation>
+    </message>
+    <message>
+        <source>No links to update. Check the previous folder path. Copies already in My files are skipped.</source>
+        <translation>Нет ссылок для обновления. Проверьте прежний путь к папке. Копии, которые уже есть в «Моих файлах», пропускаются.</translation>
+    </message>
+    <message>
+        <source>Links updated in My files: %1</source>
+        <translation>Обновлено ссылок в «Моих файлах»: %1</translation>
+    </message>
+    <message>
+        <source>A saved link or a checked file changed. Check the transfer again. No links were updated.</source>
+        <translation>Ссылка или проверенный файл изменились. Проверьте перенос ещё раз. Все ссылки остались прежними.</translation>
     </message>
 </context>
 <context>

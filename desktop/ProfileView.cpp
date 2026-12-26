@@ -9,6 +9,7 @@
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLineEdit>
+#include <QMap>
 #include <QPlainTextEdit>
 #include <QSignalBlocker>
 #include <QTableWidget>
@@ -61,6 +62,53 @@ QString manifest_summary(const profile_manifest &manifest) {
     return lines.join('\n');
 }
 
+QTableWidget *recovery_table(const ui_context &context, const QStringList &columns, int width) {
+    auto *table = new QTableWidget(0, static_cast<int>(columns.size()));
+    table->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Path recovery preview"));
+    table->setHorizontalHeaderLabels(columns);
+    table->setTabKeyNavigation(false);
+    table->setMinimumHeight(appearance::scaled(*context.settings, 112));
+    table->verticalHeader()->setDefaultSectionSize(appearance::scaled(*context.settings, 36));
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setWordWrap(false);
+    table->setTextElideMode(Qt::ElideMiddle);
+    table->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    auto *header = table->horizontalHeader();
+    header->setSectionResizeMode(QHeaderView::Interactive);
+    const int base_width = appearance::scaled(*context.settings, width);
+    for (int column = 0; column < table->columnCount(); ++column)
+        header->resizeSection(column, qMax(base_width, header->sectionSizeHint(column)));
+    header->setStretchLastSection(true);
+    table->verticalHeader()->hide();
+    return table;
+}
+
+struct recovery_actions {
+    QDialogButtonBox *buttons;
+    QPushButton *apply;
+};
+
+recovery_actions recovery_buttons(QDialog *dialog, QVBoxLayout *layout) {
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("Fora.Deck", "Cancel"));
+    auto *apply =
+        buttons->addButton(QCoreApplication::translate("Fora.Deck", "Apply selected"), QDialogButtonBox::AcceptRole);
+    apply->setProperty("primary", true);
+    apply->setEnabled(false);
+    layout->addWidget(buttons);
+    apply->setAutoDefault(false);
+    buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    return {buttons, apply};
+}
+
+bool can_recover(const DesktopService *service) {
+    return service->is_ready() && !service->profile_busy() && !service->restart_required() &&
+           !service->is_discovering() && !service->is_scenario_active() &&
+           !service->settings.property("profile_locked").toBool() && service->settings.status() == QSettings::NoError;
+}
+
 void select_root_recovery(const ui_context &context, QWidget *const parent, QString old_root = {},
                           QString new_root = {}, const std::function<bool(const path_relocation &)> &transferred = {}) {
     auto *service = static_cast<DesktopService *>(context.service);
@@ -107,34 +155,16 @@ void select_root_recovery(const ui_context &context, QWidget *const parent, QStr
     }
     auto *status = label(QCoreApplication::translate("Fora.Deck", "Checking replacement paths…"), "muted");
     layout->addWidget(status);
-    auto *table = new QTableWidget(0, 6);
-    table->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Path recovery preview"));
-    table->setHorizontalHeaderLabels({QCoreApplication::translate("Fora.Deck", "Application"),
-                                      QCoreApplication::translate("Fora.Deck", "Previous path"),
-                                      QCoreApplication::translate("Fora.Deck", "Replacement path"),
-                                      QCoreApplication::translate("Fora.Deck", "Previous working directory"),
-                                      QCoreApplication::translate("Fora.Deck", "Replacement working directory"),
-                                      QCoreApplication::translate("Fora.Deck", "Status")});
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    table->setWordWrap(false);
-    table->setTextElideMode(Qt::ElideMiddle);
-    table->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
-    auto *header = table->horizontalHeader();
-    header->setSectionResizeMode(QHeaderView::Interactive);
-    const int base_width = appearance::scaled(service->settings, 160);
-    for (int column = 0; column < table->columnCount(); ++column)
-        header->resizeSection(column, qMax(base_width, header->sectionSizeHint(column)));
-    header->setStretchLastSection(true);
-    table->verticalHeader()->hide();
+    auto *table = recovery_table(context,
+                                 {QCoreApplication::translate("Fora.Deck", "Application"),
+                                  QCoreApplication::translate("Fora.Deck", "Previous path"),
+                                  QCoreApplication::translate("Fora.Deck", "Replacement path"),
+                                  QCoreApplication::translate("Fora.Deck", "Previous working directory"),
+                                  QCoreApplication::translate("Fora.Deck", "Replacement working directory"),
+                                  QCoreApplication::translate("Fora.Deck", "Status")},
+                                 160);
     layout->addWidget(table, 1);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
-    buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("Fora.Deck", "Cancel"));
-    auto *apply =
-        buttons->addButton(QCoreApplication::translate("Fora.Deck", "Apply selected"), QDialogButtonBox::AcceptRole);
-    apply->setProperty("primary", true);
-    apply->setEnabled(false);
-    layout->addWidget(buttons);
+    const auto [buttons, apply] = recovery_buttons(dialog, layout);
     const auto request_id = std::make_shared<quint64>(0);
     const auto changes = std::make_shared<QVector<path_relocation>>();
     const auto update = [=] {
@@ -142,8 +172,7 @@ void select_root_recovery(const ui_context &context, QWidget *const parent, QStr
         for (int row = 0; row < table->rowCount(); ++row)
             if (table->item(row, 0)->checkState() == Qt::Checked && changes->at(row).issue.isEmpty())
                 ++selected;
-        apply->setEnabled(selected > 0 && !service->profile_busy() && !service->restart_required() &&
-                          !service->is_discovering() && !service->is_scenario_active());
+        apply->setEnabled(selected > 0 && can_recover(service));
         if (!changes->isEmpty())
             status->setText(QCoreApplication::translate("Fora.Deck", "Selected replacements: %1 of %2")
                                 .arg(selected)
@@ -192,13 +221,12 @@ void select_root_recovery(const ui_context &context, QWidget *const parent, QStr
             (result.state == operation_state::error || result.state == operation_state::cancelled))
             dialog->reject();
     });
-    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=] {
         QVector<path_relocation> selected;
         for (int row = 0; row < table->rowCount(); ++row)
             if (table->item(row, 0)->checkState() == Qt::Checked && changes->at(row).issue.isEmpty())
                 selected.append(changes->at(row));
-        if (selected.isEmpty())
+        if (selected.isEmpty() || !can_recover(service))
             return;
         if (service->recover_paths(selected, transferred))
             dialog->accept();
@@ -208,9 +236,124 @@ void select_root_recovery(const ui_context &context, QWidget *const parent, QStr
     if (!*request_id)
         dialog->reject();
 }
+
+void select_saved_recovery(const ui_context &context, QWidget *parent, const QString &original,
+                           const QString &destination, const QHash<QString, archive::revision> &checked,
+                           const std::function<bool(const QString &)> &verified) {
+    auto *service = static_cast<DesktopService *>(context.service);
+    auto *dialog = new QDialog(parent);
+    dialog->setObjectName("archive_saved_recovery");
+    dialog->setProperty("foradeckPluginProtected", true);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "Update links in My files"));
+    prepare_dialog(dialog, context, {920, 540}, {480, 340});
+    auto *outer = new QVBoxLayout(dialog);
+    auto *contents = new QWidget;
+    auto *layout = new QVBoxLayout(contents);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(label(QCoreApplication::translate(
+        "Fora.Deck", "Choose checked copies for My files. Originals and search permissions stay unchanged. "
+                     "Existing tags and favorites on the copies take priority.")));
+    auto *previous = new QLineEdit(QDir::toNativeSeparators(original));
+    previous->setObjectName("archive_previous_folder");
+    field(layout, QCoreApplication::translate("Fora.Deck", "Previous absolute folder path:"), previous);
+    auto *status = label({}, "muted");
+    layout->addWidget(status);
+    auto *table = recovery_table(context,
+                                 {QCoreApplication::translate("Fora.Deck", "Previous path"),
+                                  QCoreApplication::translate("Fora.Deck", "Replacement path")},
+                                 360);
+    layout->addWidget(table, 1);
+    outer->addWidget(scroll(contents), 1);
+    const auto [buttons, apply] = recovery_buttons(dialog, outer);
+    const auto update = [=] {
+        int selected = 0;
+        for (int row = 0; row < table->rowCount(); ++row)
+            if (table->item(row, 0)->checkState() == Qt::Checked)
+                ++selected;
+        apply->setEnabled(selected && can_recover(service));
+        if (table->rowCount())
+            status->setText(QCoreApplication::translate("Fora.Deck", "Selected replacements: %1 of %2")
+                                .arg(selected)
+                                .arg(table->rowCount()));
+    };
+    const auto refresh = [=] {
+        // The original drive may no longer be present. Match saved keys lexically within the old root.
+        const QSignalBlocker blocker(table);
+        table->setRowCount(0);
+        apply->setEnabled(false);
+        auto prefix = normalized_path(previous->text());
+        if (!QDir::isAbsolutePath(prefix)) {
+            status->setText(QCoreApplication::translate("Fora.Deck", "Enter an absolute path to the previous folder."));
+            return;
+        }
+        if (!prefix.endsWith('/'))
+            prefix += '/';
+        const auto &saved = service->files->saved_path_keys();
+        const QDir folder(destination);
+        QMap<QString, QString> matches;
+        for (const auto &path : saved) {
+            if (!path.startsWith(prefix))
+                continue;
+            const auto relative = path.mid(prefix.size());
+            if (!archive::storage::safe_relative(relative))
+                continue;
+            const auto target = folder.filePath(relative);
+            const auto key = normalized_path(target);
+            if (checked.contains(key) && !saved.contains(key))
+                matches.insert(path, target);
+        }
+        status->setText(QCoreApplication::translate(
+            "Fora.Deck",
+            "No links to update. Check the previous folder path. Copies already in My files are skipped."));
+        table->setRowCount(static_cast<int>(matches.size()));
+        int row = 0;
+        for (auto it = matches.cbegin(); it != matches.cend(); ++it, ++row) {
+            for (int column = 0; column < 2; ++column) {
+                const auto &path = column ? it.value() : it.key();
+                auto *item = new QTableWidgetItem(QDir::toNativeSeparators(path));
+                item->setData(Qt::UserRole, path);
+                item->setToolTip(item->text().toHtmlEscaped());
+                if (!column)
+                    item->setCheckState(Qt::Unchecked);
+                table->setItem(row, column, item);
+            }
+        }
+        update();
+    };
+    QObject::connect(previous, &QLineEdit::textChanged, dialog, refresh);
+    QObject::connect(service->files, &FileManager::saved_paths_changed, dialog, refresh);
+    QObject::connect(table, &QTableWidget::itemChanged, dialog, update);
+    QObject::connect(service, &DesktopService::profile_state_changed, dialog, update);
+    QObject::connect(service, &DesktopService::discovery_changed, dialog, update);
+    QObject::connect(service, &DesktopService::scenario_changed, dialog, update);
+    QObject::connect(service, &DesktopService::catalog_changed, dialog, update);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=] {
+        if (!apply->isEnabled() || !can_recover(service))
+            return;
+        QHash<QString, QString> links;
+        for (int row = 0; row < table->rowCount(); ++row)
+            if (table->item(row, 0)->checkState() == Qt::Checked)
+                links.insert(table->item(row, 0)->data(Qt::UserRole).toString(),
+                             table->item(row, 1)->data(Qt::UserRole).toString());
+        if (links.isEmpty())
+            return;
+        service->files->replace_saved_paths(std::move(links), verified, service, [service](file_save_result result) {
+            if (!result.error.isEmpty())
+                service->notify(result.error);
+            else if (service->settings.status() == QSettings::NoError)
+                service->notify(
+                    QCoreApplication::translate("Fora.Deck", "Links updated in My files: %1").arg(result.added.size()));
+        });
+        dialog->accept();
+    });
+    refresh();
+    dialog->open();
+}
 }
 
-void preview_transferred_paths(const ui_context &context, QWidget *parent, const archive::report &transfer) {
+void preview_transferred_paths(const ui_context &context, QWidget *parent, const archive::report &transfer,
+                               transfer_links links) {
     using archive::task;
     if (!transfer.ready() || transfer.operation == task::compare || transfer.operation == task::duplicates ||
         (!transfer.transferred && transfer.operation != task::verify))
@@ -229,12 +372,18 @@ void preview_transferred_paths(const ui_context &context, QWidget *parent, const
     }
     if (checked.isEmpty())
         return;
-    // Called on the catalog worker before preview and again inside the database transaction.
-    select_root_recovery(context, parent, original, destination, [root, checked](const path_relocation &change) {
-        const auto expected = checked.constFind(normalized_path(change.new_path));
-        if (expected == checked.cend() || !archive::available(root) ||
-            archive::storage::inspect_file(change.new_path) != *expected ||
-            FileManager::content_volume(change.new_path) != root.volume)
+    // Both workers recheck the selected destination inside the transaction.
+    const auto verified = [root, checked](const QString &path) {
+        const auto expected = checked.constFind(normalized_path(path));
+        return expected != checked.cend() && expected->valid() && archive::available(root) &&
+               archive::storage::inspect_file(path) == *expected && FileManager::content_volume(path) == root.volume;
+    };
+    if (links == transfer_links::saved_files) {
+        select_saved_recovery(context, parent, original, destination, checked, verified);
+        return;
+    }
+    select_root_recovery(context, parent, original, destination, [root, verified](const path_relocation &change) {
+        if (!verified(change.new_path))
             return false;
         if (!change.new_directory.isEmpty() && change.old_directory != change.new_directory) {
             const auto directory = archive::inspect_folder(change.new_directory);
