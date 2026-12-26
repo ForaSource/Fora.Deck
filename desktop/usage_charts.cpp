@@ -164,7 +164,7 @@ private:
             const int space =
                 qMax(painter.fontMetrics().horizontalAdvance(top), painter.fontMetrics().horizontalAdvance(middle));
             if (space + 12 < plot.width() / 2) {
-                plot.adjust(space + 10, line / 3, 0, -line / 3);
+                plot.adjust(space + 10, line / 3.0, 0, -line / 3.0);
                 const auto label = [&](qreal y, const QString &text) {
                     painter.drawText(QRectF(pad, y - line / 2.0, space, line), Qt::AlignRight | Qt::AlignVCenter, text);
                 };
