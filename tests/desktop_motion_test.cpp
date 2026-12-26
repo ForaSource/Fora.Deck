@@ -3968,10 +3968,14 @@ private slots:
         emit history->activated(five);
         desktop.trigger("focus_search");
         QTRY_VERIFY(filter->hasFocus());
-        filter->setText(QFileInfo(record.path).fileName());
-        QTRY_VERIFY(tree->topLevelItemCount() > 0);
-        QCOMPARE(tree->topLevelItem(0)->text(0), record.name);
-        QVERIFY(!tree->topLevelItem(0)->icon(0).isNull());
+        const auto executable = QFileInfo(record.path).fileName();
+        filter->setText(executable);
+        // Simultaneous builds can run binaries with the same name at different paths.
+        // The live resource ranking may put another one first.
+        QTRY_COMPARE(tree->findItems(record.name, Qt::MatchExactly).size(), 1);
+        const auto *studio = tree->findItems(record.name, Qt::MatchExactly).first();
+        QVERIFY(!studio->icon(0).isNull());
+        QVERIFY(studio->toolTip(0).contains(executable, Qt::CaseInsensitive));
         filter->setText(record.name);
         QTRY_VERIFY_WITH_TIMEOUT(usage->accessibleName().contains('%'), 8000);
         QCOMPARE(tree->topLevelItemCount(), 1);
