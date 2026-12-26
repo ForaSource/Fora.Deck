@@ -20,10 +20,11 @@ Cancelling before commit leaves the catalog unchanged. Search and select/clear c
 retaining hidden selections.
 Rejected files have a reason.
 
-At normal startup, Fora.Deck checks selected discovery sources in the background. The **New applications** window still
-requires **Add selected** to add any new configurations. Existing ones retain their names, tags, favorites, history, and
-launch options. After the reviews, discovery commits location and source updates, selected additions, and checked
-removals together. When nothing needs confirmation, discovery updates existing records and applies the removal
+At normal startup, Fora.Deck checks selected discovery sources in the background. If you are connecting a folder,
+searching files or working in another section, the startup review waits until you return to the application list.
+The **New applications** window requires **Add selected** to add any new configurations.
+Existing ones retain their names, tags, favorites, history, and launch options. After the reviews, discovery commits
+location and source updates, selected additions, and checked removals together. When nothing needs confirmation, discovery updates existing records and applies the removal
 settings below automatically. Once the commit starts, it cannot be cancelled.
 Startup checks do not show manual scan progress or scan-result notifications; actual catalog changes produce a brief count notification.
 The `--check-startup` maintenance command uses a temporary profile and does not scan the computer.

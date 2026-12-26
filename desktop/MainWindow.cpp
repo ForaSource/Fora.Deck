@@ -42,6 +42,11 @@ bool is_plugin_section(const QString &section) {
     return section == "plugins" || section.startsWith("plugin:");
 }
 
+bool shows_applications(const DesktopService &service) {
+    const auto section = service.section();
+    return !service.file_search_active() && (section == "library" || section == "favorites" || section == "running");
+}
+
 // Build controls only for the open page. The presentation retains values between visits.
 class PluginPageView final : public QScrollArea {
     quint64 revision = 0;
@@ -370,6 +375,8 @@ MainWindow::MainWindow(DesktopService &service)
     connect(&service, &DesktopService::discovery_progress_changed, this, &MainWindow::refresh_actions);
     connect(&service, &DesktopService::navigation_changed, this, &MainWindow::update_layout);
     connect(&service, &DesktopService::navigation_changed, this, &MainWindow::refresh_actions);
+    connect(&service, &DesktopService::navigation_changed, this, &MainWindow::offer_catalog_review,
+            Qt::QueuedConnection);
     connect(&service, &DesktopService::appearance_changed, this, [this] {
         appearance::apply(this->service.settings);
         apply_settings();
@@ -556,9 +563,7 @@ void MainWindow::create_actions() {
 
 void MainWindow::refresh_actions() {
     const auto *record = service.selected();
-    const auto section = service.section();
-    const bool applications_visible =
-        !service.file_search_active() && (section == "library" || section == "favorites" || section == "running");
+    const bool applications_visible = shows_applications(service);
     const bool profile_available = !service.profile_busy() && !service.restart_required();
     for (const auto &id : {"launch", "new_instance", "terminate", "edit_application", "remove_application", "favorite",
                            "open_folder", "copy_path", "copy_arguments", "details"})
@@ -720,9 +725,7 @@ void MainWindow::update_layout() {
             if (auto *library = dynamic_cast<LibrarySplitter *>(splitter))
                 library->update_layout(service.file_search_active() || service.section() == "files"
                                            ? !service.selected_file().isEmpty()
-                                           : (service.section() == "library" || service.section() == "favorites" ||
-                                              service.section() == "running") &&
-                                                 service.selected());
+                                           : shows_applications(service) && service.selected());
 }
 
 void MainWindow::show_library() {
@@ -748,8 +751,16 @@ void MainWindow::show_library() {
 void MainWindow::offer_catalog_review() {
     if (!catalog_review_pending)
         return;
-    if (service.is_startup_scan() && (!isVisible() || isMinimized() || overlay->isVisible()))
-        return;
+    if (service.is_startup_scan()) {
+        if (!isVisible() || isMinimized() || overlay->isVisible() || !shows_applications(service))
+            return;
+        // A background scan can finish during folder consent. Let the dialog finish navigating first.
+        if (auto *modal = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+            connect(modal, &QDialog::finished, this, &MainWindow::offer_catalog_review,
+                    static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection));
+            return;
+        }
+    }
     if (auto *tour = findChild<QDialog *>("tutorial"); tour && tour->isVisible())
         return;
     catalog_review_pending = false;

@@ -869,13 +869,16 @@ private slots:
         QTest::newRow("offer again") << false << QString("library");
         QTest::newRow("overlay") << false << QString("overlay");
         QTest::newRow("tray") << false << QString("tray");
+        QTest::newRow("connect a folder") << false << QString("files");
+        QTest::newRow("cancel folder setup") << false << QString("cancel_setup");
         QTest::newRow("remember exclusions") << true << QString("library");
     }
 
     void discovery_selection_survives_restart() {
         QFETCH(bool, remember_unchecked);
         QFETCH(QString, startup);
-        QTemporaryDir discovery_home;
+        // The folder picker requires a persistent volume. The system temporary directory can be a tmpfs.
+        QTemporaryDir discovery_home(QDir::current().filePath("startup-XXXXXX"));
         QVERIFY(discovery_home.isValid());
         const auto previous_home = qgetenv("HOME");
         const auto previous_data_home = qgetenv("XDG_DATA_HOME");
@@ -938,7 +941,43 @@ private slots:
         desktop.service->settings.sync();
         desktop.service->complete_first_run();
         desktop.reopen();
-        if (startup != "library") {
+        if (startup == "files" || startup == "cancel_setup") {
+            desktop.service->setup_file_search(desktop.window.get());
+            auto *setup = desktop.window->findChild<QDialog *>("file_search_setup");
+            QVERIFY(setup);
+            QTRY_VERIFY(desktop.service->is_reviewing());
+            QVERIFY(!review());
+            QCOMPARE(QApplication::activeModalWidget(), setup);
+            if (startup == "files") {
+                const auto folder = discovery_home.filePath("shots");
+                QVERIFY(QDir().mkpath(folder));
+                QVERIFY(!FileManager::content_volume(folder).isEmpty());
+                auto *path = setup->findChild<QLineEdit *>("setup_folder");
+                auto *apply = setup->findChild<QPushButton *>("setup_connect");
+                QVERIFY(path && apply);
+                path->setText(folder);
+                QVERIFY(apply->isEnabled());
+                apply->click();
+                QTRY_VERIFY(desktop.service->file_search_active());
+                QTRY_VERIFY(!QApplication::activeModalWidget());
+                desktop.service->filter.set_query("LNK2019");
+                desktop.window->show_overlay();
+                const auto quick_search_visible = [] {
+                    return std::ranges::any_of(QApplication::topLevelWidgets(), [](const auto *widget) {
+                        return widget->objectName() == "search_overlay" && widget->isVisible();
+                    });
+                };
+                QTRY_VERIFY(quick_search_visible());
+                desktop.window->show_library();
+                QTRY_VERIFY(!quick_search_visible());
+                QCoreApplication::processEvents();
+                QVERIFY(!review());
+                QCOMPARE(desktop.service->filter.text(), QString("LNK2019"));
+                desktop.service->set_searching_files(false);
+            } else {
+                setup->reject();
+            }
+        } else if (startup != "library") {
             if (startup == "tray")
                 desktop.window->hide();
             else
