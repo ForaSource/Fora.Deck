@@ -142,6 +142,10 @@ foradeck_add_test(library_model_test library_model_test.cpp
     ../desktop/LibraryModel.cpp ../desktop/LibraryModel.h ../desktop/appearance.cpp)
 target_link_libraries(library_model_test PRIVATE Qt6::Widgets Qt6::Concurrent Qt6::Svg)
 
+foradeck_add_test(desktop_file_test desktop_file_test.cpp)
+target_link_libraries(desktop_file_test PRIVATE foradeck_desktop)
+set_target_properties(desktop_file_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+
 foradeck_add_test(desktop_motion_test desktop_motion_test.cpp)
 if(ort_library)
     add_custom_command(TARGET desktop_motion_test POST_BUILD
@@ -153,13 +157,13 @@ if(FORADECK_ENABLE_BROWSER_EXTENSION)
     target_compile_definitions(desktop_motion_test PRIVATE
         FORADECK_BROWSER_HOST="$<TARGET_FILE:foradeck-browser-host>")
 endif()
-# The combined GUI suite opens over a hundred windows. MSVC Debug is slower on hosted runners.
+# Both suites open many main windows. MSVC Debug is slower on hosted runners.
 if(MSVC)
-    set_tests_properties(desktop_motion_test PROPERTIES TIMEOUT "$<IF:$<CONFIG:Debug>,1440,300>")
+    set_tests_properties(desktop_motion_test desktop_file_test PROPERTIES TIMEOUT "$<IF:$<CONFIG:Debug>,1440,300>")
 elseif(WIN32)
-    set_tests_properties(desktop_motion_test PROPERTIES TIMEOUT 240)
+    set_tests_properties(desktop_motion_test desktop_file_test PROPERTIES TIMEOUT 240)
 else()
-    set_tests_properties(desktop_motion_test PROPERTIES TIMEOUT 120)
+    set_tests_properties(desktop_motion_test desktop_file_test PROPERTIES TIMEOUT 120)
 endif()
 
 foradeck_add_test(notification_banner_test notification_banner_test.cpp

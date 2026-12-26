@@ -32,6 +32,7 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 | `attachments_test` | Temporary PNG lifetime, stale selections, destination conflicts, duplicate names, cancellation and ZIP contents where supported. |
 | `archive_test`, `archive_view_test`, `photo_albums_test` | Exact comparisons, hard links, existing albums, date conflicts, offline and incomplete copies, restore and path recovery. |
 | `storage_survey_test`, `storage_view_test`, `storage_cleanup_test` | Allocations, incomplete trees, renames, growth, opt-in snapshots, protected objects, cancellation and trash handling. |
+| `desktop_file_test` | Folder permission changes, OCR to attachment, live updates, file actions and selection, My files, favorites and tags. |
 | `desktop_motion_test` | First-run tour dismissal and replay across restarts, sidebar tag customization across renames and restarts, drop routing in the add forms, cancellation before confirmation, isolation of asynchronous results, saving the quick-search row count, settings page layout, and update progress and cancellation. |
 | `launch_test` | Argument parsing, scenario preflight, workspace launch dispatch and cancellation, history on success or failure, and process monitoring using the test process itself. |
 | `profile_settings_test` | Typed settings in backups, malformed values, retention of the destination's credential marker, and preservation of previous settings during restore. |
@@ -157,7 +158,7 @@ containers with the same scene can be placed in the same folder. Run `content_fo
 `desktop_motion_test smart_search_uses_both_windows` directly. Set `FORADECK_TEST_PLANE` to the absolute path
 of a test photo of an airplane to exercise Russian and English queries in both search windows.
 Set `FORADECK_TEST_OCR=1` on a machine with local English OCR to run the synthetic screenshot checks.
-`desktop_motion_test screenshot_to_attachment` creates three long filenames with distinct Client, Editor and
+`desktop_file_test screenshot_to_attachment` creates three long filenames with distinct Client, Editor and
 Server errors. A fourth file arrives while the query is visible. Check both search windows, including
 the difference between copying a selected query and copying a local file. Run `file_manager_test` with
 `FORADECK_TEST_LARGE_WATCH=1` for the larger watch fixture.
