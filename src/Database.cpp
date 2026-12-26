@@ -275,11 +275,20 @@ catalog_snapshot Database::read(const bool check_availability) const {
     }
     foradeck::SqliteStatement filters(
         connection,
-        "SELECT id,name,query,section,tag,sort_mode,sort_order FROM saved_filter ORDER BY name COLLATE NOCASE,id;");
-    while (filters.next())
-        result.filters.append({filters.number(0), filters.qtext(1), filters.qtext(2), filters.qtext(3),
-                               filters.qtext(4), static_cast<int>(filters.number(5)),
-                               static_cast<Qt::SortOrder>(filters.number(6))});
+        "SELECT f.id,f.name,f.query,f.section,f.tag,f.sort_mode,f.sort_order,c.options "
+        "FROM saved_filter f LEFT JOIN file_collection c ON c.filter_id=f.id ORDER BY f.name COLLATE NOCASE,f.id;");
+    while (filters.next()) {
+        saved_filter record{filters.number(0),
+                            filters.qtext(1),
+                            filters.qtext(2),
+                            filters.qtext(3),
+                            filters.qtext(4),
+                            static_cast<int>(filters.number(5)),
+                            static_cast<Qt::SortOrder>(filters.number(6))};
+        if (const auto options = filters.qtext(7); !options.isEmpty())
+            record.collection = file_collection::parse(options);
+        result.filters.append(std::move(record));
+    }
     foradeck::SqliteStatement sources(connection,
                                       "SELECT a.id,s.source_key FROM applications a JOIN discovery_source s "
                                       "ON s.configuration_id=a.configuration_id ORDER BY s.kind,s.source_key;");
@@ -673,7 +682,9 @@ void Database::update_metadata(const QVector<qint64> &ids, const QStringList &ad
 }
 
 void Database::save_filter(const saved_filter &record, const catalog_write_check &check) {
-    if (record.name.trimmed().isEmpty() || record.name.size() > 128 || record.name.contains(QChar::Null) ||
+    if (record.id < 0 ||
+        (record.collection && (record.section == "running" || !file_collection::valid_query(record.query))) ||
+        record.name.trimmed().isEmpty() || record.name.size() > 128 || record.name.contains(QChar::Null) ||
         record.query.size() > catalog_limits::text_length || record.query.contains(QChar::Null) ||
         (record.section != "library" && record.section != "favorites" && record.section != "running") ||
         (!record.tag.isEmpty() && !valid_tag_name(record.tag)) || record.sort_mode < 0 || record.sort_mode > 4 ||
@@ -698,6 +709,21 @@ void Database::save_filter(const saved_filter &record, const catalog_write_check
     if (record.id)
         write.bind(7, record.id);
     write.next();
+    if (record.id && sqlite3_changes(get_connection()) != 1)
+        throw std::invalid_argument(QCoreApplication::translate("Fora.Deck", "Invalid saved filter.").toStdString());
+    const qint64 id = record.id ? record.id : sqlite3_last_insert_rowid(get_connection());
+    if (record.collection) {
+        foradeck::SqliteStatement rule(get_connection(),
+                                       "INSERT INTO file_collection(filter_id,options) VALUES(?,?) "
+                                       "ON CONFLICT(filter_id) DO UPDATE SET options=excluded.options;");
+        rule.bind(1, id);
+        rule.bind(2, record.collection->serialize());
+        rule.next();
+    } else if (record.id) {
+        foradeck::SqliteStatement remove(get_connection(), "DELETE FROM file_collection WHERE filter_id=?;");
+        remove.bind(1, id);
+        remove.next();
+    }
     transaction.commit();
 }
 
@@ -1272,7 +1298,9 @@ QString relocation_launch_issue(const app_record &record, const path_relocation 
 #endif
 }
 
-QVector<path_relocation> Database::preview_relocation(const QString &old_root, const QString &new_root) const {
+QVector<path_relocation>
+Database::preview_relocation(const QString &old_root, const QString &new_root,
+                             const std::function<bool(const path_relocation &)> &transferred) const {
     if (!QFileInfo(old_root).isAbsolute() || !QFileInfo(new_root).isAbsolute() || !QFileInfo(new_root).isDir())
         throw std::invalid_argument(
             QCoreApplication::translate("Fora.Deck", "Choose an absolute old folder and an existing new folder.")
@@ -1293,7 +1321,7 @@ QVector<path_relocation> Database::preview_relocation(const QString &old_root, c
     QVector<path_relocation> result;
     const auto snapshot = read();
     for (const auto &record : snapshot.applications) {
-        if (!Application::file_target(record) || record.available)
+        if (!Application::file_target(record) || (record.available && !transferred))
             continue;
         const auto replacement = replace_root(record.path);
         if (replacement == record.path)
@@ -1305,6 +1333,8 @@ QVector<path_relocation> Database::preview_relocation(const QString &old_root, c
                                record.working_directory,
                                replace_root(record.working_directory),
                                {}};
+        if (transferred && !transferred(change))
+            continue;
         if (!QFileInfo(replacement).isFile())
             change.issue = QCoreApplication::translate("Fora.Deck", "The replacement file was not found.");
 #ifdef Q_OS_LINUX
@@ -1324,7 +1354,8 @@ QVector<path_relocation> Database::preview_relocation(const QString &old_root, c
     return result;
 }
 
-void Database::apply_relocation(const QVector<path_relocation> &changes) {
+void Database::apply_relocation(const QVector<path_relocation> &changes,
+                                const std::function<bool(const path_relocation &)> &transferred) {
     if (changes.isEmpty())
         throw std::invalid_argument(
             QCoreApplication::translate("Fora.Deck", "No paths selected for recovery.").toStdString());
@@ -1340,7 +1371,7 @@ void Database::apply_relocation(const QVector<path_relocation> &changes) {
                 QCoreApplication::translate("Fora.Deck", "The library changed. Preview path recovery again.")
                     .toStdString());
         seen.insert(change.application_id);
-        if (!change.issue.isEmpty() || !QFileInfo(change.new_path).isFile())
+        if (!change.issue.isEmpty() || !QFileInfo(change.new_path).isFile() || (transferred && !transferred(change)))
             throw std::invalid_argument(
                 QCoreApplication::translate("Fora.Deck", "A replacement application file is unavailable.")
                     .toStdString());
@@ -1371,5 +1402,10 @@ void Database::apply_relocation(const QVector<path_relocation> &changes) {
         update.next();
     }
     consolidate_duplicate_applications(read());
+    // A removable drive or an individual replacement can disappear during the transaction.
+    if (transferred && !std::all_of(changes.cbegin(), changes.cend(), transferred))
+        throw std::invalid_argument(
+            QCoreApplication::translate("Fora.Deck", "A transferred file changed. Check the transfer again.")
+                .toStdString());
     transaction.commit();
 }

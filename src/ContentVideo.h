@@ -4,6 +4,7 @@
 #include "ContentIndex.h"
 
 class ContentWorker;
+class QImage;
 class QProcess;
 namespace content_video {
 QString demuxer(const QString &extension);
@@ -15,6 +16,7 @@ bool supported(const QString &extension);
 bool available();
 bool can_seek();
 bool play_from(const QString &path, qint64 milliseconds);
+QImage preview_frame(const QString &path, qint64 milliseconds, const content_index::cancellation &cancelled);
 // The caller must discard the checkpoint if the file, model or indexing scope changes.
 QVector<content_index::frame> extract(const QString &path, ContentWorker &encoder,
                                       const content_index::cancellation &cancelled,

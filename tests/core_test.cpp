@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <limits>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -8,6 +9,7 @@
 #include <QScopeGuard>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QTimeZone>
 #include <QTranslator>
 #include <QtTest>
 
@@ -15,6 +17,7 @@
 #include "Database.h"
 #include "LaunchIdentity.h"
 #include "Manager.h"
+#include "PathHelpers.h"
 #include "ProfileBackup.h"
 #include "ProfileSchema.h"
 #include "ProfileSettings.h"
@@ -119,6 +122,56 @@ private slots:
         QFETCH(bool, matches);
         QCOMPARE(SearchQuery(query).rank(name, "code", {"work"}, aliases) >= 0, matches);
     }
+    void natural_file_dates() {
+        using search_query::file_period;
+        using search_query::parse_file_period;
+        const QDateTime now(QDate(2026, 1, 7), QTime(10, 30), QTimeZone::utc());
+        const auto midnight = [](const QDate date) { return date.startOfDay(QTimeZone::utc()).toMSecsSinceEpoch(); };
+        const auto yesterday = parse_file_period("PDF ВЧЕРА #work", now);
+        QCOMPARE(yesterday.terms, QString("PDF #work"));
+        QCOMPARE(yesterday.field, file_period::source::modified);
+        QCOMPARE(yesterday.from_ms, midnight(QDate(2026, 1, 6)));
+        QCOMPARE(yesterday.until_ms, midnight(QDate(2026, 1, 7)));
+        QCOMPARE(parse_file_period("за вчера", now).from_ms, yesterday.from_ms);
+        QCOMPARE(parse_file_period("за сегодня", now).from_ms, yesterday.until_ms);
+        QVERIFY(yesterday.contains(yesterday.from_ms, 0, 0));
+        QVERIFY(!yesterday.contains(yesterday.until_ms, yesterday.from_ms, 0));
+        const auto interval = parse_file_period("добавленные за 20 минут pdf", now);
+        QCOMPARE(interval.terms, QString("pdf"));
+        QCOMPARE(interval.field, file_period::source::added);
+        QCOMPARE(interval.from_ms, now.addSecs(-1200).toMSecsSinceEpoch());
+        QVERIFY(interval.contains(0, now.toMSecsSinceEpoch(), 0));
+        QVERIFY(!interval.contains(0, now.addSecs(-1201).toMSecsSinceEpoch(), 0));
+        const auto opened = parse_file_period("PNG открытые на прошлой неделе", now);
+        QCOMPARE(opened.terms, QString("PNG"));
+        QCOMPARE(opened.field, file_period::source::opened);
+        QCOMPARE(opened.from_ms, midnight(QDate(2025, 12, 29)));
+        QCOMPARE(opened.until_ms, midnight(QDate(2026, 1, 5)));
+        QVERIFY(opened.contains(0, 0, opened.from_ms / 1000));
+        QVERIFY(!opened.contains(0, 0, std::numeric_limits<qint64>::max()));
+        QCOMPARE(parse_file_period("files last week", now).from_ms, opened.from_ms);
+        QCOMPARE(parse_file_period("added in the last 20 minutes", now).from_ms, interval.from_ms);
+        const auto october = parse_file_period("за октябрь отчёт .pdf", now);
+        QCOMPARE(october.terms, QString("отчёт .pdf"));
+        QCOMPARE(october.from_ms, midnight(QDate(2025, 10, 1)));
+        QCOMPARE(october.until_ms, midnight(QDate(2025, 11, 1)));
+        QCOMPARE(parse_file_period("in October", now).from_ms, october.from_ms);
+        const auto leap = parse_file_period("в феврале 2024 года", now);
+        QCOMPARE(leap.from_ms, midnight(QDate(2024, 2, 1)));
+        QCOMPARE(leap.until_ms, midnight(QDate(2024, 3, 1)));
+        for (const auto *literal : {"#вчера", "yesterday.txt", "\"на прошлой неделе\"", "/tmp/за октябрь",
+                                    "отчёт за 2022 год", "за 0 минут", "за 99999999999999999 дней"}) {
+            const auto period = parse_file_period(literal, now);
+            QVERIFY2(!period.active(), literal);
+            QCOMPARE(period.terms, QString::fromUtf8(literal));
+        }
+        const QTimeZone berlin("Europe/Berlin");
+        if (berlin.isValid()) {
+            const auto dst = parse_file_period("yesterday", QDateTime(QDate(2026, 3, 30), QTime(12, 0), berlin));
+            QCOMPARE(dst.until_ms - dst.from_ms, 23 * 60 * 60 * 1000LL);
+        }
+    }
+
     void exact_before_fuzzy() {
         const SearchQuery query("visual");
         const auto exact = query.rank("visual", "", {});
@@ -204,6 +257,75 @@ private slots:
         QCOMPARE(db.read().applications.size(), 1);
         foradeck::validate_profile(db.get_connection());
     }
+    void virtual_folders_upgrade_and_exclusions() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("v13.db");
+        {
+            Database previous(path);
+            previous.save_filter({0, "Launchers", "#work", "library", {}, 3, Qt::DescendingOrder});
+            foradeck::sqlite_execute(previous.get_connection(), "DROP TABLE file_collection; PRAGMA user_version=13;");
+        }
+        Database db(path);
+        QCOMPARE(db.schema_version(), foradeck::profile_schema_version);
+        const auto previous = db.read().filters;
+        QCOMPARE(previous.size(), 1);
+        QVERIFY(!previous.front().collection);
+        QCOMPARE(previous.front().sort_order, Qt::DescendingOrder);
+        QCOMPARE(previous.front().query, "#work");
+        QCOMPARE(QDir(directory.path()).entryList({"v13.db.before-schema-v*.bak"}, QDir::Files).size(), 1);
+        file_collection rule;
+        rule.folder = normalized_path(directory.filePath("Downloads"));
+        rule.extensions = {"docx", "pdf"};
+        rule.excluded.insert(normalized_path(directory.filePath("Downloads/excluded.pdf")));
+        rule.sort_mode = 6;
+        rule.target = file_search_target::documents;
+        QVERIFY(rule.accepts(directory.filePath("Downloads/bills/INVOICE.PDF")));
+        QVERIFY(!rule.accepts(directory.filePath("Downloads-other/mistake.pdf")));
+        QVERIFY(!rule.accepts(directory.filePath("Downloads/excluded.pdf")));
+        QVERIFY(!rule.accepts(directory.filePath("Downloads/not-a-bill.png")));
+        saved_filter record{0, "Счета", "452", "library", {}, 0, Qt::AscendingOrder, rule};
+        for (const auto &text : QStringList{"~/", "#work ~/", " -#home #work $HOME", "#tag C:\\docs", "5+7"}) {
+            auto invalid = record;
+            invalid.query = text;
+            QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.save_filter(invalid));
+        }
+        QVERIFY(file_collection::valid_query("2026*"));
+        QVERIFY(file_collection::valid_query("#work 452"));
+        db.save_filter(record);
+        record.name = "Заказ 452";
+        db.save_filter(record);
+        auto filters = db.read().filters;
+        QCOMPARE(filters.size(), 3);
+        auto found = std::ranges::find(filters, record.name, &saved_filter::name);
+        QVERIFY(found != filters.end());
+        QVERIFY(found->collection && *found->collection == rule);
+        found->collection->paused = true;
+        db.save_filter(*found);
+        QVERIFY(!found->collection->accepts(directory.filePath("Downloads/bills/INVOICE.PDF")));
+        const auto paused = *found;
+        found->name = "Bad options";
+        found->collection->extensions.insert("../");
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.save_filter(*found));
+        const auto persisted = db.read().filters;
+        const auto check = std::ranges::find(persisted, paused.id, &saved_filter::id);
+        QVERIFY(check != persisted.cend());
+        QCOMPARE(check->name, paused.name);
+        QVERIFY(check->collection == paused.collection);
+        db.remove_filter(paused.id);
+        foradeck::validate_profile(db.get_connection());
+        const auto remaining = db.read().filters;
+        QCOMPARE(remaining.size(), 2);
+        QVERIFY(remaining.back().collection && *remaining.back().collection == rule);
+        foradeck::sqlite_execute(db.get_connection(), "UPDATE saved_filter SET query='#work ~/' "
+                                                      "WHERE id IN (SELECT filter_id FROM file_collection);");
+        QVERIFY_THROWS_EXCEPTION(std::exception, foradeck::validate_profile(db.get_connection()));
+        foradeck::sqlite_execute(db.get_connection(), "UPDATE saved_filter SET query='452';");
+        foradeck::validate_profile(db.get_connection());
+        foradeck::sqlite_execute(db.get_connection(), "UPDATE file_collection SET options='{}';");
+        QVERIFY_THROWS_EXCEPTION(std::exception, foradeck::validate_profile(db.get_connection()));
+    }
+
     void migration() {
         QTemporaryDir temporary;
         const auto path = temporary.filePath("old.db");
@@ -241,9 +363,9 @@ private slots:
             Database fresh(path);
             QVERIFY(fresh.is_first_run());
             fresh.save_application(record());
-            foradeck::sqlite_execute(
-                fresh.get_connection(),
-                "DROP TABLE workspace_condition; DROP TABLE profile_state; PRAGMA user_version=11;");
+            foradeck::sqlite_execute(fresh.get_connection(),
+                                     "DROP TABLE file_collection; DROP TABLE workspace_condition; DROP TABLE "
+                                     "profile_state; PRAGMA user_version=11;");
         }
         {
             Database upgraded(path);
@@ -259,7 +381,7 @@ private slots:
         {
             Database previous(path);
             foradeck::sqlite_execute(previous.get_connection(), R"(
-                DROP TABLE workspace_condition;
+                DROP TABLE file_collection; DROP TABLE workspace_condition;
                 DROP TABLE profile_state;
                 DROP TABLE IF EXISTS workspace_browser_set;
                 DROP TABLE IF EXISTS workspace_window;
@@ -296,7 +418,7 @@ private slots:
             application_id = previous.save_application(record());
             scenario_id = previous.save_scenario({0, "Existing scenario", {{application_id, 0, true, {}}}});
             foradeck::sqlite_execute(previous.get_connection(), R"(
-                DROP TABLE workspace_condition;
+                DROP TABLE file_collection; DROP TABLE workspace_condition;
                 DROP TABLE profile_state;
                 DROP TABLE workspace_browser_set;
                 DROP TABLE workspace_window;
@@ -446,7 +568,7 @@ private slots:
             Database previous(path);
             previous.save_workspace({0, "Existing links", {link}});
             foradeck::sqlite_execute(previous.get_connection(), R"(
-                DROP TABLE workspace_condition;
+                DROP TABLE file_collection; DROP TABLE workspace_condition;
                 DROP TABLE profile_state;
                 DROP TABLE workspace_browser_set;
                 PRAGMA user_version=10;

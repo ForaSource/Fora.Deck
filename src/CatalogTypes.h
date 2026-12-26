@@ -2,6 +2,7 @@
 #define FORADECK_CATALOG_TYPES_H
 
 #include <atomic>
+#include <optional>
 #include <QHash>
 #include <QMetaType>
 #include <QSet>
@@ -9,6 +10,7 @@
 #include <QVector>
 #include <stdexcept>
 
+#include "FileCollection.h"
 #include "WorkspaceTypes.h"
 
 namespace catalog_limits {
@@ -156,6 +158,7 @@ struct saved_filter {
     QString tag;
     int sort_mode = 0;
     Qt::SortOrder sort_order = Qt::AscendingOrder;
+    std::optional<file_collection> collection{};
 };
 
 struct target_shortcut {

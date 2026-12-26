@@ -43,12 +43,13 @@ QStringList excluded_from_scan(const QString &source) {
         result.append(QStandardPaths::writableLocation(location));
     return result;
 }
-QVector<file_match> find_files(FileManager &manager, const QString &text, int limit = 10) {
+QVector<file_match> find_files(FileManager &manager, const QString &text, int limit = 10,
+                               file_search_target target = file_search_target::content) {
     std::optional<QVector<file_match>> reply;
     QObject receiver;
     manager.search(
         text, 1, &receiver, [&](quint64, QVector<file_match> matches) { reply = std::move(matches); },
-        std::make_shared<std::atomic<quint64>>(1), {}, {}, false, limit, 0, file_search_target::content);
+        std::make_shared<std::atomic<quint64>>(1), {}, {}, false, limit, 0, target);
     if (!QTest::qWaitFor([&] { return reply.has_value(); }, 45000))
         QTest::qFail("No response from content search", __FILE__, __LINE__);
     return reply.value_or(QVector<file_match>{});
@@ -86,9 +87,12 @@ private slots:
         const auto hits = find_files(files, "LNK2019");
         QCOMPARE(hits.value(0).name, QString("004.png"));
         QVERIFY(hits.front().excerpt.contains("LNK2019"));
+        QCOMPARE(find_files(files, "today *.png", 1, file_search_target::ocr).value(0).name, QString("004.png"));
+        QVERIFY(find_files(files, "*.png", 1, file_search_target::documents).isEmpty());
         options.features.ocr = false;
         files.configure(file_search_mode::basic, {}, excluded_from_scan(root), options);
         QVERIFY(find_files(files, "LNK2019").isEmpty());
+        QVERIFY(find_files(files, "*.png", 1, file_search_target::ocr).isEmpty());
     }
 
     void restart_reuses_documents_and_checks_missing_links() {
@@ -185,6 +189,8 @@ private slots:
             content_index::find(scope, vector, 0.5f, 1, [](auto &) { return true; }, [] { return false; });
         QCOMPARE(matches.size(), 1);
         QCOMPARE(matches.front().moments, (QVector<qint64>{1000, 20000, 40000}));
+        QCOMPARE(find_files(files, "*.mp4", 1, file_search_target::video).value(0).name, QString("000.mp4"));
+        QVERIFY(find_files(files, "*.mp4", 1, file_search_target::photos).isEmpty());
     }
 
     void documents_without_a_model() {

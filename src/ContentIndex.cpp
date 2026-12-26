@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QStorageInfo>
+#include <QStringTokenizer>
 
 #include "ContentDocuments.h"
 #include "ContentIndex.h"
@@ -43,7 +44,7 @@ connection open_cache(const QString &database, bool write) {
         if (schema.next())
             version = static_cast<int>(schema.number(0));
     }
-    if (version > 1)
+    if (version > 2)
         throw std::runtime_error("Unsupported content index version");
     if (write) {
         foradeck::sqlite_execute(
@@ -65,6 +66,13 @@ connection open_cache(const QString &database, bool write) {
         if (!version)
             foradeck::sqlite_execute(raw, "BEGIN; DELETE FROM items WHERE id IN (SELECT rowid FROM documents);"
                                           "PRAGMA user_version=1; COMMIT;");
+        if (version < 2)
+            foradeck::sqlite_execute(raw, "BEGIN; ALTER TABLE items ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;"
+                                          "ALTER TABLE resume ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;"
+                                          "PRAGMA user_version=2; COMMIT;");
+    } else if (version == 1) {
+        // A paused v1 cache can still be searched before its first writable refresh.
+        foradeck::sqlite_execute(raw, "CREATE TEMP VIEW items AS SELECT *,0 AS revision FROM main.items");
     }
     SqliteStatement attach(raw, "ATTACH DATABASE ? AS catalog");
     attach.bind(1, database);
@@ -79,12 +87,14 @@ struct source_file {
     qint64 size;
     qint64 modified;
     qint64 created;
+    qint64 revision = 0;
     bool valid(const content_scope &area) const {
         return !root.isEmpty() && !device.isEmpty() && area.allows(path) && FileManager::can_open(path, root, device);
     }
     bool unchanged(const QFileInfo &info) const {
         return info.size() == size && info.lastModified().toMSecsSinceEpoch() == modified &&
-               info.birthTime().toMSecsSinceEpoch() == created;
+               info.birthTime().toMSecsSinceEpoch() == created &&
+               (!revision || FileManager::file_revision(path) == revision);
     }
 };
 
@@ -117,12 +127,14 @@ void store(sqlite3 *db, const source_file &item, qint64 id, const QVector<conten
             SqliteStatement remove(db, "DELETE FROM items WHERE path=?");
             remove.bind(1, item.path);
             remove.next();
-            SqliteStatement save(db, "INSERT INTO items(path,device,bytes,modified,created) VALUES(?,?,?,?,?)");
+            SqliteStatement save(db,
+                                 "INSERT INTO items(path,device,bytes,modified,created,revision) VALUES(?,?,?,?,?,?)");
             save.bind(1, item.path);
             save.bind(2, item.device);
             save.bind(3, item.size);
             save.bind(4, item.modified);
             save.bind(5, item.created);
+            save.bind(6, item.revision);
             save.next();
             id = sqlite3_last_insert_rowid(db);
         }
@@ -139,7 +151,8 @@ void store(sqlite3 *db, const source_file &item, qint64 id, const QVector<conten
         if (!text.body.isEmpty()) {
             SqliteStatement insert(db, "INSERT OR REPLACE INTO documents(rowid,body) VALUES(?,?)");
             insert.bind(1, id);
-            insert.bind(2, text.body);
+            // These controls delimit FTS hits when excerpts and highlight ranges are read.
+            insert.bind(2, QString(text.body).replace(QChar(1), ' ').replace(QChar(2), ' '));
             insert.next();
         }
         if (!frames.isEmpty()) {
@@ -165,13 +178,14 @@ void store(sqlite3 *db, const source_file &item, qint64 id, const QVector<conten
 
 QVector<content_index::frame> read_checkpoint(sqlite3 *db, const source_file &item) {
     SqliteStatement checkpoint(db, "SELECT frames FROM resume WHERE path=? AND device=? AND bytes=? AND modified=? "
-                                   "AND created=? AND length(frames)<=?");
+                                   "AND created=? AND revision=? AND length(frames)<=?");
     checkpoint.bind(1, item.path);
     checkpoint.bind(2, item.device);
     checkpoint.bind(3, item.size);
     checkpoint.bind(4, item.modified);
     checkpoint.bind(5, item.created);
-    checkpoint.bind(6, (vector_bytes + 8) * 1440);
+    checkpoint.bind(6, item.revision);
+    checkpoint.bind(7, (vector_bytes + 8) * 1440);
     if (!checkpoint.next())
         return {};
     QVector<content_index::frame> frames;
@@ -200,13 +214,14 @@ void save_checkpoint(sqlite3 *db, const source_file &item, const QVector<content
         output << frame.milliseconds;
         output.writeRawData(reinterpret_cast<const char *>(frame.vector.constData()), vector_bytes);
     }
-    SqliteStatement checkpoint(db, "INSERT OR REPLACE INTO resume VALUES(?,?,?,?,?,?)");
+    SqliteStatement checkpoint(db, "INSERT OR REPLACE INTO resume VALUES(?,?,?,?,?,?,?)");
     checkpoint.bind(1, item.path);
     checkpoint.bind(2, item.device);
     checkpoint.bind(3, item.size);
     checkpoint.bind(4, item.modified);
     checkpoint.bind(5, item.created);
     checkpoint.bind_blob(6, data);
+    checkpoint.bind(7, item.revision);
     checkpoint.next();
 }
 
@@ -224,6 +239,207 @@ QString text_query(const QString &phrase) {
         return '"' + terms.join(' ') + '"';
     return terms.join(' ');
 }
+
+std::optional<source_file> current_source(SqliteStatement &rows, const content_scope &area, const QString &path) {
+    const source_file item{rows.qtext(0),  rows.qtext(1),  rows.qtext(2), rows.number(3),
+                           rows.number(4), rows.number(5), rows.number(6)};
+    if (item.path != path || !item.valid(area) || !item.unchanged(QFileInfo(item.path)))
+        return std::nullopt;
+    return item;
+}
+
+// Only an up-to-date authorized document may supply a quote or PDF positions. An indexed
+// transcript does not grant document access, even if a stale database still has the row.
+QString checked_document(const content_scope &area, const file_match &match, int limit, const QString &terms) {
+    if (!area.features.documents || !match.available || limit <= 0 ||
+        !content_documents::supported(QFileInfo(match.path).suffix().toLower()) || !area.allows(match.path) ||
+        !content_index::exists(area.database))
+        return {};
+    try {
+        auto db = open_cache(area.database, false);
+        const auto sql = QByteArray("SELECT i.path,f.volume_root,i.device,i.bytes,i.modified,i.created,i.revision,") +
+                         (terms.isEmpty() ? "substr(documents.body,1,?)" : "highlight(documents,0,char(1),char(2))") +
+                         " FROM documents JOIN items i ON i.id=documents.rowid "
+                         "JOIN catalog.files f ON f.path=i.path AND f.volume_device=i.device "
+                         "WHERE f.scope=? AND i.path=? AND NOT EXISTS(SELECT 1 FROM recognition WHERE item=i.id)" +
+                         (terms.isEmpty() ? "" : " AND documents MATCH ?");
+        SqliteStatement rows(db.get(), sql.constData());
+        int index = 1;
+        if (terms.isEmpty())
+            rows.bind(index++, limit);
+        rows.bind(index++, area.key);
+        rows.bind(index++, match.path);
+        if (!terms.isEmpty())
+            rows.bind(index, terms);
+        if (!rows.next())
+            return {};
+        const auto item = current_source(rows, area, match.path);
+        if (!item || item->root != match.volume_root || item->device != match.volume_device ||
+            item->size != match.size || item->modified != match.modified ||
+            (match.revision && match.revision != FileManager::file_revision(match.path)))
+            return {};
+        auto result = rows.qtext(7);
+        if (terms.isEmpty() && result.size() > limit) {
+            if (result.at(limit).isLowSurrogate())
+                --limit;
+            result.truncate(limit);
+        }
+        return result;
+    } catch (const std::exception &) {
+        return {};
+    }
+}
+
+QRegularExpression literal_expression(const QString &phrase) {
+    const bool quoted = phrase.size() >= 2 && phrase.front() == '"' && phrase.back() == '"';
+    const auto needle = quoted ? phrase.mid(1, phrase.size() - 2) : phrase;
+    if (!quoted && !needle.contains('+') && !needle.contains('_') && !needle.contains('.') && !needle.contains('-'))
+        return {};
+    auto words = needle.split(' ', Qt::SkipEmptyParts);
+    for (auto &word : words)
+        word = QRegularExpression::escape(word);
+    return QRegularExpression(words.join("\\s+"), QRegularExpression::CaseInsensitiveOption);
+}
+
+// Keep a bounded, selectable quote. FTS has already found the words, including prefixes and
+// diacritic-insensitive matches. Preserve those ranges instead of guessing again in the painter.
+void match_context(file_match &match, const QString &body, const qsizetype at, const QString &marked,
+                   const qsizetype literal_length) {
+    auto begin = qMax<qsizetype>(0, at - 192);
+    auto end = qMin(body.size(), at + 576);
+    if (match.extension == "pdf") {
+        const auto before = QStringView(body).sliced(begin, at - begin);
+        begin += before.lastIndexOf('\f') + 1;
+        const auto after = QStringView(body).sliced(at, end - at).indexOf('\f');
+        if (after >= 0)
+            end = at + after;
+    }
+    if (begin && body.at(begin).isLowSurrogate())
+        --begin;
+    if (end < body.size() && body.at(end).isLowSurrogate())
+        ++end;
+    match.context = body.mid(begin, end - begin).replace('\f', '\n').replace('\r', ' ');
+    const auto offset = static_cast<int>(at - begin);
+    if (literal_length > 0) {
+        match.highlights.append({offset, static_cast<int>(qMin(literal_length, end - at))});
+        return;
+    }
+    // The first marker is at the same offset in the plain and highlighted strings.
+    int start = -1;
+    int position = offset;
+    for (const auto ch : marked) {
+        if (ch == QChar(1))
+            start = position;
+        else if (ch == QChar(2)) {
+            if (start >= 0 && start < position)
+                match.highlights.append({start, position - start});
+            start = -1;
+        } else if (++position == match.context.size())
+            break;
+    }
+    if (start >= 0 && start < position)
+        match.highlights.append({start, position - start});
+}
+}
+
+QString content_index::document_text(const content_scope &area, const file_match &match, int max_characters) {
+    return checked_document(area, match, qMin(max_characters, 2 * 1024 * 1024), {});
+}
+
+QHash<QString, QString> content_index::image_stamp_text(const content_scope &area, const QStringList &paths,
+                                                        const cancellation &cancelled) {
+    if (!area.features.ocr || area.roots.isEmpty() || paths.isEmpty() || !exists(area.database))
+        return {};
+    QHash<QString, QString> excerpts;
+    try {
+        auto db = open_cache(area.database, false);
+        SqliteStatement rows(
+            db.get(),
+            "SELECT "
+            "i.path,f.volume_root,i.device,i.bytes,i.modified,i.created,i.revision,substr(documents.body,1,4096) "
+            "FROM items i JOIN documents ON documents.rowid=i.id JOIN recognition r ON r.item=i.id "
+            "JOIN catalog.files f ON f.path=i.path AND f.volume_device=i.device "
+            "WHERE f.scope=? AND i.path=? AND i.revision<>0 AND r.engine GLOB 'ocr:*'");
+        rows.bind(1, area.key);
+        for (const auto &path : paths) {
+            if (cancelled && cancelled())
+                return {};
+            if (!ContentWorker::supports_image(QFileInfo(path).suffix().toLower()) || !area.allows(path))
+                continue;
+            rows.bind(2, path);
+            if (rows.next() && current_source(rows, area, path))
+                excerpts.insert(path, rows.qtext(7));
+            rows.reset();
+        }
+    } catch (const std::exception &) {
+        return {};
+    }
+    return excerpts;
+}
+
+QVector<content_documents::pdf_match> content_index::pdf_matches(const content_scope &area, const file_match &match,
+                                                                 const cancellation &cancelled) {
+    using namespace content_documents;
+    const auto terms = text_query(match.phrase);
+    if (terms.isEmpty() || match.extension != "pdf" || cancelled())
+        return {};
+    auto body = checked_document(area, match, 1, terms);
+    if (body.isEmpty() || cancelled())
+        return {};
+    const auto expression = literal_expression(match.phrase);
+    const bool literal = !expression.pattern().isEmpty();
+    if (literal)
+        body.remove(QChar(1)).remove(QChar(2));
+    // The full-text index can match a quoted phrase across a page break. Locate the
+    // phrase in the same complete text and expose its visible part on each page.
+    auto spans = literal ? expression.globalMatch(body) : QRegularExpressionMatchIterator{};
+    const auto advance = [&] { return spans.hasNext() ? spans.next() : QRegularExpressionMatch{}; };
+    auto span = advance();
+    QVector<pdf_match> matches;
+    int number = 0;
+    qsizetype offset = 0;
+    for (const auto page : QStringTokenizer{QStringView(body), QChar('\f')}) {
+        ++number;
+        if (cancelled())
+            return {};
+        if (matches.size() > pdf_match_limit)
+            break;
+        if (literal) {
+            const auto page_end = offset + page.size();
+            while (matches.size() <= pdf_match_limit && span.hasMatch() && span.capturedStart() < page_end) {
+                auto start = qMax<qsizetype>(0, span.capturedStart() - offset);
+                auto end = qMin(page.size(), span.capturedEnd() - offset);
+                while (start < end && page.at(start).isSpace())
+                    ++start;
+                while (start < end && page.at(end - 1).isSpace())
+                    --end;
+                if (start < end)
+                    matches.append({number, static_cast<int>(start), static_cast<int>(end - start)});
+                if (span.capturedEnd() > page_end)
+                    break;
+                span = advance();
+            }
+            if (!span.hasMatch())
+                break;
+            offset = page_end + 1;
+        } else {
+            int position = 0;
+            int start = -1;
+            for (const auto ch : page) {
+                if (ch == QChar(1))
+                    start = position;
+                else if (ch == QChar(2)) {
+                    if (start >= 0 && position > start)
+                        matches.append({number, start, position - start});
+                    if (matches.size() > pdf_match_limit)
+                        break;
+                    start = -1;
+                } else
+                    ++position;
+            }
+        }
+    }
+    return matches;
 }
 
 bool content_index::supported(const QString &path) {
@@ -264,7 +480,7 @@ QVector<float> content_index::sample_vector(const content_scope &area, const ima
         return {};
     auto db = open_cache(area.database, false);
     SqliteStatement row(db.get(),
-                        "SELECT v.embedding,i.created,f.volume_root,f.volume_device FROM items i "
+                        "SELECT v.embedding,i.created,f.volume_root,f.volume_device,i.revision FROM items i "
                         "JOIN siglip2_v1 v ON v.item=i.id JOIN catalog.files f ON f.path=i.path "
                         "WHERE f.scope=? AND i.path=? AND i.bytes=? AND i.modified=? AND f.volume_device=i.device "
                         "AND v.ms=-1 AND length(v.embedding)=?");
@@ -275,7 +491,8 @@ QVector<float> content_index::sample_vector(const content_scope &area, const ima
     row.bind(5, vector_bytes);
     if (!row.next())
         return {};
-    const source_file item{sample.path, row.qtext(2), row.qtext(3), sample.size, sample.modified, row.number(1)};
+    const source_file item{sample.path,     row.qtext(2),  row.qtext(3), sample.size,
+                           sample.modified, row.number(1), row.number(4)};
     if (!item.valid(area) || !item.unchanged(QFileInfo(item.path)))
         return {};
     QVector<float> result(ContentWorker::dimensions);
@@ -366,14 +583,22 @@ content_progress content_index::refresh(const content_scope &area, const encoder
                 ++status.total;
         }
     }
+    // Give new items a bounded head start, even in a long-running initial import.
+    // Exact paths use a one-file range and still go through all normal scope checks.
+    QVector<QPair<QString, QString>> prioritized;
+    for (const auto &path : area.fresh)
+        if (std::ranges::any_of(ranges, [&](const auto &range) { return path.startsWith(range.first); }))
+            prioritized.append({path, path + QChar(1)});
+    ranges = prioritized + ranges;
     progress(status);
     QElapsedTimer timer;
     timer.start();
     // A long recording must not hold up the first searchable photos or documents.
     for (bool recordings : {false, true}) {
         for (const auto &[start, end] : std::as_const(ranges)) {
+            const bool priority = !start.endsWith('/');
             auto after = start;
-            while (!cancelled()) {
+            while (after < end && !cancelled()) {
                 QVector<source_file> batch;
                 {
                     const auto sql = QByteArray("SELECT f.path,f.volume_root,f.volume_device") + candidates +
@@ -391,7 +616,7 @@ content_progress content_index::refresh(const content_scope &area, const encoder
                 for (auto &item : batch) {
                     if (cancelled())
                         return status;
-                    if (!included(item.path))
+                    if ((!priority && area.fresh.contains(item.path)) || !included(item.path))
                         continue;
                     const auto ext = QFileInfo(item.path).suffix().toLower();
                     const bool document = content_documents::supported(ext);
@@ -409,18 +634,19 @@ content_progress content_index::refresh(const content_scope &area, const encoder
                     item.size = info.size();
                     item.modified = info.lastModified().toMSecsSinceEpoch();
                     item.created = info.birthTime().toMSecsSinceEpoch();
+                    item.revision = FileManager::file_revision(item.path);
                     qint64 id = 0;
                     bool has_frames = false;
                     bool has_text = false;
                     {
-                        SqliteStatement check(db.get(),
-                                              "SELECT id,bytes,modified,created,EXISTS(SELECT 1 FROM siglip2_v1 "
-                                              "WHERE item=i.id), (SELECT engine FROM recognition WHERE item=i.id) "
-                                              "FROM items i WHERE path=? AND device=?");
+                        SqliteStatement check(
+                            db.get(), "SELECT id,bytes,modified,created,EXISTS(SELECT 1 FROM siglip2_v1 "
+                                      "WHERE item=i.id), (SELECT engine FROM recognition WHERE item=i.id),revision "
+                                      "FROM items i WHERE path=? AND device=?");
                         check.bind(1, item.path);
                         check.bind(2, item.device);
                         if (check.next() && check.number(1) == item.size && check.number(2) == item.modified &&
-                            check.number(3) == item.created) {
+                            check.number(3) == item.created && check.number(6) == item.revision) {
                             id = check.number(0);
                             has_frames = check.number(4) != 0;
                             has_text = document || (!engine.isEmpty() && check.qtext(5) == engine);
@@ -490,7 +716,7 @@ content_progress content_index::refresh(const content_scope &area, const encoder
                         store(db.get(), item, id, frames, text, cancelled);
                     }
                     ++status.ready;
-                    if (timer.elapsed() >= 500) {
+                    if ((priority && status.ready == 1) || timer.elapsed() >= 500) {
                         progress(status);
                         timer.restart();
                     }
@@ -513,7 +739,8 @@ QVector<file_match> content_index::find(const content_scope &area, const QVector
                              "EXISTS(SELECT 1 FROM catalog.saved s WHERE s.path=f.path),";
     constexpr auto join = " JOIN catalog.files f ON f.path=i.path AND f.volume_device=i.device WHERE f.scope=? ";
     const auto candidate = [&](const SqliteStatement &row) -> std::optional<file_match> {
-        const source_file item{row.qtext(0), row.qtext(1), row.qtext(2), row.number(3), row.number(4), row.number(5)};
+        const source_file item{row.qtext(0),  row.qtext(1),  row.qtext(2),  row.number(3),
+                               row.number(4), row.number(5), row.number(12)};
         file_match match;
         match.path = item.path;
         match.name = row.qtext(6);
@@ -523,6 +750,7 @@ QVector<file_match> content_index::find(const content_scope &area, const QVector
         match.volume_device = item.device;
         match.size = item.size;
         match.modified = item.modified;
+        match.revision = item.revision;
         match.extension = QFileInfo(match.name).suffix().toCaseFolded();
         if (!filter(match) || !item.unchanged(QFileInfo(item.path)) || !item.valid(area))
             return std::nullopt;
@@ -530,14 +758,41 @@ QVector<file_match> content_index::find(const content_scope &area, const QVector
     };
     const auto terms = text_query(phrase);
     const auto &features = area.features;
-    if (!terms.isEmpty() && (features.documents || features.ocr || !features.speech_model.isEmpty())) {
-        const auto speech = features.speech_model.isEmpty() ? QString{} : speech_version(features.speech_model);
-        const auto literal = phrase.size() >= 2 && phrase.front() == '"' && phrase.back() == '"';
-        const auto needle = literal ? phrase.mid(1, phrase.size() - 2) : phrase;
-        const bool punctuation =
-            needle.contains('+') || needle.contains('_') || needle.contains('.') || needle.contains('-');
+    const auto speech = features.speech_model.isEmpty() ? QString{} : speech_version(features.speech_model);
+    const auto allowed_text = [&](const QString &engine) {
+        if (engine.isEmpty())
+            return features.documents;
+        if (engine.startsWith("ocr:"))
+            return features.ocr;
+        return !speech.isEmpty() && engine == speech;
+    };
+    if (query.isEmpty() && phrase.isEmpty()) {
+        // Source-only filters use existing rows, without loading the text or starting a model.
         const auto sql = QByteArray(columns) +
-                         "highlight(documents,0,char(1),''),r.engine,r.times FROM documents "
+                         "EXISTS(SELECT 1 FROM documents d WHERE d.rowid=i.id),r.engine,"
+                         "COALESCE((SELECT v.ms FROM siglip2_v1 v WHERE v.item=i.id AND length(v.embedding)=? "
+                         "LIMIT 1),-2),i.revision FROM items i LEFT JOIN recognition r ON r.item=i.id" +
+                         join + " ORDER BY i.id DESC";
+        SqliteStatement rows(db.get(), sql.constData());
+        rows.bind(1, vector_bytes);
+        rows.bind(2, area.key);
+        while (hits.size() < limit && rows.next()) {
+            if (cancelled())
+                return {};
+            const auto time = rows.number(11);
+            if (!(features.photos && time == -1) && !(features.video && time >= 0) &&
+                !(rows.number(9) && allowed_text(rows.qtext(10))))
+                continue;
+            if (auto match = candidate(rows))
+                hits.append(std::move(*match));
+        }
+        return hits;
+    }
+    if (!terms.isEmpty() && (features.documents || features.ocr || !features.speech_model.isEmpty())) {
+        const auto expression = literal_expression(phrase);
+        const bool literal = !expression.pattern().isEmpty();
+        const auto sql = QByteArray(columns) +
+                         "highlight(documents,0,char(1),char(2)),r.engine,r.times,i.revision FROM documents "
                          "JOIN items i ON i.id=documents.rowid LEFT JOIN recognition r ON r.item=i.id" +
                          join + " AND documents MATCH ? ORDER BY rank,i.path";
         SqliteStatement rows(db.get(), sql.constData());
@@ -548,21 +803,17 @@ QVector<file_match> content_index::find(const content_scope &area, const QVector
                 return {};
             if (auto match = candidate(rows)) {
                 const auto engine = rows.qtext(10);
-                if (engine.isEmpty()            ? !features.documents
-                    : engine.startsWith("ocr:") ? !features.ocr
-                                                : speech.isEmpty() || engine != speech)
+                if (!allowed_text(engine))
                     continue;
                 auto body = rows.qtext(9);
                 auto at = body.indexOf(QChar(1));
-                body.remove(QChar(1));
-                if (literal || punctuation) {
-                    at = body.indexOf(needle, 0, Qt::CaseInsensitive);
-                    if (at < 0 && literal && needle.contains(' ')) {
-                        // Phrases can cross a wrapped line or two adjacent speech segments.
-                        auto normalized = body;
-                        normalized.replace('\n', ' ').replace('\r', ' ').replace('\f', ' ').replace('\t', ' ');
-                        at = normalized.indexOf(needle, 0, Qt::CaseInsensitive);
-                    }
+                const auto marked = at < 0 || literal ? QString{} : body.mid(at, 3 * 576);
+                body.remove(QChar(1)).remove(QChar(2));
+                qsizetype literal_length = 0;
+                if (literal) {
+                    const auto span = expression.match(body);
+                    at = span.capturedStart();
+                    literal_length = span.capturedLength();
                 }
                 if (at < 0)
                     continue;
@@ -576,22 +827,37 @@ QVector<file_match> content_index::find(const content_scope &area, const QVector
                     QDataStream reader(times.mid(offset, 8));
                     reader >> match->speech_ms;
                 }
-                const auto start = qMax<qsizetype>(0, at - 68);
-                match->excerpt = body.mid(start, 198).simplified();
+                auto start = qMax<qsizetype>(0, at - 68);
+                if (match->extension == "pdf")
+                    start += QStringView(body).sliced(start, at - start).lastIndexOf('\f') + 1;
+                if (start && body.at(start).isLowSurrogate())
+                    --start;
+                auto end = qMin(body.size(), start + 198);
+                if (match->extension == "pdf") {
+                    const auto boundary = QStringView(body).sliced(at, end - at).indexOf('\f');
+                    if (boundary >= 0)
+                        end = at + boundary;
+                }
+                if (end < body.size() && body.at(end).isLowSurrogate())
+                    ++end;
+                match->excerpt = body.mid(start, end - start).simplified();
                 if (start)
                     match->excerpt.prepend(QChar(0x2026));
-                if (start + 198 < body.size())
+                if (end < body.size())
                     match->excerpt.append(QChar(0x2026));
-                if (!match->excerpt.isEmpty())
+                if (!match->excerpt.isEmpty()) {
+                    match_context(*match, body, at, marked, literal_length);
                     hits.append(std::move(*match));
+                }
             }
         }
     }
     const auto capacity = limit;
     if (!valid_vector(query) || (!features.photos && !features.video))
         return hits;
-    const auto sql = QByteArray(columns) + "v.item,v.ms,v.embedding FROM siglip2_v1 v JOIN items i ON i.id=v.item" +
-                     join + "AND length(v.embedding)=? ORDER BY v.item,v.ms";
+    const auto sql = QByteArray(columns) +
+                     "v.item,v.ms,v.embedding,i.revision FROM siglip2_v1 v JOIN items i ON i.id=v.item" + join +
+                     "AND length(v.embedding)=? ORDER BY v.item,v.ms";
     SqliteStatement rows(db.get(), sql.constData());
     rows.bind(1, area.key);
     rows.bind(2, vector_bytes);

@@ -1,9 +1,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <QCoreApplication>
 #include <QDir>
+#include <QHash>
+#include <QLocale>
 #include <QRegularExpression>
+#include <QTimeZone>
 
 #include "SearchQuery.h"
 
@@ -32,6 +36,138 @@ std::optional<QRegularExpression> search_query::file_pattern(const QString &text
     return QRegularExpression(QRegularExpression::anchoredPattern(expression),
                               QRegularExpression::CaseInsensitiveOption |
                                   QRegularExpression::DotMatchesEverythingOption);
+}
+
+namespace {
+int named_month(const QString &name) {
+    // Use fixed languages so Russian and English queries work in either UI.
+    static const auto names = [] {
+        QHash<QString, int> values;
+        const QStringList prepositional{"январе", "феврале", "марте",    "апреле",  "мае",    "июне",
+                                        "июле",   "августе", "сентябре", "октябре", "ноябре", "декабре"};
+        for (int month = 1; month <= 12; ++month) {
+            values.insert(prepositional[month - 1], month);
+            for (const auto language : {QLocale::English, QLocale::Russian}) {
+                const QLocale locale(language);
+                values.insert(locale.standaloneMonthName(month).toCaseFolded(), month);
+                values.insert(locale.monthName(month).toCaseFolded(), month);
+            }
+        }
+        return values;
+    }();
+    return names.value(name);
+}
+}
+
+bool search_query::file_period::contains(qint64 modified_ms, qint64 added_ms, qint64 opened_s) const {
+    if (!active())
+        return true;
+    qint64 value = modified_ms;
+    if (field == source::added)
+        value = added_ms;
+    else if (field == source::opened) {
+        if (opened_s <= 0 || opened_s > std::numeric_limits<qint64>::max() / 1000)
+            return false;
+        value = opened_s * 1000;
+    }
+    return value != 0 && value >= from_ms && value < until_ms;
+}
+
+search_query::file_period search_query::parse_file_period(const QString &text, const QDateTime &now) {
+    file_period result{text.simplified()};
+    if (result.terms.isEmpty() || !now.isValid() || is_path(result.terms))
+        return result;
+    auto visible = result.terms;
+    bool quoted = false;
+    for (auto &character : visible) {
+        if (character == '"')
+            quoted = !quoted;
+        if (quoted || character == '"')
+            character = '_';
+    }
+    // Require whole words. A date inside a literal, a tag or yesterday.txt
+    // remains searchable as text. Do not treat a report year as a file date.
+    static const QRegularExpression date(
+        QStringLiteral(
+            R"((?<!\S)(?:(?:(?:за|for) )?(?<day>вчера|сегодня|позавчера|today|yesterday|the day before yesterday))"
+            R"(|(?<week>на прошлой неделе|за прошлую неделю|на этой неделе|за эту неделю|last week|this week))"
+            R"(|(?<previous>в прошлом месяце|за прошлый месяц|last month))"
+            R"(|(?:за(?: последние| последний| последнюю)?|последние|(?:in )?(?:the )?(?:last|past)) )"
+            R"((?<amount>[0-9]{1,6}) (?<unit>минут(?:у|ы)?|мин|час(?:а|ов)?|день|дня|дней|сутки|суток|minutes?|mins?|hours?|days?))"
+            R"(|(?:за|в|in|for) (?<month>\p{L}+)(?: (?<year>[0-9]{4})(?: года?)?)?)(?!\S))"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
+    auto matches = date.globalMatch(visible);
+    const auto today = now.date();
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        QDate start, end;
+        if (match.hasCaptured("day")) {
+            const auto day = match.captured("day").toCaseFolded();
+            const auto days = day == "today" || day == "сегодня" ? 0 : day == "yesterday" || day == "вчера" ? 1 : 2;
+            start = today.addDays(-days);
+            end = start.addDays(1);
+        } else if (match.hasCaptured("week")) {
+            const auto week = match.captured("week").toCaseFolded();
+            const bool previous = week.startsWith("last") || week.contains("прошл");
+            start = today.addDays(1 - today.dayOfWeek() - (previous ? 7 : 0));
+            end = start.addDays(7);
+        } else if (match.hasCaptured("previous")) {
+            end = QDate(today.year(), today.month(), 1);
+            start = end.addMonths(-1);
+        } else if (match.hasCaptured("amount")) {
+            const auto amount = match.captured("amount").toLongLong();
+            const auto unit = match.captured("unit").toCaseFolded();
+            if (amount <= 0)
+                continue;
+            const auto seconds = unit.startsWith("мин") || unit.startsWith("min")    ? 60
+                                 : unit.startsWith("час") || unit.startsWith("hour") ? 3600
+                                                                                     : 86400;
+            result.from_ms = now.addSecs(-amount * seconds).toMSecsSinceEpoch();
+            result.until_ms = now.addMSecs(1).toMSecsSinceEpoch();
+        } else {
+            const auto month = named_month(match.captured("month").toCaseFolded());
+            if (!month)
+                continue;
+            const auto year = match.hasCaptured("year") ? match.captured("year").toInt()
+                                                        : today.year() - (month > today.month() ? 1 : 0);
+            start = QDate(year, month, 1);
+            if (!start.isValid())
+                continue;
+            end = start.addMonths(1);
+        }
+        if (start.isValid()) {
+            // Calendar boundaries use the local zone, including 23/25-hour days.
+            result.from_ms = start.startOfDay(now.timeRepresentation()).toMSecsSinceEpoch();
+            result.until_ms = end.startOfDay(now.timeRepresentation()).toMSecsSinceEpoch();
+        }
+        auto first = match.capturedStart();
+        auto last = match.capturedEnd();
+        const auto field = [&](const QString &word) {
+            static const QRegularExpression modified(
+                R"(^(?:измен[её]н(?:о|а|ы|н(?:ые|ый|ое|ая))?|modified|updated|edited)$)");
+            static const QRegularExpression added(
+                R"(^(?:добавлен(?:о|а|ы|н(?:ые|ый|ое|ая))?|проиндексирован(?:о|а|ы|н(?:ые|ый|ое|ая))?|появились|добавил|added|indexed)$)");
+            static const QRegularExpression opened(
+                R"(^(?:открыт(?:о|а|ы|ые|ый|ое|ая)?|открывал(?:а|и)?|открыл(?:а|и)?|opened)$)");
+            if (added.match(word).hasMatch())
+                result.field = file_period::source::added;
+            else if (opened.match(word).hasMatch())
+                result.field = file_period::source::opened;
+            else if (!modified.match(word).hasMatch())
+                return false;
+            return true;
+        };
+        const auto before = visible.left(first).trimmed().section(' ', -1);
+        const auto after = visible.mid(last).trimmed().section(' ', 0, 0);
+        if (!before.isEmpty() && field(before.toCaseFolded()))
+            first -= before.size() + 1;
+        else if (!after.isEmpty() && field(after.toCaseFolded()))
+            last += after.size() + 1;
+        result.terms.remove(first, last - first);
+        result.terms = result.terms.simplified();
+        break;
+    }
+    return result;
 }
 
 namespace {
@@ -222,10 +358,21 @@ QString SearchQuery::tag_hint(const QStringList &known_tags) const {
                              : QCoreApplication::translate("Fora.Deck", "Unknown tags: %1").arg(unknown.join(", "));
 }
 
+namespace {
+const QRegularExpression &tag_pattern() {
+    static const QRegularExpression token("(?<!\\S)(-?#)(\\S+)", QRegularExpression::UseUnicodePropertiesOption);
+    return token;
+}
+}
+
+QString search_query::without_tags(const QString &text) {
+    auto result = text;
+    return result.remove(tag_pattern());
+}
+
 QString search_query::rewrite_tag(const QString &text, const QString &old_name, const QString &new_name) {
-    const QRegularExpression token("(?<!\\S)(-?#)(\\S+)", QRegularExpression::UseUnicodePropertiesOption);
     const auto previous = normalized_search(old_name);
-    auto matches = token.globalMatch(text);
+    auto matches = tag_pattern().globalMatch(text);
     QString result;
     qsizetype position = 0;
     while (matches.hasNext()) {
@@ -491,6 +638,9 @@ public:
 search_query::calculation search_query::calculate(const QString &text) {
     auto value = text.trimmed().toLower();
     if (value.isEmpty() || value.size() > 1024)
+        return {};
+    // Order and invoice numbers are common search terms, including grouped digits.
+    if (std::ranges::all_of(value, [](QChar c) { return c.isDigit() || c.isSpace(); }))
         return {};
     value.replace(',', '.').replace(QChar(0x00d7), '*').replace(QChar(0x00f7), '/').replace("**", "^");
     auto remaining = value;

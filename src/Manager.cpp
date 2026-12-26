@@ -642,12 +642,14 @@ void Manager::preview_profile(const QString &path) {
     emit this->profile_inspected(this->request_id, path, ProfileBackup::inspect(path));
 }
 
-void Manager::preview_paths(const QString &old_root, const QString &new_root) {
-    emit this->paths_inspected(this->request_id, this->store->preview_relocation(old_root, new_root));
+void Manager::preview_paths(const QString &old_root, const QString &new_root,
+                            const std::function<bool(const path_relocation &)> &transferred) {
+    emit this->paths_inspected(this->request_id, this->store->preview_relocation(old_root, new_root, transferred));
 }
 
-void Manager::recover_paths(const QVector<path_relocation> &changes) {
-    this->store->apply_relocation(changes);
+void Manager::recover_paths(const QVector<path_relocation> &changes,
+                            const std::function<bool(const path_relocation &)> &transferred) {
+    this->store->apply_relocation(changes, transferred);
     this->refresh();
     emit this->notification(
         QCoreApplication::translate("Fora.Deck", "Application paths recovered: %1.").arg(changes.size()));

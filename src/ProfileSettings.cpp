@@ -29,7 +29,9 @@ constexpr qsizetype max_items = 100000;
 bool local_grant(const QString &key) {
     // Machine-local approvals must neither travel with a backup nor be injected on restore.
     return key.startsWith("ai/", Qt::CaseInsensitive) || key.startsWith("automation/", Qt::CaseInsensitive) ||
-           key.startsWith("content/", Qt::CaseInsensitive);
+           key.startsWith("content/", Qt::CaseInsensitive) || key.startsWith("archive/", Qt::CaseInsensitive) ||
+           key.startsWith("observations/", Qt::CaseInsensitive) || key.startsWith("organizer/", Qt::CaseInsensitive) ||
+           key.startsWith("storage/", Qt::CaseInsensitive);
 }
 
 [[noreturn]] void invalid_setting() {

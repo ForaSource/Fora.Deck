@@ -116,7 +116,7 @@ add_library(foradeck_core STATIC
         src/BrowserSession.h src/BrowserSession.cpp
         src/BrowserDevTools.cpp
         src/WorkspaceTypes.h src/WorkspaceTypes.cpp
-        src/CatalogTypes.h
+        src/CatalogTypes.h src/FileCollection.h src/FileCollection.cpp
         src/OperationTypes.h
         src/PluginApi.h src/PluginApi.cpp
         src/PluginMcp.h src/PluginMcp.cpp
@@ -140,7 +140,7 @@ add_library(foradeck_core STATIC
         src/Application.cpp
         src/Application.h
 
-        src/FileManager.h src/FileManager.cpp
+        src/FileManager.h src/FileManager.cpp src/FileWatch.h src/FileWatch.cpp
         src/ContentModels.h src/ContentModels.cpp
         src/ContentIndex.h src/ContentIndex.cpp
         src/ContentDocuments.h src/ContentDocuments.cpp

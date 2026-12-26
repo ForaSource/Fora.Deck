@@ -83,6 +83,9 @@ private slots:
         QTest::newRow("negative-root") << "sqrt(-9)" << true << QVariant{};
         QTest::newRow("incomplete") << "2 + (" << true << QVariant{};
         QTest::newRow("ordinary-search") << "report 2026" << false << QVariant{};
+        QTest::newRow("order-number") << "452" << false << QVariant{};
+        QTest::newRow("grouped-digits") << "  452 001 09 " << false << QVariant{};
+        QTest::newRow("number-with-operator") << "452 + 1" << true << QVariant(453.);
     }
 
     void calculator() {

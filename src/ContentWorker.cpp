@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -210,9 +211,13 @@ QVector<float> image_pixels(QImage original) {
 }
 }
 
-QVector<float> ContentWorker::pixels(const QString &path) {
+QImage ContentWorker::read_image(const QString &path, const int maximum_side) {
     QFile file(path);
-    if (file.size() <= 0 || file.size() > 64 * 1024 * 1024 || !file.open(QIODevice::ReadOnly))
+    return QFileInfo(file).isFile() && file.open(QIODevice::ReadOnly) ? read_image(file, maximum_side) : QImage{};
+}
+
+QImage ContentWorker::read_image(QFile &file, const int maximum_side) {
+    if (!file.isReadable() || file.pos() != 0 || file.size() <= 0 || file.size() > 64 * 1024 * 1024)
         return {};
     QImageReader reader(&file);
     reader.setDecideFormatFromContent(true);
@@ -223,7 +228,13 @@ QVector<float> ContentWorker::pixels(const QString &path) {
     const auto size = reader.size();
     if (size.isEmpty() || qint64(size.width()) * size.height() > 40000000)
         return {};
-    return image_pixels(reader.read());
+    if (maximum_side > 0 && qMax(size.width(), size.height()) > maximum_side)
+        reader.setScaledSize(size.scaled(maximum_side, maximum_side, Qt::KeepAspectRatio).expandedTo({1, 1}));
+    return reader.read();
+}
+
+QVector<float> ContentWorker::pixels(const QString &path) {
+    return image_pixels(read_image(path));
 }
 
 QVector<float> ContentWorker::image(const QString &path) {

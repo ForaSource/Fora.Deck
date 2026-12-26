@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -19,16 +20,17 @@
 #include <QMap>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSet>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QtConcurrent/QtConcurrentRun>
 
-#include "ContentDocuments.h"
 #include "ContentModels.h"
 #include "ContentVideo.h"
 #include "ContentWorker.h"
 #include "FileManager.h"
+#include "FileWatch.h"
 #include "PathHelpers.h"
 #include "SearchQuery.h"
 #include "SqliteHelpers.h"
@@ -37,9 +39,14 @@
 #endif
 
 namespace {
+using file_index::contains_path;
+using file_index::excluded_path;
+using file_index::open_index;
+using file_index::traversable_directory;
+using file_index::volume_identity;
 constexpr int refresh_interval_ms = 6 * 60 * 60 * 1000;
-using connection = std::unique_ptr<sqlite3, decltype(&sqlite3_close)>;
-connection open_index(const QString &path) {
+}
+file_index::connection file_index::open_index(const QString &path) {
     sqlite3 *raw = nullptr;
     const auto code = sqlite3_open_v2(path.toUtf8().constData(), &raw,
                                       SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr);
@@ -49,6 +56,37 @@ connection open_index(const QString &path) {
     sqlite3_busy_timeout(raw, 3000);
     return db;
 }
+void file_index::write_entries(sqlite3 *db, const QString &scope, const QVector<entry> &entries, const qint64 seen,
+                               const bool live) {
+    foradeck::sqlite_execute(db, "BEGIN");
+    foradeck::SqliteStatement insert(
+        db, "INSERT INTO files(path,name,scope,seen,added,volume_root,volume_device,size,modified,revision,observed) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(path) "
+            "DO UPDATE SET name=excluded.name,scope=excluded.scope,seen=excluded.seen,"
+            "volume_root=excluded.volume_root,volume_device=excluded.volume_device,"
+            "size=excluded.size,modified=excluded.modified,revision=excluded.revision,"
+            "observed=CASE WHEN files.size=excluded.size AND files.modified=excluded.modified AND "
+            "files.revision=excluded.revision THEN files.observed ELSE excluded.observed END,"
+            "added=CASE WHEN files.added=0 THEN excluded.added ELSE files.added END");
+    for (const auto &file : entries) {
+        insert.bind(1, file.path);
+        insert.bind(2, file.name);
+        insert.bind(3, scope);
+        insert.bind(4, seen);
+        insert.bind(5, seen);
+        insert.bind(6, file.volume_root);
+        insert.bind(7, file.volume_device);
+        insert.bind(8, file.size);
+        insert.bind(9, file.modified);
+        insert.bind(10, file.revision);
+        // Initial discovery of an old collection is not a new edit to every file.
+        insert.bind(11, live ? seen : qMin(seen, file.modified));
+        insert.next();
+        insert.reset();
+    }
+    foradeck::sqlite_execute(db, "COMMIT");
+}
+namespace {
 QStringList saved_paths(sqlite3 *db) {
     foradeck::SqliteStatement rows(db, "SELECT path FROM saved ORDER BY path");
     QStringList paths;
@@ -78,16 +116,38 @@ QString identity(const QString &path) {
 #endif
     return result;
 }
+QStringList normalized_exclusions(const QStringList &paths) {
+    QStringList result;
+    for (const auto &path : paths) {
+        const QFileInfo info(path);
+        if (!info.isAbsolute())
+            continue;
+        // Protect the saved spelling even if the folder currently points elsewhere.
+        result.append(identity(path));
+        const auto canonical = info.canonicalFilePath();
+        if (!canonical.isEmpty())
+            result.append(identity(canonical));
+    }
+    result.removeDuplicates();
+    result.sort();
+    return result;
+}
+
+const QSet<QString> &document_extensions() {
+    // Filename filters work independently of the installed text decoders.
+    static const QSet<QString> types = {"pdf",  "doc",  "docx", "odt",   "rtf",     "txt", "md",  "markdown", "tex",
+                                        "epub", "mobi", "xls",  "xlsx",  "xlsb",    "ods", "csv", "tsv",      "ppt",
+                                        "pptx", "odp",  "odg",  "pages", "numbers", "key", "srt", "vtt"};
+    return types;
+}
+
 const QSet<QString> &extensions() {
     static const QSet<QString> allowed = [] {
-        QSet<QString> result;
+        auto result = document_extensions();
         for (const auto &value :
-             QStringLiteral(
-                 "pdf doc docx odt rtf txt md markdown tex epub mobi "
-                 "xls xlsx xlsb ods csv tsv ppt pptx odp odg pages numbers key "
-                 "png jpg jpeg jpe gif webp bmp tif tiff heic heif avif svg psd kra ora xcf "
-                 "ai eps indd afdesign afphoto sketch fig dwg dxf blend stl obj 3mf step stp "
-                 "mp3 wav flac ogg opus m4a aac mp4 mkv mov avi webm m4v wmv mpg mpeg m2ts flv ogv 3gp srt vtt")
+             QStringLiteral("png jpg jpeg jpe gif webp bmp tif tiff heic heif avif svg psd kra ora xcf "
+                            "ai eps indd afdesign afphoto sketch fig dwg dxf blend stl obj 3mf step stp "
+                            "mp3 wav flac ogg opus m4a aac mp4 mkv mov avi webm m4v wmv mpg mpeg m2ts flv ogv 3gp")
                  .split(' '))
             result.insert(value);
         return result;
@@ -102,21 +162,38 @@ QPair<QString, QString> split_file_query(const QString &text) {
     return {filename_terms.join(' '), tag_terms.join(' ')};
 }
 
-enum class media_kind { any, photo, video };
+enum class media_kind { any, photo, video, document };
 
-media_kind take_media_hint(QString &phrase) {
+bool matches_media(media_kind kind, const QString &extension) {
+    return kind == media_kind::any || (kind == media_kind::photo && ContentWorker::supports_image(extension)) ||
+           (kind == media_kind::video && content_video::supported(extension)) ||
+           (kind == media_kind::document && document_extensions().contains(extension));
+}
+
+media_kind take_media_hint(QString &phrase, bool dated = false) {
     // Keep a single word ("photo") and literal phrases searchable as typed.
-    const auto kind = [](const QString &word) {
+    const auto kind = [dated](const QString &word) {
         static const QSet<QString> photos = {"фото",   "фотография", "фотографии", "картинка", "картинки",
                                              "снимок", "photo",      "photos",     "picture",  "image"};
         static const QSet<QString> videos = {"видео", "видеоролик", "ролик", "video", "clip"};
         const auto token = word.toCaseFolded();
+        if (dated) {
+            static const QSet<QString> images = {"скриншот",   "скриншоты",   "снимки", "изображения", "изображение",
+                                                 "screenshot", "screenshots", "images", "pictures"};
+            static const QSet<QString> documents = {"документ", "документы", "document", "documents"};
+            if (images.contains(token))
+                return media_kind::photo;
+            if (documents.contains(token))
+                return media_kind::document;
+            if (token == "videos")
+                return media_kind::video;
+        }
         return photos.contains(token)   ? media_kind::photo
                : videos.contains(token) ? media_kind::video
                                         : media_kind::any;
     };
     auto words = phrase.split(' ', Qt::SkipEmptyParts);
-    if (words.size() < 2 || phrase.contains('"'))
+    if (words.isEmpty() || (!dated && (words.size() < 2 || phrase.contains('"'))))
         return media_kind::any;
     const bool prefix = kind(words.front()) != media_kind::any;
     const auto hint = kind(prefix ? words.front() : words.back());
@@ -152,14 +229,48 @@ QString file_query_text(const QString &text, QString &extension) {
     }
     return (query_text.trimmed() + ' ' + parts.second).trimmed();
 }
-bool contains_path(const QString &root, const QString &path) {
-    return root == path || path.startsWith(root.endsWith('/') ? root : root + '/');
+
+struct file_terms {
+    QString text;
+    QString extension;
+    std::optional<QRegularExpression> pattern;
+    media_kind media = media_kind::any;
+
+    explicit file_terms(const search_query::file_period &period) {
+        auto parts = split_file_query(period.terms);
+        if (period.active()) {
+            media = take_media_hint(parts.first, true);
+            // Both "PDF вчера invoice" and "invoice PDF вчера" restrict the
+            // same query. Never split an extension off a literal or a mask.
+            auto words = parts.first.split(' ', Qt::SkipEmptyParts);
+            if (words.size() > 1) {
+                auto first = words.front().toLower();
+                if (first.startsWith('.'))
+                    first.remove(0, 1);
+                if (extensions().contains(first)) {
+                    words.move(0, words.size() - 1);
+                    parts.first = words.join(' ');
+                }
+            }
+        }
+        pattern = search_query::file_pattern(parts.first);
+        text = pattern ? parts.second : file_query_text(parts.first + ' ' + parts.second, extension);
+    }
+    bool accepts(const QString &suffix) const {
+        return (extension.isEmpty() || extension == suffix) && matches_media(media, suffix);
+    }
+};
 }
-bool excluded_path(const QStringList &exclusions, const QString &path) {
-    return std::any_of(exclusions.cbegin(), exclusions.cend(),
-                       [&](const auto &root) { return contains_path(root, identity(path)); });
+bool file_index::contains_path(const QString &root, const QString &path) {
+    return path.startsWith(root) && (path.size() == root.size() || root.endsWith('/') || path.at(root.size()) == '/');
 }
-bool traversable_directory(const QFileInfo &info) {
+bool file_index::excluded_path(const QStringList &exclusions, const QString &path) {
+    if (exclusions.isEmpty())
+        return false;
+    const auto key = identity(path);
+    return std::ranges::any_of(exclusions, [&](const auto &root) { return contains_path(root, key); });
+}
+bool file_index::traversable_directory(const QFileInfo &info) {
     if (!info.isDir() || info.isSymLink())
         return false;
 #ifdef Q_OS_WIN
@@ -169,6 +280,25 @@ bool traversable_directory(const QFileInfo &info) {
 #endif
     return true;
 }
+namespace {
+bool hidden_ancestor(const QFileInfo &file, const QStringList &roots) {
+#ifndef Q_OS_WIN
+    if (!file.filePath().contains("/."))
+        return false;
+#endif
+    auto directory = file.absoluteDir();
+    while (!directory.isRoot()) {
+        const auto path = normalized_path(directory.absolutePath());
+        if (roots.contains(path))
+            break;
+        if (directory.dirName().startsWith('.') || QFileInfo(path).isHidden())
+            return true;
+        if (!directory.cdUp())
+            break;
+    }
+    return false;
+}
+
 bool ordered_file(const file_match &a, const file_match &b, int sort_mode, bool rank_results) {
     if (rank_results && a.rank != b.rank)
         return a.rank < b.rank;
@@ -201,7 +331,8 @@ bool ordered_file(const file_match &a, const file_match &b, int sort_mode, bool 
     return a.path < b.path;
 }
 
-QStringList volume_identity(const QString &path) {
+}
+QStringList file_index::volume_identity(const QString &path) {
     const QStorageInfo volume(path);
     if (!volume.isValid() || !volume.isReady() || !local_volume(volume))
         return {};
@@ -227,20 +358,44 @@ QStringList volume_identity(const QString &path) {
                                              QString::fromLatin1(filesystem_id) + ':' + subvolume};
 #endif
 }
-}
 
 bool FileManager::supports_file_extension(const QString &extension) {
     return extensions().contains(extension.toLower());
 }
 
-bool FileManager::accepts_file(const QString &path) {
-    const QFileInfo info(path);
+qint64 FileManager::file_revision(const QString &path) {
+    // Saving a replacement can preserve size and mtime. The OS change stamp also
+    // changes for in-place edits and is not reset when a downloader restores mtime.
+#ifdef Q_OS_WIN
+    const auto native = QDir::toNativeSeparators(path);
+    const auto file = CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()), FILE_READ_ATTRIBUTES,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                  FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return 0;
+    const auto close = qScopeGuard([&] { CloseHandle(file); });
+    FILE_BASIC_INFO info{};
+    return GetFileInformationByHandleEx(file, FileBasicInfo, &info, sizeof(info)) ? info.ChangeTime.QuadPart : 0;
+#else
+    struct stat status {};
+    if (::lstat(QFile::encodeName(path).constData(), &status) || !S_ISREG(status.st_mode))
+        return 0;
+    const auto stamp = status.st_ctim;
+    constexpr qint64 billion = 1000000000;
+    if (stamp.tv_sec < 0 || stamp.tv_sec > (std::numeric_limits<qint64>::max() - stamp.tv_nsec) / billion)
+        return 0;
+    return stamp.tv_sec * billion + stamp.tv_nsec;
+#endif
+}
+
+bool file_index::eligible_file(const QFileInfo &info) {
     const auto name = info.fileName();
-    if (!supports_file_extension(info.suffix()) || name.startsWith('.') || name.startsWith('~') || name.endsWith('~') ||
-        info.isHidden() || info.isSymLink() || !info.isFile() || !info.isReadable())
+    if (!FileManager::supports_file_extension(info.suffix()) || name.startsWith('.') || name.startsWith('~') ||
+        name.endsWith('~') || info.isHidden() || info.isSymLink() || !info.isFile() || !info.isReadable())
         return false;
     const auto lower = name.toLower();
-    for (const auto &part : {".tmp.", ".temp.", ".bak.", ".backup.", ".lock.", ".part.", ".download."})
+    for (const auto &part : {".tmp.", ".temp.", ".bak.", ".backup.", ".lock.", ".part.", ".download.", ".partial.",
+                             ".crdownload.", ".filepart."})
         if (lower.contains(QLatin1String(part)))
             return false;
 #ifdef Q_OS_WIN
@@ -249,18 +404,30 @@ bool FileManager::accepts_file(const QString &path) {
                                                       FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE)))
         return false;
 #endif
-    QFile contents(path);
+    return true;
+}
+
+file_index::availability file_index::probe_file(const QFileInfo &info) {
+    if (!eligible_file(info))
+        return availability::rejected;
+    QFile contents(info.filePath());
     if (!contents.open(QIODevice::ReadOnly))
-        return false;
+        return availability::busy;
     const auto header = contents.read(512);
+    if (contents.error() != QFileDevice::NoError)
+        return availability::busy;
     if (header.startsWith("MZ") || header.startsWith(QByteArray::fromHex("7f454c46")) ||
         header.startsWith("SQLite format 3"))
-        return false;
+        return availability::rejected;
     static const QSet<QString> text_types = {"txt", "md", "markdown", "csv", "tsv", "tex", "srt", "vtt"};
     if (text_types.contains(info.suffix().toLower()) && header.contains('\0') &&
         !header.startsWith(QByteArray::fromHex("fffe")) && !header.startsWith(QByteArray::fromHex("feff")))
-        return false;
-    return true;
+        return availability::rejected;
+    return availability::accepted;
+}
+
+bool FileManager::accepts_file(const QString &path) {
+    return file_index::probe_file(QFileInfo(path)) == file_index::availability::accepted;
 }
 
 QStringList FileManager::volume_roots() {
@@ -282,7 +449,9 @@ bool FileManager::can_open(const QString &path, const QString &volume_root, cons
 }
 
 bool FileManager::can_open_match(const QString &path, const QString &root, const QString &device, bool content_match,
-                                 qint64 size, qint64 modified) const {
+                                 qint64 size, qint64 modified, qint64 revision) const {
+    if (revision && revision != file_revision(path))
+        return false;
     if (content_match) {
         const QFileInfo file(path);
         if (!content_available() || !analysis_scope().allows(path) || file.size() != size ||
@@ -328,33 +497,35 @@ FileManager::FileManager(const QString &directory, const QStringList &saved_path
             "CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY,name TEXT NOT "
             "NULL,scope TEXT NOT NULL,seen INTEGER NOT NULL,added INTEGER NOT NULL DEFAULT 0);"
             "CREATE TABLE IF NOT EXISTS saved(path TEXT PRIMARY KEY);"
-            "CREATE INDEX IF NOT EXISTS files_scope ON files(scope);"
+            // The active scope covers almost every row. An index on scope alone
+            // makes SQLite rescan the entire catalog for each watched directory
+            // instead of using the primary key's bounded path range.
+            "DROP INDEX IF EXISTS files_scope;"
             "CREATE TABLE IF NOT EXISTS scan_state(scope TEXT PRIMARY KEY,completed INTEGER NOT NULL);"
             "CREATE TABLE IF NOT EXISTS index_sources(scope TEXT NOT NULL,root TEXT NOT NULL,depth INTEGER NOT NULL,"
             "volume_root TEXT NOT NULL,volume_device TEXT NOT NULL,attempted INTEGER NOT NULL,"
             "completed INTEGER NOT NULL,state TEXT NOT NULL,issues TEXT NOT NULL,PRIMARY KEY(scope,root));");
-        bool has_added = false;
+        QSet<QString> fields;
         {
             foradeck::SqliteStatement columns(db.get(), "PRAGMA table_info(files)");
             while (columns.next())
-                has_added |= columns.qtext(1) == "added";
+                fields.insert(columns.qtext(1));
         }
-        if (!has_added) {
+        if (!fields.contains("added")) {
             // Older indexes retained only their last scan time, the earliest available approximation.
             foradeck::sqlite_execute(db.get(), "BEGIN IMMEDIATE;"
                                                "ALTER TABLE files ADD COLUMN added INTEGER NOT NULL DEFAULT 0;"
                                                "UPDATE files SET added=seen; COMMIT");
         }
-        for (const auto *column : {"volume_root", "volume_device"}) {
-            bool present = false;
-            foradeck::SqliteStatement columns(db.get(), "PRAGMA table_info(files)");
-            while (columns.next())
-                present |= columns.qtext(1) == QLatin1String(column);
-            if (!present)
-                foradeck::sqlite_execute(
-                    db.get(), (QStringLiteral("ALTER TABLE files ADD COLUMN ") + column + " TEXT NOT NULL DEFAULT ''")
-                                  .toUtf8()
-                                  .constData());
+        for (const auto *column : {"volume_root", "volume_device", "size", "modified", "revision", "observed"}) {
+            const auto name = QString::fromLatin1(column);
+            if (fields.contains(name))
+                continue;
+            const auto type = name.startsWith("volume") ? " TEXT NOT NULL DEFAULT ''"
+                              : name == "size"          ? " INTEGER NOT NULL DEFAULT -1"
+                                                        : " INTEGER NOT NULL DEFAULT 0";
+            const auto sql = QByteArray("ALTER TABLE files ADD COLUMN ") + column + type;
+            foradeck::sqlite_execute(db.get(), sql.constData());
         }
         foradeck::sqlite_execute(db.get(), "BEGIN; DELETE FROM saved;");
         for (const auto &path : saved_paths) {
@@ -375,6 +546,13 @@ FileManager::~FileManager() {
     shutdown();
 }
 void FileManager::shutdown() {
+    mode = file_search_mode::off;
+    stop_watching();
+    if (watch) {
+        watch_thread.quit();
+        watch_thread.wait();
+        watch = nullptr;
+    }
     model_files->cancel();
     ++content_generation;
     refresh.stop();
@@ -396,11 +574,77 @@ QStringList FileManager::persisted_saved_paths() const {
     return saved_paths(db.get());
 }
 file_search_mode FileManager::mode_from_setting(const QString &value) {
+    if (value == "selected")
+        return file_search_mode::selected;
     if (value == "basic")
         return file_search_mode::basic;
     if (value == "full")
         return file_search_mode::full;
     return file_search_mode::off;
+}
+
+void FileManager::set_recent_filter(const QStringList &hidden_folders, const qint64 cleared_at_ms) {
+    auto folders = normalized_exclusions(hidden_folders);
+    const auto cutoff = qMax<qint64>(0, cleared_at_ms);
+    if (folders == hidden_recent && cutoff == recent_cutoff)
+        return;
+    hidden_recent = std::move(folders);
+    recent_cutoff = cutoff;
+    ++*query_generation;
+    emit changed();
+}
+
+void FileManager::stop_watching() {
+    ++*watch_generation;
+    fresh_paths.clear();
+    if (watch)
+        QMetaObject::invokeMethod(watch, &FileWatch::stop, Qt::QueuedConnection);
+}
+
+void FileManager::watch_folders() {
+    // Limit live monitoring to explicitly selected folders and the standard
+    // personal folders in Basic. Full-disk scans keep their own schedule.
+    auto selected = custom_roots;
+    if (mode == file_search_mode::basic)
+        for (const auto type :
+             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation}) {
+            const auto directory = QStandardPaths::writableLocation(type);
+            if (!directory.isEmpty())
+                selected.append(identity(directory));
+        }
+    QHash<QString, QStringList> approved;
+    for (const auto &source : std::as_const(source_states))
+        if (selected.contains(source.root) && source.depth < 0 && source.state != "unavailable" &&
+            !source.volume_root.isEmpty() && !source.volume_device.isEmpty())
+            approved.insert(source.root, {source.volume_root, source.volume_device});
+    if (approved.isEmpty())
+        return;
+    if (!watch) {
+        watch = new FileWatch(watch_generation);
+        watch->moveToThread(&watch_thread);
+        connect(&watch_thread, &QThread::finished, watch, &QObject::deleteLater);
+        connect(watch, &FileWatch::updated, this, [this](quint64 revision, const QStringList &paths) {
+            if (revision != watch_generation->load())
+                return;
+            for (const auto &path : paths)
+                if (fresh_paths.size() < 1024)
+                    fresh_paths.insert(path);
+            emit index_refreshed();
+        });
+        connect(watch, &FileWatch::failed, this, [this](quint64 revision, const QString &failure) {
+            if (revision != watch_generation->load())
+                return;
+            state = QCoreApplication::translate("Fora.Deck", "File index error: %1").arg(failure);
+            emit status_changed();
+        });
+        watch_thread.start();
+    }
+    QMetaObject::invokeMethod(
+        watch,
+        [watch = watch, revision = watch_generation->load(), path = database_path, key = scope,
+         approved = std::move(approved),
+         excluded = excluded_paths]() mutable { watch->start(revision, path, key, std::move(approved), excluded); },
+        Qt::QueuedConnection);
 }
 
 void FileManager::load_source_states() {
@@ -516,16 +760,20 @@ QString FileManager::content_volume(const QString &path) {
 
 void FileManager::configure(const file_search_mode selected_mode, const QStringList &roots,
                             const QStringList &exclusions, content_settings analysis) {
+    // Disabling search keeps the cache. A narrower grant on re-enable must
+    // still revoke prior access, even if indexing had been switched off.
+    const bool following = content.follow_files;
+    stop_watching();
     mode = selected_mode;
     pending_volume_change = false;
-    const auto normalized_paths = [](const QStringList &paths, bool approved = false) {
+    const auto approved_roots = [](const QStringList &paths) {
         QStringList result;
         for (const auto &path : paths) {
             if (path.trimmed().isEmpty() || !QFileInfo(path).isAbsolute())
                 continue;
             const auto canonical = QFileInfo(path).canonicalFilePath();
             // A previously approved folder can be replaced by a link while the application is closed.
-            if (approved && !canonical.isEmpty() &&
+            if (!canonical.isEmpty() &&
                 (identity(canonical) != identity(path) || !traversable_directory(QFileInfo(path))))
                 continue;
             result.append(identity(canonical.isEmpty() ? path : canonical));
@@ -535,19 +783,18 @@ void FileManager::configure(const file_search_mode selected_mode, const QStringL
         return result;
     };
     const auto old_roots = content.roots;
-    const bool following = content.follow_files && is_enabled();
     const auto old_scope = scope;
     const auto old_exclusions = excluded_paths;
     content = std::move(analysis);
     manual_pending = content.manual;
-    content.roots = normalized_paths(content.roots, true);
+    content.roots = approved_roots(content.roots);
     // Keep an analysis approval independent of later filename scans on a replacement volume.
     if (content.volumes.isEmpty())
         for (const auto &root : std::as_const(content.roots))
             content.volumes.insert(root, content_volume(root));
     // Pausing or disabling analysis must not remove filename matches from an approved folder.
-    custom_roots = normalized_paths(roots + content.roots);
-    excluded_paths = normalized_paths(exclusions);
+    custom_roots = approved_roots(roots + content.roots);
+    excluded_paths = normalized_exclusions(exclusions);
     ++*scan_generation;
     ++*query_generation;
     progress_timer.stop();
@@ -589,7 +836,8 @@ void FileManager::configure(const file_search_mode selected_mode, const QStringL
           std::ranges::any_of(old_roots, [&](const auto &root) { return !content.roots.contains(root); })) ||
          ((!old_roots.isEmpty() || following) && old_scope != scope &&
           std::ranges::any_of(excluded_paths, [&](const auto &path) { return !old_exclusions.contains(path); })));
-    reset_content(revoked);
+    reset_content(revoked &&
+                  (clearing || analyzing || content_pool.activeThreadCount() || content_index::exists(database_path)));
     emit configuration_changed();
     emit changed();
     if (is_enabled()) {
@@ -619,6 +867,7 @@ void FileManager::verify_cached_links() {
                                   : QCoreApplication::translate("Fora.Deck", "File index error: %1").arg(failure);
         emit status_changed();
         emit changed();
+        watch_folders();
         refresh_content();
         if (last_refresh && QDateTime::currentMSecsSinceEpoch() - last_refresh >= refresh_interval_ms)
             refresh.start(refresh_interval_ms);
@@ -702,7 +951,7 @@ QString FileManager::content_status() const {
     if (!content.follow_files && content.roots.isEmpty())
         return tr("Choose folders and save your settings.");
     if (!is_enabled())
-        return tr("Enable Basic or Full in File search to index these folders.");
+        return QCoreApplication::translate("Fora.Deck", "Enable file search to index these folders.");
     if (content.paused)
         return tr("Paused. You can still search indexed files.");
     if (manual_pending)
@@ -800,34 +1049,43 @@ void FileManager::refresh_content() {
     if (!analyzing)
         return;
     analysis_error.clear();
-    content_pool.start([this, area = analysis_scope(), folder = model_files->directory(), revision,
+    auto area = analysis_scope();
+    area.fresh = fresh_paths;
+    content_pool.start([this, area = std::move(area), folder = model_files->directory(), revision,
                         visual = ContentWorker::available() && model_files->installed()] {
         const auto cancelled = [this, revision] { return content_generation.load() != revision; };
         if (cancelled())
             return;
         QElapsedTimer updates;
         updates.start();
-        const auto report = [this, revision, &updates](const content_progress &value, bool finished = false,
-                                                       const QString &failure = {}, bool model_failed = false) {
+        bool fresh_pending = !area.fresh.isEmpty();
+        const auto report = [this, revision, &updates,
+                             &fresh_pending](const content_progress &value, bool finished = false,
+                                             const QString &failure = {}, bool model_failed = false) {
+            const bool fresh_ready = fresh_pending && value.ready > value.reused;
+            if (fresh_ready)
+                fresh_pending = false;
             const bool update_results = updates.elapsed() >= 2500;
             if (update_results)
                 updates.restart();
             QMetaObject::invokeMethod(
                 this,
-                [this, revision, value, update_results, finished, failure, model_failed] {
+                [this, revision, value, update_results, fresh_ready, finished, failure, model_failed] {
                     if (revision != content_generation.load())
                         return;
                     const bool first = progress.ready == 0 && value.ready > 0;
                     const bool added = value.ready - value.reused > progress.ready - progress.reused;
                     progress = value;
                     analyzing = !finished;
+                    if (finished)
+                        fresh_paths.clear();
                     if (finished && content.manual && !value.quota_reached)
                         manual_pending = true;
                     analysis_error = failure;
                     if (model_failed)
                         model_files->report_invalid();
                     emit content_status_changed();
-                    if (first || finished || (added && update_results))
+                    if (first || finished || fresh_ready || (added && update_results))
                         emit content_index_changed();
                 },
                 Qt::QueuedConnection);
@@ -922,7 +1180,8 @@ void FileManager::check_sources() {
     watcher->setFuture(QtConcurrent::run(
         &scan_pool,
         [path = database_path, scope = scope, sources = source_states, exclusions = excluded_paths,
-         generation = scan_generation, expected]() mutable -> probe_result {
+         include_mounts = mode != file_search_mode::selected, generation = scan_generation,
+         expected]() mutable -> probe_result {
             probe_result result;
             try {
                 auto db = open_index(path);
@@ -946,11 +1205,12 @@ void FileManager::check_sources() {
                     update.next();
                 }
                 // Newly mounted local volumes are also part of Basic/Full scope.
-                for (const auto &root : volume_roots())
-                    if (!excluded_path(exclusions, root) &&
-                        std::none_of(sources.cbegin(), sources.cend(),
-                                     [&](const auto &source) { return source.root == root; }))
-                        result.returned.append(root);
+                if (include_mounts)
+                    for (const auto &root : volume_roots())
+                        if (!excluded_path(exclusions, root) &&
+                            std::none_of(sources.cbegin(), sources.cend(),
+                                         [&](const auto &source) { return source.root == root; }))
+                            result.returned.append(root);
                 result.sources = std::move(sources);
             } catch (const std::exception &error) {
                 result.error = QString::fromUtf8(error.what());
@@ -960,6 +1220,7 @@ void FileManager::check_sources() {
 }
 
 void FileManager::start_scan(const QStringList &only_roots, const bool allow_volume_change) {
+    stop_watching();
     refresh.stop();
     rescan_pending = false;
     scanning = true;
@@ -987,6 +1248,8 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                                     .arg(QString::fromUtf8(error.what()));
                     }
                     emit status_changed();
+                    if (!rescan_pending)
+                        watch_folders();
                     if (result.second)
                         emit index_refreshed();
                 }
@@ -1036,7 +1299,7 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                         if (!preferred.isEmpty())
                             recursive_roots.append(preferred);
                     }
-                else
+                else if (selected_mode == file_search_mode::full)
                     recursive_roots += roots;
                 recursive_roots.removeDuplicates();
                 QMap<QString, int> source_roots;
@@ -1059,10 +1322,11 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                             known_volumes.insert(root, volume);
                         if (!known_volumes.contains(volume[0]))
                             known_volumes.insert(volume[0], volume);
-                        if (!source_roots.contains(volume[0]))
+                        if (selected_mode != file_search_mode::selected && !source_roots.contains(volume[0]))
                             source_roots.insert(volume[0], selected_mode == file_search_mode::basic ? 1 : -1);
                     }
-                    if (previous_sources.qtext(4) == scope && !source_roots.contains(root))
+                    if (selected_mode != file_search_mode::selected && previous_sources.qtext(4) == scope &&
+                        !source_roots.contains(root))
                         source_roots.insert(root, static_cast<int>(previous_sources.number(1)));
                 }
                 foradeck::SqliteStatement cached_volumes(
@@ -1072,7 +1336,7 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                     const auto root = cached_volumes.qtext(0);
                     if (!known_volumes.contains(root))
                         known_volumes.insert(root, QStringList{root, cached_volumes.qtext(1)});
-                    if (!source_roots.contains(root))
+                    if (selected_mode != file_search_mode::selected && !source_roots.contains(root))
                         source_roots.insert(root, selected_mode == file_search_mode::basic ? 1 : -1);
                 }
                 for (auto it = source_roots.begin(); it != source_roots.end();) {
@@ -1137,46 +1401,29 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                     begin_source.bind(6, seen);
                     begin_source.next();
                 }
+                QHash<QString, QStringList> selected_volumes;
                 const auto add_root = [&](const QString &root, const int depth) {
                     const QFileInfo info(root);
                     const auto canonical = info.canonicalFilePath();
-                    if (!canonical.isEmpty() && traversable_directory(info) && !excluded_path(exclusions, root) &&
-                        !excluded_path(exclusions, canonical))
+                    if (!canonical.isEmpty() && identity(canonical) == root && traversable_directory(info) &&
+                        !excluded_path(exclusions, root) && !excluded_path(exclusions, canonical)) {
+                        if (selected_mode == file_search_mode::selected)
+                            selected_volumes.insert(root, volume_identity(root));
                         pending.emplace_back(canonical, depth);
-                    else {
+                    } else {
                         ++skipped;
                         unavailable_directories.insert(identity(root));
                     }
                 };
                 for (auto it = source_roots.cbegin(); it != source_roots.cend(); ++it)
                     add_root(it.key(), it.value());
-                struct indexed_file {
-                    QString path, name, volume_root, volume_device;
-                };
-                QVector<indexed_file> batch;
+                QVector<file_index::entry> batch;
                 QElapsedTimer batch_age;
                 batch_age.start();
                 const auto flush = [&] {
                     if (batch.isEmpty())
                         return;
-                    foradeck::sqlite_execute(db.get(), "BEGIN");
-                    for (const auto &entry : batch) {
-                        foradeck::SqliteStatement insert(
-                            db.get(), "INSERT INTO files(path,name,scope,seen,added,volume_root,volume_device) "
-                                      "VALUES(?,?,?,?,?,?,?) ON CONFLICT(path) "
-                                      "DO UPDATE SET name=excluded.name,scope=excluded.scope,seen=excluded.seen,"
-                                      "volume_root=excluded.volume_root,volume_device=excluded.volume_device,"
-                                      "added=CASE WHEN files.added=0 THEN excluded.added ELSE files.added END");
-                        insert.bind(1, entry.path);
-                        insert.bind(2, entry.name);
-                        insert.bind(3, scope);
-                        insert.bind(4, seen);
-                        insert.bind(5, seen);
-                        insert.bind(6, entry.volume_root);
-                        insert.bind(7, entry.volume_device);
-                        insert.next();
-                    }
-                    foradeck::sqlite_execute(db.get(), "COMMIT");
+                    file_index::write_entries(db.get(), scope, batch, seen, false);
                     count->fetch_add(batch.size());
                     batch.clear();
                     batch_age.restart();
@@ -1226,6 +1473,19 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                         continue;
                     }
                     const auto directory_volume = volume_identity(directory);
+                    if (selected_mode == file_search_mode::selected) {
+                        const QFileInfo info(directory);
+                        bool approved = false;
+                        for (auto it = selected_volumes.cbegin(); it != selected_volumes.cend(); ++it)
+                            if (contains_path(it.key(), directory_path) && it.value() == directory_volume)
+                                approved = true;
+                        if (!approved || directory_volume.size() != 2 || !traversable_directory(info) ||
+                            normalized_path(info.canonicalFilePath()) != directory_path) {
+                            ++skipped;
+                            unavailable_directories.insert(directory_path);
+                            continue;
+                        }
+                    }
                     std::error_code enumeration_error;
                     std::filesystem::directory_iterator entries(filesystem_path(directory), enumeration_error);
                     const std::filesystem::directory_iterator end;
@@ -1241,7 +1501,8 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                             if (directory_volume.size() != 2)
                                 continue;
                             batch.append({identity(info.absoluteFilePath()), info.fileName(), directory_volume[0],
-                                          directory_volume[1]});
+                                          directory_volume[1], info.size(), info.lastModified().toMSecsSinceEpoch(),
+                                          file_revision(info.absoluteFilePath())});
                             if (batch.size() >= 256 || batch_age.elapsed() > 100)
                                 flush();
                         }
@@ -1383,7 +1644,8 @@ QVector<file_match> FileManager::merge_content(QVector<file_match> names, QVecto
         } else {
             auto &match = names[found.value()];
             if (!match.available || match.size != hit.size || match.modified != hit.modified ||
-                match.volume_root != hit.volume_root || match.volume_device != hit.volume_device)
+                match.revision != hit.revision || match.volume_root != hit.volume_root ||
+                match.volume_device != hit.volume_device)
                 continue;
             weights[hit.path] += 1.0 / (61 + i);
             match.image_score = hit.image_score;
@@ -1391,6 +1653,9 @@ QVector<file_match> FileManager::merge_content(QVector<file_match> names, QVecto
             match.excerpt = hit.excerpt;
             match.moments = hit.moments;
             match.speech_ms = hit.speech_ms;
+            match.context = hit.context;
+            match.highlights = hit.highlights;
+            match.phrase = hit.phrase;
             match.text_position = hit.text_position;
         }
     }
@@ -1416,26 +1681,33 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
                          std::shared_ptr<std::atomic<quint64>> field_generation,
                          const QHash<QString, usage_record> &usage, const QStringList &tags, bool favorites_only,
                          int limit, int sort_mode, file_search_target target, file_search_callback preview,
-                         image_sample sample) {
+                         image_sample sample, const file_collection &collection) {
     limit = qBound(1, limit, max_result_limit);
-    QString extension;
-    const auto parts = target == file_search_target::names ? QPair<QString, QString>{}
-                                                           : split_file_query(file_query_text(text, extension));
+    const auto period = search_query::parse_file_period(text);
+    const file_terms terms(period);
+    const auto extension = terms.extension;
+    const auto parts = target == file_search_target::names || target == file_search_target::recent
+                           ? QPair<QString, QString>{}
+                           : split_file_query(terms.text);
     auto phrase = parts.first;
     const bool similar = !sample.path.isEmpty();
-    const auto hint = similar ? media_kind::photo : take_media_hint(phrase);
+    const auto hint = similar                          ? media_kind::photo
+                      : terms.media != media_kind::any ? terms.media
+                                                       : take_media_hint(phrase);
     const bool description =
-        similar ||
-        (!phrase.isEmpty() && !phrase.startsWith('@') && !search_query::is_path(phrase) &&
-         !search_query::file_pattern(split_file_query(text).first) && !search_query::calculate(text).recognized);
-    if (!description || !content_available() || !content_index::exists(database_path)) {
-        if (similar ||
-            (description && target != file_search_target::everywhere && target != file_search_target::names)) {
+        similar || (!phrase.isEmpty() && !phrase.startsWith('@') && !search_query::is_path(phrase) && !terms.pattern &&
+                    !search_query::calculate(text).recognized);
+    const bool source_only = target != file_search_target::everywhere && target != file_search_target::names &&
+                             target != file_search_target::recent;
+    // A date, tag, mask or blank smart-folder rule can still select a specific content source.
+    const bool browse = source_only && !similar && phrase.isEmpty();
+    if ((!description && !browse) || !content_available() || !content_index::exists(database_path)) {
+        if (similar || source_only) {
             QTimer::singleShot(0, receiver, [request, completed = std::move(completed)] { completed(request, {}); });
             return;
         }
-        search_names(text, request, receiver, std::move(completed), std::move(field_generation), usage, tags,
-                     favorites_only, limit, sort_mode);
+        search_names(period, request, receiver, std::move(completed), std::move(field_generation), usage, tags,
+                     favorites_only, limit, sort_mode, collection, target == file_search_target::recent);
         return;
     }
     struct response {
@@ -1466,6 +1738,7 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
                         const QFileInfo file(hit.path);
                         return cancelled() || !area.allows(hit.path) || file.size() != hit.size ||
                                file.lastModified().toMSecsSinceEpoch() != hit.modified ||
+                               (hit.revision && file_revision(hit.path) != hit.revision) ||
                                !FileManager::can_open(hit.path, hit.volume_root, hit.volume_device);
                     });
                     return merge_content(std::move(*pending->names), std::move(*pending->content_matches), limit,
@@ -1479,12 +1752,12 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
     };
     if (!similar && target == file_search_target::everywhere)
         search_names(
-            text, request, receiver,
+            period, request, receiver,
             [pending, deliver](quint64, QVector<file_match> names) {
                 pending->names = std::move(names);
                 deliver();
             },
-            field_generation, usage, tags, favorites_only, limit, sort_mode);
+            field_generation, usage, tags, favorites_only, limit, sort_mode, collection, false);
     else
         pending->names.emplace();
     auto area = analysis_scope();
@@ -1500,7 +1773,7 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
             features.speech_model.clear();
     }
     const bool visual =
-        (features.photos || features.video) && !phrase.startsWith('"') && ContentWorker::available() &&
+        !browse && (features.photos || features.video) && !phrase.startsWith('"') && ContentWorker::available() &&
         model_files->installed() &&
         (extension.isEmpty() || ContentWorker::supports_image(extension) || content_video::supported(extension));
     if (visual && !language)
@@ -1530,7 +1803,8 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
     watcher->setFuture(QtConcurrent::run(
         &text_pool,
         [area, encoder = visual ? language : nullptr, phrase, hint, extension, sample, similar, required = parts.second,
-         metadata = metadata, tags, usage, favorites_only, cancelled, limit]() -> content_reply {
+         metadata = metadata, tags, usage, favorites_only, cancelled, limit, collection, period,
+         pattern = terms.pattern]() -> content_reply {
             content_reply result;
             try {
                 if (cancelled())
@@ -1568,12 +1842,13 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
                     return result;
                 const SearchQuery conditions(required);
                 const auto accept = [&](file_match &match) {
-                    if (similar && match.path == identity(sample.path))
+                    if (!collection.accepts(match.path) || (similar && match.path == identity(sample.path)))
                         return false;
                     if (!extension.isEmpty() && match.extension != extension)
                         return false;
-                    if ((hint == media_kind::photo && !ContentWorker::supports_image(match.extension)) ||
-                        (hint == media_kind::video && !content_video::supported(match.extension)))
+                    if (pattern && !pattern->match(match.name.normalized(QString::NormalizationForm_C)).hasMatch())
+                        return false;
+                    if (!matches_media(hint, match.extension))
                         return false;
                     const auto properties = metadata.value(match.path).toMap();
                     match.tags = properties.value("tags").toStringList();
@@ -1582,9 +1857,10 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
                         !std::ranges::all_of(tags, [&](const auto &tag) { return has_tag(match.tags, tag); }))
                         return false;
                     const auto history = usage.value(match.path);
+                    match.phrase = phrase;
                     match.use_count = history.count;
                     match.last_used = history.last_used;
-                    return true;
+                    return period.contains(match.modified, match.added, match.last_used);
                 };
                 const auto cyrillic =
                     std::ranges::any_of(phrase, [](QChar ch) { return ch.script() == QChar::Script_Cyrillic; });
@@ -1601,23 +1877,30 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
         }));
 }
 
-void FileManager::search_names(const QString &text, const quint64 request, QObject *receiver,
+void FileManager::search_names(const search_query::file_period &period, const quint64 request, QObject *receiver,
                                std::function<void(quint64, QVector<file_match>)> completed,
                                std::shared_ptr<std::atomic<quint64>> field_generation,
                                const QHash<QString, usage_record> &usage, const QStringList &tags,
-                               const bool favorites_only, const int limit, const int sort_mode) {
+                               const bool favorites_only, const int limit, const int sort_mode,
+                               const file_collection &collection, const bool recent) {
+    const auto expected = query_generation->load();
     auto *watcher = new QFutureWatcher<QVector<file_match>>(receiver);
     connect(watcher, &QFutureWatcher<QVector<file_match>>::finished, receiver,
-            [watcher, request, completed = std::move(completed)] {
-                completed(request, watcher->result());
+            [watcher, request, generation = query_generation, expected, field_generation,
+             completed = std::move(completed)] {
                 watcher->deleteLater();
+                // The worker may finish before a privacy change while delivery is still queued.
+                const bool current = generation->load() == expected && field_generation->load() == request;
+                completed(request, current ? watcher->result() : QVector<file_match>{});
             });
-    const auto expected = query_generation->load();
     const auto enabled = is_enabled();
-    watcher->setFuture(QtConcurrent::run(&query_pool, [path = database_path, scope = scope, text, usage, enabled,
+    watcher->setFuture(QtConcurrent::run(&query_pool, [path = database_path, scope = scope, period, usage, enabled,
+                                                       recent, hidden = hidden_recent, cutoff = recent_cutoff,
                                                        exclusions = excluded_paths, cache = search_cache,
-                                                       generation = query_generation, expected, field_generation,
-                                                       request, metadata = metadata, tags, favorites_only,
+                                                       selected = mode == file_search_mode::selected,
+                                                       roots = custom_roots, generation = query_generation, expected,
+                                                       field_generation, request, metadata = metadata, tags,
+                                                       favorites_only, collection,
                                                        limit = qBound(1, limit, max_result_limit), sort_mode] {
         QVector<file_match> matches;
         const auto cancelled = [&] { return generation->load() != expected || field_generation->load() != request; };
@@ -1625,18 +1908,23 @@ void FileManager::search_names(const QString &text, const quint64 request, QObje
             return matches;
         try {
             auto db = open_index(path);
-            const auto parts = split_file_query(text);
-            const auto pattern = search_query::file_pattern(parts.first);
-            QString extension;
-            const auto query_text = pattern ? parts.second : file_query_text(text, extension);
-            const SearchQuery query(query_text);
-            const bool has_query = !query_text.isEmpty();
+            const file_terms terms(period);
+            const auto &pattern = terms.pattern;
+            const SearchQuery query(terms.text);
+            const bool has_query = !terms.text.isEmpty();
             QStringList preferred{QStandardPaths::writableLocation(QStandardPaths::DesktopLocation),
                                   QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)};
             for (auto &root : preferred)
                 if (!root.isEmpty())
                     root = identity(root);
-            const auto ordered = [sort_mode](const file_match &a, const file_match &b, bool rank_results) {
+            const auto ordered = [sort_mode, recent](const file_match &a, const file_match &b, bool rank_results) {
+                if (recent) {
+                    if (a.recent_ms != b.recent_ms)
+                        return a.recent_ms > b.recent_ms;
+                    if (a.modified != b.modified)
+                        return a.modified > b.modified;
+                    return a.path < b.path;
+                }
                 return ordered_file(a, b, sort_mode, rank_results);
             };
             const auto better = [&](const file_match &a, const file_match &b) { return ordered(a, b, true); };
@@ -1646,24 +1934,48 @@ void FileManager::search_names(const QString &text, const quint64 request, QObje
             for (const bool suggestions : {false, true}) {
                 if (suggestions && (!matches.isEmpty() || pattern || !has_query))
                     break;
+                auto capacity = limit;
                 for (;;) {
-                    const auto capacity = limit - matches.size();
                     QVector<file_match> candidates;
                     candidates.reserve(capacity);
                     foradeck::SqliteStatement rows(
-                        db.get(), "SELECT f.path,f.name,EXISTS(SELECT 1 FROM saved s WHERE "
-                                  "s.path=f.path),f.added,f.volume_root,f.volume_device "
-                                  "FROM files f WHERE f.scope=? OR EXISTS(SELECT 1 FROM saved s WHERE s.path=f.path) "
-                                  "UNION ALL SELECT s.path,'',1,0,'','' FROM saved s WHERE NOT EXISTS(SELECT 1 FROM "
-                                  "files f WHERE "
-                                  "f.path=s.path)");
+                        db.get(),
+                        "SELECT f.path,f.name,EXISTS(SELECT 1 FROM saved s WHERE "
+                        "s.path=f.path),f.added,f.volume_root,f.volume_device,f.modified,f.observed "
+                        "FROM files f WHERE f.scope=? OR EXISTS(SELECT 1 FROM saved s WHERE s.path=f.path) "
+                        "UNION ALL SELECT s.path,'',1,0,'','',0,0 FROM saved s WHERE NOT EXISTS(SELECT 1 FROM "
+                        "files f WHERE "
+                        "f.path=s.path)");
                     rows.bind(1, scope);
                     while (rows.next()) {
                         if (cancelled())
                             return QVector<file_match>{};
                         const auto file_path = rows.qtext(0);
-                        if (excluded_path(exclusions, file_path) || inspected.contains(file_path))
+                        if (excluded_path(exclusions, file_path) || inspected.contains(file_path) ||
+                            !collection.accepts(file_path) ||
+                            (selected && !std::ranges::any_of(
+                                             roots, [&](const auto &root) { return contains_path(root, file_path); })))
                             continue;
+                        if (recent && excluded_path(hidden, file_path))
+                            continue;
+                        const auto history = usage.value(file_path);
+                        const auto added = rows.number(3);
+                        auto modified = rows.number(6);
+                        if (!modified && (recent || period.active()))
+                            modified = QFileInfo(file_path).lastModified().toMSecsSinceEpoch();
+                        if (!period.contains(modified, added, history.last_used))
+                            continue;
+                        qint64 observed = 0;
+                        if (recent) {
+                            observed = rows.number(7);
+                            if (!observed)
+                                observed = added ? added : modified;
+                            if (history.last_used > 0 && history.last_used <= std::numeric_limits<qint64>::max() / 1000)
+                                observed = qMax(observed, history.last_used * 1000);
+                            if (observed <= cutoff ||
+                                (candidates.size() == capacity && observed < candidates.front().recent_ms))
+                                continue;
+                        }
                         const auto stored_name = rows.qtext(1);
                         const auto name = stored_name.isEmpty() ? QFileInfo(file_path).fileName() : stored_name;
                         const auto properties = metadata.value(file_path).toMap();
@@ -1673,8 +1985,8 @@ void FileManager::search_names(const QString &text, const quint64 request, QObje
                             !std::all_of(tags.cbegin(), tags.cend(),
                                          [&](const auto &tag) { return has_tag(file_tags, tag); }))
                             continue;
-                        if (!extension.isEmpty() &&
-                            QFileInfo(name).suffix().compare(extension, Qt::CaseInsensitive) != 0)
+                        if ((!terms.extension.isEmpty() || terms.media != media_kind::any) &&
+                            !terms.accepts(QFileInfo(name).suffix().toCaseFolded()))
                             continue;
                         int rank = 0;
                         if (pattern) {
@@ -1701,13 +2013,14 @@ void FileManager::search_names(const QString &text, const quint64 request, QObje
                         }
                         if (rank < 0)
                             continue;
-                        const auto history = usage.value(file_path);
                         file_match match{file_path,        name, rank, rows.number(2) != 0, true, history.count,
                                          history.last_used};
                         match.tags = file_tags;
                         match.favorite = favorite;
                         match.extension = QFileInfo(name).suffix().toCaseFolded();
-                        match.added = rows.number(3);
+                        match.added = added;
+                        match.modified = modified;
+                        match.recent_ms = observed;
                         match.volume_root = rows.qtext(4);
                         match.volume_device = rows.qtext(5);
                         match.depth = static_cast<int>(file_path.count('/'));
@@ -1729,24 +2042,47 @@ void FileManager::search_names(const QString &text, const quint64 request, QObje
                         std::push_heap(candidates.begin(), candidates.end(), better);
                     }
                     // Only probe files that survived ranking. Availability does not affect their order.
+                    if (candidates.size() > limit - matches.size())
+                        std::sort_heap(candidates.begin(), candidates.end(), better);
                     for (auto &entry : candidates) {
+                        if (matches.size() == limit)
+                            break;
                         if (cancelled())
                             return QVector<file_match>{};
                         inspected.insert(entry.path);
                         const QFileInfo info(entry.path);
+                        // Keep automatically discovered cache files out of the empty search.
+                        // Explicit folder filters above also apply to individually saved files.
+                        if (recent && !entry.saved && hidden_ancestor(info, roots))
+                            continue;
                         entry.available =
                             info.isFile() && info.isReadable() &&
                             (entry.volume_root.isEmpty() ||
                              volume_identity(entry.path) == QStringList{entry.volume_root, entry.volume_device});
-                        entry.modified = info.lastModified().toMSecsSinceEpoch();
+                        if (recent && !entry.available)
+                            continue;
+                        if (entry.available)
+                            entry.modified = info.lastModified().toMSecsSinceEpoch();
+                        if (!period.contains(entry.modified, entry.added, entry.last_used))
+                            continue;
                         entry.size = info.size();
-                        if (!entry.available ||
-                            (accepts_file(entry.path) && !excluded_path(exclusions, info.canonicalFilePath())))
-                            matches.append(std::move(entry));
+                        entry.revision = entry.available ? file_revision(entry.path) : 0;
+                        if (entry.available) {
+                            const auto canonical = info.canonicalFilePath();
+                            if ((selected || recent || !entry.volume_root.isEmpty()) &&
+                                normalized_path(canonical) != entry.path)
+                                continue;
+                            if (excluded_path(exclusions, canonical) || !accepts_file(entry.path))
+                                continue;
+                        }
+                        matches.append(std::move(entry));
                     }
                     // Refill after rejected candidates without reading every matching file's contents.
                     if (matches.size() == limit || candidates.size() < capacity)
                         break;
+                    // A detached disk can leave a long sequence of unavailable
+                    // entries. Avoid a full pass per entry for small result limits.
+                    capacity = qBound(64, capacity * 2, max_result_limit);
                 }
             }
             if (!matches.isEmpty()) {
@@ -1802,18 +2138,19 @@ void FileManager::directory_dates(const QString &request, QObject *const receive
     }));
 }
 
-QVector<file_match> FileManager::filter_matches(const QString &text, QVector<file_match> matches) {
+QVector<file_match> FileManager::filter_matches(const QString &text, QVector<file_match> matches,
+                                                const file_collection &collection) {
     // A name-only preview cannot validate a previous description or its opening action.
-    matches.removeIf([](const auto &match) { return match.by_content(); });
+    matches.removeIf([&](const auto &match) { return match.by_content() || !collection.accepts(match.path); });
     if (text.trimmed().isEmpty())
         return matches;
-    const auto parts = split_file_query(text);
-    const auto pattern = search_query::file_pattern(parts.first);
-    QString extension;
-    const auto query_text = pattern ? parts.second : file_query_text(text, extension);
-    const SearchQuery query(query_text);
+    const auto period = search_query::parse_file_period(text);
+    const file_terms terms(period);
+    const auto &pattern = terms.pattern;
+    const SearchQuery query(terms.text);
     for (auto &match : matches) {
-        if (!extension.isEmpty() && QFileInfo(match.name).suffix().compare(extension, Qt::CaseInsensitive) != 0)
+        if (!terms.accepts(QFileInfo(match.name).suffix().toCaseFolded()) ||
+            !period.contains(match.modified, match.added, match.last_used))
             match.rank = -1;
         else if (pattern)
             match.rank = pattern->match(match.name.normalized(QString::NormalizationForm_C)).hasMatch()
@@ -2047,14 +2384,16 @@ void FileManager::update_saved_files(QStringList paths, const bool saved, QObjec
                         insert.bind(1, path);
                         insert.next();
                         foradeck::SqliteStatement remember(db.get(),
-                                                           "INSERT OR IGNORE INTO files(path,name,scope,seen,added) "
-                                                           "VALUES(?,?,?,?,?)");
+                                                           "INSERT INTO files(path,name,scope,seen,added,observed) "
+                                                           "VALUES(?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET "
+                                                           "observed=excluded.observed");
                         remember.bind(1, path);
                         remember.bind(2, QFileInfo(path).fileName());
                         // A saved-only file must not claim membership in the current indexed scope.
                         remember.bind(3, "");
                         remember.bind(4, now);
                         remember.bind(5, now);
+                        remember.bind(6, now);
                         remember.next();
                     }
                 } else {

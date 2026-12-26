@@ -59,8 +59,11 @@ public:
     bool is_first_run() const;
     void complete_first_run();
     void backup_database(const QString &destination) const;
-    QVector<path_relocation> preview_relocation(const QString &old_root, const QString &new_root) const;
-    void apply_relocation(const QVector<path_relocation> &changes);
+    QVector<path_relocation>
+    preview_relocation(const QString &old_root, const QString &new_root,
+                       const std::function<bool(const path_relocation &)> &transferred = {}) const;
+    void apply_relocation(const QVector<path_relocation> &changes,
+                          const std::function<bool(const path_relocation &)> &transferred = {});
     static void validate_application(const app_record &record);
     static QString restore_backup(const QString &source, const QString &destination);
     catalog_snapshot read(bool check_availability = true) const;

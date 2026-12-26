@@ -2,11 +2,16 @@
 #define FORADECK_CONTENT_INDEX_H
 
 #include <functional>
+#include <QHash>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 struct content_scope;
 struct file_match;
+namespace content_documents {
+struct pdf_match;
+}
 
 struct content_features {
     bool photos = true;
@@ -49,6 +54,11 @@ bool has_visuals(const QString &database);
 qint64 bytes_used(const QString &database);
 QVector<float> sample_vector(const content_scope &area, const image_sample &sample);
 bool clear(const QString &database);
+QString document_text(const content_scope &area, const file_match &match, int max_characters = 12000);
+QHash<QString, QString> image_stamp_text(const content_scope &area, const QStringList &paths,
+                                         const cancellation &cancelled);
+QVector<content_documents::pdf_match> pdf_matches(const content_scope &area, const file_match &match,
+                                                  const cancellation &cancelled);
 content_progress refresh(const content_scope &area, const encoder &encode, const cancellation &cancelled,
                          const progress_callback &progress, const video_encoder &encode_video = {});
 QVector<file_match> find(const content_scope &area, const QVector<float> &query, float threshold, int limit,

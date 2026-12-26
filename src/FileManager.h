@@ -8,6 +8,7 @@
 #include <QObject>
 #include <QSet>
 #include <QStringList>
+#include <QThread>
 #include <QThreadPool>
 #include <QTimer>
 #include <QVariantMap>
@@ -19,6 +20,7 @@
 
 class ContentModels;
 class ContentWorker;
+class FileWatch;
 
 struct file_match {
     QString path;
@@ -44,12 +46,16 @@ struct file_match {
     QVector<qint64> moments{};
     int text_position = 0;
     qint64 speech_ms = -1;
+    QString context{};
+    QVector<QPair<int, int>> highlights{};
+    QString phrase{};
+    qint64 revision = 0;
+    qint64 recent_ms = 0;
     bool by_content() const { return image_score > 0 || !excerpt.isEmpty(); }
 };
 Q_DECLARE_METATYPE(QVector<file_match>)
 
-enum class file_search_mode { off, basic, full };
-enum class file_search_target { names, everywhere, content, photos, video, documents, ocr, speech };
+enum class file_search_mode { off, basic, full, selected };
 using file_search_callback = std::function<void(quint64, QVector<file_match>)>;
 
 struct content_settings {
@@ -70,6 +76,7 @@ struct content_scope {
     QVariantMap volumes{};
     QHash<QString, int> depths{};
     content_features features{};
+    QSet<QString> fresh{};
     bool allows(const QString &path) const;
 };
 
@@ -97,6 +104,14 @@ class FileManager : public QObject {
     QString database_path;
     QStringList custom_roots;
     QStringList excluded_paths;
+    QStringList hidden_recent;
+    qint64 recent_cutoff = 0;
+    QThread watch_thread;
+    FileWatch *watch = nullptr;
+    std::shared_ptr<std::atomic<quint64>> watch_generation = std::make_shared<std::atomic<quint64>>(0);
+    QSet<QString> fresh_paths;
+    void stop_watching();
+    void watch_folders();
     content_settings content;
     ContentModels *model_files;
     QThreadPool content_pool;
@@ -112,9 +127,10 @@ class FileManager : public QObject {
     bool clearing = false;
     void refresh_content();
     void reset_content(bool clear);
-    void search_names(const QString &text, quint64 request, QObject *receiver, file_search_callback completed,
-                      std::shared_ptr<std::atomic<quint64>> field_generation, const QHash<QString, usage_record> &usage,
-                      const QStringList &tags, bool favorites_only, int limit, int sort_mode);
+    void search_names(const search_query::file_period &period, quint64 request, QObject *receiver,
+                      file_search_callback completed, std::shared_ptr<std::atomic<quint64>> field_generation,
+                      const QHash<QString, usage_record> &usage, const QStringList &tags, bool favorites_only,
+                      int limit, int sort_mode, const file_collection &collection, bool recent);
     file_search_mode mode = file_search_mode::off;
     QString scope;
     QVariantMap metadata;
@@ -160,6 +176,11 @@ public:
                                              int sort_mode);
     ContentModels *models() const { return model_files; }
     bool content_available() const;
+    bool indexing_names() const { return scanning || checking_links || rescan_pending; }
+    bool indexing_contents() const { return analyzing; }
+    QString content_error() const { return analysis_error; }
+    void set_recent_filter(const QStringList &hidden_folders, qint64 cleared_at_ms);
+    static qint64 file_revision(const QString &path);
     bool content_paused() const { return content.paused || manual_pending; }
     bool background_paused() const { return waiting_for_idle || game_running; }
     void set_background_pause(bool game, bool waiting);
@@ -177,8 +198,9 @@ public:
                 std::shared_ptr<std::atomic<quint64>> field_generation, const QHash<QString, usage_record> &usage = {},
                 const QStringList &tags = {}, bool favorites_only = false, int limit = 30, int sort_mode = 0,
                 file_search_target target = file_search_target::names, file_search_callback preview = {},
-                image_sample sample = {});
-    static QVector<file_match> filter_matches(const QString &text, QVector<file_match> matches);
+                image_sample sample = {}, const file_collection &collection = {});
+    static QVector<file_match> filter_matches(const QString &text, QVector<file_match> matches,
+                                              const file_collection &collection = {});
     static int compare_file_order(const QString &left_extension, qint64 left_added, const QString &right_extension,
                                   qint64 right_added, int sort_mode);
     void directory_dates(const QString &request, QObject *receiver,
@@ -207,7 +229,7 @@ public:
     static bool accepts_file(const QString &path);
     static bool can_open(const QString &path, const QString &volume_root = {}, const QString &volume_device = {});
     bool can_open_match(const QString &path, const QString &root, const QString &device, bool content_match,
-                        qint64 size, qint64 modified) const;
+                        qint64 size, qint64 modified, qint64 revision = 0) const;
     static QStringList volume_roots();
 signals:
     void content_status_changed();

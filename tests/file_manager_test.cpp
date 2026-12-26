@@ -1,7 +1,9 @@
+#include <ctime>
 #include <memory>
 #include <optional>
 #include <QDir>
 #include <QFile>
+#include <QFutureWatcher>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -26,6 +28,16 @@ template <typename Result, typename Start> Result wait_for_result(Start start) {
         return {};
     }
     return std::move(*result);
+}
+
+QVector<file_match> search_files(FileManager &manager, const QString &query = {},
+                                 file_search_target target = file_search_target::names,
+                                 const QHash<QString, usage_record> &usage = {}, int limit = 30) {
+    return wait_for_result<QVector<file_match>>([&](QObject *receiver, auto completed) {
+        manager.search(
+            query, 1, receiver, [completed](quint64, QVector<file_match> rows) { completed(std::move(rows)); },
+            std::make_shared<std::atomic<quint64>>(1), usage, {}, false, limit, 0, target);
+    });
 }
 
 QVector<file_match> saved_files(FileManager &manager) {
@@ -53,6 +65,7 @@ private slots:
         QTest::newRow("hidden-name") << ".draft.txt" << QByteArray("notes") << false;
         QTest::newRow("editor-lock") << "~draft.docx" << QByteArray("notes") << false;
         QTest::newRow("temporary-download") << "draft.part.pdf" << QByteArray("%PDF") << false;
+        QTest::newRow("partial-browser-download") << "draft.crdownload.pdf" << QByteArray("%PDF") << false;
         QTest::newRow("unsupported-type") << "notes.bin" << QByteArray("notes") << false;
         QTest::newRow("renamed-windows-binary") << "draft.pdf" << QByteArray("MZ") << false;
         QTest::newRow("renamed-linux-binary") << "draft.pdf" << QByteArray::fromHex("7f454c46") << false;
@@ -272,6 +285,484 @@ private slots:
         QVERIFY(saved.first().available);
     }
 
+    void selected_folders_are_the_entire_scope_even_after_a_previous_scan() {
+        QTemporaryDir directory(QDir::current().filePath("selected-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("chosen");
+        const auto elsewhere = directory.filePath("chosen-other/outside.txt");
+        const auto excluded = root + "/private";
+        QVERIFY(write_file(root + "/nested/inside.txt"));
+        QVERIFY(write_file(excluded + "/secret.txt"));
+        QVERIFY(write_file(elsewhere));
+        FileManager files(directory.filePath("profile"), {elsewhere});
+        QCOMPARE(FileManager::mode_from_setting("selected"), file_search_mode::selected);
+        QSignalSpy indexed(&files, &FileManager::index_refreshed);
+        files.configure(file_search_mode::selected, {directory.path()});
+        QTRY_COMPARE(indexed.size(), 1);
+        QCOMPARE(search_files(files).size(), 3);
+        content_settings options;
+        options.follow_files = true;
+        files.configure(file_search_mode::selected, {root}, {excluded}, options);
+        QTRY_COMPARE(indexed.size(), 2);
+        QCOMPARE(files.sources().size(), 1);
+        QCOMPARE(files.sources().front().root, FileManager::saved_path_identity(root));
+        QCOMPARE(search_files(files).size(), 1);
+        QCOMPARE(search_files(files).front().name, QString("inside.txt"));
+        QCOMPARE(saved_files(files).size(), 1);
+        QVERIFY(files.analysis_scope().allows(root + "/nested/inside.txt"));
+        QVERIFY(!files.analysis_scope().allows(elsewhere));
+        QVERIFY(!files.analysis_scope().allows(excluded + "/secret.txt"));
+        files.configure(file_search_mode::selected);
+        QTRY_COMPARE(indexed.size(), 3);
+        QVERIFY(files.sources().isEmpty());
+        QVERIFY(search_files(files).isEmpty());
+    }
+
+    void watches_nested_downloads_replacements_and_renames_without_rescanning() {
+        QTemporaryDir directory(QDir::current().filePath("watch-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("chosen");
+        const auto denied = root + "/ignored";
+        QVERIFY(QDir().mkpath(root));
+        FileManager files(directory.filePath("profile"));
+        QSignalSpy updated(&files, &FileManager::index_refreshed);
+        files.configure(file_search_mode::selected, {root}, {denied}, {true, {root}, true});
+        QTRY_COMPARE(updated.size(), 1);
+        const auto completed = files.sources().front().completed;
+        const auto name = root + "/incoming/Новый отчёт.txt";
+        QVERIFY(write_file(denied + "/secret.txt"));
+        QVERIFY(write_file(root + "/partial.crdownload.pdf"));
+        QVERIFY(write_file(name + ".part"));
+        QVERIFY(QFile::rename(name + ".part", name));
+        QTRY_COMPARE_WITH_TIMEOUT(search_files(files).size(), 1, 6000);
+        const auto first = search_files(files).first();
+        QCOMPARE(first.name, QString("Новый отчёт.txt"));
+        QVERIFY(!first.by_content());
+        QVERIFY(!content_index::exists(files.analysis_scope().database));
+        const auto count = updated.size();
+        QVERIFY(write_file(name, "new data"));
+        QTRY_VERIFY_WITH_TIMEOUT(updated.size() > count, 5000);
+        const auto second = search_files(files).first();
+        QCOMPARE(second.size, 8);
+        QCOMPARE(second.added, first.added);
+        const auto renamed = root + "/incoming/final.txt";
+        QVERIFY(QFile::rename(name, renamed));
+        QTRY_COMPARE_WITH_TIMEOUT(search_files(files).value(0).name, QString("final.txt"), 5000);
+        QCOMPARE(search_files(files).size(), 1);
+        QVERIFY(QDir(root).rename("incoming", "archive"));
+        const auto moved = root + "/archive/final.txt";
+        QTRY_COMPARE_WITH_TIMEOUT(search_files(files).value(0).path, FileManager::saved_path_identity(moved), 5000);
+        QCOMPARE(search_files(files).size(), 1);
+        QVERIFY(QFile::remove(moved));
+        QTRY_VERIFY_WITH_TIMEOUT(search_files(files).isEmpty(), 5000);
+        QCOMPARE(files.sources().front().completed, completed);
+        files.configure(file_search_mode::off);
+        const auto disabled = updated.size();
+        QVERIFY(write_file(root + "/disabled.txt"));
+        QTest::qWait(750);
+        QCOMPARE(updated.size(), disabled);
+        QVERIFY(search_files(files).isEmpty());
+    }
+
+    void coalesces_writes_and_does_not_index_a_download_in_progress() {
+        QTemporaryDir directory(QDir::current().filePath("download-XXXXXX"));
+        const auto root = directory.filePath("chosen");
+        QVERIFY(QDir().mkpath(root));
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::selected, {root});
+        QTRY_VERIFY(!files.indexing_names());
+        const auto path = root + "/receipt.txt";
+        QFile download(path);
+        QVERIFY(download.open(QIODevice::WriteOnly));
+        for (int part = 0; part < 14; ++part) {
+            QCOMPARE(download.write("running"), 7);
+            QVERIFY(download.flush());
+            QTest::qWait(80);
+        }
+        QVERIFY(search_files(files).isEmpty());
+        download.close();
+        QTRY_COMPARE_WITH_TIMEOUT(search_files(files).value(0).size, 98, 5000);
+
+        // A scope change while another file is settling must invalidate the pending write.
+        QVERIFY(write_file(root + "/pending.txt"));
+        QTest::qWait(250);
+        const auto other = directory.filePath("next");
+        QVERIFY(write_file(other + "/new.txt"));
+        files.configure(file_search_mode::selected, {other});
+        QTRY_VERIFY(!files.indexing_names());
+        QTest::qWait(550);
+        QCOMPARE(search_files(files).size(), 1);
+        QCOMPARE(search_files(files).first().name, QString("new.txt"));
+    }
+
+    void watches_rejected_replacements_and_unavailable_saved_links() {
+        QTemporaryDir directory(QDir::current().filePath("rejected-watch-XXXXXX"));
+        const auto root = directory.filePath("chosen");
+        const auto path = root + "/draft.txt";
+        const auto saved = root + "/saved.txt";
+        QVERIFY(write_file(path) && write_file(saved));
+        FileManager files(directory.filePath("profile"), {saved});
+        files.configure(file_search_mode::selected, {root});
+        QTRY_VERIFY(!files.indexing_names());
+        QCOMPARE(search_files(files).size(), 2);
+        // Establish that live monitoring is active, independently of the startup scan.
+        QVERIFY(write_file(root + "/start.txt"));
+        QTRY_COMPARE_WITH_TIMEOUT(search_files(files).size(), 3, 5000);
+        QSignalSpy updates(&files, &FileManager::index_refreshed);
+        QVERIFY(write_file(path, "MZ renamed executable"));
+        QTRY_VERIFY_WITH_TIMEOUT(!updates.isEmpty(), 5000);
+        QVERIFY(search_files(files, "draft").isEmpty());
+        updates.clear();
+        QVERIFY(write_file(path, "a usable file again"));
+        QTRY_VERIFY_WITH_TIMEOUT(!updates.isEmpty(), 5000);
+        QCOMPARE(search_files(files, "draft").size(), 1);
+        updates.clear();
+        QVERIFY(QFile::remove(saved));
+        QTRY_VERIFY_WITH_TIMEOUT(!updates.isEmpty(), 5000);
+        const auto matches = search_files(files, "saved");
+        QCOMPARE(matches.size(), 1);
+        QVERIFY(matches.front().saved && !matches.front().available);
+        QCOMPARE(saved_files(files).size(), 1);
+    }
+
+    void replacing_a_subfolder_with_a_file_does_not_keep_refreshing_recents() {
+        QTemporaryDir directory(QDir::current().filePath("changed-kind-XXXXXX"));
+        const auto root = directory.filePath("chosen");
+        const auto target = root + "/report.txt";
+        QVERIFY(write_file(target + "/old.txt"));
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::selected, {root});
+        QTRY_VERIFY(!files.indexing_names());
+        QCOMPARE(search_files(files).size(), 1);
+        QVERIFY(QDir().rename(target, directory.filePath("moved")));
+        QVERIFY(write_file(target));
+        const auto recent = [&] { return search_files(files, {}, file_search_target::recent); };
+        QTRY_COMPARE_WITH_TIMEOUT(recent().value(0).name, QString("report.txt"), 5000);
+        files.set_recent_filter({}, QDateTime::currentMSecsSinceEpoch());
+        QVERIFY(write_file(root + "/arrival.txt"));
+        QTRY_COMPARE_WITH_TIMEOUT(recent().value(0).name, QString("arrival.txt"), 5000);
+        QVERIFY(write_file(root + "/another.txt"));
+        QTRY_COMPARE_WITH_TIMEOUT(recent().value(0).name, QString("another.txt"), 5000);
+        QCOMPARE(recent().size(), 2);
+    }
+
+    void busy_writes_refresh_recents_only_after_a_quiet_period() {
+        QTemporaryDir directory(QDir::current().filePath("busy-writes-XXXXXX"));
+        const auto root = directory.filePath("packed");
+        const auto count = qEnvironmentVariableIsSet("FORADECK_TEST_LARGE_WATCH") ? 10000 : 180;
+        for (int i = 0; i < count; ++i)
+            QVERIFY(write_file(root + QString("/unchanged-%1.txt").arg(i)));
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::selected, {root});
+        QTRY_VERIFY_WITH_TIMEOUT(!files.indexing_names(), 30000);
+        QSignalSpy updates(&files, &FileManager::index_refreshed);
+        // A newly arrived file must remain observable even after hitting the watch budget.
+        const auto path = root + "/Stream.txt";
+        QVERIFY(write_file(path));
+        QTRY_VERIFY_WITH_TIMEOUT(!updates.isEmpty(), 15000);
+        const auto recent = [&] { return search_files(files, {}, file_search_target::recent, {}, 1); };
+        const auto first = recent().value(0);
+        QCOMPARE(first.name, QString("Stream.txt"));
+        files.set_recent_filter({}, QDateTime::currentMSecsSinceEpoch());
+        updates.clear();
+        const auto start = std::clock();
+        QFile writer(path);
+        QVERIFY(writer.open(QIODevice::Append));
+        for (int i = 0; i < 16; ++i) {
+            QCOMPARE(writer.write("updated"), 7);
+            QVERIFY(writer.flush());
+            QTest::qWait(75);
+        }
+        QVERIFY(updates.isEmpty());
+        QVERIFY(recent().isEmpty());
+        writer.close();
+        QTRY_VERIFY_WITH_TIMEOUT(!updates.isEmpty(), 10000);
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_LARGE_WATCH"))
+            qInfo("16 appends in directory of %d files used %.1f ms of CPU", count,
+                  (std::clock() - start) * 1000.0 / CLOCKS_PER_SEC);
+        const auto edited = recent().value(0);
+        QCOMPARE(edited.name, first.name);
+        QCOMPARE(edited.added, first.added);
+        QCOMPARE(edited.size, first.size + 16 * 7);
+        QCOMPARE(updates.size(), 1);
+    }
+
+    void follows_new_files_in_a_large_tree() {
+        QTemporaryDir directory(QDir::current().filePath("many-files-XXXXXX"));
+        const auto root = directory.filePath("chosen");
+        const auto count = qEnvironmentVariableIsSet("FORADECK_TEST_LARGE_WATCH") ? 10000 : 160;
+        for (int i = 0; i < count; ++i)
+            QVERIFY(write_file(root + QString("/dir-%1/entry-%2.txt").arg(i % 20).arg(i)));
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::selected, {root});
+        QTRY_VERIFY_WITH_TIMEOUT(!files.indexing_names(), 30000);
+        const auto completed = files.sources().front().completed;
+        const auto target = root + "/dir-1/latest.pdf";
+        QVERIFY(write_file(target + ".crdownload"));
+        QVERIFY(QFile::rename(target + ".crdownload", target));
+        QVERIFY(write_file(root + "/dir-2/sub/new.png"));
+        QTRY_COMPARE_WITH_TIMEOUT(search_files(files, "*.pdf").value(0).name, QString("latest.pdf"), 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(search_files(files, "*.png").value(0).name, QString("new.png"), 10000);
+        QCOMPARE(files.sources().front().completed, completed);
+    }
+
+    void reconciles_changes_missed_while_closed() {
+        QTemporaryDir directory(QDir::current().filePath("missed-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto profile = directory.filePath("profile");
+        const auto root = directory.filePath("chosen");
+        QVERIFY(write_file(root + "/already.txt"));
+        qint64 completed = 0;
+        {
+            FileManager files(profile);
+            files.configure(file_search_mode::selected, {root});
+            QTRY_VERIFY(!files.indexing_names());
+            QCOMPARE(search_files(files).size(), 1);
+            completed = files.sources().front().completed;
+        }
+        QVERIFY(write_file(root + "/new/subfolder/fresh.txt"));
+        FileManager reopened(profile);
+        reopened.configure(file_search_mode::selected, {root});
+        QTRY_COMPARE_WITH_TIMEOUT(search_files(reopened).size(), 2, 5000);
+        QCOMPARE(reopened.sources().front().completed, completed);
+        QCOMPARE(search_files(reopened, "fresh").value(0).name, QString("fresh.txt"));
+    }
+
+    void recent_files_use_discovery_edit_and_open_times_and_respect_privacy() {
+        QTemporaryDir directory(QDir::current().filePath("recent-XXXXXX"));
+        const auto root = directory.filePath("chosen");
+        const auto image = root + "/private/capture.png";
+        const auto invoice = root + "/private-other/invoice.pdf";
+        const auto export_path = root + "/report.csv";
+        const auto make_old = [&](const QString &path, int days) {
+            QFile file(path);
+            return write_file(path) && file.open(QIODevice::ReadWrite) &&
+                   file.setFileTime(QDateTime::currentDateTime().addDays(-days), QFileDevice::FileModificationTime);
+        };
+        QVERIFY(make_old(image, 1));
+        QVERIFY(make_old(invoice, 2));
+        QVERIFY(make_old(export_path, 3));
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::selected, {root});
+        QTRY_VERIFY(!files.indexing_names());
+        const auto recent = [&](const QHash<QString, usage_record> &usage = {}, int limit = 3) {
+            return search_files(files, {}, file_search_target::recent, usage, limit);
+        };
+        QCOMPARE(recent().size(), 3);
+        QCOMPARE(recent().first().name, QString("capture.png"));
+        const QHash<QString, usage_record> opened{
+            {FileManager::saved_path_identity(export_path), {1, QDateTime::currentSecsSinceEpoch()}}};
+        QCOMPARE(recent(opened).first().name, QString("report.csv"));
+        files.set_recent_filter({root + "/private"}, 0);
+        QCOMPARE(recent().size(), 2);
+        QCOMPARE(recent({}, 1).first().name, QString("invoice.pdf"));
+        QCOMPARE(search_files(files, "capture").size(), 1);
+        files.set_recent_filter({root + "/private"}, QDateTime::currentMSecsSinceEpoch());
+        QVERIFY(recent(opened).isEmpty());
+        const auto download = root + "/download.pdf";
+        QVERIFY(make_old(download, 300));
+        QTRY_COMPARE_WITH_TIMEOUT(recent().value(0).name, QString("download.pdf"), 5000);
+        QCOMPARE(recent().size(), 1);
+        QVERIFY(QFile::remove(download));
+        QVERIFY(recent().isEmpty());
+        files.set_recent_filter({}, 0);
+        QCOMPARE(recent().size(), 3);
+        QVERIFY(QFileInfo::exists(image));
+    }
+
+    void recent_skips_automatic_matches_under_hidden_directories() {
+        QTemporaryDir directory(QDir::current().filePath("hidden-recent-XXXXXX"));
+        const auto root = directory.filePath("chosen");
+        const auto hidden = root + "/.cache/temp/new.txt";
+        const auto shown = root + "/cache/visible.txt";
+        QVERIFY(write_file(shown));
+        QVERIFY(write_file(hidden));
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::selected, {root});
+        QTRY_VERIFY(!files.indexing_names());
+        const QHash<QString, usage_record> history{
+            {FileManager::saved_path_identity(hidden), {1, QDateTime::currentSecsSinceEpoch() + 10}}};
+        const auto recent = [&] { return search_files(files, {}, file_search_target::recent, history, 1); };
+        QCOMPARE(recent().value(0).name, QString("visible.txt"));
+        QCOMPARE(search_files(files, "new").value(0).name, QString("new.txt"));
+        files.set_saved(hidden, true);
+        QTRY_COMPARE(recent().value(0).name, QString("new.txt"));
+        files.set_recent_filter({root + "/.cache"}, 0);
+        QCOMPARE(recent().value(0).name, QString("visible.txt"));
+    }
+
+    void queued_results_cannot_bypass_new_privacy_settings() {
+        QTemporaryDir directory(QDir::current().filePath("queued-XXXXXX"));
+        const auto root = directory.filePath("chosen");
+        QVERIFY(write_file(root + "/secret.txt"));
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::selected, {root});
+        QTRY_VERIFY(!files.indexing_names());
+        QCOMPARE(search_files(files, {}, file_search_target::recent).size(), 1);
+        for (auto target : {file_search_target::recent, file_search_target::names}) {
+            QObject receiver;
+            std::optional<QVector<file_match>> reply;
+            files.search(
+                {}, 1, &receiver, [&](quint64, QVector<file_match> rows) { reply = std::move(rows); },
+                std::make_shared<std::atomic<quint64>>(1), {}, {}, false, 10, 0, target);
+            // Hold the receiver's event loop until the worker has queued its result.
+            const auto workers = receiver.findChildren<QFutureWatcherBase *>();
+            QCOMPARE(workers.size(), 1);
+            workers.first()->waitForFinished();
+            QVERIFY(!reply.has_value());
+            if (target == file_search_target::recent)
+                files.set_recent_filter({root}, 0);
+            else
+                files.configure(file_search_mode::selected, {root}, {root});
+            QTRY_VERIFY(reply.has_value());
+            QVERIFY(reply->isEmpty());
+        }
+    }
+
+#ifndef Q_OS_WIN
+    void replaced_exclusion_protects_the_original_path_and_the_link_target() {
+        QTemporaryDir directory(QDir::current().filePath("excluded-alias-XXXXXX"));
+        const auto root = directory.filePath("chosen");
+        const auto blocked = root + "/private";
+        const auto target = root + "/target";
+        QVERIFY(write_file(target + "/secret.txt"));
+        QVERIFY(QFile::link(target, blocked));
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::selected, {root}, {blocked}, {true, {root}});
+        QTRY_VERIFY(!files.indexing_names());
+        QVERIFY(search_files(files).isEmpty());
+        QVERIFY(QFile::remove(blocked));
+        QVERIFY(write_file(blocked + "/hidden.txt"));
+        QVERIFY(write_file(root + "/visible.txt"));
+        QTRY_COMPARE_WITH_TIMEOUT(search_files(files, "visible").size(), 1, 5000);
+        QVERIFY(!files.analysis_scope().allows(blocked + "/hidden.txt"));
+        QVERIFY(!files.analysis_scope().allows(target + "/secret.txt"));
+        QCOMPARE(search_files(files).size(), 1);
+        QCOMPARE(search_files(files, {}, file_search_target::recent).size(), 1);
+    }
+
+    void hiding_a_folder_alias_also_hides_its_target_from_recent_files() {
+        QTemporaryDir directory(QDir::current().filePath("hidden-alias-XXXXXX"));
+        const auto root = directory.filePath("chosen");
+        const auto alias = directory.filePath("alias");
+        QVERIFY(write_file(root + "/secret.txt"));
+        QVERIFY(QFile::link(root, alias));
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::selected, {root});
+        QTRY_VERIFY(!files.indexing_names());
+        files.set_recent_filter({alias}, 0);
+        QVERIFY(search_files(files, {}, file_search_target::recent).isEmpty());
+        QCOMPARE(search_files(files, "secret").size(), 1);
+    }
+#endif
+
+    void date_queries_apply_to_names_text_media_and_cached_previews() {
+        QTemporaryDir directory(QDir::current().filePath("dates-XXXXXX"));
+        const auto root = directory.filePath("chosen");
+        const auto manual = root + "/manual.txt";
+        const auto photo = root + "/123.png";
+        const auto second = root + "/second.txt";
+        const auto yesterday = QDateTime(QDate::currentDate().addDays(-1), QTime(12, 0));
+        for (const auto &path : {manual, photo}) {
+            QVERIFY(write_file(path, "unexpected outage"));
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(yesterday, QFileDevice::FileModificationTime));
+        }
+        QVERIFY(write_file(second, "unexpected outage"));
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::off, {}, {}, {true, {}, false, {}, true});
+        files.configure(file_search_mode::selected, {root}, {}, {true, {root}});
+        QVERIFY(files.content_available());
+        QTRY_COMPARE_WITH_TIMEOUT(files.analysis_progress().ready, 2, 10000);
+        const auto history =
+            QHash<QString, usage_record>{{FileManager::saved_path_identity(second), {1, yesterday.toSecsSinceEpoch()}}};
+        const auto query = [&](const QString &text, file_search_target target = file_search_target::names) {
+            return search_files(files, text, target, history);
+        };
+        const auto names = query("");
+        QCOMPARE(names.size(), 3);
+        QCOMPARE(query("вчера txt").value(0).name, QString("manual.txt"));
+        QCOMPARE(query("скриншоты вчера").value(0).name, QString("123.png"));
+        QCOMPARE(query("изменённые вчера *.txt").value(0).name, QString("manual.txt"));
+        QCOMPARE(query("открывал вчера txt").value(0).name, QString("second.txt"));
+        QCOMPARE(query("добавленные за 20 минут txt").size(), 2);
+        QCOMPARE(query("вчера txt outage", file_search_target::content).value(0).name, QString("manual.txt"));
+        const auto hits = query("outage opened yesterday .txt", file_search_target::everywhere);
+        QCOMPARE(hits.size(), 1);
+        QCOMPARE(hits.first().name, QString("second.txt"));
+        QCOMPARE(hits.first().phrase, QString("outage"));
+        QVERIFY(hits.first().by_content());
+        QCOMPARE(FileManager::filter_matches("opened yesterday *.txt", names).value(0).name, QString("second.txt"));
+        QCOMPARE(FileManager::filter_matches("photo yesterday", names).value(0).name, QString("123.png"));
+        QCOMPARE(FileManager::filter_matches("добавлено вчера", names).size(), 0);
+    }
+
+    void explicit_sources_also_apply_to_masks_periods_tags_and_empty_rules() {
+        QTemporaryDir directory(QDir::current().filePath("source-filters-XXXXXX"));
+        const auto root = directory.filePath("chosen");
+        const auto path = root + "/report.txt";
+        const auto outside = directory.filePath("other/document.txt");
+        QVERIFY(write_file(path, "text layer"));
+        QVERIFY(write_file(outside, "unapproved"));
+        QVERIFY(write_file(root + "/capture.png"));
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::selected, {root, QFileInfo(outside).absolutePath()}, {}, {true, {root}});
+        QTRY_COMPARE_WITH_TIMEOUT(files.analysis_progress().ready, 1, 10000);
+        files.update_metadata(path, {"tag"}, false);
+        QTRY_COMPARE(search_files(files, "#tag").size(), 1);
+        QCOMPARE(search_files(files, "*.txt", file_search_target::everywhere).size(), 2);
+        for (const auto &query : QStringList{"", "today", "*.txt", "r*.txt", ".txt", "#tag"}) {
+            QVERIFY(search_files(files, query, file_search_target::ocr).isEmpty());
+            QVERIFY(search_files(files, query, file_search_target::speech).isEmpty());
+            const auto results = search_files(files, query, file_search_target::documents);
+            QCOMPARE(results.size(), 1);
+            QCOMPARE(results.first().name, QString("report.txt"));
+        }
+        QVERIFY(search_files(files, "d*.txt", file_search_target::documents).isEmpty());
+        files.configure(file_search_mode::selected, {root}, {}, {false, {root}});
+        QTRY_VERIFY(!files.indexing_names());
+        QVERIFY(search_files(files, "today", file_search_target::documents).isEmpty());
+    }
+
+    void file_type_with_date_does_not_require_a_document_decoder() {
+        QTemporaryDir directory(QDir::current().filePath("document-date-XXXXXX"));
+        const auto root = directory.filePath("chosen");
+        for (const auto &suffix : {"pdf", "docx", "xlsb", "pages", "png"})
+            QVERIFY(write_file(root + "/report." + suffix));
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::selected, {root}, {}, {false});
+        QTRY_VERIFY(!files.indexing_names());
+        const auto results = search_files(files, "документы сегодня");
+        QCOMPARE(results.size(), 4);
+        QCOMPARE(FileManager::filter_matches("documents today", search_files(files)).size(), 4);
+    }
+
+    void recent_refills_after_unavailable_saved_files_before_applying_a_small_limit() {
+        QTemporaryDir directory(QDir::current().filePath("refill-XXXXXX"));
+        const auto root = directory.filePath("chosen");
+        const auto first = root + "/first.txt";
+        const auto second = root + "/second.txt";
+        const auto outside = directory.filePath("not-selected.txt");
+        QVERIFY(write_file(first) && write_file(second) && write_file(outside));
+        QStringList saved{first, second, outside};
+        const auto now = QDateTime::currentSecsSinceEpoch();
+        QHash<QString, usage_record> history{{FileManager::saved_path_identity(first), {1, now + 2}},
+                                             {FileManager::saved_path_identity(second), {1, now + 1}},
+                                             {FileManager::saved_path_identity(outside), {1, now + 3}}};
+        for (int i = 0; i < 80; ++i) {
+            const auto gone = root + QString("/unavailable-%1.txt").arg(i);
+            saved.append(gone);
+            history.insert(FileManager::saved_path_identity(gone), {1, now + i + 4});
+        }
+        FileManager files(directory.filePath("profile"), saved);
+        files.configure(file_search_mode::selected, {root});
+        QTRY_VERIFY(!files.indexing_names());
+        const auto result = search_files(files, {}, file_search_target::recent, history, 1);
+        QCOMPARE(result.size(), 1);
+        QCOMPARE(result.front().name, QString("first.txt"));
+    }
+
     void file_search_applies_display_order_after_selecting_matches() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
@@ -351,7 +842,8 @@ private slots:
         QFETCH(QString, query);
         QFETCH(QStringList, expected);
         QVector<file_match> files;
-        for (const QString &name : {"Report[4].PDF", "Report4.pdf", "memo-12.txt", "memo-123.txt", "memo.docx"}) {
+        for (const QString &name :
+             QStringList{"Report[4].PDF", "Report4.pdf", "memo-12.txt", "memo-123.txt", "memo.docx"}) {
             file_match entry;
             entry.name = name;
             entry.tags = {"work"};

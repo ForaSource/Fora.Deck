@@ -690,6 +690,11 @@ QString ProfileBackup::restore(const QString &path, const QString &database_path
             local_settings_valid = false;
         }
     }
+    // Older backups include a file search mode but omit local content approvals. Re-enabling
+    // that mode here could broaden a restricted search to every folder on this computer.
+    for (auto it = prepared.settings.begin(); it != prepared.settings.end(); ++it)
+        if (it.key().compare("files/mode", Qt::CaseInsensitive) == 0)
+            it.value() = QStringLiteral("off");
     prepared.settings.insert(profile_settings::token_marker, local_token);
     if (local_token && !previous_token_profile.isEmpty())
         prepared.settings.insert(profile_settings::previous_token_profile, previous_token_profile);

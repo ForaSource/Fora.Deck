@@ -46,8 +46,9 @@ private slots:
     }
 
     void transfer_rejects_local_capabilities() {
-        for (const auto *key : {"ai/enabled", "AI/openai/credential", "automation/login", "Automation/approval",
-                                "content/enabled", "Content/roots"}) {
+        for (const auto *key :
+             {"ai/enabled", "AI/openai/credential", "automation/login", "Automation/approval", "content/enabled",
+              "Content/roots", "Archive/reference", "observations/enabled", "organizer/years/key", "storage/volumes"}) {
             const profile_settings::values injected{{key, true}};
             QVERIFY_THROWS_EXCEPTION(std::runtime_error, profile_settings::validate_keys(injected));
         }
@@ -75,6 +76,8 @@ private slots:
             source.setValue("ai/enabled", true);
             source.setValue("ai/permissions", QStringList{"apps.edit"});
             source.setValue("automation/login", "42");
+            source.setValue("files/mode", "basic");
+            source.setValue("files/roots", QStringList{directory.path()});
             source.setValue("content/enabled", true);
             source.setValue("content/roots", QStringList{directory.path()});
             source.setValue(profile_settings::token_marker, !local_marker);
@@ -83,7 +86,7 @@ private slots:
         }
         ProfileBackup::create(backup_path, db_path, ini_path);
         const auto preview = ProfileBackup::inspect(backup_path);
-        QCOMPARE(preview.counts.value("settings"), 1);
+        QCOMPARE(preview.counts.value("settings"), 3);
         {
             QSettings destination(ini_path, QSettings::IniFormat);
             destination.clear();
@@ -99,6 +102,8 @@ private slots:
         QVERIFY(!restored.contains("ai/enabled"));
         QVERIFY(!restored.contains("ai/permissions"));
         QVERIFY(!restored.contains("automation/login"));
+        QCOMPARE(restored.value("files/mode").toString(), "off");
+        QCOMPARE(restored.value("files/roots").toStringList(), QStringList{directory.path()});
         QVERIFY(!restored.contains("content/enabled"));
         QVERIFY(!restored.contains("content/roots"));
         QCOMPARE(restored.value(profile_settings::token_marker).toBool(), local_marker);

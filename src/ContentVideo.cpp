@@ -175,6 +175,54 @@ bool content_video::play_from(const QString &path, qint64 milliseconds) {
     return process.startDetached();
 }
 
+QImage content_video::preview_frame(const QString &path, qint64 milliseconds,
+                                    const content_index::cancellation &cancelled) {
+    if (cancelled() || milliseconds < 0 || milliseconds > maximum_ms)
+        return {};
+    const auto type = demuxer(QFileInfo(path).suffix());
+    const auto program = executable("ffmpeg");
+    const auto input = local_file(path);
+    if (type.isEmpty() || program.isEmpty() || input.isEmpty())
+        return {};
+    QProcess process;
+    configure_process(process);
+    process.setStandardErrorFile(QProcess::nullDevice());
+    // Keep display proportions for anamorphic and portrait video. Decode one frame, never a cover image.
+    QStringList arguments;
+    arguments << "-nostdin" << "-hide_banner" << "-nostats" << "-loglevel" << "error" << "-xerror"
+              << "-max_alloc" << "268435456" << "-threads" << "2" << "-max_pixels" << "40000000"
+              << "-filter_threads" << "1" << "-protocol_whitelist" << "file" << "-f" << type << "-ss"
+              << QString::number(milliseconds) + "ms" << "-i" << input << "-map" << "0:V:0"
+              << "-an" << "-sn" << "-dn" << "-frames:v" << "1" << "-vf"
+              << "scale=w='max(1,min(1280,round(720*dar)))':h='max(1,min(720,round(1280/dar)))':flags=bilinear,"
+                 "setsar=1,format=rgb24"
+              << "-threads" << "1" << "-c:v" << "ppm" << "-f" << "image2pipe" << "pipe:1";
+    process.start(program, arguments, QIODevice::ReadOnly);
+    const auto stop = qScopeGuard([&] {
+        if (process.state() != QProcess::NotRunning) {
+            process.kill();
+            process.waitForFinished(1000);
+        }
+    });
+    if (!process.waitForStarted(2000))
+        return {};
+    QByteArray bytes;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    do {
+        if (cancelled() || elapsed.elapsed() > 8000)
+            return {};
+        process.waitForReadyRead(60);
+        bytes += process.readAllStandardOutput();
+        if (bytes.size() > 1280 * 720 * 3 + 1024)
+            return {};
+    } while (process.state() != QProcess::NotRunning);
+    if (cancelled() || process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0 ||
+        !bytes.startsWith("P6"))
+        return {};
+    return QImage::fromData(bytes, "PPM");
+}
+
 QVector<content_index::frame> content_video::extract(const QString &path, ContentWorker &encoder,
                                                      const content_index::cancellation &cancelled,
                                                      QVector<content_index::frame> *checkpoint) {

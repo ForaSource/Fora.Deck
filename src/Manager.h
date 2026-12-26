@@ -112,8 +112,10 @@ public:
     void import_catalog(const QString &path);
     void clear_history();
     void preview_profile(const QString &path);
-    void preview_paths(const QString &old_root, const QString &new_root);
-    void recover_paths(const QVector<path_relocation> &changes);
+    void preview_paths(const QString &old_root, const QString &new_root,
+                       const std::function<bool(const path_relocation &)> &transferred = {});
+    void recover_paths(const QVector<path_relocation> &changes,
+                       const std::function<bool(const path_relocation &)> &transferred = {});
     void launch_record(qint64 id, Application::launch_mode mode, launch_context context,
                        const std::shared_ptr<std::atomic<quint64>> &token,
                        const std::function<qint64(const app_record &, Application::launch_mode)> &launch_action,

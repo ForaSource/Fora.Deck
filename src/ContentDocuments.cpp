@@ -1,13 +1,16 @@
+#include <cmath>
 #include <QFile>
 #include <QFileInfo>
 #include <QLibrary>
 #include <QMutex>
+#include <QPainter>
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <QSet>
 #include <QStringDecoder>
 #include <QXmlStreamReader>
 #ifdef FORADECK_PDFIUM_LIBRARY
+#include <fpdf_searchex.h>
 #include <fpdf_text.h>
 #include <fpdfview.h>
 #include <miniz.h>
@@ -22,6 +25,17 @@ constexpr int max_characters = 2 * mib;
 using cancellation = std::function<bool()>;
 const QSet<QString> plain_types = {"txt", "md", "markdown", "csv", "tsv", "srt", "vtt"};
 const QSet<QString> office_types = {"docx", "pptx", "xlsx", "odt", "ods", "odp", "odg", "epub"};
+
+QByteArray read_document(const QString &path, int limit, const cancellation &cancelled) {
+    QFile file(path);
+    if (cancelled() || !QFileInfo(file).isFile() || file.size() <= 0 || file.size() > limit ||
+        !file.open(QIODevice::ReadOnly))
+        return {};
+    const auto bytes = file.read(limit + 1);
+    if (bytes.size() > limit || bytes.size() != file.size() || cancelled())
+        return {};
+    return bytes;
+}
 
 QString plain_text(const QByteArray &input, bool markdown) {
     const auto encoding = QStringConverter::encodingForData(input).value_or(QStringConverter::Utf8);
@@ -236,6 +250,16 @@ class PdfText {
     decltype(&FPDFText_ClosePage) close_text = symbol<decltype(close_text)>("FPDFText_ClosePage");
     decltype(&FPDFText_CountChars) characters = symbol<decltype(characters)>("FPDFText_CountChars");
     decltype(&FPDFText_GetText) read = symbol<decltype(read)>("FPDFText_GetText");
+    decltype(&FPDF_GetPageWidthF) page_width = symbol<decltype(page_width)>("FPDF_GetPageWidthF");
+    decltype(&FPDF_GetPageHeightF) page_height = symbol<decltype(page_height)>("FPDF_GetPageHeightF");
+    decltype(&FPDFBitmap_CreateEx) bitmap = symbol<decltype(bitmap)>("FPDFBitmap_CreateEx");
+    decltype(&FPDFBitmap_Destroy) destroy_bitmap = symbol<decltype(destroy_bitmap)>("FPDFBitmap_Destroy");
+    decltype(&FPDF_RenderPageBitmap) render = symbol<decltype(render)>("FPDF_RenderPageBitmap");
+    decltype(&FPDF_PageToDevice) map = symbol<decltype(map)>("FPDF_PageToDevice");
+    decltype(&FPDFText_GetCharIndexFromTextIndex) character_index =
+        symbol<decltype(character_index)>("FPDFText_GetCharIndexFromTextIndex");
+    decltype(&FPDFText_CountRects) rectangles = symbol<decltype(rectangles)>("FPDFText_CountRects");
+    decltype(&FPDFText_GetRect) bounds = symbol<decltype(bounds)>("FPDFText_GetRect");
     bool ready = init && destroy && load && close && pages && open_page && close_page && open_text && close_text &&
                  characters && read;
     QMutex mutex;
@@ -286,7 +310,109 @@ public:
         }
         return result;
     }
+
+    content_documents::pdf_page preview(const QByteArray &bytes, const QVector<content_documents::pdf_match> &matches,
+                                        int selected, int side, const cancellation &cancelled) {
+        while (!mutex.tryLock(50))
+            if (cancelled())
+                return {};
+        const auto unlock = qScopeGuard([&] { mutex.unlock(); });
+        if (!ready || !page_width || !page_height || !bitmap || !destroy_bitmap || !render || !map ||
+            !character_index || !rectangles || !bounds || cancelled())
+            return {};
+        const auto document = load(bytes.constData(), bytes.size(), nullptr);
+        if (!document)
+            return {};
+        const auto release = qScopeGuard([&] { close(document); });
+        const auto &hit = matches.at(selected);
+        if (hit.page < 1 || hit.page > pages(document) || pages(document) > 512 || cancelled())
+            return {};
+        const auto page = open_page(document, hit.page - 1);
+        if (!page)
+            return {};
+        const auto done = qScopeGuard([&] { close_page(page); });
+        const double w = page_width(page);
+        const double h = page_height(page);
+        if (!std::isfinite(w) || !std::isfinite(h) || w <= 0 || h <= 0 || cancelled())
+            return {};
+        const int width = qMax(1, qRound(w / qMax(w, h) * side));
+        const int height = qMax(1, qRound(h / qMax(w, h) * side));
+        content_documents::pdf_page result;
+        result.image = QImage(width, height, QImage::Format_RGBA8888);
+        if (result.image.isNull())
+            return {};
+        result.image.fill(Qt::white);
+        const auto target =
+            bitmap(width, height, FPDFBitmap_BGRA, result.image.bits(), static_cast<int>(result.image.bytesPerLine()));
+        if (!target)
+            return {};
+        const auto discard = qScopeGuard([&] { destroy_bitmap(target); });
+        render(target, page, 0, 0, width, height, 0, FPDF_REVERSE_BYTE_ORDER);
+        if (cancelled())
+            return {};
+        const auto text = open_text(page);
+        if (!text)
+            return result;
+        const auto finish = qScopeGuard([&] { close_text(text); });
+        const int count = characters(text);
+        if (count < 1 || count > max_characters)
+            return result;
+        QVector<unsigned short> buffer(count + 1);
+        const auto copied = read(text, 0, count, buffer.data());
+        if (copied <= 1 || copied > buffer.size() || hit.start < 0 || hit.start >= copied - 1)
+            return result;
+        auto body = QString::fromUtf16(reinterpret_cast<const char16_t *>(buffer.constData()), copied - 1);
+        int begin = qMax(0, hit.start - 192);
+        int end = qMin(static_cast<int>(body.size()), hit.start + 576);
+        if (begin && body.at(begin).isLowSurrogate())
+            --begin;
+        if (end < body.size() && body.at(end).isLowSurrogate())
+            ++end;
+        result.context = body.mid(begin, end - begin).replace('\r', ' ');
+        QPainter painter(&result.image);
+        for (int i = 0; i < matches.size(); ++i) {
+            const auto &span = matches.at(i);
+            if (span.page != hit.page || span.start < 0 || span.length <= 0 || span.length > body.size() - span.start)
+                continue;
+            if (cancelled())
+                return {};
+            if (span.start >= begin && span.start < end) {
+                const QPair<int, int> range{span.start - begin, qMin(span.length, end - span.start)};
+                if (i == selected)
+                    result.highlights.prepend(range);
+                else
+                    result.highlights.append(range);
+            }
+            // FTS offsets are UTF-16 text indices. PDFium's internal list can include
+            // additional generated characters, and a single phrase can span several lines.
+            const auto first = character_index(text, span.start);
+            const auto last = character_index(text, span.start + span.length - 1);
+            if (first < 0 || last < first || last >= count)
+                continue;
+            const int covered = qMin(1024, rectangles(text, first, last - first + 1));
+            for (int j = 0; j < covered; ++j) {
+                double left, top, right, bottom;
+                int x1, y1, x2, y2;
+                if (!bounds(text, j, &left, &top, &right, &bottom) ||
+                    !map(page, 0, 0, width, height, 0, left, top, &x1, &y1) ||
+                    !map(page, 0, 0, width, height, 0, right, bottom, &x2, &y2))
+                    continue;
+                const QRect box(QPoint(qBound(0, qMin(x1, x2), width), qBound(0, qMin(y1, y2), height)),
+                                QPoint(qBound(0, qMax(x1, x2), width), qBound(0, qMax(y1, y2), height)));
+                painter.fillRect(box, i == selected ? QColor(255, 164, 0, 140) : QColor(255, 222, 42, 94));
+                if (i == selected)
+                    result.focus |= box;
+            }
+        }
+        painter.end();
+        return result;
+    }
 };
+
+PdfText &pdf_reader() {
+    static PdfText reader;
+    return reader;
+}
 #endif
 }
 
@@ -304,12 +430,9 @@ QString content_documents::extract(const QString &path, const cancellation &canc
     const auto extension = QFileInfo(path).suffix().toLower();
     if (!supported(extension) || cancelled())
         return {};
-    QFile file(path);
     const auto limit = (plain_types.contains(extension) || extension == "rtf") ? 8 * mib : 64 * mib;
-    if (file.size() <= 0 || file.size() > limit || !file.open(QIODevice::ReadOnly))
-        return {};
-    const auto bytes = file.read(limit + 1);
-    if (bytes.size() > limit || bytes.size() != file.size() || cancelled())
+    const auto bytes = read_document(path, limit, cancelled);
+    if (bytes.isEmpty())
         return {};
     if (plain_types.contains(extension))
         return plain_text(bytes, extension == "md" || extension == "markdown")
@@ -318,12 +441,31 @@ QString content_documents::extract(const QString &path, const cancellation &canc
     if (extension == "rtf")
         return rich_text(bytes);
 #ifdef FORADECK_PDFIUM_LIBRARY
-    if (extension == "pdf" && bytes.startsWith("%PDF-")) {
-        static PdfText reader;
-        return reader.extract(bytes, cancelled);
-    }
+    if (extension == "pdf" && bytes.startsWith("%PDF-"))
+        return pdf_reader().extract(bytes, cancelled);
     if (office_types.contains(extension))
         return office_text(bytes, extension, cancelled);
 #endif
     return {};
+}
+
+content_documents::pdf_page content_documents::render_page(const QString &path, const QVector<pdf_match> &matches,
+                                                           int selected, int maximum_side,
+                                                           const cancellation &cancelled) {
+#ifdef FORADECK_PDFIUM_LIBRARY
+    if (selected < 0 || selected >= matches.size() || matches.size() > pdf_match_limit + 1 || maximum_side < 1 ||
+        QFileInfo(path).suffix().toLower() != "pdf" || cancelled())
+        return {};
+    const auto bytes = read_document(path, 64 * mib, cancelled);
+    if (!bytes.startsWith("%PDF-"))
+        return {};
+    return pdf_reader().preview(bytes, matches, selected, qMin(maximum_side, 2560), cancelled);
+#else
+    Q_UNUSED(path)
+    Q_UNUSED(matches)
+    Q_UNUSED(selected)
+    Q_UNUSED(maximum_side)
+    Q_UNUSED(cancelled)
+    return {};
+#endif
 }

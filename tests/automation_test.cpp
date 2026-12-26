@@ -112,8 +112,9 @@ private slots:
             old.items[0].condition.reset();
             old.items[1].requires_ready = false;
             database.save_workspace(old);
-            foradeck::sqlite_execute(database.get_connection(),
-                                     "DROP TABLE workspace_condition; PRAGMA user_version=12;");
+            foradeck::sqlite_execute(
+                database.get_connection(),
+                "DROP TABLE file_collection; DROP TABLE workspace_condition; PRAGMA user_version=12;");
         }
         workspace_record expected;
         {

@@ -95,6 +95,85 @@ private slots:
         QVERIFY(!FileManager::merge_content({current}, {old}, 1, 0).first().by_content());
     }
 
+    void watches_an_edit_with_the_same_length_and_modification_time() {
+        QTemporaryDir directory(QDir::current().filePath("rewrite-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("chosen");
+        QVERIFY(QDir().mkpath(root));
+        const auto path = root + "/statement.txt";
+        const auto write = [&](const QByteArray &text, const QDateTime &time) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(text) == text.size() && file.flush() &&
+                   file.setFileTime(time, QFileDevice::FileModificationTime);
+        };
+        const auto yesterday = QDateTime::currentDateTime().addDays(-1);
+        QVERIFY(write("alpha beta", yesterday));
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::selected, {root}, {}, {true, {root}});
+        QTRY_COMPARE_WITH_TIMEOUT(files.analysis_progress().ready, 1, 10000);
+        const auto lookup = [&](const QString &text) {
+            const auto scope = files.analysis_scope();
+            return content_index::find(scope, {}, 0, 5, [](file_match &) { return true; }, [] { return false; }, text);
+        };
+        const auto old = lookup("alpha");
+        QCOMPARE(old.size(), 1);
+        QVERIFY(write("gamma beta", yesterday));
+        QCOMPARE(QFileInfo(path).lastModified().toMSecsSinceEpoch(), old.first().modified);
+        QCOMPARE(QFileInfo(path).size(), old.first().size);
+        QVERIFY(lookup("alpha").isEmpty());
+        QVERIFY(!files.can_open_match(path, old.first().volume_root, old.first().volume_device, true, old.first().size,
+                                      old.first().modified, old.first().revision));
+        QTRY_COMPARE_WITH_TIMEOUT(lookup("gamma").size(), 1, 10000);
+        QVERIFY(lookup("alpha").isEmpty());
+        QCOMPARE(lookup("gamma").first().added, old.first().added);
+    }
+
+    void live_updates_honor_content_pauses_and_exclusions() {
+        QTemporaryDir directory(QDir::current().filePath("content-live-XXXXXX"));
+        const auto root = directory.filePath("chosen");
+        const auto excluded = root + "/private";
+        const auto fresh = root + "/new.txt";
+        const auto hidden = excluded + "/hidden.txt";
+        QVERIFY(QDir().mkpath(excluded));
+        const auto write = [](const QString &path, const QByteArray &text) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(text) == text.size() && file.flush();
+        };
+        QVERIFY(write(root + "/original.txt", "originalcontent"));
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::selected, {root}, {excluded}, {true, {root}});
+        const auto lookup = [&](const QString &text) {
+            return content_index::find(
+                files.analysis_scope(), {}, 0, 5, [](file_match &) { return true; }, [] { return false; }, text);
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(files.analysis_progress().ready, 1, 10000);
+        files.pause_content(true);
+        QSignalSpy updates(&files, &FileManager::index_refreshed);
+        QVERIFY(write(fresh, "pendingcontent"));
+        QVERIFY(write(hidden, "excludedcontent"));
+        QTRY_VERIFY_WITH_TIMEOUT(!updates.isEmpty(), 5000);
+        QVERIFY(!files.indexing_contents());
+        QCOMPARE(lookup("originalcontent").size(), 1);
+        QVERIFY(lookup("pendingcontent").isEmpty());
+        files.set_background_pause(true, false);
+        files.pause_content(false);
+        QVERIFY(!files.indexing_contents());
+        files.set_background_pause(false, true);
+        QVERIFY(!files.indexing_contents());
+        QVERIFY(lookup("pendingcontent").isEmpty());
+        files.set_background_pause(false, false);
+        QTRY_COMPARE_WITH_TIMEOUT(lookup("pendingcontent").size(), 1, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!files.indexing_contents(), 10000);
+        QCOMPARE(files.analysis_progress().ready, 2);
+        QVERIFY(!files.analysis_scope().allows(hidden));
+        QVERIFY(lookup("excludedcontent").isEmpty());
+        files.configure(file_search_mode::selected, {root}, {excluded, fresh}, {true, {root}});
+        QVERIFY(!files.analysis_scope().allows(fresh));
+        QTRY_COMPARE_WITH_TIMEOUT(files.analysis_progress().ready, 1, 10000);
+        QVERIFY(lookup("pendingcontent").isEmpty());
+        QCOMPARE(lookup("originalcontent").size(), 1);
+    }
+
     void image_search_does_not_substitute_names() {
         QTemporaryDir directory;
         const auto path = directory.filePath("mountain.jpg");
@@ -128,6 +207,37 @@ private slots:
         FileManager files(directory.filePath("profile"));
         files.configure(file_search_mode::basic, {}, exclusions(other), {true, {approved}});
         QVERIFY(files.analysis_scope().roots.isEmpty());
+    }
+
+    void following_file_search_does_not_follow_replaced_roots_or_their_parents() {
+        QTemporaryDir directory(QDir::current().filePath("linked-root-XXXXXX"));
+        const auto approved = directory.filePath("chosen");
+        const auto other = directory.filePath("other");
+        const auto nested = QString("/nested");
+        const auto name = QString("/document.txt");
+        for (const auto &parent : {approved, other}) {
+            QVERIFY(QDir().mkpath(parent + nested));
+            QFile file(parent + nested + name);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write("text"), 4);
+        }
+        FileManager files(directory.filePath("profile"));
+        const auto configure = [&] {
+            files.configure(file_search_mode::basic, {approved + nested}, exclusions(approved),
+                            {true, {}, true, {}, true});
+        };
+        configure();
+        QTRY_VERIFY_WITH_TIMEOUT(!files.indexing_names(), 15000);
+        QVERIFY(files.analysis_scope().allows(approved + nested + name));
+        QVERIFY(QDir().rename(approved, directory.filePath("original")));
+        QVERIFY(QFile::link(other, approved));
+        files.rescan();
+        QTRY_VERIFY_WITH_TIMEOUT(!files.indexing_names(), 15000);
+        QVERIFY(!files.analysis_scope().allows(approved + nested + name));
+        QVERIFY(!files.analysis_scope().allows(other + nested + name));
+        configure();
+        QTRY_VERIFY_WITH_TIMEOUT(!files.indexing_names(), 15000);
+        QVERIFY(!files.analysis_scope().allows(other + nested + name));
     }
 #endif
 

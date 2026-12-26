@@ -30,6 +30,7 @@ struct recognizer {
     QString version;
     QStringList arguments;
     bool windows_ocr = false;
+    QStringList languages{};
 };
 
 #ifdef Q_OS_WIN
@@ -182,16 +183,23 @@ QString windows_text(const QImage &image, const std::function<bool()> &cancelled
 #endif
 
 recognizer detect() {
+    recognizer missing_languages;
 #ifdef Q_OS_WIN
     const auto windows = known_folder(FOLDERID_Windows);
     if (!windows.isEmpty()) {
         const auto languages = QDir(windows + "/OCR").entryList({"en-*", "ru-*"}, QDir::Dirs);
-        if (!languages.isEmpty())
-            return {{}, "windows-ocr-v1-" + languages.join('+'), {}, true};
+        if (!languages.isEmpty()) {
+            QStringList codes;
+            for (const auto &language : languages)
+                codes.append(language.left(2).toLower());
+            codes.removeDuplicates();
+            return {{}, "windows-ocr-v1-" + languages.join('+'), {}, true, codes};
+        }
+        missing_languages.windows_ocr = QDir(windows + "/OCR").exists();
     }
     const auto programs = known_folder(FOLDERID_ProgramFiles);
     if (programs.isEmpty())
-        return {};
+        return missing_languages;
     const auto program = programs + "/Tesseract-OCR/tesseract.exe";
     const QStringList directories = {programs + "/Tesseract-OCR/tessdata"};
 #else
@@ -200,18 +208,25 @@ recognizer detect() {
                                      "/usr/share/tessdata", "/usr/share/tesseract/tessdata"};
 #endif
     if (QFileInfo(program).isExecutable()) {
+        missing_languages.program = program;
         for (const auto &directory : directories) {
             QStringList languages;
             for (const QString &lang : {QStringLiteral("rus"), QStringLiteral("eng")})
                 if (QFileInfo(directory + '/' + lang + ".traineddata").isFile())
                     languages.append(lang);
-            if (!languages.isEmpty())
+            if (!languages.isEmpty()) {
+                QStringList codes;
+                for (const auto &lang : languages)
+                    codes.append(lang == "rus" ? QStringLiteral("ru") : QStringLiteral("en"));
                 return {program,
                         "tesseract-v1-" + languages.join('+'),
-                        {"stdin", "stdout", "--tessdata-dir", directory, "-l", languages.join('+'), "--psm", "11"}};
+                        {"stdin", "stdout", "--tessdata-dir", directory, "-l", languages.join('+'), "--psm", "11"},
+                        false,
+                        codes};
+            }
         }
     }
-    return {};
+    return missing_languages;
 }
 
 const recognizer &backend() {
@@ -251,6 +266,14 @@ QImage pixels(const QString &path, const std::function<bool()> &cancelled) {
 
 bool content_ocr::available() {
     return !backend().version.isEmpty();
+}
+
+bool content_ocr::engine_present() {
+    return backend().windows_ocr || !backend().program.isEmpty();
+}
+
+QStringList content_ocr::languages() {
+    return backend().languages;
 }
 
 QString content_ocr::engine() {

@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "Application.h"
+#include "FileCollection.h"
 #include "LaunchIdentity.h"
 #include "ProfileSchema.h"
 #include "SqliteHelpers.h"
@@ -213,6 +214,19 @@ void validate_columns(sqlite3 *const connection, const int version) {
         SqliteStatement state(connection, "SELECT id=1 AND first_run IN (0,1) FROM profile_state;");
         if (!state.next() || !state.number(0) || state.next())
             throw std::runtime_error("Profile contains invalid first-run state");
+    }
+    if (version >= 14) {
+        require_reference(connection, "file_collection", "filter_id", "saved_filter", "CASCADE");
+        SqliteStatement rules(connection, "SELECT c.filter_id,c.options,f.section,f.query FROM file_collection c "
+                                          "JOIN saved_filter f ON c.filter_id=f.id ORDER BY c.filter_id;");
+        qint64 previous = 0;
+        while (rules.next()) {
+            if (rules.number(0) <= previous || rules.qtext(2) == "running" ||
+                !file_collection::valid_query(rules.qtext(3)))
+                throw std::runtime_error("Profile contains an invalid file collection");
+            previous = rules.number(0);
+            file_collection::parse(rules.qtext(1));
+        }
     }
     check_integrity(connection);
 }
@@ -507,6 +521,14 @@ void foradeck::migrate_profile(sqlite3 *const connection, const std::filesystem:
                     CREATE TABLE workspace_condition(
                         item_id INTEGER PRIMARY KEY REFERENCES workspace_item(id) ON DELETE CASCADE,
                         rule TEXT NOT NULL CHECK(length(rule) BETWEEN 1 AND 32768)
+                    ) STRICT;
+                )");
+                break;
+            case 13:
+                sqlite_execute(connection, R"(
+                    CREATE TABLE file_collection(
+                        filter_id INTEGER PRIMARY KEY REFERENCES saved_filter(id) ON DELETE CASCADE,
+                        options TEXT NOT NULL CHECK(length(options) BETWEEN 1 AND 1048576)
                     ) STRICT;
                 )");
                 break;

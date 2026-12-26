@@ -2,6 +2,7 @@
 #define FORADECK_SEARCH_QUERY_H
 
 #include <optional>
+#include <QDateTime>
 #include <QRegularExpression>
 #include <QStringList>
 #include <QVector>
@@ -46,6 +47,17 @@ public:
 };
 
 namespace search_query {
+struct file_period {
+    enum class source { modified, added, opened };
+    QString terms;
+    qint64 from_ms = 0;
+    qint64 until_ms = 0;
+    source field = source::modified;
+    bool active() const { return until_ms > from_ms; }
+    bool contains(qint64 modified_ms, qint64 added_ms, qint64 opened_s) const;
+};
+file_period parse_file_period(const QString &text, const QDateTime &now = QDateTime::currentDateTime());
+QString without_tags(const QString &text);
 QString rewrite_tag(const QString &text, const QString &old_name, const QString &new_name);
 QString switch_layout(const QString &text);
 std::optional<QRegularExpression> file_pattern(const QString &text);
