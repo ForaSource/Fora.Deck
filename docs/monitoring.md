@@ -140,7 +140,10 @@ time and completed setup can look like an ordinary database edit.
 Only one instance can manage observations for the same profile and library at a time. If another
 instance is using them, close it and reopen the library. Fora.Deck suspends the local permission
 before saving a pause, exclusion or clear request. If the summary cannot be updated, the next
-launch keeps observations off. Check the exclusions and saved totals before enabling them again.
+launch keeps observations off. If a pending background save fails while you change an exclusion,
+observations stay off even if the exclusion is saved. If the profile settings are also unwritable,
+the previous permission can remain in effect after a restart. Check the saved state, exclusions
+and totals after any write error.
 
 ## Manage an installation
 

@@ -258,8 +258,14 @@ public:
             detached = failed = true;
             return false;
         }
-        if (failed && action != edit::clear && next.status == mode::recording)
-            return false;
+        if (failed && action != edit::clear && next.status == mode::recording) {
+            // A checkpoint can fail while the exclusion prompt is open or
+            // while draining the writer. Only the current owner can revoke
+            // the grant, even if the summary is still unwritable.
+            if (action != edit::exclusion || detached || !registered || !reservation->isLocked())
+                return false;
+            next.status = mode::off;
+        }
         // An older writer must not resurrect cleared counts or re-enable recording on exit.
         // A never-enabled library acquires no lock until the first explicit settings change.
         if (!reservation->isLocked() && !reservation->tryLock()) {
@@ -347,7 +353,9 @@ const QVector<ActivityHistory::interval> &ActivityHistory::periods() const {
 }
 
 bool ActivityHistory::set_mode(mode value) {
-    if (status() == value)
+    // A write error makes status() report off before the saved permission
+    // has been revoked. An explicit off request must still reach commit().
+    if (state->data.status == value)
         return !failed();
     auto next = state->data;
     next.status = value;

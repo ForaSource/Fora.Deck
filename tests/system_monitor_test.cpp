@@ -658,13 +658,17 @@ private slots:
 
     void failed_observation_changes_do_not_restart_recording_data() {
         QTest::addColumn<QString>("action");
-        QTest::newRow("pause") << QString("pause");
-        QTest::newRow("exclude") << QString("exclude");
-        QTest::newRow("clear") << QString("clear");
+        QTest::addColumn<QString>("checkpoint");
+        for (const auto *action : {"pause", "off", "exclude", "clear"}) {
+            QTest::newRow(action) << QString::fromLatin1(action) << QString{};
+            QTest::addRow("pending-checkpoint-%s", action) << QString::fromLatin1(action) << QString("pending");
+            QTest::addRow("reported-checkpoint-%s", action) << QString::fromLatin1(action) << QString("reported");
+        }
     }
 
     void failed_observation_changes_do_not_restart_recording() {
         QFETCH(QString, action);
+        QFETCH(QString, checkpoint);
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         const auto settings = directory.filePath("settings.ini");
@@ -681,8 +685,22 @@ private slots:
             // Make only the history file unavailable. The local permission can still be revoked.
             QVERIFY(QFile::rename(path, path + ".saved"));
             QVERIFY(QDir().mkdir(path));
+            if (!checkpoint.isEmpty()) {
+                // The first sample schedules a checkpoint. The next edit must drain
+                // that failed write before the next poll can report its error.
+                first.append(snapshot(1), 1000, 1000);
+                QCOMPARE(first.status(), ActivityHistory::mode::recording);
+                QCOMPARE(first.periods().size(), 1);
+                if (checkpoint == "reported") {
+                    // A poll can discover the error while a confirmation is open.
+                    QTRY_VERIFY((first.append(snapshot(2), 2000, 2000), first.failed()));
+                    QCOMPARE(first.status(), ActivityHistory::mode::off);
+                }
+            }
             if (action == "pause")
                 QVERIFY(!first.set_mode(ActivityHistory::mode::paused));
+            else if (action == "off")
+                QVERIFY(!first.set_mode(ActivityHistory::mode::off));
             else if (action == "exclude")
                 QVERIFY(!first.set_excluded(program, true));
             else
@@ -691,6 +709,7 @@ private slots:
             QVERIFY(QFile::rename(path + ".saved", path));
         }
         ActivityHistory recovered(settings, library);
+        QVERIFY(!recovered.failed());
         QVERIFY(recovered.status() != ActivityHistory::mode::recording);
         QVERIFY(recovered.set_mode(ActivityHistory::mode::recording));
     }
