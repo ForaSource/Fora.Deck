@@ -28,6 +28,9 @@ device linux_disk(const QString &disk);
 #endif
 
 bool safe_relative(const QString &relative);
+bool same_creation(const folder &expected, const folder &current);
+bool same_location(const folder &expected, const folder &current);
+qint64 first_reference_check(const QSettings &settings);
 bool separate(const folder &source, const folder &target);
 bool free_path(const folder &target, const QString &relative);
 inventory scan(const folder &root, const control &job);

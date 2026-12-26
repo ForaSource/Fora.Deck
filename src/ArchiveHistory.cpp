@@ -52,6 +52,17 @@ void storage::forget_check(QSettings &settings, const QString &source) {
     settings.remove(key_for(source));
 }
 
+qint64 storage::first_reference_check(const QSettings &settings) {
+    // Checks belong to a single reference. Changing the reference clears them.
+    qint64 first = 0;
+    for (const auto &path : important_folders(settings)) {
+        const auto checked = settings.value(key_for(path)).toMap().value("checked").toDateTime();
+        if (checked.isValid() && (!first || checked.toMSecsSinceEpoch() < first))
+            first = checked.toMSecsSinceEpoch();
+    }
+    return first;
+}
+
 check_summary last_check(const QSettings &settings, const QString &source) {
     check_summary summary;
     if (!important(settings, source))
@@ -60,8 +71,11 @@ check_summary last_check(const QSettings &settings, const QString &source) {
     const auto values = settings.value(key_for(source)).toMap();
     if (values.isEmpty())
         return summary;
-    summary.source = {source, values.value("volume").toString(), values.value("identity").toByteArray()};
     summary.checked = values.value("checked").toDateTime();
+    summary.source = {source, values.value("volume").toString(), values.value("identity").toByteArray(),
+                      values.value("createdNs").toLongLong()};
+    if (!values.contains("createdNs") && summary.checked.isValid())
+        summary.source.legacy_check_ms = summary.checked.toMSecsSinceEpoch();
     summary.verified = values.value("verified").toInt();
     summary.single = values.value("single").toInt();
     summary.changed = values.value("changed").toInt();
@@ -77,10 +91,16 @@ void remember_check(QSettings &settings, const report &result) {
     const auto &summary = result.history;
     if (!result.ready() || result.operation != task::compare || settings.property("profile_locked").toBool() ||
         !summary.checked.isValid() || summary.checked != result.checked ||
-        result.target != reference_location(settings) || !important(settings, result.source.path))
+        !storage::same_location(reference_location(settings), result.target) ||
+        !important(settings, result.source.path))
         return;
+    if (result.target.created_ns && !settings.contains("archive/createdNs")) {
+        settings.setValue("archive/createdNs", result.target.created_ns);
+        settings.remove("archive/checkedBefore");
+    }
     settings.setValue(key_for(result.source.path), QVariantMap{{"volume", result.source.volume},
                                                                {"identity", result.source.identity},
+                                                               {"createdNs", result.source.created_ns},
                                                                {"checked", summary.checked},
                                                                {"verified", summary.verified},
                                                                {"single", summary.single},
@@ -96,7 +116,7 @@ void storage::update_history(report &result) {
     if (!result.ready() || result.operation != task::compare || result.history.target != result.target)
         return;
     auto &summary = result.history;
-    const bool comparable = summary.source == result.source && summary.checked.isValid();
+    const bool comparable = same_location(summary.source, result.source) && summary.checked.isValid();
     const auto known = comparable ? unpack(summary.records) : QHash<QByteArray, record>{};
     result.previous_check = comparable ? summary.checked : QDateTime{};
     const auto incomplete = summary.partial || summary.limited;

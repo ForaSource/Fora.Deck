@@ -202,7 +202,18 @@ void progress(const control &job, const entry &item) {
 }
 
 bool storage::validate(report &result) {
-    if (!available(result.source) || (needs_target(result.operation) && !available(result.target))) {
+    const auto validate_folder = [](folder &expected) {
+        if (!expected.valid())
+            return false;
+        const auto current = inspect_folder(expected.path);
+        if (!same_location(expected, current))
+            return false;
+        // A successful check pins this operation to the observed, fully identified folder.
+        if (expected.legacy_check_ms && current.created_ns)
+            expected = current;
+        return true;
+    };
+    if (!validate_folder(result.source) || (needs_target(result.operation) && !validate_folder(result.target))) {
         unavailable(result);
         return false;
     }
@@ -223,8 +234,14 @@ QString reference_folder(const QSettings &settings) {
 }
 
 folder reference_location(const QSettings &settings) {
-    return {reference_folder(settings), settings.value("archive/volume").toString(),
-            settings.value("archive/identity").toByteArray()};
+    folder result{reference_folder(settings), settings.value("archive/volume").toString(),
+                  settings.value("archive/identity").toByteArray(), settings.value("archive/createdNs").toLongLong()};
+    if (result.valid() && !settings.contains("archive/createdNs")) {
+        result.legacy_check_ms = settings.value("archive/checkedBefore").toLongLong();
+        if (!result.legacy_check_ms)
+            result.legacy_check_ms = storage::first_reference_check(settings);
+    }
+    return result;
 }
 
 QStringList cleanup_exclusions(const QSettings &settings) {
@@ -256,7 +273,7 @@ void save_folders(QSettings &settings, const QStringList &important, const folde
             locations.insert(
                 key, QVariantMap{{"volume", folder.volume}, {"identity", folder.identity}, {"created", info.created}});
     }
-    if (reference_location(settings) != reference) {
+    if (!storage::same_location(reference_location(settings), reference)) {
         settings.remove("archive/checks");
         settings.remove("archive/reconnectRelative");
     } else
@@ -267,6 +284,13 @@ void save_folders(QSettings &settings, const QStringList &important, const folde
     settings.setValue("archive/folder", reference.path);
     settings.setValue("archive/volume", reference.volume);
     settings.setValue("archive/identity", reference.identity);
+    if (reference.legacy_check_ms) {
+        settings.remove("archive/createdNs");
+        settings.setValue("archive/checkedBefore", reference.legacy_check_ms);
+    } else {
+        settings.remove("archive/checkedBefore");
+        settings.setValue("archive/createdNs", reference.created_ns);
+    }
     settings.setValue("archive/excluded", excluded);
     settings.setValue("archive/cleanupLocations", locations);
 }
@@ -327,10 +351,12 @@ report compare(const folder &source, const folder &target, bool similar_pictures
     report result;
     result.source = source;
     result.target = target;
-    if (history.target == target)
-        result.history = history;
     if (!storage::validate(result))
         return result;
+    if (storage::same_location(history.target, result.target)) {
+        result.history = history;
+        result.history.target = result.target;
+    }
     auto originals = storage::scan(source, job);
     auto library = storage::scan(target, job);
     result.partial = originals.partial || library.partial;

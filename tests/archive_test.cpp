@@ -143,6 +143,93 @@ private slots:
         QCOMPARE(cleanup_exclusions(settings), before);
     }
 
+    void reused_directory_id_cannot_confirm_or_receive_files() {
+        folders tree;
+        const auto source = inspect_folder(tree.source);
+        const auto target = inspect_folder(tree.target);
+        const auto original = tree.source + "/draft.txt";
+        QVERIFY(write(original, "original"));
+        QSettings settings(tree.root.filePath("profile.ini"), QSettings::IniFormat);
+        save_folders(settings, {tree.source}, target, {});
+        settings.sync();
+        const auto plan = plan_backup(source, target);
+        QVERIFY(plan.ready());
+        QTest::qWait(15);
+        QVERIFY(QDir().rmdir(tree.target));
+        QVERIFY(QDir().mkdir(tree.target));
+        const auto replacement = inspect_folder(tree.target);
+        QVERIFY(replacement.valid());
+        if (replacement.identity != target.identity || replacement.created_ns != target.created_ns) {
+            QVERIFY(!available(reference_location(settings)));
+            QVERIFY(!copy_selected(plan, {0}).ready());
+        }
+        // Force ID reuse even on filesystems which allocate a fresh inode or have coarse timestamps.
+        auto stale_plan = plan;
+        stale_plan.target = replacement;
+        ++stale_plan.target.created_ns;
+        save_folders(settings, {tree.source}, stale_plan.target, {});
+        QVERIFY(!available(reference_location(settings)));
+        QVERIFY(!plan_backup(source, stale_plan.target).ready());
+        QVERIFY(!copy_selected(stale_plan, {0}).ready());
+        QVERIFY(QDir(tree.target).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty());
+        QVERIFY(write(tree.target + "/copy.txt", "original"));
+        QVERIFY(!compare(source, stale_plan.target, false).ready());
+        auto stale_source = source;
+        ++stale_source.created_ns;
+        const auto checked = compare(stale_source, replacement, false);
+        QVERIFY(!checked.ready());
+        QCOMPARE(checked.count(status::exact), 0);
+        QVERIFY(!duplicates(stale_source).ready());
+        QCOMPARE(compare(source, replacement, false).count(status::exact), 1);
+        QCOMPARE(read(original), QByteArray("original"));
+    }
+
+    void legacy_archive_check_is_upgraded_only_with_historical_evidence() {
+        folders tree;
+        const auto source = inspect_folder(tree.source);
+        const auto target = inspect_folder(tree.target);
+        QVERIFY(write(tree.source + "/a", "original"));
+        QVERIFY(write(tree.target + "/b", "original"));
+        QSettings settings(tree.root.filePath("profile.ini"), QSettings::IniFormat);
+        save_folders(settings, {tree.source}, target, {});
+        QTest::qWait(15);
+        const auto first = compare(source, target, false, {}, last_check(settings, tree.source));
+        QVERIFY(first.ready());
+        remember_check(settings, first);
+        settings.remove("archive/createdNs");
+        for (const auto &key : settings.allKeys()) {
+            if (!key.startsWith("archive/checks/"))
+                continue;
+            auto check = settings.value(key).toMap();
+            check.remove("createdNs");
+            settings.setValue(key, check);
+        }
+        settings.sync();
+        const auto legacy = last_check(settings, tree.source);
+        QCOMPARE(legacy.target.legacy_check_ms, first.checked.toMSecsSinceEpoch());
+        QCOMPARE(legacy.source.legacy_check_ms, first.checked.toMSecsSinceEpoch());
+        QVERIFY(available(legacy.target));
+        QVERIFY(available(legacy.source));
+        save_folders(settings, {tree.source}, legacy.target, {});
+        QCOMPARE(reference_location(settings), legacy.target);
+        const auto refreshed = compare(source, legacy.target, false, {}, legacy);
+        QVERIFY(refreshed.ready());
+        QCOMPARE(refreshed.previous_check, first.checked);
+        remember_check(settings, refreshed);
+        QCOMPARE(last_check(settings, tree.source).source, source);
+        if (!target.created_ns)
+            return;
+        QCOMPARE(reference_location(settings), target);
+        auto newer = legacy.target;
+        newer.legacy_check_ms = target.created_ns / 1000000;
+        QVERIFY(!available(newer));
+        settings.remove("archive/checks");
+        settings.remove("archive/createdNs");
+        QVERIFY(!available(reference_location(settings)));
+        save_folders(settings, {tree.source}, target, {});
+        QVERIFY(available(reference_location(settings)));
+    }
+
     void reconnect_requires_the_selected_volume_and_directory() {
         folders tree;
         auto reference = inspect_folder(tree.target);
@@ -183,6 +270,9 @@ private slots:
         auto remounted = reference;
         remounted.path = tree.root.filePath("other mount");
         QVERIFY(same_reference(reference, remounted));
+        ++remounted.created_ns;
+        QVERIFY(!same_reference(reference, remounted));
+        --remounted.created_ns;
         remounted.volume += "de";
         QVERIFY(!same_reference(reference, remounted));
         foreign.path = reference.path;
@@ -957,6 +1047,7 @@ private slots:
         const auto failed = copy_selected(plan, missing(plan), safety);
         QVERIFY(!attempted);
         QCOMPARE(failed.count(status::failed), 1);
+        QCOMPARE(failed.entries.first().reason, QStringLiteral("Not enough free space. The original is unchanged."));
         QVERIFY(!QFileInfo::exists(tree.target + "/large"));
         QCOMPARE(QFileInfo(original.fileName()).size(), available + extra);
     }

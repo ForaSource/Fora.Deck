@@ -221,7 +221,8 @@ bool supports_reminders(const folder &reference) {
 }
 
 bool same_reference(const folder &previous, const folder &candidate) {
-    if (!supports_reminders(previous) || !candidate.valid() || previous.volume != candidate.volume)
+    if (!supports_reminders(previous) || !candidate.valid() || previous.volume != candidate.volume ||
+        !storage::same_creation(previous, candidate))
         return false;
 #ifdef Q_OS_WIN
     return previous.identity == candidate.identity;
@@ -309,6 +310,8 @@ bool accept_reference(QSettings &settings, const folder &candidate) {
     // Preserve historical observations only for the same selected folder.
     settings.setValue("archive/folder", candidate.path);
     settings.setValue("archive/identity", candidate.identity);
+    settings.setValue("archive/createdNs", candidate.created_ns);
+    settings.remove("archive/checkedBefore");
     return true;
 }
 }

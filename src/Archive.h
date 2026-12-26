@@ -16,6 +16,9 @@ struct folder {
     QString path;
     QString volume;
     QByteArray identity;
+    // Keep the native file ID unchanged. Filesystems can reuse it after a directory is removed.
+    qint64 created_ns = 0;
+    qint64 legacy_check_ms = 0;
 
     bool valid() const { return !path.isEmpty() && !volume.isEmpty() && !identity.isEmpty(); }
     bool operator==(const folder &) const = default;

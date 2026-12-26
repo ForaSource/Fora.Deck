@@ -1,3 +1,4 @@
+#include <cerrno>
 #include <limits>
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -18,6 +19,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 #endif
 
@@ -36,7 +38,7 @@ HANDLE handle(QFile &file) {
     return reinterpret_cast<HANDLE>(_get_osfhandle(file.handle()));
 }
 
-revision attributes(HANDLE file, bool directory, storage::space_info *space = nullptr) {
+revision attributes(HANDLE file, bool directory, storage::space_info *space = nullptr, qint64 *created_ns = nullptr) {
     FILE_STANDARD_INFO info{};
     FILE_BASIC_INFO basic{};
     if (file == INVALID_HANDLE_VALUE || !GetFileInformationByHandleEx(file, FileStandardInfo, &info, sizeof(info)) ||
@@ -60,6 +62,12 @@ revision attributes(HANDLE file, bool directory, storage::space_info *space = nu
         if (space)
             space->device = identity.first(sizeof(legacy.dwVolumeSerialNumber));
     }
+    if (created_ns) {
+        constexpr qint64 unix_epoch = 116444736000000000LL;
+        const auto ticks = basic.CreationTime.QuadPart;
+        if (ticks > unix_epoch && ticks - unix_epoch <= std::numeric_limits<qint64>::max() / 100)
+            *created_ns = (ticks - unix_epoch) * 100;
+    }
     if (space) {
         space->allocated = info.AllocationSize.QuadPart;
         if (!directory && (basic.FileAttributes & (FILE_ATTRIBUTE_COMPRESSED | FILE_ATTRIBUTE_SPARSE_FILE))) {
@@ -79,7 +87,8 @@ revision attributes(HANDLE file, bool directory, storage::space_info *space = nu
             info.EndOfFile.QuadPart};
 }
 
-revision inspect(const QString &path, bool directory, storage::space_info *space = nullptr) {
+revision inspect(const QString &path, bool directory, storage::space_info *space = nullptr,
+                 qint64 *created_ns = nullptr) {
     const auto native = QDir::toNativeSeparators(path).toStdWString();
     const auto file =
         CreateFileW(native.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -87,7 +96,7 @@ revision inspect(const QString &path, bool directory, storage::space_info *space
     if (file == INVALID_HANDLE_VALUE)
         return {};
     const auto close = qScopeGuard([&] { CloseHandle(file); });
-    return attributes(file, directory, space);
+    return attributes(file, directory, space, created_ns);
 }
 
 revision opened(QFile &file) {
@@ -115,9 +124,37 @@ revision attributes(const struct stat &info, bool directory, storage::space_info
             info.st_size};
 }
 
-revision inspect(const QString &path, bool directory, storage::space_info *space = nullptr) {
+revision inspect(const QString &path, bool directory, storage::space_info *space = nullptr,
+                 qint64 *created_ns = nullptr) {
+    const auto native = QFile::encodeName(path);
     struct stat info {};
-    return ::lstat(QFile::encodeName(path).constData(), &info) == 0 ? attributes(info, directory, space) : revision{};
+    if (::lstat(native.constData(), &info) != 0)
+        return {};
+    if (created_ns) {
+#ifdef STATX_BTIME
+        // Qt timestamps have millisecond resolution. An empty directory can be recreated
+        // within one millisecond, so retain the native birth time when available.
+        struct statx stamp {};
+        if (::statx(AT_FDCWD, native.constData(), AT_SYMLINK_NOFOLLOW, STATX_INO | STATX_TYPE | STATX_BTIME, &stamp) ==
+            0) {
+            if (stamp.stx_ino != info.st_ino || makedev(stamp.stx_dev_major, stamp.stx_dev_minor) != info.st_dev ||
+                !S_ISDIR(stamp.stx_mode))
+                return {};
+            const auto time = stamp.stx_btime;
+            constexpr qint64 billion = 1000000000;
+            if ((stamp.stx_mask & STATX_BTIME) && time.tv_sec >= 0 &&
+                time.tv_sec <= (std::numeric_limits<qint64>::max() - time.tv_nsec) / billion)
+                *created_ns = time.tv_sec * billion + time.tv_nsec;
+        } else
+#endif
+        {
+            const auto birth = QFileInfo(path).birthTime();
+            if (birth.isValid() && birth.toMSecsSinceEpoch() > 0 &&
+                birth.toMSecsSinceEpoch() <= std::numeric_limits<qint64>::max() / 1000000)
+                *created_ns = birth.toMSecsSinceEpoch() * 1000000;
+        }
+    }
+    return attributes(info, directory, space);
 }
 
 revision opened(QFile &file) {
@@ -139,6 +176,7 @@ bool ordinary_path(const QString &path) {
 class StagedFile {
     QString temporary_path;
     QByteArray created;
+    QFile file;
 #ifdef Q_OS_WIN
     QVector<HANDLE> locks;
     QString destination;
@@ -148,8 +186,26 @@ class StagedFile {
     QByteArray destination;
 #endif
 
+    static void clear_write_error() {
+        errno = 0;
+#ifdef Q_OS_WIN
+        SetLastError(ERROR_SUCCESS);
+#endif
+    }
+
+    bool write_failed() {
+#ifdef Q_OS_WIN
+        const auto error = GetLastError();
+        no_space =
+            error == ERROR_DISK_FULL || error == ERROR_HANDLE_DISK_FULL || (error == ERROR_SUCCESS && errno == ENOSPC);
+#else
+        no_space = errno == ENOSPC;
+#endif
+        return false;
+    }
+
 public:
-    QFile file;
+    bool no_space = false;
 
     StagedFile() = default;
     Q_DISABLE_COPY_MOVE(StagedFile)
@@ -187,23 +243,29 @@ public:
             return attributes(guard, true).valid() && ordinary_path(directory) &&
                    FileManager::content_volume(directory) == target.volume;
         };
-        if (!lock_directory() || attributes(locks.front(), true).identity != target.identity)
+        if (!lock_directory() || attributes(locks.front(), true).identity != target.identity || !available(target))
             return false;
         for (qsizetype i = 0; i < parts.size(); ++i) {
             directory = QDir(directory).filePath(parts.at(i));
-            if ((!QFileInfo::exists(directory) && !QDir().mkdir(directory)) || !lock_directory())
+            if (!QFileInfo::exists(directory)) {
+                clear_write_error();
+                if (!QDir().mkdir(directory))
+                    return write_failed();
+            }
+            if (!lock_directory())
                 return false;
         }
 #else
         constexpr int directory_flags = O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW;
         parent = ::open(QFile::encodeName(target.path).constData(), directory_flags);
         struct stat root {};
-        if (parent < 0 || ::fstat(parent, &root) != 0 || attributes(root, true).identity != target.identity)
+        if (parent < 0 || ::fstat(parent, &root) != 0 || attributes(root, true).identity != target.identity ||
+            !available(target))
             return false;
         for (qsizetype i = 0; i < parts.size(); ++i) {
             const auto part = QFile::encodeName(parts.at(i));
             if (::mkdirat(parent, part.constData(), 0700) != 0 && errno != EEXIST)
-                return false;
+                return write_failed();
             const auto child = ::openat(parent, part.constData(), directory_flags);
             if (child < 0)
                 return false;
@@ -227,8 +289,9 @@ public:
         const auto directory = QDir(target.path).filePath(parent_path);
         destination = QDir(target.path).filePath(relative);
         file.setFileName(QDir(directory).filePath(name));
+        clear_write_error();
         if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly))
-            return false;
+            return write_failed();
         temporary_path = file.fileName();
         created = opened(file).identity;
         return !created.isEmpty();
@@ -237,7 +300,7 @@ public:
         const auto bytes = QFile::encodeName(name);
         const auto fd = ::openat(parent, bytes.constData(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_CREAT | O_EXCL, 0600);
         if (fd < 0)
-            return false;
+            return write_failed();
         temporary = bytes;
         temporary_path = QDir(QDir(target.path).filePath(parent_path)).filePath(name);
         struct stat info {};
@@ -251,36 +314,44 @@ public:
 #endif
     }
 
+    bool write(const char *data, qint64 size) {
+        clear_write_error();
+        return file.write(data, size) == size || write_failed();
+    }
+
     bool publish() {
-        if (!file.flush() || !ordinary_path(temporary_path) || inspect(temporary_path, false).identity != created)
+        clear_write_error();
+        if (!file.flush())
+            return write_failed();
+        if (!ordinary_path(temporary_path) || inspect(temporary_path, false).identity != created)
             return false;
 #ifdef Q_OS_WIN
         if (!FlushFileBuffers(handle(file)))
-            return false;
+            return write_failed();
         file.close();
         if (!MoveFileExW(QDir::toNativeSeparators(temporary_path).toStdWString().c_str(),
                          QDir::toNativeSeparators(destination).toStdWString().c_str(), MOVEFILE_WRITE_THROUGH))
-            return false;
+            return write_failed();
         created.clear();
         return true;
 #else
         if (::fsync(file.handle()) != 0)
-            return false;
+            return write_failed();
         file.close();
         if (::syscall(SYS_renameat2, parent, temporary.constData(), parent, destination.constData(),
                       RENAME_NOREPLACE) != 0) {
             if ((errno != ENOSYS && errno != EINVAL && errno != EOPNOTSUPP) ||
                 ::linkat(parent, temporary.constData(), parent, destination.constData(), 0) != 0)
-                return false;
+                return write_failed();
             ::unlinkat(parent, temporary.constData(), 0);
         }
         created.clear();
-        return ::fsync(parent) == 0;
+        return ::fsync(parent) == 0 || write_failed();
 #endif
     }
 };
 
-QByteArray stream(const QString &path, const revision &expected, const control &job, QFile *destination) {
+QByteArray stream(const QString &path, const revision &expected, const control &job, StagedFile *destination) {
     QFile input(path);
     if (!storage::open_current(input, expected))
         return {};
@@ -291,7 +362,7 @@ QByteArray stream(const QString &path, const revision &expected, const control &
         if (job.stopped())
             return {};
         const auto bytes = input.read(buffer.data(), qMin<qint64>(buffer.size(), expected.size - consumed));
-        if (bytes <= 0 || (destination && destination->write(buffer.constData(), bytes) != bytes))
+        if (bytes <= 0 || (destination && !destination->write(buffer.constData(), bytes)))
             return {};
         hash.addData(QByteArrayView(buffer.constData(), bytes));
         consumed += bytes;
@@ -306,14 +377,15 @@ folder inspect_folder(const QString &path) {
     if (!ordinary_path(path))
         return {};
     const auto root = QDir::cleanPath(QDir::fromNativeSeparators(path));
-    const auto metadata = inspect(root, true);
+    qint64 created_ns = 0;
+    const auto metadata = inspect(root, true, nullptr, &created_ns);
     if (!metadata.valid())
         return {};
-    return {root, FileManager::content_volume(root), metadata.identity};
+    return {root, FileManager::content_volume(root), metadata.identity, created_ns};
 }
 
 bool available(const folder &location) {
-    return location.valid() && inspect_folder(location.path) == location;
+    return location.valid() && storage::same_location(location, inspect_folder(location.path));
 }
 
 bool same_content(const QString &first, const QString &second, const control &job) {
@@ -323,6 +395,18 @@ bool same_content(const QString &first, const QString &second, const control &jo
 }
 
 namespace storage {
+bool same_creation(const folder &expected, const folder &current) {
+    // Older profiles only recorded the check time. Without a trusted observation
+    // do not infer a folder's original creation time from whatever is there now.
+    return expected.created_ns == current.created_ns ||
+           (!expected.created_ns && current.created_ns > 0 && current.created_ns / 1000000 < expected.legacy_check_ms);
+}
+
+bool same_location(const folder &expected, const folder &current) {
+    return expected.path == current.path && expected.volume == current.volume &&
+           expected.identity == current.identity && same_creation(expected, current);
+}
+
 bool separate(const folder &source, const folder &target) {
     return source.valid() && target.valid() && source.identity != target.identity &&
            !inside(source.path, target.path) && !inside(target.path, source.path);
@@ -458,7 +542,7 @@ bool create_directory(const folder &root, const QString &relative) {
 
 bool store_bytes(const folder &root, const QString &relative, const QByteArray &bytes, const control &job) {
     StagedFile output;
-    if (job.stopped() || !output.create(root, relative) || output.file.write(bytes) != bytes.size() ||
+    if (job.stopped() || !output.create(root, relative) || !output.write(bytes.constData(), bytes.size()) ||
         !available(root) || job.stopped() || !output.publish())
         return false;
     const auto path = QDir(root.path).filePath(relative);
@@ -484,21 +568,28 @@ static bool copy_one(const folder &source, const folder &target, entry &item, co
             QCoreApplication::translate("Fora.Deck", "The source, drive or destination changed. Check again.");
         return false;
     }
+    const auto space_error = [] {
+        return QCoreApplication::translate("Fora.Deck", "Not enough free space. The original is unchanged.");
+    };
     const auto free = QStorageInfo(target.path).bytesAvailable();
     if (free >= 0 && item.original.size > free) {
-        item.reason = QCoreApplication::translate("Fora.Deck", "Not enough free space. The original is unchanged.");
+        item.reason = space_error();
         return false;
     }
     StagedFile output;
     if (!output.create(target, relative)) {
-        item.reason = QCoreApplication::translate("Fora.Deck", "Cannot create a new file in the selected folder.");
+        item.reason = output.no_space ? space_error()
+                                      : QCoreApplication::translate("Fora.Deck",
+                                                                    "Cannot create a new file in the selected folder.");
         return false;
     }
-    const auto actual = stream(item.path, item.original, job, &output.file);
+    const auto actual = stream(item.path, item.original, job, &output);
     if (actual.isEmpty() || (!item.digest.isEmpty() && item.digest != actual) || !source_available() ||
         !available(target) || !free_path(target, relative) || job.stopped() || !output.publish()) {
         item.reason =
-            QCoreApplication::translate("Fora.Deck", "Copy interrupted or file changed. Check the folder again.");
+            output.no_space
+                ? space_error()
+                : QCoreApplication::translate("Fora.Deck", "Copy interrupted or file changed. Check the folder again.");
         return false;
     }
     item.digest = actual;
@@ -543,7 +634,7 @@ inventory scan(const folder &root, const control &job) {
             job.progress(directory, 0);
         const auto metadata = inspect_folder(directory);
         if (!metadata.valid() || metadata.volume != root.volume || visited.contains(metadata.identity) ||
-            (directory == root.path ? metadata != root : !available(root))) {
+            (directory == root.path ? !same_location(root, metadata) : !available(root))) {
             issue(directory);
             continue;
         }

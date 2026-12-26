@@ -56,6 +56,12 @@ When you compare an important folder with the reference archive, the local profi
 counts and up to 10,000 path and content fingerprints for that folder. Removing the important folder clears its
 record. Selecting a different reference archive clears the comparison history. These settings are local to the device.
 
+Fora.Deck checks the volume and directory IDs of both folders and, when available, their creation times.
+Some filesystems reuse directory IDs. Without a distinct creation time, a replacement at the same path can
+be indistinguishable from the original. If an older profile lacks a creation time, the saved check must
+postdate the folder's creation to confirm its identity. If the app cannot confirm the archive, verify the
+folder yourself and select it again in **Protected folders…**.
+
 **One known copy** means the two fully checked trees contained only one known independent instance of the source
 contents. Other drives may contain additional copies. **Changed since copying** uses the last verified contents
 of the same source path. A check date is historical. Recheck after changes or disconnection. The app never confirms
