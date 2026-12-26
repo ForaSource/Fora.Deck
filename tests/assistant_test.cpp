@@ -318,21 +318,33 @@ private slots:
     }
 
     void applying_a_paused_or_disconnected_smart_folder_is_unavailable() {
+        QTemporaryDir source(QDir::current().filePath("assistant-search-XXXXXX"));
+        QVERIFY(source.isValid());
         fixture f;
         QTRY_VERIFY(f.service.is_ready());
         f.enable({"filters.read", "navigate"});
+        f.service.files->configure(file_search_mode::selected, {source.path()});
+        QVERIFY(f.service.files->is_enabled());
         file_collection rule;
         rule.paused = true;
         f.service.save_filter({0, "Local", "ticket", "library", {}, 0, Qt::AscendingOrder, rule});
         QTRY_COMPARE(f.service.catalog().filters.size(), 1);
+        // The catalog snapshot can arrive before the operation releases the write guard.
+        QTRY_VERIFY(!f.service.saving_catalog());
         auto filter = f.service.catalog().filters.front();
         const QJsonObject target{{"id", QString::number(filter.id)}};
         QCOMPARE(f.run("apply_filter", target, "paused", true).value("code"), "unavailable");
+        QCOMPARE(f.service.active_collection(), 0);
+        f.service.files->configure(file_search_mode::off);
         filter.collection->paused = false;
         f.service.save_filter(filter);
         QTRY_VERIFY(!f.service.catalog().filters.front().collection->paused);
+        QTRY_VERIFY(!f.service.saving_catalog());
         QCOMPARE(f.run("apply_filter", target, "disconnected", true).value("code"), "unavailable");
         QCOMPARE(f.service.active_collection(), 0);
+        f.service.files->configure(file_search_mode::selected, {source.path()});
+        QCOMPARE(f.run("apply_filter", target, "connected", true).value("status"), "applied");
+        QCOMPARE(f.service.active_collection(), filter.id);
     }
 
     void files_tags_filters_and_activity() {
