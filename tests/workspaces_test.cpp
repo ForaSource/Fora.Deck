@@ -541,6 +541,95 @@ private slots:
         QVERIFY(runs.report().front().opened);
     }
 
+    void firefox_application_launch_data() {
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("tab-in-running-browser") << QString("tab");
+        QTest::newRow("tab-with-saved-layout") << QString("layout");
+        QTest::newRow("handed-off-window-needs-review") << QString("review");
+        QTest::newRow("new-process-with-layout") << QString("new");
+        QTest::newRow("readiness-still-required") << QString("condition");
+    }
+
+    void firefox_application_launch() {
+        QFETCH(QString, mode);
+        QTemporaryDir directory;
+        auto browser = application();
+#ifdef Q_OS_WIN
+        browser.path = directory.filePath("firefox.exe");
+#else
+        browser.path = directory.filePath("firefox");
+#endif
+        QVERIFY(QFile::copy(application().path, browser.path));
+        browser.arguments = "https://example.invalid/page";
+        auto existing = window();
+        existing.executable = browser.path;
+        auto backend = std::make_unique<FakeBackend>(desktop_with_windows({existing}));
+        auto *controlled = backend.get();
+        int launches = 0;
+        int links = 0;
+        WorkspaceCoordinator runs(
+            std::move(backend), [&](const auto &...) { return ++launches; },
+            [&](const auto &) {
+                ++links;
+                return true;
+            });
+        auto item = app_item();
+        if (mode == "layout" || mode == "review" || mode == "new")
+            item.placement = workspace_placement{"primary", {0.5, 0, 0.5, 1}};
+        workspace_item next;
+        next.kind = workspace_item_kind::url;
+        next.target = "https://example.invalid/next";
+        if (mode == "condition") {
+            item.condition = workspace_condition{};
+            next.requires_ready = true;
+        }
+        const auto id = runs.prepare({1, "Browser", {item, next}}, {browser});
+        QTRY_VERIFY(runs.awaiting_confirmation());
+        QVERIFY(runs.start(id));
+        QTRY_COMPARE(launches, 1);
+        auto added = existing;
+        added.title = "Page";
+        added.handle = 2;
+        const auto launched_pid = existing.pid + 1;
+        if (mode == "new" || mode == "condition")
+            added.pid = launched_pid;
+        if (mode == "review" || added.pid == launched_pid)
+            controlled->windows({existing, added});
+        runs.launch_finished({1, "workspace_launch", operation_state::completed, {}}, launched_pid);
+        if (mode == "condition") {
+            QTRY_VERIFY(runs.awaiting_readiness());
+            QCOMPARE(links, 0);
+            runs.confirm_readiness(id, false);
+            QTRY_VERIFY(!runs.active());
+            QCOMPARE(links, 0);
+            QCOMPARE(runs.report().back().state, workspace_step_state::skipped);
+            return;
+        }
+        if (mode == "tab")
+            QCOMPARE(runs.report().front().state, workspace_step_state::opened);
+        QTRY_VERIFY_WITH_TIMEOUT(!runs.active(), 2500);
+        QCOMPARE(links, 1);
+        const auto &step = runs.report().front();
+        QVERIFY(step.opened && !step.reused && !step.checking_tabs && !step.tabs_observed);
+        QCOMPARE(step.state, mode == "new" ? workspace_step_state::positioned : workspace_step_state::opened);
+        QCOMPARE(step.window_ms >= 0, mode == "new" || mode == "review");
+        QCOMPARE(runs.can_review_placement(0), mode == "review");
+        QCOMPARE(step.placement_verified, mode == "new");
+        QCOMPARE(controlled->placement_count.load(), mode == "new" ? 1 : 0);
+        QCOMPARE(controlled->snapshot().windows.front().frame, existing.frame);
+        QCOMPARE(runs.outcome(),
+                 mode == "layout" || mode == "review" ? workspace_outcome::partial : workspace_outcome::completed);
+        if (mode == "review") {
+            runs.review_placement(0, [&](const auto &candidate, const auto &, const auto &, bool) {
+                return same_workspace_window(candidate, added);
+            });
+            QTRY_COMPARE(runs.outcome(), workspace_outcome::completed);
+            QCOMPARE(controlled->snapshot().windows.front().frame, existing.frame);
+            QCOMPARE(controlled->snapshot().windows.back().frame, QRect(500, 0, 500, 800));
+            QCOMPARE(launches, 1);
+        }
+    }
+
     void only_places_windows_from_the_launched_process() {
         auto backend = std::make_unique<FakeBackend>(desktop_with_windows({window(1)}));
         auto *controlled = backend.get();
@@ -616,6 +705,7 @@ private slots:
         QTest::newRow("two-sets-old-tabs") << true << QString("batch-old");
         QTest::newRow("two-sets-ambiguous-tabs") << true << QString("batch-ambiguous");
         QTest::newRow("forwarded-request") << true << QString("forwarded");
+        QTest::newRow("no-new-window") << true << QString("same-window");
         QTest::newRow("third-window-order-independent") << true << QString("third");
         QTest::newRow("old-urls-only") << true << QString("old");
         QTest::newRow("different-owner") << true << QString("foreign");
@@ -722,7 +812,7 @@ private slots:
                 ++other;
                 return mode != "mixed";
             },
-            cold ? 12000 : 600, nullptr, mode == "recheck" ? 350 : 30000);
+            cold || mode == "same-window" ? 12000 : 600, nullptr, mode == "recheck" ? 350 : 30000);
         auto item = app_item();
         item.reuse_existing = false;
         item.browser_set =
@@ -738,6 +828,19 @@ private slots:
         QTRY_VERIFY(launched);
         auto forwarded = existing;
         forwarded.handle = 2;
+        if (mode == "same-window") {
+            existing.title = "Page";
+            controlled->windows({existing});
+            runs.launch_finished({16, "workspace_launch", operation_state::completed, {}}, existing.pid + 1);
+            QTRY_COMPARE_WITH_TIMEOUT(other, 1, 2500);
+            const auto &step = runs.report().front();
+            QCOMPARE(step.state, workspace_step_state::opened);
+            QVERIFY(step.checking_tabs && !step.tabs_observed);
+            QVERIFY(!step.placement_attempted && step.window_ms < 0);
+            QCOMPARE(controlled->placement_count.load(), 0);
+            runs.cancel();
+            return;
+        }
         if (cold) {
             runs.launch_finished({16, "workspace_launch", operation_state::completed, {}}, forwarded.pid);
             ++extra.pid;

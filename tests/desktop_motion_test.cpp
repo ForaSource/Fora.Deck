@@ -1558,6 +1558,51 @@ private slots:
         QVERIFY(!service.model.find(id)->favorite);
     }
 
+    void workspace_preflight_wraps_warnings() {
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        workspace_item item;
+        item.kind = workspace_item_kind::file;
+        item.target = directory.filePath("missing.pdf");
+        item.display_name = "Fora.Deck — Research and design — Project notes, diagrams and documentation.pdf";
+        QVERIFY(desktop.service->save_workspace({0, "Research", {item}}));
+        QTRY_COMPARE(desktop.service->catalog().workspaces.size(), 1);
+        QTRY_VERIFY(!desktop.service->saving_catalog());
+        desktop.service->navigate("workspaces");
+        bool reviewed = false;
+        QTimer prompt;
+        connect(&prompt, &QTimer::timeout, &prompt, [&] {
+            auto *dialog = desktop.window->findChild<QDialog *>("workspace_preflight");
+            if (!dialog || !dialog->isVisible())
+                return;
+            prompt.stop();
+            const auto close = qScopeGuard([dialog] { dialog->reject(); });
+            auto *warning = dialog->findChild<QLabel *>("workspace_warning");
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            auto *area = dialog->findChild<QScrollArea *>();
+            QVERIFY(warning && buttons && area);
+            QVERIFY(warning->wordWrap() && warning->text().startsWith(item.display_name));
+            QVERIFY(warning->height() >= warning->heightForWidth(warning->width()));
+            QVERIFY(warning->height() > warning->fontMetrics().height());
+            QVERIFY(dialog->rect().contains(buttons->geometry()));
+            capture_widget(dialog, "workspace-warning.png");
+            QCOMPARE(area->verticalScrollBar()->maximum(), 0);
+            QVERIFY(area->viewport()->rect().contains(warning->mapTo(area->viewport(), warning->rect().bottomRight())));
+            reviewed = true;
+        });
+        prompt.start(25);
+        QVERIFY(desktop.service->prepare_workspace(desktop.service->catalog().workspaces.front().id));
+        QTRY_VERIFY(reviewed);
+        QTRY_COMPARE(desktop.service->workspace_runs().outcome(), workspace_outcome::cancelled);
+    }
+
     void workspace_lists_fit_a_full_row_at_large_text_sizes() {
         TestDesktop desktop;
         auto &service = *desktop.service;
@@ -2338,20 +2383,20 @@ private slots:
             QVERIFY(source->itemText(1).contains("Unknown profile"));
             QVERIFY(source->itemText(1).contains("Browser window 12"));
             source->setCurrentIndex(1);
-            QCOMPARE(root->child(0)->data(0, Qt::UserRole).toString(), QString("https://example.org/first"));
+            QCOMPARE(root->child(1)->data(0, Qt::UserRole).toString(), QString("https://example.org/first"));
             QCOMPARE(root->childCount(), 3);
-            QCOMPARE(root->child(0)->text(0), QString("First"));
-            QCOMPARE(root->child(1)->text(0), QString("Second"));
-            QTRY_COMPARE(root->child(0)->icon(0).pixmap(16, 16).toImage().pixelColor(8, 8), QColor("#0ca67f"));
-            QVERIFY(!root->child(1)->icon(0).isNull());
+            QCOMPARE(root->child(1)->text(0), QString("First"));
+            QCOMPARE(root->child(2)->text(0), QString("Second"));
+            QTRY_COMPARE(root->child(1)->icon(0).pixmap(16, 16).toImage().pixelColor(8, 8), QColor("#0ca67f"));
+            QVERIFY(!root->child(2)->icon(0).isNull());
             QVERIFY(root->isExpanded());
-            root->child(0)->setCheckState(0, Qt::Unchecked);
+            root->child(1)->setCheckState(0, Qt::Unchecked);
             QCOMPARE(summary->text(), QString("Windows: 1 · Tabs: 1"));
             root->setCheckState(0, Qt::Unchecked);
-            QVERIFY(root->child(1)->isDisabled());
+            QVERIFY(root->child(2)->isDisabled());
             root->setCheckState(0, Qt::Checked);
-            QCOMPARE(root->child(0)->checkState(0), Qt::Unchecked);
-            QCOMPARE(root->child(1)->checkState(0), Qt::Checked);
+            QCOMPARE(root->child(1)->checkState(0), Qt::Unchecked);
+            QCOMPARE(root->child(2)->checkState(0), Qt::Checked);
             const auto chosen = source->currentData();
             QLocalSocket late;
             late.connectToServer(browser_import::capture_server_name());
@@ -2373,9 +2418,9 @@ private slots:
                          late_windows }});
             QTRY_COMPARE(source->count(), 4);
             QCOMPARE(source->currentData(), chosen);
-            QCOMPARE(root->child(0)->checkState(0), Qt::Unchecked);
-            QCOMPARE(root->child(1)->checkState(0), Qt::Checked);
-            QCOMPARE(root->child(1)->text(0), QString("Second"));
+            QCOMPARE(root->child(1)->checkState(0), Qt::Unchecked);
+            QCOMPARE(root->child(2)->checkState(0), Qt::Checked);
+            QCOMPARE(root->child(2)->text(0), QString("Second"));
             capture_widget(capture, "workspace-capture-tree.png");
             QTimer::singleShot(0, this, [&] {
                 auto *editor = desktop.window->findChild<QDialog *>("workspace_editor");
@@ -2560,13 +2605,23 @@ private slots:
             auto *source = dialog->findChild<QComboBox *>("workspace_capture_browser_window");
             auto *summary = dialog->findChild<QLabel *>("workspace_capture_summary");
             QVERIFY(tree && source && summary && tree->topLevelItem(0));
-            QTRY_COMPARE(source->count(), 2);
-            source->setCurrentIndex(1);
+            auto *without_tabs = dialog->findChild<QCheckBox *>("workspace_capture_without_tabs");
+            QVERIFY(without_tabs);
+            QTRY_VERIFY(without_tabs->isVisible());
+            QVERIFY(!source->isVisible() && !without_tabs->isChecked());
+            QCOMPARE(summary->text(), QString("Windows: 1 · Tabs: 6"));
             auto *root_row = tree->topLevelItem(0);
             QCOMPARE(root_row->childCount(), tabs.size() + 1);
-            check_icons([root_row](const int index) { return root_row->child(index); });
-            root_row->child(0)->setCheckState(0, Qt::Unchecked);
+            check_icons([root_row](const int index) { return root_row->child(index + 1); });
+            root_row->child(1)->setCheckState(0, Qt::Unchecked);
             QCOMPARE(summary->text(), QString("Windows: 1 · Tabs: 5"));
+            capture_widget(dialog, "workspace-capture-single.png");
+            without_tabs->click();
+            QCOMPARE(summary->text(), QString("Windows: 1 · Tabs: 0"));
+            QCOMPARE(root_row->childCount(), 1);
+            without_tabs->click();
+            QCOMPARE(summary->text(), QString("Windows: 1 · Tabs: 5"));
+            QCOMPARE(root_row->child(1)->checkState(0), Qt::Unchecked);
         });
         show_workspace_capture(*desktop.service, context, desktop.window.get(), {candidate});
     }
@@ -2716,13 +2771,13 @@ private slots:
                 QVERIFY(tree->columnWidth(0) >= title_width + tree->indentation() + tree->iconSize().width());
             QTRY_VERIFY(tree->verticalScrollBar()->maximum() == 0 || capture->height() >= available.height() - 64);
             capture_widget(capture, "workspace-capture-fit.png");
-            QCOMPARE(root->child(0)->data(0, Qt::UserRole).toString(), "https://example.org/first");
-            QCOMPARE(root->child(1)->data(0, Qt::UserRole).toString(), "https://example.org/second");
-            QCOMPARE(root->child(1)->icon(0).pixmap(16, 16).toImage().pixelColor(8, 8), QColor("#0ca67f"));
-            root->child(0)->setCheckState(0, Qt::Unchecked);
+            QCOMPARE(root->child(1)->data(0, Qt::UserRole).toString(), "https://example.org/first");
+            QCOMPARE(root->child(2)->data(0, Qt::UserRole).toString(), "https://example.org/second");
+            QCOMPARE(root->child(2)->icon(0).pixmap(16, 16).toImage().pixelColor(8, 8), QColor("#0ca67f"));
+            root->child(1)->setCheckState(0, Qt::Unchecked);
             sources[0]->setCurrentIndex(0);
             sources[0]->setCurrentIndex(recent_profile);
-            QCOMPARE(root->child(0)->checkState(0), Qt::Unchecked);
+            QCOMPARE(root->child(1)->checkState(0), Qt::Unchecked);
             auto *next = capture->findChild<QPushButton *>("workspace_capture_continue");
             QVERIFY(next);
             auto *other = tree->topLevelItem(tree->topLevelItemCount() - 1);
@@ -2742,8 +2797,8 @@ private slots:
             });
             next->click();
             QVERIFY(capture->isVisible());
-            QCOMPARE(root->child(0)->checkState(0), Qt::Unchecked);
-            QCOMPARE(root->child(1)->checkState(0), Qt::Checked);
+            QCOMPARE(root->child(1)->checkState(0), Qt::Unchecked);
+            QCOMPARE(root->child(2)->checkState(0), Qt::Checked);
             QTimer::singleShot(0, this, [&] {
                 auto *editor = desktop.window->findChild<QDialog *>("workspace_editor");
                 QVERIFY(editor);

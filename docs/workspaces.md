@@ -18,7 +18,9 @@ Updates preserve assigned item IDs and replace the ordered contents atomically.
 The desktop can import the last saved regular HTTP(S) tabs from detected Chrome, Edge, Firefox, Brave, Opera and Opera GX
 profiles without an extension. Opera and Opera GX use separate data directories. Firefox writes session recovery
 snapshots. Chromium-based browsers write a session command log,
-which Fora.Deck reads when its cleartext version is available. In window capture, choose a browser snapshot under
+which Fora.Deck reads when its cleartext version is available. Capture selects a snapshot automatically
+when there is one desktop window and one snapshot for the browser. **Without tabs** excludes the links
+and preserves the tab selection for the current dialog. Otherwise, choose a browser snapshot under
 the corresponding desktop window before selecting tabs. The list shows the snapshot source, browser window
 identifier when available, and profile. Titles help order the choices. Saved sessions can contain a window that
 is already closed, and different profiles can show the same title. New snapshots add choices without replacing
@@ -75,6 +77,12 @@ Run the saved set after disabling the extension. Check that the report distingui
 launch from verified window readiness. See [setup and usage](usage.md#browser-sets).
 
 ## Browser launch verification
+
+For browsers added as ordinary applications, a launch without placement or a readiness check finishes
+when the system accepts the request. The browser may have used a tab in an existing window.
+When placement is requested and the same browser windows are still present after one second,
+Fora.Deck stops waiting for a new window. It reports placement separately and leaves existing windows
+in place. A browser set can still verify addresses in the background.
 
 For a regular Firefox, Chrome, Edge, Brave, Opera or Opera GX browser set, Fora.Deck checks for a new native
 window and a fresh local session snapshot of the selected or unambiguous default profile. It looks for all

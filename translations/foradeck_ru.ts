@@ -8506,8 +8506,12 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Выберите окна и вкладки</translation>
     </message>
     <message>
-        <source>Choose windows to reopen. Select a separate tab snapshot for each browser window.</source>
-        <translation>Отметьте окна для повторного открытия. Для каждого окна браузера выберите отдельный снимок вкладок.</translation>
+        <source>Choose the windows and tabs to reopen.</source>
+        <translation>Выберите окна и вкладки для повторного открытия.</translation>
+    </message>
+    <message>
+        <source>Without tabs</source>
+        <translation>Без вкладок</translation>
     </message>
     <message>
         <source>Window or tab</source>
@@ -9322,16 +9326,16 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Проверка пространства</translation>
     </message>
     <message>
-        <source>Review these warnings before opening resources.</source>
-        <translation>Проверьте предупреждения перед открытием ресурсов.</translation>
+        <source>The browser may use an existing window.</source>
+        <translation>Браузер может использовать уже открытое окно.</translation>
+    </message>
+    <message>
+        <source>New browser window found. Review it before moving it.</source>
+        <translation>Найдено новое окно браузера. Проверьте его перед перемещением.</translation>
     </message>
     <message>
         <source>Warnings</source>
         <translation>Предупреждения</translation>
-    </message>
-    <message>
-        <source>Preflight warnings</source>
-        <translation>Предупреждения предварительной проверки</translation>
     </message>
     <message>
         <source>Run workspace</source>

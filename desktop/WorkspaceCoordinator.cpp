@@ -194,7 +194,9 @@ WorkspaceCoordinator::Entry WorkspaceCoordinator::preflight(workspace_item item,
                 entry.issue = issue;
         }
         entry.app = *found;
-        if (entry.item.browser_set && !entry.item.browser_set->private_window)
+        // A browser launched as a catalog application can also forward its command to an existing
+        // process. A recorded readiness check still requires its own verified target window.
+        if (!entry.item.condition)
             entry.browser_family = Application::browser_family(*found);
         entry.executable = workspace_executable(*found);
         entry.can_reuse = workspace_can_reuse(*found, profile);
@@ -314,6 +316,7 @@ quint64 WorkspaceCoordinator::prepare(workspace_record workspace, QVector<app_re
                 if (!entry.item.enabled)
                     continue;
                 QString reason = entry.issue;
+                bool browser_running = false;
                 if (reason.isEmpty() && entry.app && entry.item.reuse_existing) {
                     const auto matches = workspace_matching_windows(result.first, entry.executable).size();
                     if (matches && entry.can_reuse && entry.ambiguous_configuration)
@@ -324,6 +327,8 @@ quint64 WorkspaceCoordinator::prepare(workspace_record workspace, QVector<app_re
                         reason = QCoreApplication::translate(
                             "Workspaces",
                             "Several windows match. This resource will be skipped while the match is ambiguous.");
+                    else if (matches && !entry.can_reuse && !entry.browser_family.isEmpty())
+                        browser_running = true;
                     else if (matches && !entry.can_reuse)
                         reason = QCoreApplication::translate("Workspaces",
                                                              "Existing windows cannot be reused with these launch "
@@ -344,6 +349,8 @@ quint64 WorkspaceCoordinator::prepare(workspace_record workspace, QVector<app_re
                         reason = QCoreApplication::translate(
                             "Workspaces", "Saved monitor unavailable. The primary monitor will be used if available.");
                 }
+                if (reason.isEmpty() && browser_running)
+                    reason = QCoreApplication::translate("Workspaces", "The browser may use an existing window.");
                 if (!reason.isEmpty())
                     warnings.append(steps[position].label + " — " + reason);
             }
@@ -543,7 +550,7 @@ void WorkspaceCoordinator::next() {
         [backend = backend, entry, check = readiness_guard()] {
             auto desktop = backend->snapshot();
             std::optional<BrowserEvidence> snapshot;
-            if (!entry.browser_family.isEmpty() && desktop.can_capture) {
+            if (entry.item.browser_set && !entry.item.browser_set->private_window && desktop.can_capture) {
                 const auto directory = foradeck::workspace_browser_profile(*entry.app, entry.item.launch_profile);
                 auto previous = browser_windows(desktop, entry.browser_family);
                 auto before = foradeck::begin_browser_tab_check(directory, entry.browser_family, previous.isEmpty());
@@ -667,8 +674,11 @@ void WorkspaceCoordinator::launch_finished(const operation_result &result, const
     launched_pid = process_id;
     steps[index].opened = true;
     steps[index].accepted_ms = run_clock.elapsed();
-    if (entry.item.browser_set && !entry.item.placement) {
-        complete_step(workspace_step_state::opened, {});
+    if (!entry.browser_family.isEmpty() && !entry.item.placement) {
+        complete_step(workspace_step_state::opened,
+                      entry.item.browser_set || previous_windows.isEmpty()
+                          ? QString{}
+                          : QCoreApplication::translate("Workspaces", "The browser may use an existing window."));
     } else if (!entry.browser_family.isEmpty() &&
                (!capabilities.can_capture || !capabilities.can_place || entry.executable.isEmpty() ||
                 (!launched_pid && previous_windows.isEmpty()))) {
@@ -700,6 +710,7 @@ void WorkspaceCoordinator::wait_for_window() {
             if (!current(id, step))
                 return;
             auto matches = workspace_matching_windows(desktop, entries[index].executable);
+            const auto same_count = matches.size() == previous_windows.size();
             matches.removeIf([this](const auto &window) {
                 return std::ranges::any_of(previous_windows,
                                            [&](const auto &old) { return same_workspace_window(window, old); });
@@ -708,6 +719,7 @@ void WorkspaceCoordinator::wait_for_window() {
             // but defer positioning until the requested tabs have been independently confirmed.
             const auto elapsed = step_clock.elapsed() - readiness_started;
             const auto &family = entries[index].browser_family;
+            const bool existing_only = same_count && !previous_windows.isEmpty() && matches.isEmpty();
             const auto known_process = [this](const auto &window) {
                 return std::ranges::any_of(previous_windows, [&](const auto &old) {
                     return old.pid == window.pid && old.process_birth == window.process_birth &&
@@ -737,14 +749,23 @@ void WorkspaceCoordinator::wait_for_window() {
                 }
             }
             matches.removeIf([&](const auto &window) { return !launched(window); });
-            if (!family.isEmpty() && matches.size() != 1 && (handoff || elapsed >= timeout_ms)) {
-                complete_step(workspace_step_state::opened,
-                              entries[index].handoff
-                                  ? QCoreApplication::translate(
-                                        "Workspaces",
-                                        "New window found. Review it before moving it if the tabs cannot be verified.")
-                                  : QCoreApplication::translate(
-                                        "Workspaces", "Could not identify the browser window for positioning."));
+            // A running browser can open a tab without ever creating another native window.
+            // Allow a short interval for a new one, but never move an old window on this evidence.
+            constexpr int handoff_grace_ms = 1000;
+            const auto &entry = entries[index];
+            if (!family.isEmpty() && matches.size() != 1 &&
+                (handoff || elapsed >= timeout_ms || (existing_only && elapsed >= handoff_grace_ms))) {
+                auto detail =
+                    QCoreApplication::translate("Workspaces", "Could not identify the browser window for positioning.");
+                if (entry.handoff) {
+                    detail = entry.item.browser_set
+                                 ? QCoreApplication::translate(
+                                       "Workspaces",
+                                       "New window found. Review it before moving it if the tabs cannot be verified.")
+                                 : QCoreApplication::translate("Workspaces",
+                                                               "New browser window found. Review it before moving it.");
+                }
+                complete_step(workspace_step_state::opened, detail);
                 return;
             }
             if (matches.size() == 1) {

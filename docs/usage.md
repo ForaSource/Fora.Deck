@@ -357,7 +357,9 @@ Use **Restore window placement** to choose a screen and preview a centered, left
 window. Choose **Custom size and position** for fine adjustments. Placement uses fractions of the monitor's
 usable area. When a saved monitor is disconnected, Fora.Deck tries the primary monitor.
 
-In window capture, choose the browser snapshot under the desktop window and check the tabs to reopen.
+When capture finds one window and one tab snapshot for a browser, it selects that snapshot automatically.
+Check **Without tabs** to keep just the application. Clear it to restore your tab selection.
+With several windows or snapshots, choose the snapshot under each window and check the tabs to reopen.
 The choices show the source and profile when known. Fora.Deck can read the last saved session without an extension
 when Firefox, Chrome, Edge, Brave, Opera or Opera GX keeps a readable session file in a detected profile.
 Recently opened, changed or closed tabs may differ from that snapshot. On Windows, Chromium-based browsers
@@ -380,6 +382,9 @@ target, an accepted open request, a reused window or verified positioning. The r
 different workspace. Progress counts the steps that Fora.Deck has processed. When the system accepts an open request
 for a file, folder or link, the actual opening remains unconfirmed. Check the per-resource status for failures and
 for any windows that Fora.Deck could verify.
+When a browser is added as an **Application**, it can open a link in an existing window. In that case
+**Open request accepted** reports that the browser launch was accepted. Use a **Browser set** to check
+the requested addresses separately.
 Drag the right edge of **Resource**, **Status** or **Details** to resize that column in the report.
 For a regular browser set, **Checking tabs** waits in the background for a fresh local session snapshot.
 **Addresses: 2/3** means two of three requested addresses were verified in one new window. A redirect can change

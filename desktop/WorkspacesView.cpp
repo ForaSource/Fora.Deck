@@ -1184,8 +1184,7 @@ void show_workspace_capture(DesktopService &service, const ui_context &context, 
     layout->setContentsMargins(16, 14, 16, 14);
     layout->setSpacing(10);
     layout->addWidget(label(tr("Choose windows and tabs"), "heading"));
-    layout->addWidget(
-        label(tr("Choose windows to reopen. Select a separate tab snapshot for each browser window."), "muted"));
+    layout->addWidget(label(tr("Choose the windows and tabs to reopen."), "muted"));
     auto *list = table({tr("Window or tab"), tr("Application or site")}, tr("Windows and browser tabs"));
     list->setObjectName("workspace_capture_tree");
     list->setRootIsDecorated(true);
@@ -1281,6 +1280,7 @@ void show_workspace_capture(DesktopService &service, const ui_context &context, 
         qsizetype snapshot = -1;
         QTreeWidgetItem *controls = nullptr;
         QComboBox *sources = nullptr;
+        QCheckBox *without_tabs = nullptr;
         QLabel *hint = nullptr;
         QPushButton *live = nullptr;
         QPushButton *extension = nullptr;
@@ -1536,7 +1536,8 @@ void show_workspace_capture(DesktopService &service, const ui_context &context, 
             const auto site = QUrl(link.url).host();
             const auto title = link.title.simplified();
             auto *child = new QTreeWidgetItem(QStringList{title.isEmpty() ? site : title, site});
-            root->insertChild(tab_index++, child);
+            // Keep the source and opt-out above the tabs, even for long sessions.
+            root->insertChild(++tab_index, child);
             tab_icons.set(*child, link);
             child->setData(0, Qt::UserRole, link.url);
             child->setToolTip(0, (title + '\n' + link.url).toHtmlEscaped());
@@ -1567,14 +1568,23 @@ void show_workspace_capture(DesktopService &service, const ui_context &context, 
         auto *controls = new QVBoxLayout(content);
         controls->setContentsMargins(4, 3, 4, 3);
         controls->setSpacing(4);
+        auto *summary = new QHBoxLayout;
+        summary->setSpacing(14);
+        branch.without_tabs = new QCheckBox(tr("Without tabs"));
+        branch.without_tabs->setObjectName("workspace_capture_without_tabs");
+        summary->addWidget(branch.without_tabs);
         branch.hint = label({}, "muted");
-        controls->addWidget(branch.hint);
+        branch.hint->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        summary->addWidget(branch.hint, 1);
+        controls->addLayout(summary);
         branch.sources = new QComboBox;
         branch.sources->setObjectName("workspace_capture_browser_window");
         branch.sources->setAccessibleName(tr("Browser tabs for %1").arg(root->text(0)));
         branch.sources->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         branch.sources->setMinimumContentsLength(14);
         controls->addWidget(branch.sources);
+        QObject::connect(branch.without_tabs, &QCheckBox::toggled, branch.sources,
+                         [sources = branch.sources](bool skip) { sources->setCurrentIndex(skip ? 0 : 1); });
         QObject::connect(branch.sources, &QComboBox::currentIndexChanged, &dialog, [&, index] {
             auto &current = branches[index];
             if (current.snapshot >= 0) {
@@ -1629,10 +1639,12 @@ void show_workspace_capture(DesktopService &service, const ui_context &context, 
 
     update_branches = [&](const QString &family) {
         for (int index = 0; index < branches.size(); ++index) {
-            const auto &branch = branches[index];
+            auto &branch = branches[index];
             if (!branch.sources || (!family.isEmpty() && branch.family != family))
                 continue;
             const auto options = workspace_browser_snapshots(candidates[index].window, snapshots);
+            const bool single =
+                options.size() == 1 && std::ranges::count(branches, branch.family, &branch::family) == 1;
             const QSignalBlocker block(branch.sources);
             branch.sources->clear();
             branch.sources->addItem(tr("Do not include browser tabs"), qlonglong(-1));
@@ -1650,21 +1662,32 @@ void show_workspace_capture(DesktopService &service, const ui_context &context, 
                 if (window.window_id >= 0)
                     identity += tr(" · Browser window %1").arg(window.window_id);
                 const auto details = tr("%1 · %2 · %3 · %4").arg(caption, source, profile, identity);
+                if (single) {
+                    branch.hint->setText(source + " · " + profile);
+                    branch.hint->setToolTip(details.toHtmlEscaped());
+                }
                 branch.sources->addItem(details, qlonglong(option));
                 branch.sources->setItemData(branch.sources->count() - 1, details.toHtmlEscaped(), Qt::ToolTipRole);
             }
             // Snapshot indexes only grow during this dialog. Keep a chosen snapshot and its checked tabs intact.
+            if (single && branch.snapshot < 0 && !branch.without_tabs->isChecked()) {
+                branch.snapshot = options.front();
+                fill_tabs(index, branch.snapshot);
+            }
             branch.sources->setCurrentIndex(qMax(0, branch.sources->findData(qlonglong(branch.snapshot))));
-            branch.sources->setVisible(!options.isEmpty());
+            branch.sources->setVisible(!single && !options.isEmpty());
+            branch.without_tabs->setVisible(single);
             if (branch.live)
                 branch.live->setVisible(!devtools_families.contains(branch.family));
             if (branch.extension)
                 branch.extension->setVisible(!connected.contains(branch.family));
-            if (!options.isEmpty())
+            if (!single)
+                branch.hint->setToolTip({});
+            if (!single && !options.isEmpty())
                 branch.hint->setText(tr("Choose which browser window to include."));
-            else if (fetching_saved || (fetching_live && families.contains(branch.family)))
+            else if (options.isEmpty() && (fetching_saved || (fetching_live && families.contains(branch.family))))
                 branch.hint->setText(tr("Looking for browser tabs…"));
-            else
+            else if (options.isEmpty())
                 branch.hint->setText(tr("No readable browser tabs were found."));
             const auto *content = list->itemWidget(branch.controls, 0);
             branch.controls->setSizeHint(0, {0, content->sizeHint().height()});
@@ -1745,22 +1768,40 @@ bool confirm_run(const ui_context &context, QWidget *parent, WorkspaceCoordinato
     QDialog dialog(parent);
     dialog.setObjectName("workspace_preflight");
     dialog.setWindowTitle(QCoreApplication::translate("Workspaces", "Workspace preflight"));
-    prepare_dialog(&dialog, context, {650, 400}, {340, 240});
+    prepare_dialog(&dialog, context, {560, 480}, {340, 180});
     auto *layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(18, 16, 18, 16);
+    layout->setSpacing(14);
+    auto *body = new QWidget;
+    auto *fields = new QVBoxLayout(body);
+    fields->setContentsMargins(0, 0, 0, 0);
+    fields->setSpacing(10);
+    fields->addWidget(label(runs.name(), "heading"));
     if (!warnings.isEmpty()) {
-        layout->addWidget(
-            label(QCoreApplication::translate("Workspaces", "Review these warnings before opening resources.")));
-        auto *list = table({QCoreApplication::translate("Workspaces", "Warnings")},
-                           QCoreApplication::translate("Workspaces", "Preflight warnings"));
-        for (const auto &warning : warnings)
-            row(list, {warning});
-        layout->addWidget(list, 1);
+        auto *card = new QFrame;
+        card->setProperty("card", true);
+        auto *notice = new QGridLayout(card);
+        notice->setContentsMargins(14, 12, 14, 14);
+        notice->setHorizontalSpacing(10);
+        notice->setVerticalSpacing(6);
+        notice->setColumnStretch(1, 1);
+        auto *title = label(QCoreApplication::translate("Workspaces", "Warnings"), "subheading");
+        title->setProperty("status_kind", "warning");
+        auto *icon = new QLabel;
+        const auto size = appearance::scaled(*context.settings, 22);
+        icon->setPixmap(appearance::icon("warning", dialog.palette().color(QPalette::Link)).pixmap(size, size));
+        notice->addWidget(icon, 0, 0, Qt::AlignCenter);
+        notice->addWidget(title, 0, 1);
+        for (const auto &warning : warnings) {
+            auto *message = label(warning);
+            message->setObjectName("workspace_warning");
+            message->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+            notice->addWidget(message, notice->rowCount(), 1);
+        }
+        fields->addWidget(card);
     }
     QVector<QComboBox *> decisions;
     if (!choices.isEmpty()) {
-        auto *body = new QWidget;
-        auto *fields = new QVBoxLayout(body);
-        fields->setContentsMargins(0, 0, 0, 0);
         fields->addWidget(
             label(QCoreApplication::translate(
                       "Workspaces",
@@ -1800,12 +1841,20 @@ bool confirm_run(const ui_context &context, QWidget *parent, WorkspaceCoordinato
             sync();
             decisions.append(target);
         }
-        fields->addStretch();
-        layout->addWidget(ui_helpers::scroll(body), 2);
     }
+    fields->addStretch();
+    auto *scroll = workspace_panel(body);
+    layout->addWidget(scroll, 1);
     auto *buttons =
         dialog_buttons(button(QCoreApplication::translate("Workspaces", "Run workspace"), "primary", "play"));
     layout->addWidget(buttons);
+    dialog.ensurePolished();
+    // The scroll viewport does not have its final geometry until the dialog is shown.
+    const auto margins = layout->contentsMargins();
+    const int inner_width = dialog.width() - margins.left() - margins.right();
+    const int height = fields->heightForWidth(inner_width) + margins.top() + margins.bottom() + layout->spacing() +
+                       buttons->sizeHint().height() + 4;
+    dialog.resize(dialog.width(), qMin(dialog.height(), height));
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     QObject::connect(&runs, &WorkspaceCoordinator::changed, &dialog, [&] {
@@ -1913,6 +1962,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     progress_header->addWidget(progress_title, 1);
     auto *progress_count = label({}, "muted");
     progress_count->setObjectName("workspace_progress_count");
+    progress_count->setWordWrap(false);
     progress_count->setAlignment(Qt::AlignTrailing | Qt::AlignVCenter);
     progress_header->addWidget(progress_count);
     progress_layout->addLayout(progress_header);
