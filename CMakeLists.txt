@@ -146,6 +146,10 @@ add_library(foradeck_core STATIC
         src/FileManager.h src/FileManager.cpp src/FileWatch.h src/FileWatch.cpp
         src/ContentModels.h src/ContentModels.cpp
         src/ContentIndex.h src/ContentIndex.cpp
+        src/DocumentReview.h src/DocumentReview.cpp
+        src/StorageSurvey.h src/StorageSurvey.cpp
+        src/StorageCleanup.h src/StorageCleanup.cpp
+        src/AttachmentExport.h src/AttachmentExport.cpp
         src/ContentDocuments.h src/ContentDocuments.cpp
         src/ContentOcr.h src/ContentOcr.cpp
         src/ContentSpeech.h src/ContentSpeech.cpp
@@ -189,6 +193,9 @@ endif()
 target_include_directories(foradeck_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set_target_properties(foradeck_core PROPERTIES AUTOMOC ON)
 include(cmake/smart_search.cmake)
+if(TARGET foradeck_miniz)
+    set_property(SOURCE src/AttachmentExport.cpp APPEND PROPERTY COMPILE_DEFINITIONS FORADECK_ENABLE_ZIP)
+endif()
 qt_add_resources(foradeck_core plugin_registry
         PREFIX "/"
         FILES assets/plugin_market.json

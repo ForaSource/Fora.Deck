@@ -1,0 +1,277 @@
+#include <QFile>
+#include <QProcess>
+#include <QScopeGuard>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include "ArchiveStorage.h"
+#include "PathHelpers.h"
+#include "StorageSurvey.h"
+
+namespace {
+using namespace storage_survey;
+
+bool create_file(const QString &path, int size) {
+    QFile output(path);
+    QByteArray contents(size, Qt::Uninitialized);
+    for (int i = 0; i < size; ++i)
+        contents[i] = static_cast<char>((i * 197 + i / 97) % 251);
+    return output.open(QIODevice::NewOnly | QIODevice::WriteOnly) && output.write(contents) == contents.size();
+}
+
+const storage_survey::file *find_file(const snapshot &result, const QString &path) {
+    const auto found = std::ranges::find(result.files, path, &storage_survey::file::path);
+    return found == result.files.cend() ? nullptr : &*found;
+}
+}
+
+class StorageSurveyTest final : public QObject {
+    Q_OBJECT
+
+private slots:
+    void allocated_space_matches_du() {
+        QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("survey");
+        QVERIFY(QDir().mkpath(root + "/node_modules/.cache"));
+        QVERIFY(create_file(root + "/visible.txt", 8200));
+        QVERIFY(create_file(root + "/.hidden", 16000));
+        QVERIFY(create_file(root + "/node_modules/.cache/current.bin", 64000));
+        QFile sparse(root + "/large.sparse");
+        QVERIFY(sparse.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+        QVERIFY(sparse.resize(8 * 1024 * 1024));
+        sparse.close();
+        std::error_code error;
+        std::filesystem::create_hard_link(filesystem_path(root + "/visible.txt"),
+                                          filesystem_path(root + "/node_modules/linked.txt"), error);
+        const auto current = measure(archive::inspect_folder(root));
+        QVERIFY2(current.ready(), qPrintable(current.error));
+        QCOMPARE(current.skipped_count, 0);
+        QCOMPARE(current.files.size(), error ? 4 : 5);
+        QCOMPARE(current.linked, error ? 0 : 1);
+        QVERIFY(find_file(current, root + "/node_modules/.cache/current.bin"));
+        const auto *hidden = find_file(current, root + "/.hidden");
+        QVERIFY(hidden);
+        QCOMPARE(hidden->revision, archive::storage::inspect_file(hidden->path));
+        QCOMPARE(hidden->modified, QFileInfo(hidden->path).lastModified().toMSecsSinceEpoch());
+        const auto *main = find_file(current, root + "/visible.txt");
+        QVERIFY(main);
+        if (!error) {
+            const auto *alias = find_file(current, root + "/node_modules/linked.txt");
+            QVERIFY(alias);
+            QCOMPARE(alias->revision.identity, main->revision.identity);
+            QVERIFY(alias->counted != main->counted);
+            QCOMPARE(main->links, 2);
+        }
+        QCOMPARE(current.folders.size(), 3);
+        const auto folder = std::ranges::find(current.folders, root, &bucket::name);
+        QVERIFY(folder != current.folders.cend());
+        QCOMPARE(folder->files, 4);
+        QCOMPARE(folder->allocated, current.allocated);
+        qint64 categories = 0;
+        for (const auto &group : current.categories)
+            categories += group.allocated;
+        QCOMPARE(categories, current.allocated);
+        QVERIFY(current.total >= current.free);
+        QVERIFY(current.unchecked() >= 0);
+#ifndef Q_OS_WIN
+        QVERIFY(find_file(current, sparse.fileName())->allocated < sparse.size());
+        QProcess du;
+        du.start(QStandardPaths::findExecutable("du"), {"--summarize", "--block-size=1", "--", root});
+        QVERIFY(du.waitForFinished(10000));
+        QCOMPARE(du.exitCode(), 0);
+        bool ok = false;
+        const auto bytes = du.readAllStandardOutput().split('\t').first().toLongLong(&ok);
+        QVERIFY(ok);
+        QCOMPARE(current.allocated, bytes);
+#endif
+    }
+
+    void weekly_growth_renames_and_consent() {
+        QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("survey");
+        const auto settings_path = directory.filePath("settings.ini");
+        const QSettings settings(settings_path, QSettings::IniFormat);
+        for (const auto &group : {"/one", "/two", "/three", "/four"})
+            QVERIFY(QDir().mkpath(root + group));
+        QVERIFY(create_file(root + "/one/move.bin", 102400));
+        QVERIFY(create_file(root + "/two/rename.bin", 36000));
+        const auto scope = archive::inspect_folder(root);
+        auto first = measure(scope);
+        QVERIFY(first.ready());
+        first.measured = first.measured.addDays(-8);
+        const auto initial = review(settings_path, first, false);
+        QVERIFY(!initial.previous.isValid() && !initial.saved && initial.error.isEmpty());
+        QVERIFY(!latest(settings).measured.isValid());
+        QVERIFY(!QFileInfo::exists(directory.filePath("storage-history.sqlite")));
+        const auto stored = review(settings_path, first, true);
+        QVERIFY2(stored.saved, qPrintable(stored.error));
+        QVERIFY(!stored.previous.isValid());
+        auto interim = first;
+        interim.measured = first.measured.addDays(7);
+        QVERIFY(review(settings_path, interim, true).saved);
+        QVERIFY(QFile::rename(root + "/one/move.bin", root + "/four/moved.bin"));
+        QVERIFY(QFile::rename(root + "/two/rename.bin", root + "/two/renamed.bin"));
+        int size = 0;
+        for (const auto &group : {"/one", "/two", "/three", "/four"}) {
+            size += 65536;
+            QVERIFY(create_file(root + group + "/growth.dat", size));
+        }
+        const auto current = measure(scope);
+        QVERIFY(current.ready());
+        QVERIFY(!compare(first, current, {[] { return true; }}).previous.isValid());
+        const auto result = review(settings_path, current, true);
+        QVERIFY2(result.saved, qPrintable(result.error));
+        QCOMPARE(result.previous, first.measured);
+        QCOMPARE(result.moved, 2);
+        QCOMPARE(result.unchecked, 0);
+        QCOMPARE(result.growth.size(), 3);
+        QCOMPARE(result.growth.at(0).first, root + "/four");
+        QCOMPARE(result.growth.at(1).first, root + "/three");
+        QCOMPARE(result.growth.at(2).first, root + "/two");
+        QCOMPARE(result.growth.at(0).second, find_file(current, root + "/four/growth.dat")->allocated);
+        QCOMPARE(result.allocated_change, current.allocated - first.allocated);
+        QCOMPARE(result.free_change, current.free - first.free);
+        const auto last = latest(settings);
+        QCOMPARE(last.root, scope.path);
+        QCOMPARE(last.measured, current.measured);
+        QCOMPARE(last.growth, result.growth);
+        const auto other = measure(archive::inspect_folder(root + "/one"));
+        QVERIFY(other.ready());
+        QVERIFY(!review(settings_path, other, false).previous.isValid());
+        auto replaced = current;
+        replaced.root.volume = "new volume";
+        QVERIFY(!compare(first, replaced).previous.isValid());
+        QVERIFY(!review(settings_path, replaced, true).saved);
+        QCOMPARE(latest(settings).measured, current.measured);
+        QVERIFY(clear_history(settings_path));
+        QVERIFY(!latest(settings).measured.isValid());
+        QVERIFY(!review(settings_path, current, false).previous.isValid());
+        QVERIFY(QFileInfo::exists(root + "/four/moved.bin"));
+    }
+
+    void cancellation_and_replaced_root() {
+        QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("survey");
+        QVERIFY(QDir().mkpath(root));
+        QVERIFY(create_file(root + "/a.bin", 150));
+        const auto scope = archive::inspect_folder(root);
+        bool stopped = false;
+        const auto cancelled =
+            measure(scope, {[&] { return stopped; }, [&](const QString &, qint64) { stopped = true; }});
+        QVERIFY(cancelled.cancelled);
+        QVERIFY(cancelled.files.isEmpty());
+        QVERIFY(!cancelled.ready());
+        QVERIFY(QDir().rename(root, directory.filePath("moved")));
+        QVERIFY(QDir().mkpath(root));
+        QVERIFY(create_file(root + "/new.bin", 300));
+        const auto stale = measure(scope);
+        QVERIFY(!stale.ready() && !stale.error.isEmpty() && stale.files.isEmpty());
+    }
+
+    void history_is_bounded_across_scopes() {
+        QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto first = directory.filePath("first");
+        const auto second = directory.filePath("second");
+        const auto settings = directory.filePath("settings.ini");
+        QVERIFY(QDir().mkpath(first));
+        QVERIFY(QDir().mkpath(second));
+        QVERIFY(create_file(first + "/one.bin", 16000));
+        QVERIFY(create_file(second + "/two.bin", 16000));
+        auto saved = measure(archive::inspect_folder(first));
+        auto next = measure(archive::inspect_folder(second));
+        QVERIFY(saved.ready() && next.ready());
+        saved.measured = saved.measured.addDays(-2);
+        next.measured = next.measured.addDays(-1);
+        QVERIFY(review(settings, saved, true).saved);
+        QVERIFY(!review(settings, next, false).previous.isValid());
+        for (int i = 0; i < 32; ++i) {
+            next.measured = next.measured.addSecs(1);
+            QVERIFY(review(settings, next, true).saved);
+        }
+        saved.measured = QDateTime::currentDateTimeUtc();
+        const auto result = review(settings, saved, false);
+        QVERIFY(result.error.isEmpty() && !result.previous.isValid());
+        QCOMPARE(latest(QSettings(settings, QSettings::IniFormat)).root, second);
+    }
+
+#ifndef Q_OS_WIN
+    void inaccessible_folder_is_a_gap() {
+        QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("survey");
+        const auto locked = root + "/private";
+        QVERIFY(QDir().mkpath(locked));
+        QVERIFY(create_file(locked + "/original.bin", 64000));
+        const auto scope = archive::inspect_folder(root);
+        auto first = measure(scope);
+        QVERIFY(first.ready());
+        first.measured = first.measured.addDays(-1);
+        const auto original = QFile::permissions(locked);
+        QVERIFY(QFile::setPermissions(locked, QFile::ExeOwner));
+        const auto restore = qScopeGuard([&] { QFile::setPermissions(locked, original); });
+        if (QFileInfo(locked).isReadable())
+            QSKIP("This account bypasses directory read permissions.");
+        const auto partial = measure(scope);
+        QVERIFY(partial.ready());
+        QCOMPARE(partial.skipped, QStringList{locked});
+        QVERIFY(partial.files.isEmpty());
+        QCOMPARE(compare(first, partial).unchecked, 1);
+    }
+
+    void skips_cannot_look_like_removals_or_new_space() {
+        QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("survey");
+        const auto location = root + "/private";
+        const auto outside = directory.filePath("outside");
+        QVERIFY(QDir().mkpath(location));
+        QVERIFY(create_file(location + "/original.bin", 64000));
+        const auto scope = archive::inspect_folder(root);
+        auto first = measure(scope);
+        QVERIFY(first.ready());
+        first.measured = first.measured.addDays(-1);
+        QVERIFY(QDir().rename(location, outside));
+        QVERIFY(QFile::link(outside, location));
+        QVERIFY(create_file(outside + "/unrelated.bin", 24000));
+        const auto partial = measure(scope);
+        QVERIFY(partial.ready());
+        QCOMPARE(partial.skipped_count, 1);
+        QCOMPARE(partial.skipped, QStringList{location});
+        QVERIFY(partial.files.isEmpty());
+        const auto changed = compare(first, partial);
+        QCOMPARE(changed.unchecked, 1);
+        QVERIFY(changed.growth.isEmpty());
+        auto later = first;
+        later.measured = partial.measured.addDays(1);
+        const auto recovered = compare(partial, later);
+        QCOMPARE(recovered.unchecked, 1);
+        QVERIFY(recovered.growth.isEmpty());
+    }
+
+    void history_does_not_follow_links() {
+        QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("survey");
+        QVERIFY(QDir().mkpath(root));
+        const auto source = directory.filePath("untouched");
+        QVERIFY(create_file(source, 128));
+        const auto before = archive::storage::inspect_file(source);
+        QVERIFY(QFile::link(source, directory.filePath("storage-history.sqlite")));
+        const auto current = measure(archive::inspect_folder(root));
+        QVERIFY(current.ready());
+        const auto settings = directory.filePath("settings.ini");
+        const auto attempt = review(settings, current, true);
+        QVERIFY(!attempt.saved && !attempt.error.isEmpty());
+        QVERIFY(!clear_history(settings));
+        QCOMPARE(archive::storage::inspect_file(source), before);
+    }
+#endif
+};
+QTEST_GUILESS_MAIN(StorageSurveyTest)
+#include "storage_survey_test.moc"

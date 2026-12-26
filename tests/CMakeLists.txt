@@ -85,6 +85,8 @@ if(IS_DIRECTORY "${PROJECT_SOURCE_DIR}/examples/plugins/javascript" AND
 else()
     message(STATUS "JavaScript examples missing, skipping plugin_javascript_test")
 endif()
+foradeck_add_test(document_review_test document_review_test.cpp)
+foradeck_add_test(storage_survey_test storage_survey_test.cpp)
 foradeck_add_test(archive_test archive_test.cpp)
 foradeck_add_test(photo_albums_test photo_albums_test.cpp)
 foradeck_add_test(file_manager_test file_manager_test.cpp)
