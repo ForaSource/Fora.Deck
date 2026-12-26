@@ -220,10 +220,9 @@ class LinuxHotkeyState : public QObject {
         close_portal();
         emit owner->registration_failed(QCoreApplication::translate(
             "Fora.Deck",
-            "The GlobalShortcuts portal did not register the shortcut. Use system keyboard settings: "
-            "KDE: Keyboard → Shortcuts; GNOME: Keyboard → Custom Shortcuts; "
-            "Xfce: Keyboard → Application Shortcuts. Command: foradeck --overlay "
-            "(quick search) or foradeck (library). For applications/scenarios use the command in their editor."));
+            "The GlobalShortcuts portal did not register the shortcut. Bind foradeck --overlay for quick search or "
+            "foradeck for the library in your system keyboard settings. For an individual application, use the "
+            "command in its editor."));
     }
     void request(const QString &method, const QVariantList &arguments, QVariantMap options) {
         const auto handle_token = token();

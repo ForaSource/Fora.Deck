@@ -113,6 +113,7 @@ class OrganizerView final : public QWidget {
                                : rule.pictures                ? tr("Album")
                                                               : tr("Live");
             auto *row = new QTreeWidgetItem(folders, {item.name, description.isEmpty() ? scope : description, state});
+            row->setIcon(0, appearance::icon(rule.pictures ? "image" : "folder"));
             row->setData(0, Qt::UserRole, item.id);
             row->setToolTip(0, item.name.toHtmlEscaped());
             row->setToolTip(1, (description + '\n' + scope).trimmed().toHtmlEscaped());
@@ -137,20 +138,16 @@ public:
         auto *root = new QVBoxLayout(this);
         root->setContentsMargins(0, 0, 0, 0);
         root->setSpacing(12);
-        root->addWidget(label(tr("Organizer"), "heading"));
-        root->addWidget(
-            label(tr("Collect files from several searches or check what is missing before sending."), "muted"));
         checklist->setObjectName("check_document_list");
         reports->setObjectName("review_reports");
-        settings_actions(root, {checklist, attachments, reports, setup});
-        settings_section(root, tr("Smart folders"));
         root->addWidget(label(tr("These searches update automatically. Your files stay where they are."), "muted"));
         create->setObjectName("new_collection");
         album->setObjectName("new_album");
         downloads->setObjectName("downloads_rule");
-        settings_actions(root, {create, album, downloads});
+        settings_actions(root, {setup, create, album, downloads});
         root->addWidget(empty);
         folders->setObjectName("collection_list");
+        folders->setProperty("workspace_table", true);
         folders->setAccessibleName(tr("Smart folders"));
         folders->setHeaderLabels({tr("Name"), tr("Rule"), tr("Status")});
         folders->header()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -159,13 +156,17 @@ public:
         folders->header()->setStretchLastSection(false);
         folders->setRootIsDecorated(false);
         folders->setTextElideMode(Qt::ElideMiddle);
-        folders->setMinimumHeight(appearance::scaled(service.settings, 155));
-        root->addWidget(folders, 1);
+        folders->setMinimumHeight(appearance::scaled(service.settings, 120));
+        root->addWidget(folders);
         open->setObjectName("open_collection");
         edit->setObjectName("edit_collection");
         pause->setObjectName("pause_collection");
         settings_actions(root, {open, edit, pause, remove});
-        root->addStretch();
+        settings_section(root, tr("Attachments and reports"));
+        root->addWidget(
+            label(tr("Collect files from several searches or check what is missing before sending."), "muted"));
+        settings_actions(root, {checklist, attachments, reports});
+        root->addStretch(1);
         connect(reports, &QPushButton::clicked, this, [this] { review_reports(service, this); });
         connect(checklist, &QPushButton::clicked, this, [this] { check_documents(service, this); });
         connect(setup, &QPushButton::clicked, this, [this] { service.setup_file_search(this); });

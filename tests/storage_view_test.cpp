@@ -6,7 +6,6 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
-#include <QProgressBar>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QSettings>
@@ -14,6 +13,7 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QToolButton>
+#include <QTranslator>
 #include <QTreeWidget>
 #include <QtTest>
 
@@ -56,7 +56,7 @@ private slots:
         window.resize(1152, 840);
         window.show();
         auto *drives = window.findChild<QComboBox *>("storage_volumes");
-        auto *usage = window.findChild<QProgressBar *>("storage_usage");
+        auto *usage = window.findChild<QAbstractButton *>("storage_usage");
         auto *scope = window.findChild<QLineEdit *>("storage_folder");
         auto *start = window.findChild<QPushButton *>("measure_storage");
         auto *refresh = window.findChild<QPushButton *>("storage_refresh");
@@ -118,7 +118,80 @@ private slots:
 #endif
     }
 
+    void drill_down_beyond_the_first_hundred_folders() {
+        QTemporaryDir directory(QDir::current().filePath("storage-branches-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("chosen");
+        for (int i = 0; i < 205; ++i)
+            QVERIFY(QDir().mkpath(root + '/' + QString::number(i)));
+        QVERIFY(QDir().mkpath(root + "/largest/nested/last"));
+        QVERIFY(write_file(root + "/largest/nested/last/test.bin", 512 * 1024));
+        DesktopService service(nullptr, directory.path(), directory.filePath("library.sqlite"));
+        QMainWindow window;
+        window.setCentralWidget(storage_view(service, &window));
+        window.resize(1152, 840);
+        window.show();
+        QTRY_VERIFY(service.is_ready());
+        auto *scope = window.findChild<QLineEdit *>("storage_folder");
+        auto *start = window.findChild<QPushButton *>("measure_storage");
+        auto *folders = window.findChild<QTreeWidget *>("storage_folders");
+        auto *up = window.findChild<QPushButton *>("storage_up");
+        auto *location = window.findChild<QLabel *>("storage_location");
+        QVERIFY(scope && start && folders && up && location);
+        scope->setText(root);
+        QTRY_VERIFY(start->isEnabled());
+        start->click();
+        QTRY_VERIFY(folders->isVisible());
+        auto *top = folders->topLevelItem(0);
+        QVERIFY(top && top->childCount() >= 101);
+        auto *largest = top->child(0);
+        QCOMPARE(largest->text(0), QString("largest"));
+        QCOMPARE(top->text(3), QString("100%"));
+        QVERIFY(largest->data(3, Qt::UserRole).toDouble() > 0);
+        for (int first : {100, 200}) {
+            auto *more = top->child(first);
+            QVERIFY(more && more->text(0).contains("Show more"));
+            folders->setCurrentItem(more);
+            QTest::keyClick(folders, Qt::Key_Return);
+            QVERIFY(top->child(first)->data(0, Qt::UserRole).isValid());
+        }
+        QVERIFY(top->childCount() >= 206);
+        QSet<QString> names;
+        for (int i = 0; i < 206; ++i)
+            names.insert(top->child(i)->text(0));
+        QCOMPARE(names.size(), 206);
+        QVERIFY(!up->isVisible());
+        folders->setCurrentItem(largest);
+        QTest::keyClick(folders, Qt::Key_Return);
+        QVERIFY(up->isVisible());
+        QCOMPARE(folders->rootIndex(), folders->indexFromItem(largest));
+        QCOMPARE(folders->currentItem()->text(0), QString("nested"));
+        QTest::keyClick(folders, Qt::Key_Return);
+        QCOMPARE(folders->currentItem()->text(0), QString("last"));
+        QVERIFY(location->text().contains(QDir::toNativeSeparators(root + "/largest/nested")));
+        up->click();
+        QCOMPARE(folders->rootIndex(), folders->indexFromItem(largest));
+        up->click();
+        QVERIFY(!up->isVisible());
+        QVERIFY(!folders->rootIndex().isValid());
+        QCOMPARE(folders->currentItem(), largest);
+        QVERIFY(!QFileInfo::exists(directory.filePath("storage-history.sqlite")));
+    }
+
     void storage_is_independent_and_requires_explicit_consent() {
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            QVERIFY(qApp->installTranslator(&translator));
+        }
+        const auto message = [](const char *text) { return QCoreApplication::translate("StorageView", text); };
+        const auto has_usage = [&](const QAbstractButton *chart) {
+            const auto description = chart->accessibleDescription();
+            return description.contains(message("Used"), Qt::CaseInsensitive) &&
+                   description.contains(message("Free"), Qt::CaseInsensitive);
+        };
+        const auto no_earlier =
+            message("No earlier measurement for this folder and drive. Earlier changes cannot be reconstructed.");
         QTemporaryDir directory(QDir::current().filePath("storage-view-XXXXXX"));
         QVERIFY(directory.isValid());
         const auto root = directory.filePath("sample");
@@ -146,12 +219,19 @@ private slots:
         window.show();
         QTRY_VERIFY(service.is_ready());
         QVERIFY(!service.files->is_enabled());
-        service.navigate("storage");
+        service.navigate("overview");
+        QTRY_VERIFY(window.findChild<QAbstractButton *>("storage_volume_card"));
+        auto *card = window.findChildren<QAbstractButton *>("storage_volume_card").last();
+        const auto selected_drive = card->text();
+        QVERIFY(!selected_drive.isEmpty());
+        QVERIFY(has_usage(card));
+        QTest::keyClick(card, Qt::Key_Return);
+        QCOMPARE(service.section(), QString("storage"));
         auto *page = window.findChild<QWidget *>("storage_view");
         QVERIFY(page);
         QTRY_VERIFY(page->isVisible());
         auto *drives = page->findChild<QComboBox *>("storage_volumes");
-        auto *usage = page->findChild<QProgressBar *>("storage_usage");
+        auto *usage = page->findChild<QAbstractButton *>("storage_usage");
         auto *scope = page->findChild<QLineEdit *>("storage_folder");
         auto *start = page->findChild<QPushButton *>("measure_storage");
         auto *stop = page->findChild<QPushButton *>("cancel_measurement");
@@ -164,13 +244,18 @@ private slots:
         auto *types = page->findChild<QTreeWidget *>("storage_types");
         auto *growth = page->findChild<QTreeWidget *>("storage_growth");
         auto *comparison = page->findChild<QLabel *>("storage_comparison");
+        auto *status = page->findChild<QLabel *>("storage_status");
         auto *uncertainty = page->findChild<QLabel *>("storage_uncertainty");
         auto *skipped = page->findChild<QPlainTextEdit *>("storage_skipped");
         QVERIFY(drives && usage && scope && start && stop && whole && save && clear && cleanup);
-        QVERIFY(tabs && folders && types && growth && comparison && uncertainty && skipped);
+        QVERIFY(tabs && folders && types && growth && comparison && status && uncertainty && skipped);
         QTRY_VERIFY(drives->count() > 0 && drives->isEnabled());
-        QVERIFY(usage->isVisible() && usage->value() >= 0);
-        QVERIFY(!usage->accessibleDescription().isEmpty());
+        QCOMPARE(drives->currentText(), selected_drive);
+        QVERIFY(usage->isVisible() && usage->isEnabled());
+        QCOMPARE(usage->text(), selected_drive);
+        QVERIFY(has_usage(usage));
+        QTRY_VERIFY(status->y() - save->geometry().bottom() < save->height() + 10);
+        capture(window, "storage-initial.png");
         QVERIFY(scope->text().isEmpty() && !start->isEnabled());
         QVERIFY(!save->isChecked() && !clear->isVisible());
         QVERIFY(!tabs->isVisible() && !cleanup->isVisible());
@@ -192,18 +277,28 @@ private slots:
         QVERIFY(top->child(0)->childCount() >= 1);
         QCOMPARE(top->child(0)->child(0)->text(0), QString("invoices"));
         QVERIFY(types->topLevelItemCount() >= 3);
-        QVERIFY(comparison->text().contains("No earlier"));
+        QCOMPARE(comparison->text(), no_earlier);
 #ifndef Q_OS_WIN
         QVERIFY(tabs->isTabVisible(3));
         QVERIFY(skipped->toPlainText().contains("skip-this-link"));
 #endif
         capture(window, "storage-folders.png");
+        window.resize(820, 765);
+        QCoreApplication::processEvents();
+        folders->setCurrentItem(top->child(0));
+        QTest::keyClick(folders, Qt::Key_Return);
+        QCOMPARE(folders->rootIndex(), folders->indexFromItem(top->child(0)));
+        QTRY_VERIFY(window.rect().contains(usage->mapTo(&window, usage->rect().topRight())));
+        QCoreApplication::processEvents();
+        capture(window, "storage-narrow.png");
+        window.resize(1152, 840);
 
         save->setChecked(true);
         start->click();
         QTRY_VERIFY(!save->isChecked() && start->isEnabled());
         QVERIFY(clear->isVisible());
-        QVERIFY(comparison->text().contains("First saved"));
+        QCOMPARE(comparison->text(),
+                 message("First saved measurement for this folder and drive. Measure again to see changes."));
         const auto baseline = storage_survey::latest(service.settings);
         QVERIFY(baseline.measured.isValid());
         QCOMPARE(baseline.root, root);
@@ -228,7 +323,9 @@ private slots:
                 QVERIFY(!button->isVisible());
         }
         QCOMPARE(growth->topLevelItem(0)->text(0), QDir::toNativeSeparators(root + "/docs"));
-        QVERIFY(uncertainty->text().contains("Moved or renamed · 1"));
+        const auto moved = message("Moved or renamed · %1 (%2). Skipped before · %3. Skipped now · %4. "
+                                   "Uncertain changes · %5. Other activity can also change free space.");
+        QVERIFY(uncertainty->text().startsWith(moved.section("%2", 0, 0).arg(1)));
         QCOMPARE(storage_survey::latest(service.settings).measured, baseline.measured);
         capture(window, "storage-growth.png");
 
@@ -239,7 +336,7 @@ private slots:
             auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
             if (!dialog)
                 return;
-            cleared = dialog->windowTitle() == "Clear measurement history?";
+            cleared = dialog->windowTitle() == message("Clear measurement history?");
             dialog->button(cleared ? QMessageBox::Yes : QMessageBox::Cancel)->click();
         });
         responder.start();
@@ -248,7 +345,7 @@ private slots:
         QVERIFY(cleared);
         QTRY_VERIFY(start->isEnabled() && !clear->isVisible());
         QVERIFY(!storage_survey::latest(service.settings).measured.isValid());
-        QVERIFY(comparison->text().contains("No earlier"));
+        QCOMPARE(comparison->text(), no_earlier);
         QCOMPARE(growth->topLevelItemCount(), 0);
         QVERIFY(QFileInfo::exists(root + "/docs/archive.zip"));
 
@@ -259,7 +356,7 @@ private slots:
         responder.disconnect();
         connect(&responder, &QTimer::timeout, &window, [&] {
             if (auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
-                asked = dialog->windowTitle() == "Measure this drive?" &&
+                asked = dialog->windowTitle() == message("Measure this drive?") &&
                         dialog->defaultButton() == dialog->button(QMessageBox::Cancel);
                 retained_consent = save->isChecked();
                 dialog->button(QMessageBox::Cancel)->click();
@@ -270,7 +367,7 @@ private slots:
         });
         responder.start();
         save->setChecked(true);
-        whole->click();
+        usage->click();
         QTRY_VERIFY(asked || started);
         responder.stop();
         QVERIFY(asked && !started);

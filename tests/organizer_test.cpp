@@ -114,7 +114,7 @@ private slots:
         QVERIFY(!window->findChild<QWidget *>("overview_page"));
         QVERIFY(!window->findChild<QWidget *>("storage_view"));
         service.navigate("overview");
-        auto *recent = window->findChild<QTreeWidget *>("overview_recent");
+        auto *recent = window->findChild<QListWidget *>("overview_recent");
         auto *changes = window->findChild<QLabel *>("overview_growth");
         auto *checks = window->findChild<QLabel *>("overview_copies");
         auto *add = window->findChild<QPushButton *>("overview_attach");
@@ -122,7 +122,7 @@ private slots:
         auto *archive_link = window->findChild<QPushButton *>("overview_archive");
         QVERIFY(recent && checks && changes && storage && archive_link && add);
         QTRY_VERIFY(recent->isVisible());
-        QTRY_COMPARE(recent->topLevelItemCount(), 2);
+        QTRY_COMPARE(recent->count(), 2);
         QTRY_VERIFY(changes->isVisible() && changes->text().contains("Bills"));
         QTRY_VERIFY(checks->isVisible() && checks->text().contains("1"));
         QVERIFY(!window->findChild<QLineEdit *>("search_input")->isVisible());
@@ -133,7 +133,8 @@ private slots:
         capture(window, "overview.png");
         recent->setMaximumWidth(340);
         QTRY_VERIFY(recent->width() <= 340);
-        QTRY_VERIFY(recent->columnWidth(0) >= recent->fontMetrics().horizontalAdvance("current.pdf") + 24);
+        QTRY_VERIFY(recent->visualItemRect(recent->item(0)).width() >=
+                    recent->fontMetrics().horizontalAdvance("current.pdf") + 24);
         recent->setMaximumWidth(QWIDGETSIZE_MAX);
         service.clear_recent();
         QTRY_VERIFY(!recent->isVisible());
@@ -150,6 +151,86 @@ private slots:
         QVERIFY(!changes->isVisible());
         archive_link->click();
         QCOMPARE(service.section(), "archive");
+    }
+
+    void overview_shows_thumbnails_and_reflows_without_losing_selection() {
+        fixture profile;
+        const auto photos = profile.root + "/Photos";
+        QVERIFY(QDir().mkdir(photos));
+        const QList<QColor> colors{"#249799", "#E38861", "#4765C0", "#9E487E", "#508854"};
+        for (int i = 0; i < colors.size(); ++i) {
+            QImage image(192, 108, QImage::Format_RGB32);
+            image.fill(colors.at(i));
+            QVERIFY(image.save(photos + QString("/%1-landscape.png").arg(i)));
+        }
+        profile.open();
+        auto &service = *profile.service;
+        auto *window = profile.window.get();
+        QTRY_VERIFY(service.is_ready() && !service.files->indexing_names());
+        window->resize(2300, 1000);
+        service.navigate("overview");
+        auto *recent = window->findChild<QListWidget *>("overview_recent");
+        QVERIFY(recent);
+        QTRY_COMPARE(recent->count(), colors.size());
+        QTRY_COMPARE(recent->flow(), QListView::LeftToRight);
+        const auto loaded = [&] {
+            if (recent->count() != colors.size())
+                return false;
+            for (int i = 0; i < recent->count(); ++i) {
+                const auto *item = recent->item(i);
+                const auto image = item->icon().pixmap(32, 32).toImage();
+                if (image.isNull() ||
+                    image.pixelColor(image.rect().center()) != colors.at(item->text().left(1).toInt()))
+                    return false;
+            }
+            return true;
+        };
+        QTRY_VERIFY(loaded());
+        const auto visible = [&] {
+            for (int i = 0; i < recent->count(); ++i) {
+                const auto rect = recent->visualItemRect(recent->item(i));
+                if (rect.isEmpty() || !recent->viewport()->rect().contains(rect))
+                    return false;
+            }
+            return true;
+        };
+        QTRY_VERIFY(visible());
+        const auto drives = storage_survey::volumes();
+        const auto available = std::ranges::count_if(drives, [](const auto &drive) { return drive.total > 0; });
+        const auto cards = [&] { return window->findChildren<QAbstractButton *>("storage_volume_card"); };
+        QTRY_COMPARE(cards().size(), available);
+        for (auto *card : cards()) {
+            QVERIFY(card->isVisible());
+            QVERIFY(!card->accessibleName().isEmpty());
+            QVERIFY(!card->accessibleDescription().isEmpty());
+        }
+        recent->setCurrentRow(3);
+        const auto selection = recent->currentItem()->text();
+        capture(window, "overview-gallery.png");
+        auto *recent_link = window->findChild<QPushButton *>("overview_organizer");
+        auto *drive_link = window->findChild<QPushButton *>("overview_storage");
+        QVERIFY(recent_link && drive_link);
+        const auto gap = [](QWidget *header, QWidget *next) {
+            return next->mapToGlobal(QPoint{}).y() - header->mapToGlobal(QPoint(0, header->height())).y();
+        };
+        QVERIFY(gap(recent_link, recent) <= recent->fontMetrics().height());
+        if (available)
+            QVERIFY(gap(drive_link, cards().first()) <= recent->fontMetrics().height());
+        window->resize(820, 765);
+        QTRY_COMPARE(recent->flow(), QListView::TopToBottom);
+        if (available)
+            QTRY_VERIFY(window->rect().contains(cards().first()->mapTo(window, cards().first()->rect().topRight())));
+        QTRY_VERIFY(visible());
+        QCOMPARE(recent->currentItem()->text(), selection);
+        capture(window, "overview-compact.png");
+        service.files->set_recent_filter({photos}, 0);
+        QCOMPARE(recent->count(), 0);
+        QVERIFY(!recent->isVisible());
+        service.files->set_recent_filter({}, 0);
+        QTRY_VERIFY(loaded());
+        service.files->configure(file_search_mode::off);
+        QCOMPARE(recent->count(), 0);
+        QVERIFY(!recent->isVisible());
     }
 
     void document_list_in_the_checked_scope() {

@@ -199,10 +199,10 @@ QWidget *general(const ui_context &context, QWidget *) {
     QObject::connect(reset, &QPushButton::clicked, widget, [=] {
         auto *service = static_cast<DesktopService *>(context.service);
         if (!confirm(widget, QCoreApplication::translate("Fora.Deck", "Reset settings"),
-                     QCoreApplication::translate("Fora.Deck",
-                                                 "Restore default interface, shortcuts, sources and behavior settings? "
-                                                 "Applications, tags, scenarios, history and saved credentials will be "
-                                                 "kept. Fora.Deck will need a restart."),
+                     QCoreApplication::translate(
+                         "Fora.Deck", "Restore default interface, shortcuts, sources and behavior settings? "
+                                      "Applications, tags, workspaces, history and saved credentials will be "
+                                      "kept. Fora.Deck will need a restart."),
                      QCoreApplication::translate("Fora.Deck", "Reset")))
             return;
         if (!service->reset_settings())
@@ -342,101 +342,80 @@ QWidget *hotkeys(const ui_context &context, QWidget *) {
         pages->addWidget(contents);
     }
     auto *service = static_cast<DesktopService *>(context.service);
-    for (const auto scenario : {false, true}) {
-        tabs->addTab(scenario ? QCoreApplication::translate("Fora.Deck", "Scenarios")
-                              : QCoreApplication::translate("Fora.Deck", "Applications"));
-        auto *contents = new QWidget;
-        auto *layout = new QVBoxLayout(contents);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(12);
-        layout->addWidget(label(
-            QCoreApplication::translate("Fora.Deck", "Select an item and choose Edit to assign a shortcut."), "muted"));
-        auto *targets = new QTreeWidget;
-        targets->setRootIsDecorated(false);
-        targets->setHeaderLabels({QCoreApplication::translate("Fora.Deck", "Name"),
-                                  QCoreApplication::translate("Fora.Deck", "Keyboard shortcuts")});
-        targets->header()->setStretchLastSection(false);
-        targets->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-        targets->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-        targets->setMinimumHeight(appearance::scaled(*context.settings, 160));
-        targets->setUniformRowHeights(true);
-        layout->addWidget(targets, 1);
-        auto *edit = button(QCoreApplication::translate("Fora.Deck", "Edit"), "quiet");
-        layout->addWidget(edit, 0, Qt::AlignRight);
-        const auto open_editor = [=] {
-            if (!targets->currentItem())
-                return;
-            const auto id = targets->currentItem()->data(0, Qt::UserRole).toLongLong();
-            auto edit_context = context;
-            edit_context.window = contents->window();
-            if (scenario) {
-                for (const auto &record : service->catalog().scenarios)
-                    if (record.id == id) {
-                        edit_context.parameters.insert("scenario", QVariant::fromValue(record));
-                        open_dialog("scenario_editor", edit_context);
-                        break;
-                    }
-            } else if (const auto *record = service->model.find(id)) {
-                edit_context.parameters.insert("record", QVariant::fromValue(*record));
-                open_dialog("application_editor", edit_context);
-            }
-        };
-        QObject::connect(edit, &QPushButton::clicked, contents, open_editor);
-        QObject::connect(targets, &QTreeWidget::itemActivated, contents,
-                         [=](QTreeWidgetItem *, int) { open_editor(); });
-        QObject::connect(targets, &QTreeWidget::itemSelectionChanged, contents,
-                         [=] { edit->setEnabled(targets->currentItem() != nullptr); });
-        auto dirty = std::make_shared<bool>(true);
-        const auto refresh = [=] {
-            if (pages->currentWidget() != contents || !*dirty)
-                return;
-            *dirty = false;
-            const auto selected =
-                targets->currentItem() ? targets->currentItem()->data(0, Qt::UserRole).toLongLong() : 0;
-            targets->clear();
-            QList<QTreeWidgetItem *> items;
-            items.reserve(scenario ? service->catalog().scenarios.size() : service->catalog().applications.size());
-            QTreeWidgetItem *current = nullptr;
-            const auto missing = QCoreApplication::translate("Fora.Deck", "Not assigned");
-            const auto command =
-                scenario ? QStringLiteral("foradeck --scenario-id ") : QStringLiteral("foradeck --launch-id ");
-            const auto add_target = [&](const qint64 id, const QString &name) {
-                const auto sequence = service->target_shortcut(scenario, id);
-                auto *item = new QTreeWidgetItem(
-                    QStringList{name, sequence.isEmpty() ? missing : sequence.toString(QKeySequence::NativeText)});
-                item->setData(0, Qt::UserRole, id);
-                item->setToolTip(0, command + QString::number(id));
-                items.append(item);
-                if (id == selected)
-                    current = item;
-            };
-            if (scenario) {
-                for (const auto &record : service->catalog().scenarios)
-                    add_target(record.id, record.name);
-            } else {
-                for (const auto &record : service->catalog().applications)
-                    add_target(record.id, record.name);
-            }
-            targets->addTopLevelItems(items);
-            if (current)
-                targets->setCurrentItem(current);
-            edit->setEnabled(targets->currentItem() != nullptr);
-        };
-        const auto invalidate = [=] {
-            *dirty = true;
-            refresh();
-        };
-        QObject::connect(service, &DesktopService::catalog_changed, contents, invalidate);
-        QObject::connect(service, &DesktopService::target_shortcuts_changed, contents, invalidate);
-        QObject::connect(pages, &QStackedWidget::currentChanged, contents, refresh);
+    tabs->addTab(QCoreApplication::translate("Fora.Deck", "Applications"));
+    auto *contents = new QWidget;
+    auto *layout = new QVBoxLayout(contents);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(12);
+    layout->addWidget(label(
+        QCoreApplication::translate("Fora.Deck", "Select an item and choose Edit to assign a shortcut."), "muted"));
+    auto *targets = new QTreeWidget;
+    targets->setRootIsDecorated(false);
+    targets->setHeaderLabels({QCoreApplication::translate("Fora.Deck", "Name"),
+                              QCoreApplication::translate("Fora.Deck", "Keyboard shortcuts")});
+    targets->header()->setStretchLastSection(false);
+    targets->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    targets->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    targets->setMinimumHeight(appearance::scaled(*context.settings, 160));
+    targets->setUniformRowHeights(true);
+    layout->addWidget(targets, 1);
+    auto *edit = button(QCoreApplication::translate("Fora.Deck", "Edit"), "quiet");
+    layout->addWidget(edit, 0, Qt::AlignRight);
+    const auto open_editor = [=] {
+        if (!targets->currentItem())
+            return;
+        const auto id = targets->currentItem()->data(0, Qt::UserRole).toLongLong();
+        auto edit_context = context;
+        edit_context.window = contents->window();
+        if (const auto *record = service->model.find(id)) {
+            edit_context.parameters.insert("record", QVariant::fromValue(*record));
+            open_dialog("application_editor", edit_context);
+        }
+    };
+    QObject::connect(edit, &QPushButton::clicked, contents, open_editor);
+    QObject::connect(targets, &QTreeWidget::itemActivated, contents, [=](QTreeWidgetItem *, int) { open_editor(); });
+    QObject::connect(targets, &QTreeWidget::itemSelectionChanged, contents,
+                     [=] { edit->setEnabled(targets->currentItem() != nullptr); });
+    auto dirty = std::make_shared<bool>(true);
+    const auto refresh = [=] {
+        if (pages->currentWidget() != contents || !*dirty)
+            return;
+        *dirty = false;
+        const auto selected = targets->currentItem() ? targets->currentItem()->data(0, Qt::UserRole).toLongLong() : 0;
+        targets->clear();
+        QList<QTreeWidgetItem *> items;
+        items.reserve(service->catalog().applications.size());
+        QTreeWidgetItem *current = nullptr;
+        const auto missing = QCoreApplication::translate("Fora.Deck", "Not assigned");
+        for (const auto &record : service->catalog().applications) {
+            const auto sequence = service->target_shortcut(false, record.id);
+            auto *item = new QTreeWidgetItem(
+                QStringList{record.name, sequence.isEmpty() ? missing : sequence.toString(QKeySequence::NativeText)});
+            item->setData(0, Qt::UserRole, record.id);
+            item->setToolTip(0, QStringLiteral("foradeck --launch-id ") + QString::number(record.id));
+            items.append(item);
+            if (record.id == selected)
+                current = item;
+        }
+        targets->addTopLevelItems(items);
+        if (current)
+            targets->setCurrentItem(current);
+        edit->setEnabled(targets->currentItem() != nullptr);
+    };
+    const auto invalidate = [=] {
+        *dirty = true;
+        refresh();
+    };
+    QObject::connect(service, &DesktopService::catalog_changed, contents, invalidate);
+    QObject::connect(service, &DesktopService::target_shortcuts_changed, contents, invalidate);
+    QObject::connect(pages, &QStackedWidget::currentChanged, contents, refresh);
 #ifdef Q_OS_LINUX
-        layout->addWidget(
-            label(QCoreApplication::translate("Fora.Deck", "On Wayland, configure a desktop shortcut for foradeck "
-                                                           "--launch-id <id> or foradeck --scenario-id <id>."),
-                  "muted"));
+    layout->addWidget(
+        label(QCoreApplication::translate("Fora.Deck", "On Wayland, configure a desktop shortcut for foradeck "
+                                                       "--launch-id <id>."),
+              "muted"));
 #endif
-        pages->addWidget(contents);
-    }
+    pages->addWidget(contents);
     QObject::connect(tabs, &QTabBar::currentChanged, pages, &QStackedWidget::setCurrentIndex);
     QObject::connect(pages, &QStackedWidget::currentChanged, tabs, &QTabBar::setCurrentIndex);
     QObject::connect(pages, &QStackedWidget::currentChanged, transition, [transition] { transition->start(); });
@@ -1031,12 +1010,9 @@ QWidget *help_page(const ui_context &context, QWidget *) {
         {QCoreApplication::translate("Fora.Deck", "Files"),
          QCoreApplication::translate("Fora.Deck", "Enable file search in settings and switch to Files. Try *.pdf for "
                                                   "all PDFs or report-??.txt for two characters after the dash.")},
-        {QCoreApplication::translate("Fora.Deck", "Scenarios"),
-         QCoreApplication::translate("Fora.Deck", "Arrange applications in launch order and set delays between steps. "
-                                                  "Stopping a scenario leaves opened applications running.")},
         {QCoreApplication::translate("Fora.Deck", "Keyboard shortcuts"),
          QCoreApplication::translate("Fora.Deck", "Change shortcuts in Settings → Keyboard shortcuts. You can also "
-                                                  "assign one in an application or scenario editor.")}};
+                                                  "assign one in the application editor.")}};
     for (const auto &topic : topics) {
         settings_section(layout, topic.first);
         layout->addWidget(label(topic.second));

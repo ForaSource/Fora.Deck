@@ -191,8 +191,7 @@ QWidget *search_tools(DesktopService &service, QLineEdit &input, QWidget *const 
         active.append(service.section() == "favorites" ? QCoreApplication::translate("Fora.Deck", "Favorites")
                       : service.section() == "running"
                           ? QCoreApplication::translate("Fora.Deck", "Running applications")
-                      : service.section() == "scenarios" ? QCoreApplication::translate("Fora.Deck", "Scenarios")
-                                                         : QCoreApplication::translate("Fora.Deck", "Library"));
+                          : QCoreApplication::translate("Fora.Deck", "Library"));
         for (const auto &tag : service.tags())
             active.append('#' + tag);
         if (!input.text().trimmed().isEmpty())
@@ -208,7 +207,8 @@ QWidget *search_tools(DesktopService &service, QLineEdit &input, QWidget *const 
         state->setText(QCoreApplication::translate("Fora.Deck", "Active: %1").arg(active.join(" · ")) +
                        (hint.isEmpty() ? QString{} : '\n' + hint));
         const bool enabled = service.is_ready() && !service.profile_busy() && !service.restart_required();
-        save->setEnabled(enabled && service.section() != "scenarios");
+        save->setEnabled(enabled && (service.section() == "library" || service.section() == "favorites" ||
+                                     service.section() == "running"));
         rename->setEnabled(enabled && filters->currentData().toLongLong() != 0);
         remove->setEnabled(rename->isEnabled());
         filters->setEnabled(enabled);

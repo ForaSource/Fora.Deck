@@ -69,7 +69,7 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
     row->addWidget(input, 1);
     auto *monitor = new QToolButton;
     monitor->setObjectName("overlay_monitor");
-    monitor->setAccessibleName(QCoreApplication::translate("SystemMonitor", "System activity"));
+    monitor->setAccessibleName(QCoreApplication::translate("SystemMonitor", "Running"));
     monitor->setToolTip(monitor->accessibleName());
     monitor->setCursor(Qt::PointingHandCursor);
     monitor->setFocusPolicy(Qt::StrongFocus);

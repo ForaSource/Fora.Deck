@@ -404,7 +404,15 @@ void refresh_layout(RegionScope &scope, const QJsonObject &layout) {
                                 margins.value("bottom").toInt(defaults.margins.bottom()));
     }
     auto order = defaults.order;
-    const auto custom = layout.value("order").toArray();
+    auto custom = layout.value("order").toArray();
+    if (scope.region == "navigation" && custom.size() > defaults.order.size()) {
+        // Existing themes also list the former Favorites and Scenarios links.
+        QJsonArray visible;
+        for (const auto &id : custom)
+            if (defaults.order.contains(id.toString()))
+                visible.append(id);
+        custom = visible;
+    }
     if (!custom.isEmpty() && custom.size() == defaults.order.size()) {
         order.clear();
         for (const auto &id : custom)
@@ -847,6 +855,7 @@ QStringList PluginPresentation::themes() const {
 
 QStringList PluginPresentation::regions() const {
     auto result = region_items().keys();
+    result.removeAll("scenarios");
     result.sort();
     return result;
 }
@@ -1184,7 +1193,11 @@ void PluginPresentation::apply_region(const QString &region, QWidget *widget, co
     const auto *owner = box ? box->parentWidget() : nullptr;
     if (owner == widget || (owner && region == "shell" && widget->isAncestorOf(owner))) {
         scope.box = box;
-        const auto allowed = region_items().value(region);
+        auto allowed = region_items().value(region);
+        if (region == "navigation") {
+            allowed.removeAll("favorites");
+            allowed.removeAll("scenarios");
+        }
         QSet<QLayoutItem *> seen;
         for (const auto &item : items) {
             if (allowed.contains(item.id) && item.item && !scope.items.contains(item.id) && !seen.contains(item.item)) {

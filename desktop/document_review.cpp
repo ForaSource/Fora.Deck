@@ -208,7 +208,7 @@ class DocumentReviewDialog final : public QDialog {
                                               : reason);
         if (!limited && document.review_extra_copy(QDate::currentDate().year()))
             suggestion->setText(tr("Review this extra draft in Downloads. A byte-for-byte copy was checked on another "
-                                   "drive. Use Storage to review cleanup."));
+                                   "drive. Use My files → Drives to review cleanup."));
         else if (document.copy.state == copy_status::not_found)
             suggestion->setText(tr("Check retention requirements. Consider archiving this file."));
         else if (document.copy.state == copy_status::unchecked)

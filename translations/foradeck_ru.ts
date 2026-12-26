@@ -810,7 +810,7 @@
     </message>
     <message>
         <source>My files</source>
-        <translation>Свои файлы</translation>
+        <translation>Мои файлы</translation>
     </message>
     <message>
         <source>Plugins</source>
@@ -998,7 +998,7 @@
     </message>
     <message>
         <source>Add to My files</source>
-        <translation>Добавить в «Свои файлы»</translation>
+        <translation>Добавить в «Мои файлы»</translation>
     </message>
     <message>
         <source>Change saved file details</source>
@@ -1006,7 +1006,7 @@
     </message>
     <message>
         <source>Remove from My files</source>
-        <translation>Убрать из «Своих файлов»</translation>
+        <translation>Убрать из «Моих файлов»</translation>
     </message>
     <message>
         <source>Open a file</source>
@@ -1972,6 +1972,18 @@
         <source>The library changed or is unavailable. Reopen it to manage observations.</source>
         <translation>Библиотека изменилась или недоступна. Откройте её заново, чтобы управлять наблюдениями.</translation>
     </message>
+    <message>
+        <source>Running</source>
+        <translation>Запущенные</translation>
+    </message>
+    <message>
+        <source>All processes</source>
+        <translation>Все процессы</translation>
+    </message>
+    <message>
+        <source>Find a running app or tag</source>
+        <translation>Поиск по приложению или тегу</translation>
+    </message>
 </context>
 <context>
     <name>ContentModels</name>
@@ -2463,7 +2475,7 @@
     </message>
     <message>
         <source>Add to My files</source>
-        <translation>Добавить в «Свои файлы»</translation>
+        <translation>Добавить в «Мои файлы»</translation>
     </message>
     <message>
         <source>Choose files…</source>
@@ -2471,7 +2483,7 @@
     </message>
     <message>
         <source>Drop documents to add to My files</source>
-        <translation>Перетащите документы в «Свои файлы»</translation>
+        <translation>Перетащите документы в «Мои файлы»</translation>
     </message>
     <message>
         <source>Drop an application file or shortcut here</source>
@@ -2535,14 +2547,14 @@
     </message>
     <message>
         <source>Added 1 file to My files</source>
-        <translation>В «Свои файлы» добавлен 1 файл</translation>
+        <translation>В «Мои файлы» добавлен 1 файл</translation>
     </message>
     <message numerus="yes">
         <source>Added %n files to My files</source>
         <translation>
-            <numerusform>В «Свои файлы» добавлен %n файл</numerusform>
-            <numerusform>В «Свои файлы» добавлено %n файла</numerusform>
-            <numerusform>В «Свои файлы» добавлено %n файлов</numerusform>
+            <numerusform>В «Мои файлы» добавлен %n файл</numerusform>
+            <numerusform>В «Мои файлы» добавлено %n файла</numerusform>
+            <numerusform>В «Мои файлы» добавлено %n файлов</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -2563,7 +2575,7 @@
     </message>
     <message>
         <source>Could not add files to My files.</source>
-        <translation>Не удалось добавить файлы в «Свои файлы».</translation>
+        <translation>Не удалось добавить файлы в «Мои файлы».</translation>
     </message>
     <message>
         <source>Use Add or save a file from the search result menu. Removing a saved file keeps it on disk.</source>
@@ -3182,18 +3194,6 @@
         <translation>Псевдонимы для поиска, каждый с новой строки</translation>
     </message>
     <message>
-        <source>Edit scenario</source>
-        <translation>Изменить сценарий</translation>
-    </message>
-    <message>
-        <source>Create scenario</source>
-        <translation>Создать сценарий</translation>
-    </message>
-    <message>
-        <source>Scenario name</source>
-        <translation>Название сценария</translation>
-    </message>
-    <message>
         <source>Applications · delay before launch</source>
         <translation>Приложения · задержка перед запуском</translation>
     </message>
@@ -3208,10 +3208,6 @@
     <message>
         <source>Delay, s</source>
         <translation>Задержка, с</translation>
-    </message>
-    <message>
-        <source>Scenario steps</source>
-        <translation>Шаги сценария</translation>
     </message>
     <message>
         <source>Application for step </source>
@@ -3242,16 +3238,8 @@
         <translation>Ниже</translation>
     </message>
     <message>
-        <source>Save and run scenario</source>
-        <translation>Сохранить и запустить сценарий</translation>
-    </message>
-    <message>
         <source>Enter a name and add an application.</source>
         <translation>Укажите название и добавьте приложение.</translation>
-    </message>
-    <message>
-        <source>Could not save the scenario.</source>
-        <translation>Не удалось сохранить сценарий.</translation>
     </message>
     <message>
         <source>Running</source>
@@ -3304,10 +3292,6 @@
     <message>
         <source>Running applications</source>
         <translation>Запущенные</translation>
-    </message>
-    <message>
-        <source>Scenarios</source>
-        <translation>Сценарии</translation>
     </message>
     <message>
         <source>My tags</source>
@@ -3478,14 +3462,6 @@
         <translation>Аргументы: </translation>
     </message>
     <message>
-        <source>Create a scenario to open several applications in order.</source>
-        <translation>Создайте сценарий, чтобы открыть несколько приложений по порядку.</translation>
-    </message>
-    <message>
-        <source>Run scenario</source>
-        <translation>Запустить сценарий</translation>
-    </message>
-    <message>
         <source>Stop</source>
         <translation>Остановить</translation>
     </message>
@@ -3494,14 +3470,6 @@
 Applications: %1</source>
         <translation>
 Приложений: %1</translation>
-    </message>
-    <message>
-        <source>Remove scenario</source>
-        <translation>Удалить сценарий</translation>
-    </message>
-    <message>
-        <source>Remove scenario “%1”?</source>
-        <translation>Удалить сценарий «%1»?</translation>
     </message>
     <message>
         <source>Application details</source>
@@ -3602,10 +3570,6 @@ Applications: %1</source>
     <message>
         <source>Application saved. Could not change the shortcut: %1</source>
         <translation>Приложение сохранено. Не удалось изменить горячую клавишу: %1</translation>
-    </message>
-    <message>
-        <source>Scenario saved. Could not change the shortcut: %1</source>
-        <translation>Сценарий сохранён. Не удалось изменить горячую клавишу: %1</translation>
     </message>
     <message>
         <source>Could not connect to the X11 server for the global shortcut.</source>
@@ -4538,14 +4502,6 @@ Technical reason: %3</source>
         <translation>Привязки тегов: %1</translation>
     </message>
     <message>
-        <source>Scenarios: %1</source>
-        <translation>Сценарии: %1</translation>
-    </message>
-    <message>
-        <source>Scenario steps: %1</source>
-        <translation>Шаги сценариев: %1</translation>
-    </message>
-    <message>
         <source>Discovery sources: %1</source>
         <translation>Источники приложений: %1</translation>
     </message>
@@ -4578,8 +4534,8 @@ Technical reason: %3</source>
         <translation>Предварительная проверка новых путей</translation>
     </message>
     <message>
-        <source>Select the valid replacements to apply. Application IDs, arguments, tags, favorites, history, and scenario steps are preserved.</source>
-        <translation>Выберите найденные пути, которые нужно применить. Идентификаторы приложений, аргументы, теги, избранное, история и шаги сценариев сохранятся.</translation>
+        <source>Select the valid replacements to apply. Application IDs, arguments, tags, favorites and history are preserved.</source>
+        <translation>Выберите найденные пути, которые нужно применить. Идентификаторы приложений, аргументы, теги, избранное и история сохранятся.</translation>
     </message>
     <message>
         <source>Checking replacement paths…</source>
@@ -5086,8 +5042,8 @@ Technical reason: %3</source>
         <translation>Не назначено</translation>
     </message>
     <message>
-        <source>On Wayland, configure a desktop shortcut for foradeck --launch-id &lt;id&gt; or foradeck --scenario-id &lt;id&gt;.</source>
-        <translation>В Wayland назначьте системное сочетание клавиш для команды foradeck --launch-id &lt;id&gt; или foradeck --scenario-id &lt;id&gt;.</translation>
+        <source>On Wayland, configure a desktop shortcut for foradeck --launch-id &lt;id&gt;.</source>
+        <translation>В Wayland назначьте системное сочетание клавиш для команды foradeck --launch-id &lt;id&gt;.</translation>
     </message>
     <message>
         <source>Checking Steam libraries</source>
@@ -5458,8 +5414,8 @@ Technical reason: %3</source>
         <translation>Доступна новая версия: %1 (канал: %2)</translation>
     </message>
     <message>
-        <source>The GlobalShortcuts portal did not register the shortcut. Use system keyboard settings: KDE: Keyboard → Shortcuts; GNOME: Keyboard → Custom Shortcuts; Xfce: Keyboard → Application Shortcuts. Command: foradeck --overlay (quick search) or foradeck (library). For applications/scenarios use the command in their editor.</source>
-        <translation>Портал GlobalShortcuts не зарегистрировал сочетание. Используйте системные настройки клавиатуры: KDE: Клавиатура → Комбинации клавиш; GNOME: Клавиатура → Пользовательские комбинации; Xfce: Клавиатура → Комбинации клавиш приложений. Команда: foradeck --overlay (быстрый поиск) или foradeck (библиотека). Для приложений и сценариев используйте команду из их редактора.</translation>
+        <source>The GlobalShortcuts portal did not register the shortcut. Bind foradeck --overlay for quick search or foradeck for the library in your system keyboard settings. For an individual application, use the command in its editor.</source>
+        <translation>Портал GlobalShortcuts не зарегистрировал сочетание. В системных настройках клавиатуры назначьте foradeck --overlay для быстрого поиска или foradeck для библиотеки. Для отдельного приложения используйте команду из его редактора.</translation>
     </message>
     <message>
         <source>Fora.Deck shortcut</source>
@@ -5632,8 +5588,8 @@ Qt: %4
         <translation>Сбросить настройки…</translation>
     </message>
     <message>
-        <source>Restore default interface, shortcuts, sources and behavior settings? Applications, tags, scenarios, history and saved credentials will be kept. Fora.Deck will need a restart.</source>
-        <translation>Восстановить стандартные настройки интерфейса, сочетаний клавиш, источников и поведения? Приложения, теги, сценарии, история и сохранённые учётные данные останутся. Потребуется перезапуск Fora.Deck.</translation>
+        <source>Restore default interface, shortcuts, sources and behavior settings? Applications, tags, workspaces, history and saved credentials will be kept. Fora.Deck will need a restart.</source>
+        <translation>Восстановить стандартные настройки интерфейса, сочетаний клавиш, источников и поведения? Приложения, теги, рабочие пространства, история и сохранённые учётные данные останутся. Потребуется перезапуск Fora.Deck.</translation>
     </message>
     <message>
         <source>Settings reset. Restart Fora.Deck to apply the defaults. Your catalog was kept.</source>
@@ -5689,23 +5645,11 @@ Qt: %4
     </message>
     <message>
         <source>Drop a document into the window to add it to My files. To find other files by name, enable file search, save your settings and switch to Files above the results.</source>
-        <translation>Перетащите документ в окно, чтобы добавить его в «Свои файлы». Для поиска других документов по имени включите файловый поиск, сохраните настройки и выберите «Файлы» над результатами.</translation>
+        <translation>Перетащите документ в окно, чтобы добавить его в «Мои файлы». Для поиска других документов по имени включите файловый поиск, сохраните настройки и выберите «Файлы» над результатами.</translation>
     </message>
     <message>
         <source>Settings → File search</source>
         <translation>Настройки → Файловый поиск</translation>
-    </message>
-    <message>
-        <source>Launch apps in sequence</source>
-        <translation>Запускайте программы по порядку</translation>
-    </message>
-    <message>
-        <source>Create a scenario and set a delay before each launch. For example, give your local server time to start before opening a browser. Stopping a scenario leaves open apps running.</source>
-        <translation>Создайте сценарий и задайте задержку перед каждым запуском. Например, дайте локальному серверу время запуститься перед открытием браузера. При остановке сценария открытые программы продолжат работать.</translation>
-    </message>
-    <message>
-        <source>Server → 5 seconds → Browser</source>
-        <translation>Сервер → 5 секунд → Браузер</translation>
     </message>
     <message>
         <source>Reopen a project</source>
@@ -5736,8 +5680,8 @@ Qt: %4
         <translation>Настройте горячие клавиши</translation>
     </message>
     <message>
-        <source>Choose shortcuts for the library and quick search. To launch a favorite app or scenario directly, assign a shortcut in its editor.</source>
-        <translation>Задайте сочетания для библиотеки и быстрого поиска. Для запуска отдельной программы или сценария откройте редактор и назначьте горячие клавиши.</translation>
+        <source>Choose shortcuts for the library and quick search. To launch a favorite app directly, assign a shortcut in its editor.</source>
+        <translation>Задайте сочетания для библиотеки и быстрого поиска. Для запуска отдельной программы откройте её редактор и назначьте горячие клавиши.</translation>
     </message>
     <message>
         <source>Settings → Keyboard shortcuts</source>
@@ -5748,8 +5692,8 @@ Qt: %4
         <translation>Сохраните копию библиотеки</translation>
     </message>
     <message>
-        <source>A profile backup keeps your library, scenarios, workspaces and settings together. Copy your documents separately. You can reopen this tour in Settings → Quick help.</source>
-        <translation>В резервную копию профиля входят библиотека, сценарии, рабочие пространства и настройки. Сами документы скопируйте отдельно. Повторить обучение можно в разделе «Настройки → Краткая справка».</translation>
+        <source>A profile backup keeps your library, workspaces and settings together. Copy your documents separately. You can reopen this tour in Settings → Quick help.</source>
+        <translation>В резервную копию профиля входят библиотека, рабочие пространства и настройки. Сами документы скопируйте отдельно. Повторить обучение можно в разделе «Настройки → Краткая справка».</translation>
     </message>
     <message>
         <source>Settings → Profile → Back up profile…</source>
@@ -5780,10 +5724,6 @@ Qt: %4
         <translation>Пройти обучение</translation>
     </message>
     <message>
-        <source>Waiting → Delay → Launching → Success</source>
-        <translation>Ожидание → Задержка → Запуск → Успех</translation>
-    </message>
-    <message>
         <source>Restart</source>
         <translation>Перезапустить</translation>
     </message>
@@ -5800,10 +5740,6 @@ Qt: %4
         <translation>Не удалось проверить сценарий.</translation>
     </message>
     <message>
-        <source>Scenario issues</source>
-        <translation>Проблемы сценария</translation>
-    </message>
-    <message>
         <source>Files</source>
         <translation>Файлы</translation>
     </message>
@@ -5817,15 +5753,15 @@ Qt: %4
     </message>
     <message>
         <source>My files</source>
-        <translation>Свои файлы</translation>
+        <translation>Мои файлы</translation>
     </message>
     <message>
         <source>Save to My files</source>
-        <translation>Сохранить в свои файлы</translation>
+        <translation>Сохранить в «Мои файлы»</translation>
     </message>
     <message>
         <source>Remove from My files</source>
-        <translation>Убрать из своих файлов</translation>
+        <translation>Убрать из «Моих файлов»</translation>
     </message>
     <message>
         <source>File search folders</source>
@@ -5881,7 +5817,7 @@ Qt: %4
     </message>
     <message>
         <source>Folder changes take effect after Save. An empty list means all drives. The index refreshes every 15 minutes; unavailable locations are skipped. Right-click a search result to save it to My files.</source>
-        <translation>Изменения папок применяются после сохранения. Пустой список означает все диски. Индекс обновляется каждые 15 минут; недоступные папки пропускаются. Нажмите на результат правой кнопкой мыши, чтобы сохранить его в свои файлы.</translation>
+        <translation>Изменения папок применяются после сохранения. Пустой список означает все диски. Индекс обновляется каждые 15 минут; недоступные папки пропускаются. Нажмите на результат правой кнопкой мыши, чтобы сохранить его в «Мои файлы».</translation>
     </message>
     <message>
         <source>Save files from search results using the context menu. Removing a saved file keeps it on disk.</source>
@@ -5978,14 +5914,6 @@ Qt: %4
     <message>
         <source>More actions</source>
         <translation>Другие действия</translation>
-    </message>
-    <message>
-        <source>Select a scenario</source>
-        <translation>Выберите сценарий</translation>
-    </message>
-    <message>
-        <source>Delay: %1 s</source>
-        <translation>Задержка: %1 с</translation>
     </message>
     <message>
         <source>Copy launch target</source>
@@ -6712,12 +6640,8 @@ Qt: %4
         <translation>Включите файловый поиск и выберите «Файлы». Запрос *.pdf найдёт PDF-файлы, а отчёт-??.txt — файлы вида отчёт-01.txt.</translation>
     </message>
     <message>
-        <source>Arrange applications in launch order and set delays between steps. Stopping a scenario leaves opened applications running.</source>
-        <translation>Задайте порядок запуска приложений и задержки между шагами. При остановке сценария открытые приложения продолжат работать.</translation>
-    </message>
-    <message>
-        <source>Change shortcuts in Settings → Keyboard shortcuts. You can also assign one in an application or scenario editor.</source>
-        <translation>Меняйте сочетания в разделе «Горячие клавиши». Для приложения или сценария их также можно задать в редакторе.</translation>
+        <source>Change shortcuts in Settings → Keyboard shortcuts. You can also assign one in the application editor.</source>
+        <translation>Меняйте сочетания в разделе «Настройки → Горячие клавиши». Для приложения их также можно задать в его редакторе.</translation>
     </message>
     <message>
         <source>Version %1 · ForaSource</source>
@@ -6770,8 +6694,8 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Отчёт содержит пути к файлам профиля. Проверьте их перед отправкой.</translation>
     </message>
     <message>
-        <source>Backups include the library, scenarios, workspaces, history and settings, including private paths and arguments. Copy documents and plugins separately. Tokens are excluded.</source>
-        <translation>В копию входят библиотека, сценарии, рабочие пространства, история и настройки, включая личные пути и аргументы. Документы и плагины перенесите отдельно. Токены в копию не входят.</translation>
+        <source>Backups include the library, workspaces, history and settings, including private paths and arguments. Copy documents and plugins separately. Tokens are excluded.</source>
+        <translation>В копию входят библиотека, рабочие пространства, история и настройки, включая личные пути и аргументы. Документы и плагины перенесите отдельно. Токены в копию не входят.</translation>
     </message>
     <message>
         <source>If you moved a folder, review the new application paths before applying them.</source>
@@ -8050,8 +7974,8 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Включить OCR для этой папки…</translation>
     </message>
     <message>
-        <source>This smart folder changed. Reopen it in Organizer.</source>
-        <translation>Умная папка изменилась. Откройте её заново в органайзере.</translation>
+        <source>This smart folder changed. Reopen it in My files → Smart folders.</source>
+        <translation>Умная папка изменилась. Откройте её заново в разделе «Мои файлы → Умные папки».</translation>
     </message>
     <message>
         <source>Several new folders use the year %1. Review the paths and select the files yourself.</source>
@@ -8084,6 +8008,30 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
     <message>
         <source>A saved link or a checked file changed. Check the transfer again. No links were updated.</source>
         <translation>Ссылка или проверенный файл изменились. Проверьте перенос ещё раз. Все ссылки остались прежними.</translation>
+    </message>
+    <message>
+        <source>Saved</source>
+        <translation>Сохранённые</translation>
+    </message>
+    <message>
+        <source>Smart folders</source>
+        <translation>Умные папки</translation>
+    </message>
+    <message>
+        <source>Drives</source>
+        <translation>Диски</translation>
+    </message>
+    <message>
+        <source>Favorites only</source>
+        <translation>Только избранное</translation>
+    </message>
+    <message>
+        <source>No saved files yet</source>
+        <translation>Сохранённых файлов пока нет</translation>
+    </message>
+    <message>
+        <source>Remove %1 applications from the library? Application files will be kept.</source>
+        <translation>Удалить приложения из библиотеки (%1)? Файлы приложений сохранятся.</translation>
     </message>
 </context>
 <context>
@@ -10105,8 +10053,8 @@ approved terms.pdf</source>
 %2</translation>
     </message>
     <message>
-        <source>Review this extra draft in Downloads. A byte-for-byte copy was checked on another drive. Use Storage to review cleanup.</source>
-        <translation>Проверьте лишний черновик в «Загрузках». На другом диске подтверждена побайтовая копия. Перейдите в «Хранилище» для проверки перед очисткой.</translation>
+        <source>Review this extra draft in Downloads. A byte-for-byte copy was checked on another drive. Use My files → Drives to review cleanup.</source>
+        <translation>Проверьте лишний черновик в «Загрузках». На другом диске подтверждена побайтовая копия. Для проверки перед очисткой откройте «Мои файлы → Диски».</translation>
     </message>
     <message>
         <source>Check retention requirements. Consider archiving this file.</source>
@@ -10354,6 +10302,10 @@ References · %2   %3</source>
     <message>
         <source>Remove “%1”? The files will stay in place.</source>
         <translation>Убрать папку «%1»? Файлы останутся на своих местах.</translation>
+    </message>
+    <message>
+        <source>Attachments and reports</source>
+        <translation>Вложения и отчёты</translation>
     </message>
 </context>
 <context>
@@ -10943,6 +10895,42 @@ References · %2   %3</source>
     <message>
         <source>Saved measurements keep paths, sizes, timestamps and IDs for files and folders locally. The 32 most recent measurements are retained.</source>
         <translation>Локальная история хранит пути, размеры, даты и идентификаторы файлов и папок за последние 32 замера.</translation>
+    </message>
+    <message>
+        <source>Used</source>
+        <translation>Занято</translation>
+    </message>
+    <message>
+        <source>Free</source>
+        <translation>Свободно</translation>
+    </message>
+    <message>
+        <source>Total</source>
+        <translation>Всего</translation>
+    </message>
+    <message>
+        <source>Share</source>
+        <translation>Доля</translation>
+    </message>
+    <message>
+        <source>Up</source>
+        <translation>На уровень выше</translation>
+    </message>
+    <message>
+        <source>Show more folders · %1</source>
+        <translation>Показать ещё папки · %1</translation>
+    </message>
+    <message>
+        <source>Double-click a folder or press Enter to explore it.</source>
+        <translation>Дважды нажмите на папку или нажмите Enter, чтобы посмотреть размеры подпапок.</translation>
+    </message>
+    <message>
+        <source>Open in Drives</source>
+        <translation>Открыть в разделе «Диски»</translation>
+    </message>
+    <message>
+        <source>%1 available to this account</source>
+        <translation>Доступно для этой учётной записи · %1</translation>
     </message>
 </context>
 <context>

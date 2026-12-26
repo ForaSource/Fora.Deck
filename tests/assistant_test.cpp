@@ -16,6 +16,7 @@
 #include <QUuid>
 
 #include "ai_cloud.h"
+#include "ai_review.h"
 #include "ai_service.h"
 #include "Database.h"
 #include "DesktopService.h"
@@ -256,6 +257,19 @@ private slots:
         QTest::addColumn<QString>("provider");
         QTest::newRow("openai") << QString("openai");
         QTest::newRow("anthropic") << QString("anthropic");
+    }
+
+    void cloud_offers_workspaces_for_application_groups() {
+        fixture f;
+        QTRY_VERIFY(f.service.is_ready());
+        QVERIFY(!f.add_fixture().isEmpty());
+        f.enable({"apps.read", "automation.edit", "workspaces.edit", "scenarios.edit"});
+        auto &cloud = f.assistant.cloud();
+        QVERIFY(cloud.prepare("task", "Group the selected applications"));
+        QVERIFY(cloud.pending->payload.contains("foradeck_add_workspace"));
+        QVERIFY(!cloud.pending->payload.contains("foradeck_add_scenario"));
+        cloud.cancel();
+        QCOMPARE(ai_review::summary({{"section", "scenarios"}}), QCoreApplication::translate("AiReview", "Workspaces"));
     }
 
     void automation_proposals_preserve_readiness_and_redact_targets() {

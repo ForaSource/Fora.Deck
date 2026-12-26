@@ -36,6 +36,7 @@
 #include "browser_import.h"
 #include "DesktopService.h"
 #include "editors.h"
+#include "LibraryViews.h"
 #include "PathHelpers.h"
 #include "PluginPresentation.h"
 #include "UiHelpers.h"
@@ -221,25 +222,6 @@ QDialogButtonBox *dialog_buttons(QPushButton *primary) {
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     buttons->addButton(primary, QDialogButtonBox::AcceptRole);
     return buttons;
-}
-
-QFrame *empty_card(const QString &title, const QString &hint, const QString &icon_name) {
-    auto *card = new QFrame;
-    card->setProperty("card", true);
-    auto *layout = new QVBoxLayout(card);
-    layout->setContentsMargins(20, 20, 20, 20);
-    layout->addStretch();
-    auto *symbol = new QLabel;
-    symbol->setPixmap(appearance::icon(icon_name).pixmap(36, 36));
-    layout->addWidget(symbol, 0, Qt::AlignHCenter);
-    auto *heading = label(title, "subheading");
-    heading->setAlignment(Qt::AlignCenter);
-    layout->addWidget(heading);
-    auto *description = label(hint, "muted");
-    description->setAlignment(Qt::AlignCenter);
-    layout->addWidget(description);
-    layout->addStretch();
-    return card;
 }
 
 class PlacementPreview final : public QWidget {
@@ -1847,7 +1829,6 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     auto *layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(10);
-    layout->addWidget(label(QCoreApplication::translate("Workspaces", "Workspaces"), "heading"));
     layout->addWidget(label(
         QCoreApplication::translate("Workspaces", "Open a group of applications, files, folders and links together."),
         "muted"));
@@ -1859,6 +1840,11 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     header->addWidget(create);
     header->addWidget(capture);
     header->addWidget(record);
+    // A launch requested through an existing profile shortcut or CLI must remain cancellable.
+    auto *stop_sequence = button(QCoreApplication::translate("Workspaces", "Cancel run"), "quiet", "stop");
+    stop_sequence->setObjectName("cancel_sequence");
+    header->addWidget(stop_sequence);
+    QObject::connect(stop_sequence, &QPushButton::clicked, service, &DesktopService::cancel_scenario);
     layout->addLayout(header);
     auto *limitation = label({}, "muted");
     layout->addWidget(limitation);
@@ -1866,13 +1852,23 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
         QCoreApplication::translate("Workspaces", "No workspaces yet"),
         QCoreApplication::translate("Workspaces", "Start with an empty workspace or capture the windows already open."),
         "workspaces");
-    layout->addWidget(empty, 1);
+    layout->addWidget(empty, 1, Qt::AlignTop);
     auto *list = table(
         {QCoreApplication::translate("Workspaces", "Name"), QCoreApplication::translate("Workspaces", "Resources")},
         QCoreApplication::translate("Workspaces", "Saved workspaces"));
     const auto minimum_table_height = appearance::scaled(service->settings, 96);
-    list->setMinimumHeight(minimum_table_height);
-    layout->addWidget(list, 2);
+    list->setObjectName("workspace_projects");
+    const auto fit_projects = [=] {
+        const int rows = qBound(1, list->topLevelItemCount(), 5);
+        const int row_height = qMax(list->sizeHintForRow(0), list->fontMetrics().height() + 10);
+        list->setFixedHeight(list->header()->sizeHint().height() + rows * row_height + 2 * list->frameWidth() + 4);
+    };
+    QObject::connect(service, &DesktopService::appearance_changed, list, fit_projects, Qt::QueuedConnection);
+    layout->addWidget(list);
+    auto *divider = new QFrame;
+    divider->setObjectName("settings_divider");
+    divider->setFixedHeight(1);
+    layout->addWidget(divider);
     auto *workspace_title = label({}, "subheading");
     layout->addWidget(workspace_title);
     auto *action_panel = new QWidget;
@@ -1900,6 +1896,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
         {QCoreApplication::translate("Workspaces", "Resource"), QCoreApplication::translate("Workspaces", "Status")},
         QCoreApplication::translate("Workspaces", "Selected workspace resources"));
     resources->setMinimumHeight(minimum_table_height);
+    resources->setTextElideMode(Qt::ElideMiddle);
     tabs->addTab(resources, QCoreApplication::translate("Workspaces", "Resources"));
     auto *last_run = new QWidget;
     auto *run_layout = new QVBoxLayout(last_run);
@@ -1997,6 +1994,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     const auto sync_controls = [=] {
         const auto locked = !service->is_ready() || service->profile_busy() || service->restart_required();
         const auto busy = runs->active() || runs->capturing() || service->is_scenario_active();
+        stop_sequence->setVisible(service->is_scenario_active());
         create->setEnabled(!locked && !busy);
         record->setEnabled(create->isEnabled());
         capture->setEnabled(create->isEnabled() && runs->desktop().can_capture);
@@ -2067,6 +2065,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
         const bool has_report = !runs->report().isEmpty();
         empty->setVisible(!has_workspaces && !has_report);
         list->setVisible(has_workspaces);
+        divider->setVisible(has_workspaces);
         action_panel->setVisible(has_workspaces && !runs->active());
         workspace_title->setVisible(selected() && !runs->active());
         tabs->setVisible(has_workspaces || has_report);
@@ -2084,6 +2083,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
         }
         if (!list->currentItem())
             list->setCurrentItem(list->topLevelItem(0));
+        fit_projects();
         sync_panels();
         show_selected();
     };

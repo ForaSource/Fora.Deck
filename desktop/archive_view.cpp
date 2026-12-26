@@ -385,6 +385,7 @@ struct job_state {
 
 class ArchiveView final : public QWidget {
     DesktopService &service;
+    QVBoxLayout *column = new QVBoxLayout(this);
     QComboBox *mode;
     QComboBox *source;
     QLineEdit *target;
@@ -503,6 +504,7 @@ class ArchiveView final : public QWidget {
         const bool populated = !active && report.ready() && !report.entries.isEmpty();
         filter->setVisible(populated);
         table->setVisible(populated);
+        column->setStretch(column->count() - 1, populated ? 0 : 1);
         selected_item->setVisible(populated);
         details->setVisible(!active && !report.warnings.isEmpty());
         const bool folders_only = !active && report.ready() && report.folders_only();
@@ -1011,11 +1013,10 @@ void ArchiveView::update_availability() {
 }
 
 ArchiveView::ArchiveView(DesktopService &service, QWidget *parent) : QWidget(parent), service(service) {
-    auto *layout = new QVBoxLayout(this);
+    auto *layout = column;
     layout->setContentsMargins(2, 4, 2, 8);
     layout->setSpacing(8);
     auto *header = new AdaptiveToolbar;
-    header->addWidget(label(QCoreApplication::translate("Fora.Deck", "Archives"), "heading"), 1);
     mode = new QComboBox;
     mode->setObjectName("archive_mode");
     mode->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Archive operation"));
@@ -1156,7 +1157,7 @@ ArchiveView::ArchiveView(DesktopService &service, QWidget *parent) : QWidget(par
     relocate_files->setObjectName("archive_relocate_files");
     actions->addWidget(relocate_files);
     layout->addLayout(actions);
-    layout->setAlignment(Qt::AlignTop);
+    layout->addStretch();
 
     connect(preferences, &QPushButton::clicked, this, &ArchiveView::edit_folders);
     connect(review_updates, &QPushButton::clicked, this, &ArchiveView::review_reference);

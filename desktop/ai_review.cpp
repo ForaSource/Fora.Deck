@@ -35,7 +35,7 @@ QString field_name(const QString &key) {
         {"favorites", QCoreApplication::translate("AiReview", "Favorites")},
         {"running", QCoreApplication::translate("AiReview", "Running applications")},
         {"workspaces", QCoreApplication::translate("AiReview", "Workspaces")},
-        {"scenarios", QCoreApplication::translate("AiReview", "Scenarios")},
+        {"scenarios", QCoreApplication::translate("AiReview", "Workspaces")},
         {"my_files", QCoreApplication::translate("AiReview", "My files")},
         {"plugins", QCoreApplication::translate("AiReview", "Plugins")},
         {"settings", QCoreApplication::translate("AiReview", "Settings")},

@@ -26,6 +26,7 @@
 #include <QStandardItemModel>
 #include <QStyledItemDelegate>
 #include <QStyleOptionViewItem>
+#include <QTabBar>
 #include <QTranslator>
 #include <QTreeWidget>
 #include <QtTest>
@@ -355,12 +356,15 @@ private slots:
         QCOMPARE(input->text(), "narrow-search.txt");
         toggle->click();
         const auto buttons = sidebar->findChildren<QPushButton *>();
-        const auto organizer = std::ranges::find_if(buttons, [](const auto *button) {
-            return button->property("navigation_section").toString() == "organizer";
-        });
-        QVERIFY(organizer != buttons.end());
-        (*organizer)->click();
+        const auto files = std::ranges::find_if(
+            buttons, [](const auto *button) { return button->property("navigation_section").toString() == "files"; });
+        QVERIFY(files != buttons.end());
+        (*files)->click();
+        auto *tabs = desktop.window->findChild<QTabBar *>("my_files_tabs");
+        QVERIFY(tabs && tabs->isVisible());
+        QTest::keyClick(tabs, Qt::Key_Right);
         QCOMPARE(service.section(), "organizer");
+        QVERIFY((*files)->isChecked());
         QTRY_VERIFY(!sidebar->isVisible() && !toggle->isChecked());
         desktop.window->resize(1700, 900);
         QTRY_VERIFY(!toggle->isVisible() && sidebar->isVisible());

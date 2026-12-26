@@ -10,6 +10,7 @@ class DesktopService;
 class QLineEdit;
 class QWidget;
 class WorkspaceWindowBackend;
+struct ui_context;
 
 class SystemMonitor final : public QObject {
     Q_OBJECT
@@ -19,7 +20,8 @@ public:
     explicit SystemMonitor(DesktopService &service, std::unique_ptr<WorkspaceWindowBackend> backend);
     ~SystemMonitor() override;
 
-    QWidget *create_page(QWidget *parent);
+    QWidget *create_page(QWidget *parent, const ui_context *context = nullptr);
+    bool showing_applications() const;
     QLineEdit *visible_filter() const;
     bool set_history_minutes(int minutes);
     void set_observing(bool enabled);
@@ -35,6 +37,7 @@ public:
 
 signals:
     void updated();
+    void applications_changed();
 
 private:
     class State;

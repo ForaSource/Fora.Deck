@@ -272,10 +272,8 @@ bool AiCloud::prepare(const QString &mode, const QString &task) {
                 offer("assign_tags");
                 offer("edit_app");
                 offer("launch");
-                if (access.allows("automation.edit")) {
+                if (access.allows("automation.edit"))
                     offer("add_workspace");
-                    offer("add_scenario");
-                }
             }
             if (access.allows("targets.edit"))
                 offer("add_app");

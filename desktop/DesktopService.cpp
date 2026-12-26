@@ -45,7 +45,8 @@ bool current_collection(const catalog_snapshot &catalog, const saved_filter &exp
 }
 
 QString stale_collection() {
-    return QCoreApplication::translate("Fora.Deck", "This smart folder changed. Reopen it in Organizer.");
+    return QCoreApplication::translate("Fora.Deck",
+                                       "This smart folder changed. Reopen it in My files → Smart folders.");
 }
 
 catalog_write_check check_collection(const saved_filter &original) {
@@ -827,7 +828,11 @@ QFuture<DesktopService::file_details> DesktopService::inspect_selected_file() co
 }
 
 void DesktopService::navigate(const QString &section, const QString &tag) {
-    navigate_tags(section, tag.isEmpty() ? QStringList{} : QStringList{tag});
+    // Keep earlier external navigation commands pointing to the merged pages.
+    navigate_tags(section == "running"     ? QStringLiteral("system_monitor")
+                  : section == "scenarios" ? QStringLiteral("workspaces")
+                                           : section,
+                  tag.isEmpty() ? QStringList{} : QStringList{tag});
 }
 
 void DesktopService::navigate_tags(const QString &section, const QStringList &tags) {
@@ -1035,7 +1040,8 @@ void DesktopService::apply_filter(const saved_filter &record) {
         return;
     }
     set_searching_files(false);
-    navigate(record.section, record.tag);
+    // A saved running filter still needs the library query, tag and sort order.
+    navigate_tags(record.section, record.tag.isEmpty() ? QStringList{} : QStringList{record.tag});
     filter.set_query(record.query);
     filter.set_sort_mode(record.sort_mode, record.sort_order);
 }

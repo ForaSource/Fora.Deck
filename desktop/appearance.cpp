@@ -539,6 +539,12 @@ void appearance::apply(const QSettings &settings) {
         QTextEdit#inspector_application_path:focus { border-color: %16; border-radius: 5px; }
         QDialog[fit_content="true"] QPlainTextEdit#application_aliases { background: %5; border: 2px solid @input_border@; border-radius: 8px; padding: 2px 4px; selection-background-color: %7; }
         QDialog[fit_content="true"] QPlainTextEdit#application_aliases:focus { border-color: %16; }
+        QTabBar[section_tabs="true"]::tab { background: transparent; color: %4; border: 2px solid transparent; border-bottom-color: %6; padding: 7px 14px; min-height: %10px; }
+        QTabBar[section_tabs="true"]::tab:hover { color: %1; background: %17; }
+        QTabBar[section_tabs="true"]::tab:selected { color: %1; background: %7; border-bottom-color: %16; font-weight: 600; }
+        QTabBar[section_tabs="true"][keyboard_focus="true"]::tab:selected:focus { border-color: %16; }
+        QTabBar[section_tabs="true"]::scroller { width: 2em; }
+        QTabBar[section_tabs="true"] QToolButton { padding: 0; min-width: 0; min-height: 0; }
         QTabWidget#workspaces_tabs::pane, QTabWidget#storage_results::pane { border: 0; background: transparent; }
         QTabBar#shortcut_tabs::tab, QTabBar#workspace_report_tabs::tab { background: transparent; color: %4; border: 1px solid transparent; border-radius: 8px; padding: 8px 12px; margin-right: 8px; min-height: %10px; }
         QTabBar#shortcut_tabs::tab:last, QTabBar#workspace_report_tabs::tab:last { margin-right: 0; }
@@ -636,8 +642,8 @@ void appearance::apply(const QSettings &settings) {
         QToolButton#notification_dismiss:hover { background: %7; }
         QToolButton#notification_dismiss:pressed { background: %3; }
         QToolButton#notification_dismiss[keyboard_focus="true"]:focus { border-color: %16; }
-        QProgressBar#workspace_progress, QProgressBar#storage_usage { background: %5; border: none; border-radius: 4px; }
-        QProgressBar#workspace_progress::chunk, QProgressBar#storage_usage::chunk { background: #F16647; border-radius: 4px; }
+        QProgressBar#workspace_progress { background: %5; border: none; border-radius: 4px; }
+        QProgressBar#workspace_progress::chunk { background: #F16647; border-radius: 4px; }
         QProgressBar#notification_progress { background: %3; border: none; border-radius: 2px; }
         QProgressBar#notification_progress::chunk { background: #F16647; border-radius: 2px; }
         QFrame#discovery_panel { background: %3; border: 1px solid %6; border-radius: 12px; }

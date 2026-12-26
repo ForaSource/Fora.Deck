@@ -918,6 +918,26 @@ void PluginPresentationTest::layout_preserves_host_items_and_restores_defaults()
     QCOMPARE(layout->itemAt(2)->widget(), results);
     QCOMPARE(layout->stretch(2), 2);
     QCOMPARE(layout->spacing(), 6);
+
+    QWidget sidebar;
+    auto *links = new QVBoxLayout(&sidebar);
+    QList<PluginPresentation::RegionSlot> items;
+    for (const auto *id : {"library", "running", "files", "workspaces"}) {
+        links->addWidget(new QPushButton(id));
+        items.append({id, links->itemAt(links->count() - 1)});
+    }
+    presentation.apply_region("navigation", &sidebar, items);
+    const QJsonArray original_slots{"files", "scenarios", "running", "favorites", "workspaces", "library"};
+    QVERIFY(presentation
+                .publish("example", "ui.regions.publishLayout",
+                         {{"region", "navigation"}, {"layout", QJsonObject{{"order", original_slots}}}})
+                .contains("result"));
+    presentation.choose_region("navigation", "example");
+    QCOMPARE(links->itemAt(0), items[2].item);
+    QCOMPARE(links->itemAt(3), items[0].item);
+    presentation.remove("example");
+    for (int i = 0; i < items.size(); ++i)
+        QCOMPARE(links->itemAt(i), items[i].item);
 }
 
 void PluginPresentationTest::theme_excludes_protected_controls_and_child_windows() {
@@ -1558,12 +1578,12 @@ void PluginPresentationTest::theme_colors_icons_and_replaces_branding() {
     window.show();
     auto *presentation = service.findChild<PluginPresentation *>();
     QPushButton *navigation = nullptr;
-    QPushButton *favorites = nullptr;
+    QPushButton *files = nullptr;
     for (auto *button : window.findChildren<QPushButton *>()) {
         if (button->property("navigation_section").toString() == "library")
             navigation = button;
-        if (button->property("navigation_section").toString() == "favorites")
-            favorites = button;
+        if (button->property("navigation_section").toString() == "files")
+            files = button;
     }
     auto *tray = window.findChild<QSystemTrayIcon *>();
     auto *wordmark = window.findChild<QLabel *>("brand_wordmark");
@@ -1575,7 +1595,7 @@ void PluginPresentationTest::theme_colors_icons_and_replaces_branding() {
     const QJsonObject icons{
         {"color", "#e0a020"}, {"selectedColor", "#ab127d"}, {"colors", QJsonObject{{"settings", "#3276de"}}}};
     const QJsonObject branding{{"mark", "forasource"}, {"color", "#209040"}, {"wordmarkDotColor", "#caf012"}};
-    QVERIFY(navigation && favorites && tray && wordmark && mark && settings_action);
+    QVERIFY(navigation && files && tray && wordmark && mark && settings_action);
     const auto original_icon = window.windowIcon().pixmap(32, 32).toImage();
     const auto original_button = navigation->grab().toImage();
     const auto contains_color = [](const QImage &image, const QColor &color) {
@@ -1592,7 +1612,7 @@ void PluginPresentationTest::theme_colors_icons_and_replaces_branding() {
     QCOMPARE(mark->pixmap().toImage(), window.windowIcon().pixmap(mark->size()).toImage());
     QVERIFY(wordmark->text().contains("#caf012"));
     QVERIFY(contains_color(navigation->grab().toImage(), QColor("#ab127d")));
-    QVERIFY(contains_color(favorites->grab().toImage(), QColor("#e0a020")));
+    QVERIFY(contains_color(files->grab().toImage(), QColor("#e0a020")));
     QVERIFY(contains_color(settings_action->icon().pixmap(32, 32).toImage(), QColor("#3276de")));
     const QJsonObject invalid_branding{{"mark", "../mark.svg"}};
     QVERIFY(publish({{"branding", invalid_branding}}).contains("error"));

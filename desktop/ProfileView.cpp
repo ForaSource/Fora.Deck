@@ -41,8 +41,6 @@ QString manifest_summary(const profile_manifest &manifest) {
         {"application_alias", QCoreApplication::translate("Fora.Deck", "Search aliases: %1")},
         {"saved_filter", QCoreApplication::translate("Fora.Deck", "Saved filters: %1")},
         {"application_tags", QCoreApplication::translate("Fora.Deck", "Tag assignments: %1")},
-        {"desktop_scenario", QCoreApplication::translate("Fora.Deck", "Scenarios: %1")},
-        {"desktop_scenario_step", QCoreApplication::translate("Fora.Deck", "Scenario steps: %1")},
         {"workspace", QCoreApplication::translate("Workspaces", "Workspaces (%1)")},
         {"workspace_item", QCoreApplication::translate("Workspaces", "Workspace resources (%1)")},
         {"workspace_window", QCoreApplication::translate("Workspaces", "Saved window placements (%1)")},
@@ -53,6 +51,8 @@ QString manifest_summary(const profile_manifest &manifest) {
         if (manifest.counts.contains(key))
             lines.append(text.arg(manifest.counts.value(key)));
     for (auto it = manifest.counts.cbegin(); it != manifest.counts.cend(); ++it) {
+        if (it.key() == "desktop_scenario" || it.key() == "desktop_scenario_step")
+            continue;
         bool displayed = false;
         for (const auto &entity : entities)
             displayed = displayed || entity.first == it.key();
@@ -140,8 +140,8 @@ void select_root_recovery(const ui_context &context, QWidget *const parent, QStr
     prepare_dialog(dialog, context, {1040, 600}, {640, 400});
     auto *layout = new QVBoxLayout(dialog);
     layout->addWidget(label(QCoreApplication::translate(
-        "Fora.Deck", "Select the valid replacements to apply. Application IDs, arguments, tags, favorites, history, "
-                     "and scenario steps are preserved.")));
+        "Fora.Deck", "Select the valid replacements to apply. Application IDs, arguments, tags, favorites and history "
+                     "are preserved.")));
     if (transferred) {
         layout->addWidget(
             label(QCoreApplication::translate("Fora.Deck", "Only checked files from this transfer are eligible. Choose "
@@ -497,9 +497,9 @@ QWidget *profile_view(const ui_context &context, QWidget *const parent) {
                             "caption"));
     settings_section(layout, QCoreApplication::translate("Fora.Deck", "Complete profile backup"));
     layout->addWidget(label(
-        QCoreApplication::translate(
-            "Fora.Deck", "Backups include the library, scenarios, workspaces, history and settings, including private "
-                         "paths and arguments. Copy documents and plugins separately. Tokens are excluded."),
+        QCoreApplication::translate("Fora.Deck",
+                                    "Backups include the library, workspaces, history and settings, including private "
+                                    "paths and arguments. Copy documents and plugins separately. Tokens are excluded."),
         "muted"));
     auto *backup = button(QCoreApplication::translate("Fora.Deck", "Back up profile…"), nullptr, "export");
     auto *restore = button(QCoreApplication::translate("Fora.Deck", "Restore profile…"), nullptr, "import");

@@ -287,6 +287,8 @@ public:
 };
 
 class ApplicationDelegate : public QStyledItemDelegate {
+    DesktopService *running_service = nullptr;
+
     static int scaled_size(const QStyleOptionViewItem &option, const int size) {
         return qRound(size * qMax(14, option.font.pixelSize()) / 14.0);
     }
@@ -348,7 +350,8 @@ class ApplicationDelegate : public QStyledItemDelegate {
     }
 
 public:
-    using QStyledItemDelegate::QStyledItemDelegate;
+    explicit ApplicationDelegate(QObject *parent, DesktopService *running_service = nullptr)
+        : QStyledItemDelegate(parent), running_service(running_service) {}
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
         if (index.isValid() && index.flags() == Qt::NoItemFlags && parent()->property("file_workspace").toBool())
             return index.data(Qt::SizeHintRole).toSize();
@@ -361,6 +364,19 @@ public:
     }
     bool editorEvent(QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option,
                      const QModelIndex &index) override {
+        if (running_service && index.column() == 0 && event->type() == QEvent::MouseButtonRelease) {
+            const auto *mouse = static_cast<QMouseEvent *>(event);
+            const auto offset = mouse->position().x() - option.rect.left();
+            if (mouse->button() == Qt::LeftButton && offset >= scaled_size(option, 4) &&
+                offset < scaled_size(option, 36)) {
+                const auto id = index.data(LibraryModel::id_role).toLongLong();
+                if (const auto *record = running_service->model.find(id); record && record->running &&
+                                                                          !running_service->profile_busy() &&
+                                                                          !running_service->restart_required())
+                    running_service->set_application_favorite(id, !record->favorite);
+                return true;
+            }
+        }
         if (auto *view = qobject_cast<QListView *>(parent()); view && event->type() == QEvent::MouseButtonRelease) {
             const auto *mouse = static_cast<QMouseEvent *>(event);
             if (view->property("file_workspace").toBool() && mouse->button() == Qt::LeftButton) {
@@ -552,6 +568,10 @@ public:
                     QFontMetrics(name_font).elidedText(index.data().toString(), Qt::ElideRight, text_rect.width()));
         } else if (index.column() == 1) {
             paint_tags(painter, option, text_rect, index.data(LibraryModel::tags_role).toStringList());
+        } else if (running_service) {
+            painter->drawText(
+                text_rect, Qt::AlignVCenter | Qt::AlignRight,
+                option.fontMetrics.elidedText(index.data().toString(), Qt::ElideRight, text_rect.width()));
         } else {
             if (parent()->property("file_workspace").toBool()) {
                 const bool available = index.data(LibraryModel::available_role).toBool();
@@ -685,7 +705,7 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         item->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         item->setProperty("sidebar_link", true);
         item->setMinimumHeight(appearance::scaled(service->settings, 36));
-        item->setChecked(section == service->section() && service->tag().isEmpty());
+        item->setChecked(section == navigation_section(service->section()) && service->tag().isEmpty());
         group->addButton(item);
         QObject::connect(item, &QPushButton::clicked, widget, [=] { service->navigate(section); });
         return item;
@@ -694,19 +714,12 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
     const QList<QStringList> links{
         {"overview", QCoreApplication::translate("Fora.Deck", "Overview"), "overview"},
         {"library", QCoreApplication::translate("Fora.Deck", "Library"), "library"},
-        {"favorites", QCoreApplication::translate("Fora.Deck", "Favorites"), "favorite"},
-        {"running", QCoreApplication::translate("Fora.Deck", "Running applications"), "running"},
-        {"system_monitor", QCoreApplication::translate("SystemMonitor", "System activity"), "activity"},
-        {"organizer", QCoreApplication::translate("Fora.Deck", "Organizer"), "folder"},
-        {"files", QCoreApplication::translate("Fora.Deck", "My files"), "saved_file"},
-        {"storage", QCoreApplication::translate("Fora.Deck", "Storage"), "database"},
-        {"archive", QCoreApplication::translate("Fora.Deck", "Archives"), "lock"},
-        {"scenarios", QCoreApplication::translate("Fora.Deck", "Scenarios"), "scenarios"},
+        {"system_monitor", QCoreApplication::translate("SystemMonitor", "Running"), "activity"},
+        {"files", QCoreApplication::translate("Fora.Deck", "My files"), "folder"},
         {"workspaces", QCoreApplication::translate("Workspaces", "Workspaces"), "workspaces"},
         {"plugins", QCoreApplication::translate("Fora.Deck", "Plugins"), "plugin"}};
     for (const auto &link : links) {
-        if (link[0] == "running" || link[0] == "organizer" || link[0] == "storage" || link[0] == "scenarios" ||
-            link[0] == "plugins")
+        if (link[0] == "plugins")
             layout->addSpacing(7);
         auto *item = section_button(link[0], link[1], link[2]);
         if (link[0] == "library") {
@@ -724,8 +737,9 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         layout->addWidget(item);
         if (link[0] == "plugins" && presentation)
             presentation->apply_palette(item);
-        if (link[0] != "plugins")
-            region_items.append({link[0], layout->itemAt(layout->count() - 1)});
+        if (link[0] != "plugins" && link[0] != "overview")
+            region_items.append({link[0] == "system_monitor" ? QStringLiteral("running") : link[0],
+                                 layout->itemAt(layout->count() - 1)});
     }
     if (presentation) {
         // Keep plugin links outside the reorderable built-in slots and preserve focus on unchanged links.
@@ -885,9 +899,9 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
                      });
     QObject::connect(service, &DesktopService::navigation_changed, widget, [=] {
         group->setExclusive(false);
+        const auto active = navigation_section(service->section());
         for (auto *item : group->buttons())
-            item->setChecked(service->tag().isEmpty() &&
-                             item->property("navigation_section").toString() == service->section());
+            item->setChecked(service->tag().isEmpty() && item->property("navigation_section").toString() == active);
         group->setExclusive(true);
         const QSignalBlocker blocker(tags);
         for (int row = 0; row < tags->count(); ++row) {
@@ -1018,23 +1032,17 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
     auto *service = static_cast<DesktopService *>(context.service);
     auto *widget = new QWidget(parent);
     auto *layout = new QVBoxLayout(widget);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(10);
     auto *heading = new AdaptiveToolbar;
-    heading->addWidget(label(QCoreApplication::translate("Fora.Deck", "My files"), "heading"), 1);
     auto *add = action_button(context.actions.value("add_items"));
+    add->setObjectName("saved_files_add");
+    add->setProperty("primary", true);
     heading->addWidget(add);
-    const auto show_add = [=] {
-        auto *toolbar_add = context.window->findChild<QWidget *>("contextual_add");
-        add->setVisible(!toolbar_add || !toolbar_add->isVisibleTo(context.window));
-    };
-    QObject::connect(service, &DesktopService::navigation_changed, widget, show_add, Qt::QueuedConnection);
-    QTimer::singleShot(0, widget, show_add);
     layout->addLayout(heading);
-    layout->addWidget(label(
-        QCoreApplication::translate(
-            "Fora.Deck", "Use Add or save a file from the search result menu. Removing a saved file keeps it on disk."),
-        "muted"));
     auto *list = new QTreeWidget;
     list->setObjectName("my_files_list");
+    list->setProperty("workspace_table", true);
     list->setItemDelegateForColumn(1, new SavedPathDelegate(list));
     list->setUniformRowHeights(true);
     list->setAccessibleName(QCoreApplication::translate("Fora.Deck", "My files"));
@@ -1051,13 +1059,26 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
         if (service->section() == "files")
             service->select_file(selected_file());
     });
+    auto *empty = empty_card(
+        QCoreApplication::translate("Fora.Deck", "No saved files yet"),
+        QCoreApplication::translate(
+            "Fora.Deck", "Use Add or save a file from the search result menu. Removing a saved file keeps it on disk."),
+        "saved_file");
+    empty->setObjectName("saved_files_empty");
+    layout->addWidget(empty, 1, Qt::AlignTop);
     layout->addWidget(list, 1);
+    list->hide();
+    auto *tools_panel = new QWidget;
+    tools_panel->hide();
     auto sequence = std::make_shared<quint64>(0);
     const auto reload = [=] {
         const auto request = ++*sequence;
         const auto display = [=](const QVector<file_match> &entries) {
             if (request != *sequence || service->section() != "files")
                 return;
+            empty->setVisible(entries.isEmpty());
+            list->setVisible(!entries.isEmpty());
+            tools_panel->setVisible(!entries.isEmpty());
             const auto selected_path = selected_file();
             const auto update_status = [list](QTreeWidgetItem *item, const file_match &entry) {
                 item->setData(0, LibraryModel::available_role, entry.available);
@@ -1089,6 +1110,7 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
             QTreeWidgetItem *selected = nullptr;
             for (const auto &entry : entries) {
                 auto *item = new QTreeWidgetItem(QStringList{QString{}, QDir::toNativeSeparators(entry.path)});
+                item->setIcon(0, appearance::icon("file"));
                 item->setData(0, Qt::UserRole, entry.path);
                 update_status(item, entry);
                 item->setToolTip(0, entry.path);
@@ -1147,7 +1169,8 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
         if (!service->profile_busy() && !service->restart_required())
             open(item->data(0, Qt::UserRole).toString());
     });
-    layout->addLayout(tools);
+    tools_panel->setLayout(tools);
+    layout->addWidget(tools_panel);
     if (service->section() == "files")
         reload();
     apply_plugin_region(service, "my_files", widget,
@@ -1209,8 +1232,6 @@ QWidget *search_bar(const ui_context &context, QWidget *const parent) {
     });
     search->synchronize_search = [=] {
         timer->stop();
-        if (service->section() == "scenarios")
-            service->navigate("library");
         service->filter.set_query(search->text());
     };
     for (const auto &id : {"launch", "new_instance", "open_folder", "copy_path", "remove_application"})
@@ -1390,6 +1411,21 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
     header->addWidget(heading);
     auto *count = label({}, "muted");
     header->addWidget(count, 1);
+    auto *favorites_only = new SelectionButton(QString{});
+    favorites_only->setObjectName("file_favorites_only");
+    favorites_only->setProperty("icon_only", true);
+    favorites_only->setProperty("quiet", true);
+    favorites_only->setProperty("appearance_icon", "favorite");
+    favorites_only->setIcon(appearance::icon("favorite"));
+    favorites_only->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Favorites only"));
+    favorites_only->setToolTip(favorites_only->accessibleName());
+    header->addWidget(favorites_only);
+    QObject::connect(favorites_only, &QPushButton::clicked, widget,
+                     [=](bool checked) { service->navigate_tags(checked ? "favorites" : "library", service->tags()); });
+    QObject::connect(service, &DesktopService::navigation_changed, widget, [=] {
+        favorites_only->setChecked(service->section() == "favorites");
+        favorites_only->setVisible(!service->active_collection());
+    });
     auto *sort = search_choice();
     sort->addItems(
         {QCoreApplication::translate("Fora.Deck", "Recommended"), QCoreApplication::translate("Fora.Deck", "By name"),
@@ -1674,6 +1710,13 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
         view_group->addAction(action);
     }
     (service->settings.value("library/view", 0).toInt() > 0 ? cards_action : list_action)->setChecked(true);
+    auto *favorites_only = library_menu->addAction(QCoreApplication::translate("Fora.Deck", "Favorites only"));
+    favorites_only->setObjectName("library_favorites_only");
+    favorites_only->setCheckable(true);
+    QObject::connect(favorites_only, &QAction::triggered, widget,
+                     [=](bool checked) { service->navigate_tags(checked ? "favorites" : "library", service->tags()); });
+    QObject::connect(service, &DesktopService::navigation_changed, widget,
+                     [=] { favorites_only->setChecked(service->section() == "favorites"); });
     library_menu->addSeparator();
     for (const auto &id : {"library_health", "refresh_availability", "discover", "undo_removal"})
         library_menu->addAction(context.actions.value(id));
@@ -1692,14 +1735,8 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     view->setObjectName("application_list");
     view->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Applications"));
     view->setModel(&service->filter);
-    view->setItemDelegate(new ApplicationDelegate(view));
-    view->setRootIsDecorated(false);
-    view->setUniformRowHeights(true);
-    view->setAllColumnsShowFocus(true);
-    view->setSelectionBehavior(QAbstractItemView::SelectRows);
+    setup_application_rows(*view);
     view->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    view->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    view->setMouseTracking(true);
     view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     view->header()->setStretchLastSection(false);
     view->header()->setMinimumSectionSize(70);
@@ -1884,6 +1921,8 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     selection_tools->addWidget(bulk_remove);
     root->addLayout(selection_tools);
     const auto synchronize_selection = [=] {
+        if (service->section() == "system_monitor")
+            return;
         QVector<qint64> ids;
         for (const auto &index : view->selectionModel()->selectedIndexes())
             if (index.column() == 0)
@@ -1928,6 +1967,11 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
         synchronize_selection();
     });
     auto update = [=] {
+        // The running list owns the shared inspector while the library is hidden.
+        if (service->section() == "system_monitor") {
+            *resetting = false;
+            return;
+        }
         const bool has_rows = service->filter.rowCount() > 0;
         visible_count->setText(QString::number(service->filter.rowCount()));
         const bool no_apps = service->is_ready() && service->model.rowCount() == 0;
@@ -2009,6 +2053,8 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     };
     QObject::connect(view->selectionModel(), &QItemSelectionModel::currentChanged, widget,
                      [=](const QModelIndex &index) {
+                         if (service->section() == "system_monitor")
+                             return;
                          if (index.isValid() && view->selectionModel()->isSelected(index.siblingAtColumn(0)))
                              service->select(index.data(LibraryModel::id_role).toLongLong());
                          else if (!*resetting)
@@ -2808,354 +2854,43 @@ QWidget *application_menu(const ui_context &context, QWidget *const parent) {
     return menu;
 }
 
-// Keep application IDs, not the temporary fallback icons returned while the library is loading.
-class ScenarioListItem final : public QListWidgetItem {
-    const LibraryModel &library;
-    const int icon_size;
-    QVector<qint64> applications;
-
-public:
-    ScenarioListItem(const LibraryModel &model, const scenario_record &record, int size)
-        : QListWidgetItem(record.name +
-                          QCoreApplication::translate("Fora.Deck", "\nApplications: %1").arg(record.steps.size())),
-          library(model), icon_size(size) {
-        for (const auto &step : record.steps) {
-            if (library.row_for_id(step.application_id) >= 0)
-                applications.append(step.application_id);
-            if (applications.size() == 3)
-                break;
-        }
-    }
-
-    QVariant data(int role) const override {
-        if (role != Qt::DecorationRole)
-            return QListWidgetItem::data(role);
-        if (applications.isEmpty())
-            return appearance::icon("scenarios");
-        QPixmap preview(icon_size * 3, icon_size);
-        preview.fill(Qt::transparent);
-        QPainter painter(&preview);
-        int offset = 0;
-        for (const auto id : applications) {
-            const auto index = library.index(library.row_for_id(id), 0);
-            const auto image = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
-            image.paint(&painter, offset, 0, icon_size, icon_size);
-            offset += icon_size;
-        }
-        painter.end();
-        return QIcon(preview);
-    }
-};
-
-class ScenarioStepItem final : public QTreeWidgetItem {
-    const LibraryModel &library;
-    const qint64 application_id;
-
-public:
-    ScenarioStepItem(const LibraryModel &model, qint64 id, const QStringList &labels)
-        : QTreeWidgetItem(labels), library(model), application_id(id) {}
-
-    QVariant data(int column, int role) const override {
-        if (column != 0 || role != Qt::DecorationRole)
-            return QTreeWidgetItem::data(column, role);
-        const auto row = library.row_for_id(application_id);
-        if (row < 0)
-            return appearance::icon("app");
-        return library.index(row, 0).data(Qt::DecorationRole);
-    }
-};
-
-QWidget *scenarios(const ui_context &context, QWidget *const parent) {
-    auto *service = static_cast<DesktopService *>(context.service);
-    class ScenarioWorkspace final : public QWidget {
-    public:
-        QBoxLayout *columns = nullptr;
-        int stack_width = 0;
-        bool removing = false;
-        using QWidget::QWidget;
-
-    protected:
-        void resizeEvent(QResizeEvent *event) override {
-            QWidget::resizeEvent(event);
-            if (columns)
-                columns->setDirection(width() < stack_width ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-        }
-    };
-    auto *widget = new ScenarioWorkspace(parent);
-    widget->stack_width = appearance::scaled(*context.settings, 720);
-    auto *root = new QVBoxLayout(widget);
-    root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(16);
-    auto *header = new AdaptiveToolbar;
-    header->addWidget(label(QCoreApplication::translate("Fora.Deck", "Scenarios"), "heading"), 1);
-    header->addWidget(action_button(context.actions.value("add_scenario")));
-    root->addLayout(header);
-    auto *columns = new QBoxLayout(QBoxLayout::LeftToRight);
-    columns->setSpacing(20);
-    widget->columns = columns;
-    root->addLayout(columns, 1);
-    auto *master = new QWidget;
-    auto *master_layout = new QVBoxLayout(master);
-    master_layout->setContentsMargins(0, 0, 0, 0);
-    columns->addWidget(master, 2);
-    auto *list = new QListWidget;
-    list->setSpacing(4);
-    list->setMinimumWidth(0);
-    list->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Scenarios"));
-    master_layout->addWidget(list, 1);
-    auto *empty = label(
-        QCoreApplication::translate("Fora.Deck", "Create a scenario to open several applications in order."), "muted");
-    master_layout->addWidget(empty);
-    auto *detail = new QWidget;
-    detail->setMinimumWidth(0);
-    auto *detail_layout = new QVBoxLayout(detail);
-    detail_layout->setContentsMargins(0, 0, 0, 0);
-    detail_layout->setSpacing(12);
-    columns->addWidget(detail, 3);
-    auto *title = label(QCoreApplication::translate("Fora.Deck", "Select a scenario"), "subheading");
-    detail_layout->addWidget(title);
-    auto *status = label("", "muted");
-    detail_layout->addWidget(status);
-    auto *steps = new QTreeWidget;
-    steps->setRootIsDecorated(false);
-    steps->setHeaderLabels({QCoreApplication::translate("Fora.Deck", "Application"),
-                            QCoreApplication::translate("Fora.Deck", "Step status")});
-    steps->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    steps->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    steps->setSelectionMode(QAbstractItemView::NoSelection);
-    steps->setWordWrap(true);
-    steps->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Scenario steps"));
-    class StepDelegate final : public QStyledItemDelegate {
-    public:
-        using QStyledItemDelegate::QStyledItemDelegate;
-        void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
-            if (index.column() != 0) {
-                QStyledItemDelegate::paint(painter, option, index);
-                return;
-            }
-            auto content = option;
-            const int gutter = qMax(16, option.fontMetrics.height());
-            content.rect.adjust(gutter, 0, 0, 0);
-            QStyledItemDelegate::paint(painter, content, index);
-            painter->save();
-            const int center_x = option.rect.left() + gutter / 2;
-            const int center_y = option.rect.center().y();
-            painter->setPen(option.palette.color(QPalette::Mid));
-            if (index.row() > 0)
-                painter->drawLine(center_x, option.rect.top(), center_x, center_y);
-            if (index.row() + 1 < index.model()->rowCount(index.parent()))
-                painter->drawLine(center_x, center_y, center_x, option.rect.bottom());
-            painter->setBrush(option.palette.color(QPalette::Window));
-            painter->drawEllipse(QPoint(center_x, center_y), 3, 3);
-            painter->restore();
-        }
-    };
-    steps->setItemDelegate(new StepDelegate(steps));
-    detail_layout->addWidget(steps, 1);
-    QObject::connect(&service->model, &QAbstractItemModel::dataChanged, widget,
-                     [list, steps](const QModelIndex &, const QModelIndex &, const QList<int> &roles) {
-                         if (roles.contains(Qt::DecorationRole)) {
-                             list->viewport()->update();
-                             steps->viewport()->update();
-                         }
-                     });
-    const auto selection = [list] { return list->selectionModel()->selectedIndexes().value(0); };
-    const auto rebuild_steps = [=] {
-        steps->clear();
-        const auto selected = selection();
-        if (!selected.isValid()) {
-            title->setText(QCoreApplication::translate("Fora.Deck", "Select a scenario"));
-            status->hide();
-            return;
-        }
-        const auto id = selected.data(Qt::UserRole).toLongLong();
-        title->setText(selected.data(Qt::UserRole + 1).toString());
-        QVector<scenario_step> records;
-        const bool has_run = id == service->scenario_run_id();
-        status->setVisible(has_run && !status->text().isEmpty());
-        if (has_run)
-            records = service->scenario_run_steps();
-        else
-            for (const auto &record : service->catalog().scenarios)
-                if (record.id == id) {
-                    records = record.steps;
-                    break;
-                }
-        for (qsizetype index = 0; index < records.size(); ++index) {
-            const auto &step = records[index];
-            const auto *app = service->model.find(step.application_id);
-            const auto name = app ? app->name : QCoreApplication::translate("Fora.Deck", "Missing application");
-            const auto state = has_run        ? service->scenario_step_status(index)
-                               : step.enabled ? QCoreApplication::translate("Fora.Deck", "Waiting")
-                                              : QCoreApplication::translate("Fora.Deck", "Skipped");
-            QStringList information;
-            if (step.delay_ms > 0)
-                information << QCoreApplication::translate("Fora.Deck", "Delay: %1 s").arg(step.delay_ms / 1000.0);
-            if (!step.launch_profile.isEmpty()) {
-                QString profile_name = step.launch_profile;
-                if (app)
-                    for (const auto &profile : service->launch_profiles(*app))
-                        if (profile.id == step.launch_profile) {
-                            profile_name = profile.name;
-                            break;
-                        }
-                information << QCoreApplication::translate("Fora.Deck", "Profile: %1").arg(profile_name);
-            }
-            const auto description = QString::number(index + 1) + ". " + name +
-                                     (information.isEmpty() ? QString{} : "\n" + information.join(" · "));
-            auto *item = new ScenarioStepItem(service->model, step.application_id, {description, state});
-            steps->addTopLevelItem(item);
-            const bool current_step = has_run && service->is_scenario_active() &&
-                                      (state == QCoreApplication::translate("Fora.Deck", "Delay") ||
-                                       state == QCoreApplication::translate("Fora.Deck", "Launching"));
-            if (current_step)
-                for (int column = 0; column < 2; ++column) {
-                    item->setBackground(column, steps->palette().highlight());
-                    item->setForeground(column, steps->palette().highlightedText());
-                }
-            item->setSizeHint(0, {0, appearance::scaled(service->settings, information.isEmpty() ? 52 : 72)});
-            item->setToolTip(0, description);
-            item->setToolTip(1, state);
-        }
-    };
-    QObject::connect(service, &DesktopService::scenario_steps_changed, widget, rebuild_steps);
-    QObject::connect(service, &DesktopService::catalog_changed, widget, rebuild_steps);
-    QObject::connect(list, &QListWidget::itemSelectionChanged, widget, rebuild_steps);
-    auto *tools = new AdaptiveToolbar;
-    auto *run = button(QCoreApplication::translate("Fora.Deck", "Run scenario"), "primary", "play");
-    auto *edit = button(QCoreApplication::translate("Fora.Deck", "Edit"), nullptr, "edit");
-    auto *remove = button(QCoreApplication::translate("Fora.Deck", "Remove"), "danger", "trash");
-    auto *stop = button(QCoreApplication::translate("Fora.Deck", "Stop"), nullptr, "stop");
-    stop->setToolTip(QCoreApplication::translate(
-        "Fora.Deck", "The scenario stopped. Applications already opened will keep running."));
-    remove->setProperty("quiet", true);
-    auto *issues = new QPlainTextEdit;
-    issues->setReadOnly(true);
-    issues->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Scenario issues"));
-    auto *recheck = button(QCoreApplication::translate("Fora.Deck", "Check again"), nullptr, "refresh");
-    detail_layout->addWidget(issues);
-    const auto check_selected = [=] {
-        const auto id = selection().data(Qt::UserRole).toLongLong();
-        edit->setEnabled(id != 0);
-        remove->setEnabled(id && !widget->removing);
-        const bool can_check = id && !service->is_scenario_active() && !service->profile_busy() &&
-                               !service->restart_required() && service->section() == "scenarios";
-        if (can_check)
-            service->check_scenario(id);
-        const bool checked = service->scenario_checked(id);
-        const auto problems = service->scenario_issues(id);
-        issues->setPlainText(!checked ? QCoreApplication::translate("Fora.Deck", "Checking scenario…")
-                             : problems.isEmpty()
-                                 ? QString{}
-                                 : QCoreApplication::translate("Fora.Deck", "Fix the scenario before running it:") +
-                                       "\n" + problems.join('\n'));
-        issues->setVisible(can_check && (!checked || !problems.isEmpty()));
-        run->setEnabled(can_check && checked && problems.isEmpty());
-        recheck->setEnabled(can_check && checked);
-    };
-    QObject::connect(list, &QListWidget::itemSelectionChanged, widget, check_selected);
-    QObject::connect(service, &DesktopService::navigation_changed, widget, check_selected);
-    QObject::connect(service, &DesktopService::profile_state_changed, widget, check_selected);
-    QObject::connect(service, &DesktopService::scenario_check_changed, widget, [=](const qint64 id) {
-        if (!id || selection().data(Qt::UserRole).toLongLong() == id)
-            check_selected();
-    });
-    QObject::connect(recheck, &QPushButton::clicked, widget, [=] {
-        if (const auto id = selection().data(Qt::UserRole).toLongLong())
-            service->check_scenario(id, true);
-        check_selected();
-    });
-    tools->addWidget(run);
-    tools->addWidget(stop);
-    detail_layout->insertLayout(1, tools);
-    auto *secondary_tools = new AdaptiveToolbar;
-    secondary_tools->addWidget(edit);
-    secondary_tools->addWidget(remove);
-    secondary_tools->addWidget(recheck);
-    detail_layout->addLayout(secondary_tools);
-    auto rebuild = [=] {
-        widget->stack_width = appearance::scaled(service->settings, 720);
-        list->setMinimumHeight(appearance::scaled(service->settings, 84));
-        steps->setMinimumHeight(appearance::scaled(service->settings, 150));
-        issues->setMinimumHeight(appearance::scaled(service->settings, 60));
-        issues->setMaximumHeight(appearance::scaled(service->settings, 150));
-        columns->setDirection(widget->width() < widget->stack_width ? QBoxLayout::TopToBottom
-                                                                    : QBoxLayout::LeftToRight);
-        const auto selected = selection().data(Qt::UserRole).toLongLong();
-        list->clear();
-        for (const auto &record : service->catalog().scenarios) {
-            auto *item = new ScenarioListItem(service->model, record, appearance::scaled(service->settings, 20));
-            list->addItem(item);
-            item->setData(Qt::UserRole, record.id);
-            item->setData(Qt::UserRole + 1, record.name);
-            item->setSizeHint({100, appearance::scaled(service->settings, 64)});
-            if (record.id == selected)
-                list->setCurrentItem(item);
-        }
-        list->setIconSize({appearance::scaled(service->settings, 60), appearance::scaled(service->settings, 20)});
-        if (!list->currentItem() && list->count())
-            list->setCurrentRow(0);
-        const bool has = list->count() > 0;
-        empty->setVisible(!has);
-        detail->setVisible(has);
-        stop->setEnabled(service->is_scenario_active());
-        check_selected();
-        rebuild_steps();
-    };
-    auto run_selected = [=] {
-        if (const auto id = selection().data(Qt::UserRole).toLongLong())
-            service->run_scenario(id);
-    };
-    QObject::connect(run, &QPushButton::clicked, widget, run_selected);
-    QObject::connect(list, &QListWidget::itemDoubleClicked, widget, [=] { run_selected(); });
-    QObject::connect(edit, &QPushButton::clicked, widget, [=] {
-        const auto id = selection().data(Qt::UserRole).toLongLong();
-        if (!id)
-            return;
-        for (const auto &record : service->catalog().scenarios)
-            if (record.id == id) {
-                auto edit_context = context;
-                edit_context.parameters.insert("scenario", QVariant::fromValue(record));
-                open_dialog("scenario_editor", edit_context);
-                break;
-            }
-    });
-    QObject::connect(service, &DesktopService::operation_changed, remove, [=](const operation_result &result) {
-        if (result.operation == "remove_scenario") {
-            widget->removing = result.state == operation_state::loading;
-            remove->setEnabled(!widget->removing && selection().isValid());
-        }
-    });
-    QObject::connect(remove, &QPushButton::clicked, widget, [=] {
-        const auto selected = selection();
-        const auto id = selected.data(Qt::UserRole).toLongLong();
-        const auto name = selected.data(Qt::UserRole + 1).toString();
-        if (!id || !confirm(widget, QCoreApplication::translate("Fora.Deck", "Remove scenario"),
-                            QCoreApplication::translate("Fora.Deck", "Remove scenario “%1”?").arg(name)))
-            return;
-        // The confirmation dialog can process a catalog refresh and select a different row.
-        const auto current = selection();
-        if (remove->isEnabled() && current.data(Qt::UserRole).toLongLong() == id &&
-            current.data(Qt::UserRole + 1).toString() == name)
-            service->remove_scenario(id);
-    });
-    QObject::connect(stop, &QPushButton::clicked, service, &DesktopService::cancel_scenario);
-    QObject::connect(service, &DesktopService::catalog_changed, widget, rebuild);
-    QObject::connect(service, &DesktopService::appearance_changed, widget, rebuild, Qt::QueuedConnection);
-    QObject::connect(service, &DesktopService::scenario_changed, widget, [=](const QString &text) {
-        status->setText(text);
-        const auto id = selection().data(Qt::UserRole).toLongLong();
-        status->setVisible(id && id == service->scenario_run_id());
-        stop->setEnabled(service->is_scenario_active());
-        check_selected();
-    });
-    rebuild();
-    apply_plugin_region(
-        service, "scenarios", widget,
-        {{"list", columns->itemAt(columns->indexOf(master))}, {"detail", columns->itemAt(columns->indexOf(detail))}},
-        columns);
-    return scrollable_results(widget, list);
 }
+
+QWidget *empty_card(const QString &title, const QString &hint, const QString &icon_name) {
+    auto *card = new QFrame;
+    card->setProperty("card", true);
+    auto *layout = new QVBoxLayout(card);
+    layout->setContentsMargins(20, 20, 20, 20);
+    layout->addStretch();
+    auto *symbol = new QLabel;
+    symbol->setPixmap(appearance::icon(icon_name).pixmap(36, 36));
+    layout->addWidget(symbol, 0, Qt::AlignHCenter);
+    auto *heading = ui_helpers::label(title, "subheading");
+    heading->setAlignment(Qt::AlignCenter);
+    layout->addWidget(heading);
+    auto *description = ui_helpers::label(hint, "muted");
+    description->setAlignment(Qt::AlignCenter);
+    layout->addWidget(description);
+    layout->addStretch();
+    return card;
+}
+
+QString navigation_section(const QString &section) {
+    if (section == "favorites" || section == "running")
+        return QStringLiteral("library");
+    if (section == "organizer" || section == "storage" || section == "archive")
+        return QStringLiteral("files");
+    return section;
+}
+
+void setup_application_rows(QTreeView &view, DesktopService *running_service) {
+    view.setItemDelegate(new ApplicationDelegate(&view, running_service));
+    view.setRootIsDecorated(false);
+    view.setUniformRowHeights(true);
+    view.setAllColumnsShowFocus(true);
+    view.setSelectionBehavior(QAbstractItemView::SelectRows);
+    view.setEditTriggers(QAbstractItemView::NoEditTriggers);
+    view.setMouseTracking(true);
 }
 
 void register_library_views(UiRegistry &registry) {
@@ -3181,7 +2916,6 @@ void register_library_views(UiRegistry &registry) {
         QObject::connect(close, &QPushButton::clicked, dialog, &QDialog::accept);
         return dialog;
     });
-    registry.add_default("scenarios", scenarios);
     registry.add_default("workspaces", workspaces_view);
     registry.add_default("application_menu", application_menu);
 }
