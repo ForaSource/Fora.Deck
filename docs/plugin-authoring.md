@@ -611,13 +611,13 @@ foradeck.ui.regions.publishLayout("my_files", {
 | Region | Allowed slots |
 | --- | --- |
 | `shell` | search, pages |
-| `navigation` | library, favorites, running, scenarios, workspaces, files |
+| `navigation` | library, favorites, running, scenarios, workspaces, files. Include all six IDs for compatibility. The host skips the former favorites and scenarios slots when arranging the sidebar. |
 | `search_bar` | toolbar, results, tools |
 | `library` | toolbar, progress, results, footer |
 | `my_files` | toolbar, entries |
 | `file_workspace` | toolbar, results, footer, status |
 | `details` | identity, actions, metadata |
-| `scenarios` | list, detail |
+| `scenarios` | list, detail. Accepted for compatibility with existing layouts. The current desktop has no separate scenario page. |
 | `workspaces` | list, actions, details |
 | `quick_search` | search, mode, results, shortcuts |
 | `settings` | categories, pages |

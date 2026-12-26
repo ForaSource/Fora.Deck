@@ -34,8 +34,7 @@ An empty selection collapses the inspector. On narrow windows file actions stay 
 The first line of a text match gives the highlighted context and its location when space allows.
 The secondary line preserves the file extension, parent folder and any location that did not fit above.
 **F3** opens a preview and returns focus to the same search.
-Favorites and sidebar tags apply to the selected result type; running applications, scenarios and saved files
-remain separate sections. An empty file query shows ranked indexed files. File metadata remains separate from
+Favorites and sidebar tags apply to the selected result type. An empty file query shows ranked indexed files. File metadata remains separate from
 application metadata and from the saved-file collection.
 When indexing is on, both windows offer **Applications** and **Files**. Quick search also offers
 **All** to show immediate application matches followed by file results. With no query it shows recent items.
@@ -44,11 +43,15 @@ A clean profile offers a one-folder setup with separate opt-ins for recognizing 
 Changing result type fades between snapshots with a small directional slide over 220 ms. Rapid reversals capture
 the displayed frame; resizing cancels the transition. Disabled interface or system animations switch immediately.
 
-Navigation groups the library and favorites, process activity, organizer and saved files, storage and
-archives, and scenarios and workspaces. The library remains the default. Overview hides empty groups.
+The built-in sidebar links are **Overview**, **Library** (the default), **Running**, **My files**,
+**Workspaces** and **Plugins**. Overview shows used and free space in a ring for each drive.
+Up to five recent previews switch from a single row of cards to a vertical list when space is tight.
+**My files** keeps the Saved, Smart folders, Drives and Archives tabs above a centered content column.
+Direct links select the matching tab. **Workspaces** opens the saved workspace list directly.
+The library menu offers **Favorites only** independently of the favorites-first sorting shortcut.
 Tag search appears once there are tags. Settings and help sit at the bottom.
-System activity uses the central workspace with its own search field. The system page and the running
-app inspector share the same expandable charts.
+**Running** keeps the system charts above the list. Its search field filters the active view.
+The application list shares the library row design and inspector. **All processes** shows window controls.
 Sidebar tag icons use a per-tag color and the selected text color on highlighted rows.
 The library header has a favorites-first shortcut, the sort menu and a library actions menu containing the view choices.
 Removal appears in the inspector, application menu and bulk footer instead of the permanent header.
@@ -69,11 +72,10 @@ Alt+1–Alt+9 / Alt+0 hints for the first ten actionable results. File/path and 
 use the shared search presentation. In application mode, an empty query can show favorite or previously
 launched applications; file mode prompts for a filename. Opening the library carries the query into the full window.
 
-Settings, editors, scenario views, menus and onboarding should use the same
+Settings, editors, workspaces, menus and onboarding should use the same
 typography, icons and control styles as the library. Their headings and spacing
-provide hierarchy without introducing large decorative cards. Scenario state
-belongs next to the step it describes; confirmations and detailed reports use
-dialogs.
+provide hierarchy without introducing large decorative cards. The workspace run report shows
+the status of each resource. Confirmations use dialogs.
 
 Settings opens at 980 × 700 logical pixels before text scaling and screen limits, and remembers the last window size.
 The category list reserves space for the longest label and switches to icons with tooltips on narrow windows.

@@ -116,10 +116,10 @@ revocation or disconnect can leave the outcome unknown. A launch is never automa
 4. In **Ask**, choose a scope, review the selected applications and send the request. **Only my question**
    includes no catalog data. **Suggest tags** sends selected IDs and names, plus tags if granted.
    **Explain the last workspace run** sends a completed, label-free report. **Explain current system usage**
-   sends aggregate measurements. Open **System activity** first if measurements are unavailable.
+   sends aggregate measurements. Open **Running** first if measurements are unavailable.
 5. For **Propose actions**, select up to 100 applications and describe one task, such as creating a workspace
    with a manual readiness check on the first application. The selected entries provide ID and name context.
-   Permitted proposals can add an app, tag, filter, workspace or scenario, edit a selected card, assign tags or
+   Permitted proposals can add an app, tag, filter or workspace, edit a selected card, assign tags or
    request a launch. Review the local result below the model's answer.
 
 The provider adapters accept [OpenAI Responses function calls](https://developers.openai.com/api/docs/guides/function-calling)

@@ -77,7 +77,8 @@ is normalized to that folder.
 
 When opening the library or applying path recovery, cards with the same launch configuration and default browser profile
 are consolidated. The oldest compatible card keeps its ID. Alternate names, aliases, tags, favorites, launch history and
-discovery sources are retained, and workspace and scenario references follow the remaining card. A shortcut is transferred
+discovery sources are retained. Workspaces and [older launch scenarios](profile.md#upgrading-launch-scenarios)
+now reference the remaining card. A shortcut is transferred
 when only one of the cards has one. Two separate shortcuts or metadata that exceeds catalog limits keep the cards separate.
 
 Discovery prefers a matching Start menu shortcut over an App Paths record, preserving shortcut arguments. It offers at
@@ -110,7 +111,7 @@ the matching card's name, aliases, tags, favorite, and default launch profile wh
 history, and links. For repeated configurations within one file, the first selected entry wins with skip and the last wins
 with replacement.
 
-JSON does not transfer the complete profile. Use a [`.foradeckprofile` backup](profile.md) for settings, scenarios, global hotkeys,
+JSON does not transfer the complete profile. Use a [`.foradeckprofile` backup](profile.md) for settings, workspaces, global hotkeys,
 unused tags, saved filter records, saved file paths, and usage history.
 
 ## Bulk editing and removal
@@ -123,6 +124,7 @@ Leave the dash in place to keep those assignments. Choose **Save** to apply chan
 Use the **Favorites** submenu to add or remove all selected applications from favorites.
 
 Removal confirms the entry count and deletes catalog entries only. **Undo removal** restores the last deletion in the
-current session, including metadata, scenario steps, and unchanged workspace links. Undo is available from
+current session, including metadata and unchanged workspace links. Undo is available from
 **Library actions** after the notification disappears, and directly from the notification banner while it is visible.
-It refuses to overwrite conflicting new entries or linked scenarios that have changed since removal.
+In profiles with older launch scenarios, Undo also restores the removed steps. It refuses to overwrite
+conflicting new entries or linked scenarios that have changed since removal.

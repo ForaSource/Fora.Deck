@@ -74,7 +74,7 @@ login session before starting, so another background invocation cannot silently 
 If the operating system provides a boot identifier without a session identifier, the
 attempt is limited to once per boot. Ambiguous windows and manual checks still need you.
 Review and approve again after changing the workspace or its launch configuration.
-Existing scenarios and workspaces acquire no new automatic behavior on upgrade.
+Upgrading a profile never enables a new workspace to run at login.
 
 Complete [profile backups](profile.md) include recorded selectors, labels and dependencies.
 Approval to repeat at login is local to the current profile and computer and is excluded

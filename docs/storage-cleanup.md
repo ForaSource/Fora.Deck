@@ -4,7 +4,7 @@
 
 ## Read the list
 
-Open **Storage**, measure a folder and choose **Review files**. The review uses this measurement
+Open **My files → Drives**, measure a folder and choose **Review files**. The review uses this measurement
 and leaves all files unchecked. Select a row to read its path, space on disk, reasons for review,
 modification date and last opening recorded by Fora.Deck. A dash means the date is unknown.
 The opening date does not include activity from other applications.
@@ -23,7 +23,7 @@ cannot establish ownership, contents or a document's retention period. Check eac
 
 ## Protect important files
 
-Under **Archives → Protected folders…**, add important folders, choose a reference archive and
+Under **My files → Archives → Protected folders…**, add important folders, choose a reference archive and
 add any other exclusions. The review also skips file search exclusions, saved or favorite files,
 workspace targets, library applications, the current attachment set and the current profile.
 It omits recognized system and hidden locations, incomplete downloads, links, common personal
@@ -32,7 +32,7 @@ Protect additional folders explicitly when names alone cannot identify important
 
 When you save protected folders, Fora.Deck keeps available folder and volume identifiers in the
 local profile. A missing or replaced protected folder on the measured drive stops the review.
-After a rename, update the path in **Archives → Protected folders…**. To select a replacement
+After a rename, update the path in **My files → Archives → Protected folders…**. To select a replacement
 at the same path, first protect the original at its new location, remove the old entry and save.
 Then add the replacement. A disconnected archive on a known different volume does not block
 review of unrelated files. Older settings and file search exclusions may have only a path.
@@ -73,7 +73,7 @@ reading the selected copy only. Files under `/run` are never cleanup candidates.
 4. Moving files to Trash on the same drive usually frees no space immediately. The selected
    allocation estimates what emptying Trash later could release. Filesystem overhead and shared
    blocks affect the result. Compare the amount moved with free space measured immediately before
-   and after the operation. The Storage page also shows the change since the preceding survey.
+   and after the operation. The Drives tab also shows the change since the preceding survey.
    Concurrent activity can make free space rise or fall. The app never empties Trash. Use the
    system's restore action to recover a moved file while it remains available there.
 

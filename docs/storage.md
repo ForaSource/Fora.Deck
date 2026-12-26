@@ -4,16 +4,20 @@
 
 ## Choose a drive and a folder
 
-Open **Storage** and choose a local drive. The bar shows the drive's occupied capacity. **Refresh**
-updates the drive list and the total, used and free space reported by the filesystem. If the measured
-folder has moved, been replaced or become unavailable, refreshing clears its results. Measure
-again to update the file list and folder sizes. Your account
-may have less space available due to quotas or reserved blocks. The system activity graphs measure
-memory separately.
+Open **My files → Drives** and choose a local drive, or select its chart in **Overview**.
+The ring shows the percentage used. Its two segments show used and free space, with the
+corresponding sizes and total capacity alongside. Your account may have less space available
+due to quotas or reserved blocks. The [Running charts](monitoring.md) measure memory separately.
 
-Use **Browse…** or enter an absolute folder path and press **Measure**. **Measure drive…** requires
-a separate confirmation before scanning the whole drive. You can cancel a measurement in progress.
-Opening **Storage** only reads the list of drives, their capacities and the last saved summary.
+**Refresh** updates the drive list and space reported by the filesystem. If the measured folder
+has moved, been replaced or become unavailable, refreshing clears its results. Measure again to
+update the file list and folder sizes.
+
+To find the largest folders on a drive, choose **Measure drive…** or select the ring in **Drives**
+and confirm the measurement. To measure just one folder, use **Browse…** or enter its absolute path
+and press **Measure**. You can cancel a measurement in progress. Opening **Drives** refreshes
+the list of drives and their capacities, loads the last saved summary and checks whether any
+previously measured folder is still accessible. It does not start a scan.
 
 A measurement reads filesystem metadata for this run. It includes hidden files and locations excluded
 from search. It leaves file contents unread and does not change search permissions or add items to
@@ -21,9 +25,12 @@ the search index. [**Review files**](storage-cleanup.md) opens a separate review
 
 ## Read the breakdown
 
-* **Folders** orders directories by space on disk. Expand a directory to see its largest subfolders
-  and the space used by files directly inside it. Each parent total includes its descendants. When
-  there are more than 100 direct subfolders, the remaining ones share a row.
+* **Folders** lists the largest directories first. Each folder's size includes its descendants.
+  **Share** shows how much of its parent it occupies. Use the arrow to compare subfolders in
+  place, or double-click a folder or press **Enter** to focus on its contents. Use **Up** to
+  return to the parent. These steps reuse the same measurement. **Show more folders** reveals
+  up to 100 more entries at that level. Files directly inside a folder and its directory data share
+  a separate row.
 * **File types** groups files by extension. Directory data has its own row. Multiple hard links to one
   file count once, under the first path in name order. Sparse files can occupy far less space than
   their apparent length.

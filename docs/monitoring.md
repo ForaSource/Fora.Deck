@@ -1,9 +1,15 @@
-# System activity
+# Running applications and system activity
 
-Select **System activity** just below **Running applications** in the sidebar. The tray menu and the
-activity button in [quick search](usage.md#quick-search-and-keyboard-shortcuts) open the same page in
-the main window. The page works with an empty library.
-It lists processes visible to your account, including background tasks and applications started outside Fora.Deck.
+Select **Running** in the sidebar. The tray menu and the activity button in
+[quick search](usage.md#quick-search-and-keyboard-shortcuts) open the same page. The charts above
+the list always cover the whole system.
+
+- **Applications** shows running entries from your library with their icons, stars, tags, CPU and
+  memory use. Type a name, alias, filename or `#tag` to narrow the list. Select a row to inspect
+  the application, use **Details** on a narrow screen, or right-click for library actions.
+  Click the star to change a favorite. The **CPU** and **Memory** buttons put the busiest entries first.
+- **All processes** includes background tasks and programs outside the library. It opens automatically
+  when the library has no running applications. Use this view to inspect individual windows.
 
 ## Read a chart
 
@@ -22,7 +28,8 @@ processor as a whole and cannot be assigned to an individual app.
 
 ## Find a busy or unresponsive application
 
-1. Choose **CPU** or **Memory** to sort groups by usage. Start typing to filter by application, process or
+1. Select **All processes** and choose **CPU** or **Memory** to sort groups by usage.
+   Start typing to filter by application, process or
    available window title. An idle process stays searchable. Windows that the Windows desktop reports as
    **Not responding** appear first, even at 0% CPU.
 2. Expand a group to select a specific live window. The arrow keys navigate the list. Press Enter on a
@@ -57,7 +64,8 @@ user session. Wayland keeps process readings and history available with no direc
 - Rows use the library name and icon when available. Other apps use available executable metadata or
   a short name and a fallback icon. Hover over the name for the process filename. You can still search
   for it, including the `.exe` suffix.
-- Each process contributes once, regardless of how many catalog entries match it. Processes with the
+- In **Applications**, shortcuts to the same executable may show the same readings.
+  In **All processes**, each process contributes once. Processes with the
   same executable path form a group. Helpers running a different executable appear separately. A shared
   browser or IDE process cannot be attributed to one project. Limited-access processes can lack counters.
 - **Settings → General → Running applications** controls CPU and memory separately. Saving a disabled
@@ -70,7 +78,8 @@ Use the time slider to inspect a sample, **Peak** for the highest total of the s
 **Last launch** for the latest sample marked with an application request, scenario start or workspace
 start. Launch markers appear on the next sample. Several requests of the same kind can share a marker.
 A simultaneous peak alone does not establish a cause. **Live** returns to the current readings.
-Historical rows never offer window or process actions.
+Historical readings show **All processes** with no window or process actions. Returning to **Live**
+restores the previous list when available.
 
 The buffer keeps at most 1,440 samples, with an estimated 64 MiB limit. The actual interval can be shorter
 on busy systems. Reducing the duration discards older samples. Increasing it keeps future samples only.
@@ -87,7 +96,7 @@ on-demand refresh or for a separately enabled monitoring event. The catalog has 
 
 The application card shows **Opens via Fora.Deck** and **Last opened via Fora.Deck**. A successful
 switch to an existing window can increase that counter. To see new instances, including starts from
-another launcher, choose **System activity → Observed starts**. Observations start **off** and work
+another launcher, choose **Running → Observed starts**. Observations start **off** and work
 independently of the in-memory CPU and memory history.
 
 1. Review the list of applications with known executables. Search by name or path. Select an entry

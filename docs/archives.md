@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [File search](file-search.md) · [Profile recovery](profile.md)
 
-Open **Archives** to compare ordinary folders on connected local drives or make a readable backup of selected files.
+Open **My files → Archives** to compare ordinary folders on connected local drives or make a readable backup of selected files.
 Use **Settings → Profile** separately to back up the application catalog and settings.
 
 ## Choose a scope

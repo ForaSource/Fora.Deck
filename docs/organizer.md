@@ -6,7 +6,7 @@
 
 In **Files**, try `452`, select a source and choose **Save search**. Name the folder **Order 452**.
 The editor keeps the source, sidebar tags and **Favorites only** selection. You can also start
-with **Organizer → New smart folder**.
+with **My files → Smart folders → New smart folder**.
 
 1. Combine words, [dates](file-search.md#combine-a-date-and-a-file-type), tags and file extensions.
    Enter extensions such as `pdf, docx` in the formats field. Choose a search location or a subfolder
@@ -16,11 +16,11 @@ with **Organizer → New smart folder**.
    To undo an exclusion, select the path under **Excluded files** and choose **Include again**.
 3. Save the rule. **Open** runs it against the current index. The same original can appear in several
    smart folders. Newly indexed matches appear automatically in an open folder.
-4. **Edit**, **Pause** or **Resume** the rule in **Organizer**. Pausing keeps the exclusions and leaves
+4. **Edit**, **Pause** or **Resume** the rule in **My files → Smart folders**. Pausing keeps the exclusions and leaves
    [folder indexing](usage.md#smart-search) running. **Remove** forgets the rule and its exclusions.
    The original files stay in place.
 
-An open folder follows changes to its saved filter. Pausing or removing it returns you to **Organizer**.
+An open folder follows changes to its saved filter. Pausing or removing it returns you to **My files → Smart folders**.
 If the rule changes while you edit it, reopen it to review the latest conditions before saving.
 Disconnecting a search location hides its matches. Reconnecting it keeps the rule's exclusions.
 
@@ -37,7 +37,7 @@ Check each suggested picture. To compare photographs with existing albums on dis
 
 ## Check a document list
 
-Open **Organizer → Check a list**. Paste up to 40 short requests, one per line, and choose **Check list**.
+Open **My files → Smart folders → Check a list**. Paste up to 40 short requests, one per line, and choose **Check list**.
 
 ```text
 Invoice 452
@@ -83,7 +83,7 @@ a contract, an invoice and a certificate. A date alone is insufficient. When an 
 different issue dates or contract references can indicate separate transactions. Compare the originals
 if the details differ or a counterparty is missing.
 
-**Organizer → Review reports** groups candidates by year. The local rules look for report titles and explicit
+**My files → Smart folders → Review reports** groups candidates by year. The local rules look for report titles and explicit
 periods in file names and indexed text. A modification date or a comparison with another year is insufficient.
 Conflicting years and ranges such as `2022–23` need a manual check.
 Read the evidence, then choose **Set year** to correct it or **Use detected year** to discard your correction.
@@ -100,5 +100,5 @@ the folders. The review distinguishes a matching copy on the same drive from one
 Keep the original if protection is uncertain. A project name alone does not mark a report as a draft.
 Only a past-period draft in Downloads with a verified separate
 copy can prompt a cleanup review. Partial results, favorites, workspace references, protected paths
-and detected sensitive content suppress that suggestion. No files are removed from the review. [Storage](storage-cleanup.md)
+and detected sensitive content suppress that suggestion. No files are removed from the review. [Drives](storage-cleanup.md)
 requires a separate check and confirmation before using the system trash.

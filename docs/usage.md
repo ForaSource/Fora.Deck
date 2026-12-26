@@ -21,14 +21,25 @@ with English as the fallback. Appearance settings control the theme, text size, 
 
 ## Overview
 
-The library opens first. Choose **Overview** for up to five recent files, free space on local volumes,
-changes from saved [storage measurements](storage.md) and the last checks of [important folders](archives.md).
-These sections appear when data is available. Preview a recent file or add it to [Attachments](attachments.md).
+The library opens first. Choose **Overview** for a chart of used and free space on each local drive.
+Select a chart to open **My files → Drives** with that drive selected. Confirm **Measure drive…** to
+[explore folder sizes](storage.md#read-the-breakdown).
+
+Up to five recent files appear with thumbnails or file icons. Select a file to preview it or add it
+to [Attachments](attachments.md). Overview also shows changes from saved measurements and the last
+checks of [important folders](archives.md) when available.
 Historical counts describe the last comparison. Reconnect the original drives and check again to confirm a copy.
 
-Use **Organizer** to [save searches, check a list and review reports](organizer.md).
-**Running applications** and **System activity** cover current processes and optional history.
-**Scenarios** and **Workspaces** remain available beside the tools for managing files.
+Use **My files** to manage files and storage. Choose the tab that matches your task.
+
+| Tab | What you can do |
+| --- | --- |
+| [Saved](#file-search-and-my-files) | Keep links to individual files without moving them. |
+| [Smart folders](organizer.md) | Save a search that updates automatically, collect attachments or check a document list. |
+| [Drives](storage.md) | Measure a drive or folder and explore which subfolders take up space. |
+| [Archives](archives.md) | Compare folders, back up files or restore a copy. |
+
+Use [Workspaces](#workspaces) to open a project's apps, files and browser tabs in the order you choose.
 Settings and help are at the bottom of the navigation pane.
 When the window is too narrow for the current text size, choose the **Navigation** button in the upper left.
 Choose a section or press **Esc** to return to the current search. A wider window restores the sidebar.
@@ -37,10 +48,11 @@ Choose a section or press **Esc** to return to the current search. A wider windo
 
 Choose **List** or **Cards** from **Library actions** (…) to change the view.
 Click the star beside the sort menu for **Favorites first**. Click it again to return to the previous order.
-The star changes the order of the full list. **Favorites** in the sidebar shows only starred applications.
+Choose **Library actions → Favorites only** to show just starred apps. Clear it to see the full library.
 Switching views keeps the selected applications. Use Ctrl/Shift for multiple selection;
 the footer then offers tag assignment, removal and clearing the selection.
 Right-click an application or use its actions menu for launch options and editing.
+Supported browsers offer normal and private windows and can list detected local profiles.
 **Library actions** contains availability refresh, discovery, the last scan report and undo removal.
 Use **Add** or press **Ctrl+N** to choose or drop local files. Fora.Deck opens an application editor, a batch import,
 or a **My files** draft based on the selection. You can also drop files onto the main window.
@@ -84,11 +96,12 @@ an unknown exclusion hides nothing. If an app is missing from results, clear the
 
 ## Running applications
 
-Choose [**System activity**](monitoring.md) below **Running applications** for charts of the whole computer
-and a searchable list of applications. This works even with an empty library.
+Open [**Running**](monitoring.md) for system charts above your running library apps.
+The list shows tags, CPU and memory. Switch to **All processes** to inspect programs outside the
+library and their windows. This view also works with an empty library.
 
-The **Running applications** section lists monitored catalog entries. Running entries show current CPU and RAM
-usage in cards, details and tooltips. Values refresh about every 2.5 seconds. CPU is a percentage of total logical
+Running entries also show CPU and RAM usage in library cards, details and tooltips.
+Values refresh about every 2.5 seconds. CPU is a percentage of total logical
 processor capacity measured between samples; the first reading needs two samples. RAM is the sum of resident
 memory (Windows working sets or Linux RSS) of matching processes; shared pages can be counted more than once.
 An em dash means a measurement is unavailable. Monitoring covers processes matched by the existing application
@@ -138,10 +151,10 @@ Change or clear bindings in **Settings → Keyboard shortcuts**. Both Enter keys
 inside text fields. Escape clears library search and cannot be reassigned. Duplicate bindings are rejected when saving.
 Built-in global shortcuts require Fora.Deck to be running; Wayland starts with unassigned global bindings.
 
-Application and scenario editors also accept a global hotkey. Their assignments appear in the corresponding keyboard settings tabs.
-For a system shortcut, copy the persistent-ID command `foradeck --launch-id ID` from **Edit application → More options →
-Launch settings** or use `foradeck --scenario-id ID` from the scenario editor.
-Deleting an application or scenario removes its assignment. Complete profile backups retain assignments.
+Assign a global hotkey in the application editor. Review assignments in **Settings → Keyboard shortcuts → Applications**.
+For a system shortcut, copy the persistent-ID command `foradeck --launch-id ID` from
+**Edit application → More options → Launch settings**.
+Removing the application from the library removes its assignment. Complete profile backups retain assignments.
 
 ## File search and My files
 
@@ -157,14 +170,14 @@ Selecting a file in the list, cards or **My files** shows its type, size, modifi
 **Opens with** identifies the system's default application, with its icon when available; an unresolved association is shown explicitly.
 Use **Open**, **Open folder** or **Copy path** in the pane. On narrower windows, **Details** opens the same information in a dialog.
 The inspector collapses when there is no selection. When the sidebar has no tags, its tag search stays hidden.
-Favorites and sidebar tags filter the selected result type. Running applications, scenarios and My files return
-search to applications. Disabling file search hides the switch.
+In file search, the **Favorites only** star filters starred files. Sidebar tags filter the selected
+result type. Opening Running, Workspaces or My files returns library search to applications. Disabling file search hides the switch.
 The main Files workspace shows indexed files for an empty query. Empty quick search can show
 [recent files](file-search.md#open-recent-files). Use **Save search** to create a [smart folder](organizer.md).
 In **Settings → File search**, choose how many indexed results to show in the **Files** tab. The default is 200.
 Choose 50, 100, 200, 500 or 1000, or enter a custom limit from 1 to 5000.
 Switching between applications and files uses a brief fade and slide, respecting disabled interface/system animations.
-The file list, cards and quick search load icons in the background. Images show small previews when their format
+Overview, the file list, cards and quick search load icons in the background. Images show small previews when their format
 is supported by Qt or the Windows thumbnail provider. Other files use their associated application's icon on Windows
 (or its Shell file icon for packaged applications), and the system file-type icon on Linux. Unavailable icons/previews
 use the generic file symbol.
@@ -229,7 +242,7 @@ Right-click a result, or use Shift+F10, to open it, open its folder, copy its pa
 Use **Add** to choose or drop documents. Review the list in the **My files** draft, remove unwanted selections
 and confirm with **Add**. The form reports duplicates and unavailable or excluded files.
 The collection stores links to the original files, including files outside the indexed folders.
-The **My files** section retains saved paths after restart, independently of the index's folder scope.
+The **My files → Saved** tab retains saved paths after restart, independently of the index's folder scope.
 Removing a saved entry keeps the file on disk. Unavailable saved files are marked accordingly.
 Indexed matches from unavailable sources are also retained and marked **Source or file unavailable**;
 they cannot be opened until a subsequent query finds them available again. A scan only removes missing
@@ -309,25 +322,18 @@ a partial final filename filters that folder. Enter on a folder browses it; Ente
 Folder results include working files and folders; applications remain in application search.
 Directory reads run in the background, but slow disks or network shares can delay results.
 
-## Launch scenarios and browser profiles
-
-Create a scenario in **Scenarios**, add applications in launch order, and set optional delays or launch profiles.
-Supported browsers offer normal, private, and detected local profiles in their launch options and scenario steps.
-
-Review missing targets and invalid options before running. Each scenario step shows waiting, delay, launching, success, error, or skipped.
-Success means the launch command was accepted; it does not mean the application's window is ready.
-Stopping skips remaining steps and leaves already opened applications running.
-
 ## Workspaces
 
-For an action that must wait for another program, see [Record a workspace that waits for a connection](automation.md).
-An optional [AI connection](assistant.md) can explain a completed report or propose a change.
-
-Open **Workspaces** next to **Scenarios**. Choose **New workspace**, enter a name and use the resource buttons
+Open **Workspaces** and choose **New workspace**. Enter a name and use the resource buttons
 to add up to 32 resources, including library applications, files, folders, HTTP(S) links and browser sets.
 Use **Application** to search the library.
 Drag items or use **Move up** and **Move down** to set launch order. Clear an item's checkbox to skip it during
 runs. Use **Launch and window options** to choose a supported browser profile or set a window position.
+
+Fora.Deck sends launch requests in order without a fixed pause between them. To open selected resources
+only once a client connects, [record a connection check](automation.md).
+An optional [AI connection](assistant.md) can explain a completed report or propose a change.
+If you used launch scenarios in an earlier version, see [what moves to Workspaces](profile.md#upgrading-launch-scenarios).
 
 In quick search, enter `@` to list workspaces or type a name after it, for example `@fora`. Select a result
 and press **Enter** to open Workspaces and run the same preflight and launch as **Run workspace**.

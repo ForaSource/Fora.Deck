@@ -34,10 +34,35 @@ On the first launch after upgrading from an installed XLibrary build, Fora.Deck 
 For portable copies it creates `foradeck.db` in the existing `data/` directory. Close the previous build before migrating.
 The previous catalog stays available as a safety copy. If you rename or replace an AppImage, move its adjacent profile directory to match the new filename before launching it.
 
+## Upgrading launch scenarios
+
+When you first open a profile from before schema 15, Fora.Deck copies compatible launch scenarios
+into [Workspaces](usage.md#workspaces). Restoring a backup from an earlier schema applies the same
+upgrade. Existing workspaces keep their names. If you already have a workspace called `Design`,
+the copy becomes `Design (2)`, then `Design (3)` if necessary.
+
+A scenario must contain 1–32 steps. Every step, including a disabled one, must have zero delay
+and refer to a library application. The name and launch profiles must also be valid for a workspace.
+Fora.Deck copies the full list in order, preserving repeated apps, launch profiles and disabled steps.
+If a scenario does not qualify, the original stays in the profile and no workspace is created.
+
+Existing integrations, assigned shortcuts and `foradeck --scenario-id ID` still use the original
+scenario, including any delays. During such a run, **Workspaces → Cancel run** stops the remaining
+steps and leaves open applications running.
+
+To run a copy, select it in **Workspaces** or type `@` in quick search. Editing or deleting
+the copy leaves the original unchanged. Restarting never recreates a deleted copy.
+Copied applications can reuse a verified window. Review **Launch and window options**
+if a repeated entry should request a new window.
+
+Versions that support only older schemas cannot open the upgraded database. Keep a
+[pre-upgrade backup](#complete-backups) if you plan to use an older version again.
+
 ## Complete backups
 
 Choose **Settings → Profile → Back up profile…** to create a `.foradeckprofile` file.
-The backup includes application cards and launch configurations, aliases, all tags, scenarios, workspaces with resource order and placement, settings, hotkey assignments,
+The backup includes application cards and launch configurations, aliases, all tags, original scenario records,
+workspaces with resource order and placement, settings, hotkey assignments,
 saved filter records (including smart-folder rules and path exclusions), saved file paths and file favorites/tags,
 discovery sources, launch/file usage history,
 and whether you have dismissed the [quick tour](usage.md#first-launch).
@@ -75,8 +100,8 @@ The schema number is independent of the product version; see **Settings → Prof
 
 Use **Locate application…** in an unavailable application's details to select its replacement.
 For a directory move, use **Settings → Profile → Recover moved folder…** to preview candidate replacements and apply selected valid entries together.
-Tags, favorites, history, arguments, and scenario references are retained. If recovery produces duplicate cards,
-their workspace and scenario references follow the remaining card. See [duplicate handling](catalog.md#duplicates-and-scan-reports).
+Fora.Deck keeps tags, favorites, history, arguments and links to the application. If recovery produces duplicate cards,
+see [how Fora.Deck handles their links](catalog.md#duplicates-and-scan-reports).
 
 ## Diagnostics and reset
 

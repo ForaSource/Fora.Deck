@@ -1,9 +1,9 @@
 # Workspaces 2.0 design and verification
 
 Workspaces save up to 32 ordered resources in the active profile. Resources include
-catalog applications, files, folders, HTTP(S) URLs and browser sets. Scenarios retain their sequencing and launch
-behavior. Both use the application launch pipeline and only one automation run
-can be active at a time.
+catalog applications, files, folders, HTTP(S) URLs and browser sets. Application resources use
+the library's launch pipeline. Only one automation run can be active at a time.
+See the [profile upgrade rules](profile.md#upgrading-launch-scenarios) for existing launch scenarios.
 
 ## Persistence and ownership
 
@@ -204,10 +204,11 @@ Run the interactive checks below on the candidate packages. Xvfb and headless We
 | KDE on Wayland | Launch an application, file, folder and URL. Test the configured shortcut through the desktop portal. Confirm the UI explains that capture and placement are unavailable. |
 
 On each session, check EN and RU, light and dark palettes, keyboard ordering and selection, large text and narrow
-windows. Use a disposable profile from before workspace support with an app and scenario. Check the pre-migration
-snapshot and restart with the migrated profile. Create a workspace linked to the app, export a complete backup,
-delete the app from the catalog and restore the backup. The workspace
-should show its missing application after deletion and regain the link and layout after restore.
+windows. Use a disposable profile from before workspace support with an app and a launch scenario that
+has no delays. Check the pre-migration snapshot and verify that the workspace appears once after the
+[upgrade](profile.md#upgrading-launch-scenarios) and a restart. Add a layout to the workspace and export a
+complete backup. Delete the app from the catalog and verify that the workspace shows the missing application.
+Restore the backup and check that the workspace regains its application link and layout.
 
 ### Five-person opt-in pilot
 

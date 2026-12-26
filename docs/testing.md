@@ -28,10 +28,10 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 | `catalog_test` | JSON import preview, malformed records and limits, metadata transfer, skip/replace conflicts, bulk edits, undo after deletion or conflicting edits, and transactional recovery of moved applications. |
 | `file_manager_test` | File eligibility, names and masks with tags, exclusions, saved paths, batch skips and rollback, queued saves during shutdown, favorites and metadata, and added dates from an older index. |
 | `search_results_test` | Selection on late answers, combined results, recent items, clipboard formats, previews, PDF locations and video seeking. |
-| `organizer_test`, `document_review_test` | Live rules, overlapping folders, exclusions, document evidence, competing candidates, periods, corrections and offline copies. |
+| `organizer_test`, `document_review_test` | Overview thumbnails and drive cards, recent file filters, live rules, overlapping folders, exclusions, document evidence, competing candidates, periods, corrections and offline copies. |
 | `attachments_test` | Temporary PNG lifetime, stale selections, destination conflicts, duplicate names, cancellation and ZIP contents where supported. |
 | `archive_test`, `archive_view_test`, `photo_albums_test` | Exact comparisons, hard links, existing albums, date conflicts, offline and incomplete copies, restore and path recovery. |
-| `storage_survey_test`, `storage_view_test`, `storage_cleanup_test` | Allocations, incomplete trees, renames, growth, opt-in snapshots, protected objects, cancellation and trash handling. |
+| `storage_survey_test`, `storage_view_test`, `storage_cleanup_test` | Allocations, nested folder navigation, incomplete trees, renames, growth, opt-in snapshots, protected objects, cancellation and trash handling. |
 | `desktop_file_test` | Folder permission changes, OCR to attachment, live updates, file actions and selection, My files, favorites and tags. |
 | `desktop_motion_test` | First-run tour dismissal and replay across restarts, sidebar tag customization across renames and restarts, drop routing in the add forms, cancellation before confirmation, isolation of asynchronous results, saving the quick-search row count, settings page layout, and update progress and cancellation. |
 | `launch_test` | Argument parsing, scenario preflight, workspace launch dispatch and cancellation, history on success or failure, and process monitoring using the test process itself. |
@@ -53,7 +53,16 @@ The interactive checks below cover OS integrations such as installers, mounted d
 
 `core_test` exercises schema migration, workspace edits, seeding and restoring complete backups and deleted app
 references. Recovery fixtures cover interrupted and committed restores, repeat recovery, a busy profile and
-file replacement failures. They check SQLite integrity and links to applications, scenarios and browser sets.
+file replacement failures. They check SQLite integrity and links to applications, original scenario records and browser sets.
+
+For the [scenario upgrade](profile.md#upgrading-launch-scenarios), use a disposable older profile.
+Include a repeated app, a disabled step, a browser profile and a name already used by a workspace.
+Check the copied resources and name. Confirm that a scenario with a delay and one with 33 steps
+remain in the profile without creating workspaces. With harmless test apps, start the original delayed
+scenario using `foradeck --scenario-id ID` and choose **Workspaces → Cancel run**. Verify that pending
+steps stay closed. Delete one copy and restart to check that it stays deleted. Repeat the upgrade with a
+backup of the older profile.
+
 `workspaces_test` uses a fake window backend for capture confidence, normalized geometry,
 preflight, typed resource dispatch, ambiguity, PID filtering, cancellation, stale results and readiness timeouts.
 `desktop_motion_test` exercises `@` search through the quick-search keyboard path and imports saved sessions from fixtures.
@@ -109,7 +118,7 @@ For MSVC use `-Compiler msvc`. Compare hashes with the output's `SHA256SUMS.txt`
 
 Before public distribution, use a clean Windows system without Qt or the compiler toolchain and a backed-up/test profile:
 
-1. Launch portable normally. Add an application, tag and scenario, change a setting, exit fully through the tray menu and restart. Check persistence under `data/` beside the executable.
+1. Launch portable normally. Add an application, tag it and save a workspace that opens it. Change a setting, exit fully through the tray menu and restart. Check persistence under `data/` beside the executable.
 2. Move the complete portable directory to another Unicode/space path. Check launch and persistence independent of the current working directory.
 3. Run `--check-startup` and confirm existing data is unchanged. With write permission removed from a disposable portable directory, normal startup must report failure instead of silently selecting another profile.
 4. Install the setup EXE without administrator privileges. Confirm the installed directory has no `portable.flag` and uses the installed profile locations in the [profile guide](profile.md). Check persistence, upgrade and uninstall without losing the user profile.
@@ -191,7 +200,7 @@ Use a disposable profile and a small folder of documents, images, unsupported ex
    Change it with a query and a pending file request: Applications shows only applications, Files shows only files, and both windows stay synchronized.
    With an empty quick search, check recent items, hidden locations and clearing. In All, verify that
    delayed file results keep the current application selected. In the main window, check indexed results and favorites. Check list/cards views, the result count,
-   sorting, tag editing, `#tag`/`-#tag` with names, extensions and masks, and sidebar tags/favorites without leaving file mode.
+   sorting, tag editing, `#tag`/`-#tag` with names, extensions and masks, sidebar tags and the **Favorites only** star without leaving file mode.
    Restart a disposable profile and verify file tags/favorites persist independently of My files. Check both switch directions,
    rapid reversal, resizing, disabled animations and a pending search; file actions must never target the selected application.
    Check associated-application icons and portrait/landscape image previews in the list, cards and quick search, including
@@ -210,7 +219,7 @@ Use a disposable profile and a small folder of documents, images, unsupported ex
    a still-matching selection should remain selected.
    Restart after a completed scan. The cached index should remain searchable during background reconciliation.
    Manual refresh must bypass the full-scan interval.
-4. Save a result to My files, restart, and check persistence. Removing it from My files must keep the disk file.
+4. Save a result to **My files → Saved**, restart, and check persistence. Removing it from Saved must keep the disk file.
    Open files to check usage ordering, then clear usage history. Restore a full profile backup and confirm saved paths and history return.
 5. Check keyboard result actions, calculator copying, and direct folder browsing separately from indexed search.
    Exit while scanning and restart; verify shutdown and subsequent indexing without using the normal profile as a fixture.
