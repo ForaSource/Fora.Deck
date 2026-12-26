@@ -10582,10 +10582,6 @@ References · %2   %3</source>
         <translation>Повторная проверка файлов, ссылок и накопителя…</translation>
     </message>
     <message>
-        <source>Move only these %1 files to the system Trash? Selected size on disk %2 (%3 bytes). A file can be the only copy unless marked verified. The operation stops on the first failure. Trash will not be emptied.</source>
-        <translation>Отправить в системную корзину только эти файлы (%1)? На диске они занимают %2 (%3 байт). У файлов без отметки о проверке может не быть других копий. Операция остановится при первой ошибке. Корзина не будет очищена.</translation>
-    </message>
-    <message>
         <source>Review the move to Trash</source>
         <translation>Проверка перед отправкой в корзину</translation>
     </message>
@@ -10648,6 +10644,14 @@ References · %2   %3</source>
     <message>
         <source>No eligible files were found in this measurement.</source>
         <translation>В этом замере нет подходящих файлов.</translation>
+    </message>
+    <message>
+        <source>A protected location changed or is unavailable on this drive. Check protected folders and file search exclusions before reviewing again.</source>
+        <translation>На этом диске изменилась или недоступна защищённая папка. Проверьте защищённые папки и исключения из поиска файлов, затем повторите проверку.</translation>
+    </message>
+    <message>
+        <source>Move this selection to Trash? %1 selected · %2 on disk (%3 bytes). On this drive, expect 0 bytes freed now. Emptying Trash later could free about %2. Unverified files may be unique. The move stops on any error. Fora.Deck never empties Trash.</source>
+        <translation>Переместить выбранное в корзину? Выбрано файлов — %1, на диске — %2 (%3 байт). Обычно сразу освобождается 0 байт. После очистки корзины может освободиться около %2. У непроверенных файлов может не быть копий. При ошибке перенос остановится. Fora.Deck не очищает корзину.</translation>
     </message>
 </context>
 <context>
@@ -10761,14 +10765,6 @@ References · %2   %3</source>
         <translation>%1 → %2 · Изменение объёма %3 · Изменение свободного места %4</translation>
     </message>
     <message>
-        <source>Moved or renamed · %1 files (%2). Skipped before · %3. Skipped now · %4. Uncertain changes · %5. Other activity can also change free space.</source>
-        <translation>Перемещено или переименовано файлов · %1 (%2). Пропущено раньше · %3. Сейчас · %4. Неясных изменений · %5. На свободное место могут влиять и другие операции.</translation>
-    </message>
-    <message>
-        <source>%1 measured · %2 files · %3</source>
-        <translation>Занято %1 · Файлов %2 · %3</translation>
-    </message>
-    <message>
         <source>Unchecked or outside this folder · %1. Skipped · %2. Extra hard links · %3.</source>
         <translation>Не проверено или вне этой папки · %1. Пропущено · %2. Дополнительных жёстких ссылок · %3.</translation>
     </message>
@@ -10787,10 +10783,6 @@ References · %2   %3</source>
     <message>
         <source>Measurement cancelled.</source>
         <translation>Замер отменён.</translation>
-    </message>
-    <message>
-        <source>Free space change %1</source>
-        <translation>Изменение свободного места %1</translation>
     </message>
     <message>
         <source>Choose an available local folder.</source>
@@ -10847,10 +10839,6 @@ References · %2   %3</source>
     <message>
         <source>Choose a local folder</source>
         <translation>Выберите локальную папку</translation>
-    </message>
-    <message>
-        <source>Saved measurements keep file paths, sizes, timestamps and file IDs locally. The 32 most recent measurements are retained.</source>
-        <translation>Локальная история хранит пути, размеры, даты и идентификаторы файлов за последние 32 замера.</translation>
     </message>
     <message>
         <source>Folder</source>
@@ -10911,6 +10899,14 @@ References · %2   %3</source>
     <message>
         <source>Measured %1 · File count %2 · %3</source>
         <translation>Занято %1 · Файлов %2 · %3</translation>
+    </message>
+    <message>
+        <source>Free space change since the previous measurement %1</source>
+        <translation>Изменение свободного места с прошлого замера %1</translation>
+    </message>
+    <message>
+        <source>Saved measurements keep paths, sizes, timestamps and IDs for files and folders locally. The 32 most recent measurements are retained.</source>
+        <translation>Локальная история хранит пути, размеры, даты и идентификаторы файлов и папок за последние 32 замера.</translation>
     </message>
 </context>
 <context>

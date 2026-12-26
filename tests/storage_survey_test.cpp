@@ -8,6 +8,7 @@
 
 #include "ArchiveStorage.h"
 #include "PathHelpers.h"
+#include "SqliteHelpers.h"
 #include "StorageSurvey.h"
 
 namespace {
@@ -173,6 +174,80 @@ private slots:
         QVERIFY(!stale.ready() && !stale.error.isEmpty() && stale.files.isEmpty());
     }
 
+    void recreated_root_does_not_inherit_history() {
+        QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("survey");
+        const auto settings = directory.filePath("settings.ini");
+        QVERIFY(QDir().mkpath(root));
+        auto first = measure(archive::inspect_folder(root));
+        QVERIFY(first.ready());
+        first.measured = first.measured.addDays(-8);
+        QVERIFY(review(settings, first, true).saved);
+        QTest::qWait(25);
+        QVERIFY(QDir().rmdir(root));
+        QVERIFY(QDir().mkpath(root));
+        QVERIFY(create_file(root + "/new.bin", 65536));
+        const auto next = measure(archive::inspect_folder(root));
+        QVERIFY(next.ready());
+        if (first.root_created && next.root_created && first.root_created != next.root_created) {
+            // Some filesystems give the old inode straight back, others choose a new one.
+            first.root.identity = next.root.identity;
+            QVERIFY(!compare(first, next).previous.isValid());
+            QVERIFY(!current_scope(first.root, first.root_created));
+            QVERIFY(!review(settings, first, true).saved);
+        }
+        if (first.root != next.root || first.root_created != next.root_created) {
+            const auto checked = review(settings, next, false);
+            QVERIFY(checked.error.isEmpty());
+            QVERIFY(!checked.previous.isValid());
+            QVERIFY(checked.growth.isEmpty());
+        }
+    }
+
+    void history_without_directory_birth_stamps() {
+        QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
+        const auto root = directory.filePath("survey");
+        const auto settings = directory.filePath("settings.ini");
+        const auto history = directory.filePath("storage-history.sqlite");
+        QVERIFY(QDir().mkpath(root + "/subfolder"));
+        QVERIFY(create_file(root + "/subfolder/one.txt", 1024));
+        auto first = measure(archive::inspect_folder(root));
+        QVERIFY(first.ready());
+        first.measured = first.measured.addMSecs(100);
+        QVERIFY(review(settings, first, true).saved);
+        {
+            sqlite3 *db = nullptr;
+            QCOMPARE(sqlite3_open(history.toUtf8().constData(), &db), SQLITE_OK);
+            const auto close = qScopeGuard([&] { sqlite3_close(db); });
+            foradeck::sqlite_execute(db, "DROP TABLE folders");
+            foradeck::SqliteStatement update(db, "UPDATE measurements SET identity=?");
+            update.bind_blob(1, first.root.identity);
+            QVERIFY(!update.next());
+        }
+        auto now = first;
+        now.measured = first.measured.addDays(1);
+        now.skipped.append(root + "/unreadable");
+        ++now.skipped_count;
+        const auto compatible = review(settings, now, false);
+        QVERIFY(compatible.error.isEmpty());
+        QCOMPARE(compatible.previous, first.measured);
+        if (now.root_created > 0) {
+            sqlite3 *db = nullptr;
+            QCOMPARE(sqlite3_open(history.toUtf8().constData(), &db), SQLITE_OK);
+            const auto close = qScopeGuard([&] { sqlite3_close(db); });
+            foradeck::SqliteStatement update(db, "UPDATE measurements SET measured=?");
+            update.bind(1, now.root_created - 1);
+            QVERIFY(!update.next());
+            const auto earlier = review(settings, now, false);
+            QVERIFY(earlier.error.isEmpty() && !earlier.previous.isValid());
+        }
+        QVERIFY(review(settings, now, true).saved);
+        auto later = now;
+        later.measured = now.measured.addSecs(1);
+        QCOMPARE(review(settings, later, false).previous, now.measured);
+    }
+
     void history_is_bounded_across_scopes() {
         QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
         QVERIFY(directory.isValid());
@@ -201,6 +276,53 @@ private slots:
     }
 
 #ifndef Q_OS_WIN
+    void an_inaccessible_folder_stays_a_gap_after_renaming_in_both_directions() {
+        QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
+        const auto root = directory.filePath("survey");
+        const auto original = root + "/before";
+        const auto locked = root + "/private";
+        const auto renamed = root + "/after";
+        const auto settings = directory.filePath("settings.ini");
+        QVERIFY(QDir().mkpath(original));
+        QVERIFY(create_file(original + "/file.dat", 65536));
+        const auto scope = archive::inspect_folder(root);
+        auto first = measure(scope);
+        first.measured = first.measured.addDays(-2);
+        QVERIFY(review(settings, first, true).saved);
+        QVERIFY(QDir().rename(original, locked));
+        storage_survey::snapshot partial;
+        {
+            const auto permissions = QFile::permissions(locked);
+            QVERIFY(QFile::setPermissions(locked, QFile::ExeOwner));
+            const auto restore = qScopeGuard([&] { QFile::setPermissions(locked, permissions); });
+            if (QFileInfo(locked).isReadable())
+                QSKIP("This account bypasses directory read permissions.");
+            partial = measure(scope);
+            partial.measured = partial.measured.addDays(-1);
+            QCOMPARE(partial.skipped, QStringList{locked});
+            QCOMPARE(compare(first, partial).unchecked, 1);
+            const auto hidden = review(settings, partial, true);
+            QVERIFY2(hidden.saved, qPrintable(hidden.error));
+            QCOMPARE(hidden.unchecked, 1);
+            QVERIFY(hidden.growth.isEmpty());
+        }
+        QVERIFY(QDir().rename(locked, renamed));
+        const auto extra = root + "/new.bin";
+        QVERIFY(create_file(extra, 16384));
+        const auto now = measure(scope);
+        QVERIFY(now.ready());
+        const auto *created = find_file(now, extra);
+        QVERIFY(created);
+        for (const auto &visible : {compare(partial, now), review(settings, now, false)}) {
+            QVERIFY2(visible.error.isEmpty(), qPrintable(visible.error));
+            QCOMPARE(visible.previous, partial.measured);
+            QCOMPARE(visible.unchecked, 1);
+            QCOMPARE(visible.growth.size(), 1);
+            QCOMPARE(visible.growth.first().first, root);
+            QCOMPARE(visible.growth.first().second, created->allocated);
+        }
+    }
+
     void inaccessible_folder_is_a_gap() {
         QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
         QVERIFY(directory.isValid());

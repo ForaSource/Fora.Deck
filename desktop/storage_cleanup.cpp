@@ -231,6 +231,9 @@ class StorageCleanupDialog final : public QDialog {
             return tr("The folder or drive is unavailable. Measure it again.");
         case issue::protections_changed:
             return tr("Protection settings or library links changed. Start a new review.");
+        case issue::protected_location:
+            return tr("A protected location changed or is unavailable on this drive. Check protected folders and "
+                      "file search exclusions before reviewing again.");
         case issue::unsafe:
         case issue::stale:
             return tr("A file, link, permission or location changed. Measure the folder again.");
@@ -320,7 +323,7 @@ class StorageCleanupDialog final : public QDialog {
         dialog->setWindowTitle(title);
         ui_context context;
         context.settings = &service.settings;
-        prepare_dialog(dialog, context, {750, 510});
+        prepare_dialog(dialog, context, {750, 510}, {460, 360});
         auto *outer = new QVBoxLayout(dialog);
         auto *contents = new QWidget;
         auto *body = settings_layout(contents, title);
@@ -433,9 +436,9 @@ class StorageCleanupDialog final : public QDialog {
                 for (const auto &entry : chosen.approved.files)
                     paths.append(CleanupRows::details(entry));
                 const auto note =
-                    tr("Move only these %1 files to the system Trash? Selected size on disk %2 (%3 bytes). A file can "
-                       "be the only copy unless marked verified. The operation stops on the first failure. Trash will "
-                       "not be emptied.")
+                    tr("Move this selection to Trash? %1 selected · %2 on disk (%3 bytes). On this drive, expect 0 "
+                       "bytes freed now. Emptying Trash later could free about %2. Unverified files may be unique. "
+                       "The move stops on any error. Fora.Deck never empties Trash.")
                         .arg(paths.size())
                         .arg(QLocale().formattedDataSize(chosen.allocated), QLocale().toString(chosen.allocated));
                 confirm(tr("Review the move to Trash"), note, paths.join("\n\n"), tr("Move to Trash"),

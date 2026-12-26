@@ -20,6 +20,7 @@
 #include "DesktopService.h"
 #include "PathHelpers.h"
 #include "PluginPresentation.h"
+#include "ProfileSettings.h"
 #include "storage_cleanup.h"
 #include "StorageCleanup.h"
 
@@ -511,6 +512,141 @@ private slots:
         QVERIFY(!prepare(list, {0}, test.rules).ready());
     }
 
+    void protected_directory_keeps_its_identity_data() {
+        QTest::addColumn<QString>("role");
+        QTest::newRow("reference archive") << QString("reference");
+        QTest::newRow("important folder") << QString("important");
+        QTest::newRow("cleanup exclusion") << QString("excluded");
+    }
+
+    void protected_directory_keeps_its_identity() {
+        QFETCH(QString, role);
+        fixture test;
+        const auto initial = test.root + "/photos";
+        const auto renamed = test.root + "/stock";
+        const auto content = QStringLiteral("/data/driver.deb");
+        QVERIFY(write_file(test.installer));
+        QVERIFY(write_file(initial + content));
+        const auto original = archive::inspect_folder(initial);
+        QVERIFY(original.valid());
+        QSettings settings(test.directory.filePath("settings.ini"), QSettings::IniFormat);
+        const auto save = [&](const archive::folder &folder) {
+            archive::save_folders(settings, role == "important" ? QStringList{folder.path} : QStringList{},
+                                  role == "reference" ? folder : archive::folder{},
+                                  role == "excluded" ? QStringList{folder.path} : QStringList{});
+            settings.sync();
+            test.rules.reference = archive::reference_location(settings);
+            test.rules.exclusions = archive::cleanup_exclusions(settings);
+            test.rules.settings_file = settings.fileName();
+        };
+        save(original);
+        QVERIFY(!profile_settings::read(settings.fileName()).contains("archive/cleanupLocations"));
+        const auto rows = inspect(test.measure(), test.rules);
+        QVERIFY(rows.ready());
+        QCOMPARE(rows.files.size(), 1);
+        QCOMPARE(rows.files.constFirst().file.path, test.installer);
+        const auto confirmed = prepare(rows, {0}, test.rules);
+        QVERIFY(confirmed.ready());
+        QVERIFY(QDir().rename(initial, renamed));
+        int calls = 0;
+        const auto stop = [&](const item &) {
+            ++calls;
+            return false;
+        };
+        QCOMPARE(detail::dispatch(confirmed, test.rules, {}, stop).error, issue::protected_location);
+        QCOMPARE(calls, 0);
+        const auto moved = archive::inspect_folder(renamed);
+        QCOMPARE(moved.identity, original.identity);
+        for (const auto &root : {test.root, renamed, renamed + "/data"}) {
+            const auto checked = inspect(storage_survey::measure(archive::inspect_folder(root)), test.rules);
+            QCOMPARE(checked.error, issue::protected_location);
+            QVERIFY(checked.files.isEmpty());
+        }
+        QVERIFY(QDir().mkpath(initial));
+        // Saving an unrelated setting must not authorize the replacement at the old path.
+        save(original);
+        QCOMPARE(inspect(test.measure(), test.rules).error, issue::protected_location);
+        save(moved);
+        const auto recovered = inspect(test.measure(), test.rules);
+        QVERIFY(recovered.ready());
+        QCOMPARE(recovered.files.size(), 1);
+        QCOMPARE(recovered.files.constFirst().file.path, test.installer);
+        QVERIFY(QFileInfo::exists(renamed + content));
+    }
+
+    void path_only_exclusions_and_unknown_or_unrelated_drives() {
+        fixture test;
+        QVERIFY(write_file(test.installer));
+        const auto original = test.root + "/private";
+        const auto renamed = test.root + "/stored";
+        QVERIFY(write_file(original + "/driver.deb"));
+        QSettings settings(test.directory.filePath("settings.ini"), QSettings::IniFormat);
+        // An older profile had just the configured path.
+        settings.setValue("archive/important", QStringList{original});
+        settings.sync();
+        test.rules.reference = {};
+        test.rules.settings_file = settings.fileName();
+        test.rules.exclusions = archive::cleanup_exclusions(settings);
+        const auto list = inspect(test.measure(), test.rules);
+        QVERIFY(list.ready());
+        QCOMPARE(list.files.size(), 1);
+        const auto plan = prepare(list, {0}, test.rules);
+        QVERIFY(plan.ready());
+        QVERIFY(QDir().rename(original, renamed));
+        QCOMPARE(inspect(test.measure(), test.rules).error, issue::protected_location);
+        QVERIFY(QDir().mkpath(original));
+        int calls = 0;
+        const auto stopped = detail::dispatch(plan, test.rules, {}, [&](const item &) {
+            ++calls;
+            return false;
+        });
+        QCOMPARE(stopped.error, issue::protected_location);
+        QCOMPARE(calls, 0);
+        // A known offline archive on a different volume cannot have been renamed within this one.
+        auto other = archive::inspect_folder(test.reference);
+        QVERIFY(other.valid());
+        other.volume += "-other";
+        QVERIFY(QDir().rmdir(test.reference));
+        archive::save_folders(settings, {renamed}, other, {});
+        settings.sync();
+        test.rules.reference = other;
+        test.rules.exclusions = archive::cleanup_exclusions(settings);
+        const auto usable = inspect(test.measure(), test.rules);
+        QVERIFY(usable.ready());
+        QCOMPARE(usable.files.size(), 1);
+        QVERIFY(prepare(usable, {0}, test.rules).ready());
+    }
+
+    void an_exclusion_moved_during_a_batch_stops_the_next_item() {
+        fixture test;
+        const auto private_path = test.root + "/private";
+        const auto relocated = test.root + "/relocated";
+        QVERIFY(write_file(test.installer));
+        QVERIFY(write_file(test.other));
+        QVERIFY(write_file(private_path + "/file.msi"));
+        QSettings settings(test.directory.filePath("settings.ini"), QSettings::IniFormat);
+        settings.setValue("files/exclusions", QStringList{private_path});
+        settings.sync();
+        test.rules.reference = {};
+        test.rules.exclusions = {private_path};
+        test.rules.settings_file = settings.fileName();
+        const auto rows = inspect(test.measure(), test.rules);
+        QCOMPARE(rows.files.size(), 2);
+        const auto confirmed = prepare(rows, {0, 1}, test.rules);
+        QVERIFY(confirmed.ready());
+        int calls = 0;
+        const auto result = detail::dispatch(confirmed, test.rules, {}, [&](const item &row) {
+            ++calls;
+            return test.recycle(row) && QDir().rename(private_path, relocated) && QDir().mkpath(private_path);
+        });
+        QCOMPARE(calls, 1);
+        QCOMPARE(result.error, issue::protected_location);
+        QCOMPARE(result.moved, QStringList{rows.files.constFirst().file.path});
+        QCOMPARE(result.moved_bytes, rows.files.constFirst().file.allocated);
+        QVERIFY(QFileInfo::exists(rows.files.constLast().file.path));
+        QVERIFY(QFileInfo::exists(relocated + "/file.msi"));
+    }
+
     void review_dialog_data() {
         QTest::addColumn<QString>("theme");
         QTest::newRow("light") << "light";
@@ -611,9 +747,15 @@ private slots:
         prompt->resize(prompt->minimumSize());
         auto *note = prompt->findChild<QLabel *>("cleanup_confirmation_note");
         QVERIFY(note);
+        QVERIFY(note->text().contains("0 bytes freed now"));
+        QVERIFY(note->text().contains("Emptying Trash later"));
+        QVERIFY(!note->text().contains("%2"));
         QTRY_VERIFY(note->height() >= note->heightForWidth(note->width()));
         QVERIFY(description->viewport()->height() >= description->fontMetrics().lineSpacing());
         QVERIFY(prompt->rect().contains(buttons->geometry()));
+        const auto captures = qEnvironmentVariable("FORADECK_TEST_CAPTURES");
+        if (!captures.isEmpty())
+            QVERIFY(prompt->grab().save(QDir(captures).filePath("cleanup-confirmation-" + theme + ".png")));
         QTest::keyClick(prompt, Qt::Key_Escape);
         QTRY_VERIFY(!prompt);
         QVERIFY(QFileInfo::exists(test.installer));

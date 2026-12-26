@@ -26,6 +26,7 @@ enum class issue {
     none,
     unavailable,
     protections_changed,
+    protected_location,
     stale,
     unsafe,
     no_selection,
@@ -67,6 +68,8 @@ struct review {
     QVector<item> files;
     qsizetype skipped = 0;
     issue error = issue::none;
+    qint64 root_created = 0;
+    QHash<QString, QByteArray> exclusion_ids{};
     bool ready() const { return root.valid() && measured.isValid() && error == issue::none; }
 };
 

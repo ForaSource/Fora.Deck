@@ -20,6 +20,7 @@ struct bucket {
     QString name;
     qint64 allocated = 0;
     qint64 files = 0;
+    QByteArray directory_id{};
 };
 
 struct volume {
@@ -51,6 +52,7 @@ struct snapshot {
     qint64 available = -1;
     // Keep unsafe subtrees separate from the bounded diagnostic list of skipped paths.
     QStringList incomplete_directories;
+    qint64 root_created = 0;
 
     bool ready() const { return root.valid() && measured.isValid() && error.isEmpty() && !cancelled; }
     qint64 unchecked() const { return qMax<qint64>(0, total - free - allocated); }
@@ -58,6 +60,7 @@ struct snapshot {
 
 // Only paths and filesystem metadata are examined. The caller grants one directory per run.
 snapshot measure(const archive::folder &root, const archive::control &job = {});
+bool current_scope(const archive::folder &root, qint64 created);
 
 struct summary {
     QString root;

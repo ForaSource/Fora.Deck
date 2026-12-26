@@ -30,6 +30,14 @@ It omits recognized system and hidden locations, incomplete downloads, links, co
 media formats and names indicating final, signed, contractual, personnel or financial materials.
 Protect additional folders explicitly when names alone cannot identify important information.
 
+When you save protected folders, Fora.Deck keeps available folder and volume identifiers in the
+local profile. A missing or replaced protected folder on the measured drive stops the review.
+After a rename, update the path in **Archives → Protected folders…**. To select a replacement
+at the same path, first protect the original at its new location, remove the old entry and save.
+Then add the replacement. A disconnected archive on a known different volume does not block
+review of unrelated files. Older settings and file search exclusions may have only a path.
+Check these paths after a rename, especially when another folder has taken the old name.
+
 The review omits files under directories that changed during enumeration or could only be
 read in part. This also applies when the skipped-path list has reached its display limit.
 When the measurement reaches the entry or path-size limit, measure a smaller folder before
@@ -55,10 +63,12 @@ link cannot establish an independent copy. The archive stays in place.
    the selected file. A changed file, link, drive, location or protection setting can stop the operation.
    An unavailable system Trash also stops the operation. Earlier moves in the same batch can
    already have completed. Check the reported count, the original folder and Trash.
-4. Compare the selected size with the amount moved and the measured free space before and after.
-   Files in Trash can still occupy space on the same drive. Concurrent activity can make free
-   space rise or fall. The app never empties Trash. Use the system's restore action to recover
-   a moved file while it remains available there.
+4. Moving files to Trash on the same drive usually frees no space immediately. The selected
+   allocation estimates what emptying Trash later could release. Filesystem overhead and shared
+   blocks affect the result. Compare the amount moved with free space measured immediately before
+   and after the operation. The Storage page also shows the change since the preceding survey.
+   Concurrent activity can make free space rise or fall. The app never empties Trash. Use the
+   system's restore action to recover a moved file while it remains available there.
 
 On Linux, this uses Qt's system Trash support and checks the file identity at the returned
 destination. On Windows, the operation requires a fixed drive,

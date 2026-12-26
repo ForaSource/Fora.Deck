@@ -38,20 +38,26 @@ It cannot predict how much space an operation will free.
 
 Select **Save this measurement for comparison** before starting a measurement to keep a local
 baseline. The choice applies to one run. The profile keeps up to 32 measurements across all folders
-in a separate local history database. This includes paths, file identifiers, sizes and timestamps.
+in a separate local history database. This includes paths, file and directory identifiers, sizes
+and timestamps.
 **Clear history** removes the saved measurements from the current profile and leaves original files
 in place.
 
 Measure the same folder again to see **Changes**, even if you leave saving off this time. The
-comparison requires the same folder path, directory identity and volume identity. Where no stable
-filesystem identifier is available, a reboot can invalidate a baseline. The first measurement
-cannot reconstruct earlier history.
+comparison requires the same folder path, directory identity and volume identity. When the
+filesystem provides the folder creation time, Fora.Deck also checks it to detect a reused
+directory identifier. An older measurement without that timestamp can still be used if the
+current folder already existed then. On filesystems without a creation time, a reused identifier
+can be indistinguishable from the original one. Without a stable filesystem identifier, a reboot
+can invalidate a baseline. The first measurement cannot reconstruct earlier history.
 
 When possible, the baseline is the most recent saved measurement at least seven days earlier.
 Otherwise the latest earlier measurement is used. Check both timestamps. The table shows up to
 three folders with the largest net increases in the files directly inside them. A rename or move
 identified within the measured area appears separately. A moved file that grew contributes only its
-size change. Skipped paths and uncertain changes are reported separately.
+size change. Skipped paths and uncertain changes are reported separately. If a folder could not
+be listed, its contents remain uncertain across a rename when both measurements identify the
+folder. Older history without directory identifiers can only track these gaps by path.
 
 The comparison also shows the change in free space across the whole drive. Other programs can affect
 this value. Moving a file to the system trash may leave the free space unchanged.

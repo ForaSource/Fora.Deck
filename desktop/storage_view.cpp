@@ -350,7 +350,8 @@ class StorageView final : public QWidget {
                 show_result();
                 if (after_cleanup)
                     status->setText(status->text() + " · " +
-                                    tr("Free space change %1").arg(delta(current.result.free - before)));
+                                    tr("Free space change since the previous measurement %1")
+                                        .arg(delta(current.result.free - before)));
             }
             actions();
         });
@@ -503,9 +504,10 @@ public:
         consent->addWidget(save, 1);
         consent->addWidget(clear);
         layout->addLayout(consent);
-        layout->addWidget(label(tr("Saved measurements keep file paths, sizes, timestamps and file IDs locally. "
-                                   "The 32 most recent measurements are retained."),
-                                "muted"));
+        layout->addWidget(
+            label(tr("Saved measurements keep paths, sizes, timestamps and IDs for files and folders locally. "
+                     "The 32 most recent measurements are retained."),
+                  "muted"));
         status->setObjectName("storage_status");
         status->setTextInteractionFlags(Qt::TextSelectableByMouse);
         breakdown->setObjectName("storage_breakdown");

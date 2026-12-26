@@ -65,6 +65,12 @@ bool larger(const bucket &left, const bucket &right) {
     return left.allocated == right.allocated ? left.name < right.name : left.allocated > right.allocated;
 }
 
+QByteArray directory_id(const QByteArray &identity, qint64 created) {
+    // Filesystems can recycle a directory's inode immediately after rmdir. A modification
+    // timestamp would also invalidate the baseline every time a file was added.
+    return created > 0 ? "born:" + QByteArray::number(created) + ':' + identity : identity;
+}
+
 void skip(snapshot &out, const QString &path) {
     ++out.skipped_count;
     if (out.skipped.size() < maximum_skips)
@@ -134,6 +140,13 @@ QVector<volume> volumes() {
     return result;
 }
 
+bool current_scope(const archive::folder &root, qint64 created) {
+    if (!archive::available(root))
+        return false;
+    const auto now = archive::storage::inspect_space(root.path, true);
+    return now.revision.identity == root.identity && now.created == created;
+}
+
 snapshot measure(const archive::folder &root, const archive::control &job) {
     snapshot result;
     result.root = root;
@@ -153,14 +166,16 @@ snapshot measure(const archive::folder &root, const archive::control &job) {
     const auto source = inspect_space(root.path, true);
     if (source.device.isEmpty() || source.revision.identity != root.identity)
         return fail(unavailable);
+    result.root_created = source.created;
     QSet<QString> mounts;
     for (const auto &mounted : QStorageInfo::mountedVolumes())
         mounts.insert(normalized_path(mounted.rootPath()));
     struct directory {
         QString path;
         QByteArray identity;
+        qint64 created;
     };
-    QVector<directory> pending{{root.path, root.identity}};
+    QVector<directory> pending{{root.path, root.identity, source.created}};
     QSet<QByteArray> visited;
     qsizetype examined = 0;
     qint64 path_bytes = 0;
@@ -168,8 +183,8 @@ snapshot measure(const archive::folder &root, const archive::control &job) {
         const auto location = pending.takeLast();
         const auto &path = location.path;
         const auto info = inspect_space(path, true);
-        if (info.revision.identity != location.identity || info.device != source.device || info.allocated < 0 ||
-            visited.contains(location.identity)) {
+        if (info.revision.identity != location.identity || info.created != location.created ||
+            info.device != source.device || info.allocated < 0 || visited.contains(location.identity)) {
             skip(result, path);
             continue;
         }
@@ -211,14 +226,15 @@ snapshot measure(const archive::folder &root, const archive::control &job) {
                 continue;
             }
             if (folder) {
-                pending.append({child, properties.revision.identity});
+                pending.append({child, properties.revision.identity, properties.created});
                 continue;
             }
             result.files.append({child, properties.revision, properties.modified, properties.allocated,
                                  properties.links, true, properties.created});
         }
         const auto after = inspect_space(path, true);
-        if (after.revision.identity != location.identity || after.device != source.device) {
+        if (after.revision.identity != location.identity || after.created != location.created ||
+            after.device != source.device) {
             // Discard names from a directory which was replaced during enumeration.
             result.files.resize(before_files);
             pending.resize(before_pending);
@@ -233,14 +249,14 @@ snapshot measure(const archive::folder &root, const archive::control &job) {
         }
         if (!add(result.directory_bytes, after.allocated))
             return fail(unavailable);
-        result.folders.append({path, after.allocated, 0});
+        result.folders.append({path, after.allocated, 0, directory_id(location.identity, location.created)});
     }
     if (job.stopped() || !archive::available(root))
         return fail(unavailable);
     if (result.folders.isEmpty() || !summarize(result, job))
         return fail(QCoreApplication::translate("Fora.Deck", "Could not total the checked space."));
     const auto capacity = volume_info(root.path);
-    if (job.stopped() || capacity.device != root.volume || !archive::available(root))
+    if (job.stopped() || capacity.device != root.volume || !current_scope(root, result.root_created))
         return fail(unavailable);
     result.total = capacity.total;
     result.free = capacity.free;
@@ -259,13 +275,33 @@ class Gaps {
     QSet<QString> prefixes;
 
 public:
-    explicit Gaps(const snapshot &scope) : incomplete(scope.limited || scope.skipped_count > scope.skipped.size()) {
+    Gaps(const snapshot &scope, const snapshot &other, const archive::control &job)
+        : incomplete(scope.limited || scope.skipped_count > scope.skipped.size()) {
+        if (incomplete || scope.skipped.isEmpty())
+            return;
         for (const auto &path : scope.skipped) {
             auto key = normalized_path(path);
             if (key.endsWith('/'))
                 key.chop(1);
             prefixes.insert(key);
         }
+        // A directory can be stat'ed even if its entries cannot be read. Follow its
+        // identity across a rename, in either direction, without treating its contents
+        // as a new allocation or a removal.
+        QSet<QByteArray> skipped_ids;
+        for (const auto &folder : scope.folders) {
+            if (job.stopped())
+                return;
+            if (!folder.directory_id.isEmpty() && prefixes.contains(normalized_path(folder.name)))
+                skipped_ids.insert(folder.directory_id);
+        }
+        if (!skipped_ids.isEmpty())
+            for (const auto &folder : other.folders) {
+                if (job.stopped())
+                    return;
+                if (skipped_ids.contains(folder.directory_id))
+                    prefixes.insert(normalized_path(folder.name));
+            }
     }
 
     bool covers(const QString &path) const {
@@ -295,7 +331,7 @@ bool same_object(const file &a, const file &b) {
 comparison compare(const snapshot &previous, const snapshot &current, const archive::control &job) {
     comparison result;
     if (!previous.ready() || !current.ready() || previous.root != current.root ||
-        previous.measured >= current.measured || job.stopped())
+        previous.root_created != current.root_created || previous.measured >= current.measured || job.stopped())
         return result;
     result.previous = previous.measured;
     result.previous_skips = previous.skipped_count;
@@ -303,8 +339,8 @@ comparison compare(const snapshot &previous, const snapshot &current, const arch
     result.free_change = current.free - previous.free;
     QHash<QByteArray, const file *> before;
     before.reserve(previous.files.size());
-    const Gaps prior_gaps(previous);
-    const Gaps current_gaps(current);
+    const Gaps prior_gaps(previous, current, job);
+    const Gaps current_gaps(current, previous, job);
     for (const auto &item : previous.files) {
         if (job.stopped())
             return {};
@@ -423,25 +459,35 @@ database history(const QString &settings_file, bool write, bool create = false) 
         require(grant.next() && grant.qtext(0) == owner && grant.number(1) == 1 && !grant.next());
     }
     if (write)
-        sqlite_execute(raw, "PRAGMA secure_delete=ON; PRAGMA max_page_count=65536;");
+        sqlite_execute(raw, "PRAGMA secure_delete=ON; PRAGMA max_page_count=65536;"
+                            "CREATE TABLE IF NOT EXISTS folders("
+                            " measurement INTEGER REFERENCES measurements ON DELETE CASCADE,"
+                            " identity BLOB NOT NULL,path TEXT NOT NULL,"
+                            " PRIMARY KEY(measurement,identity)) WITHOUT ROWID;");
     return db;
 }
 
 snapshot baseline(sqlite3 *db, const snapshot &current, const archive::control &job) {
     const auto &root = current.root;
-    SqliteStatement lookup(db, "SELECT id,measured,allocated,free,skipped FROM measurements "
-                               "WHERE root=? AND volume=? AND identity=? AND measured<? "
-                               "ORDER BY (measured<=?) DESC,measured DESC,id DESC LIMIT 1");
+    // Older history only recorded the OS file ID. Reuse it when the current folder
+    // already existed at the time, never when the path and ID have since been reused.
+    SqliteStatement lookup(db,
+                           "SELECT id,measured,allocated,free,skipped FROM measurements "
+                           "WHERE root=? AND volume=? AND (identity=? OR (identity=? AND measured>?)) AND measured<? "
+                           "ORDER BY (measured<=?) DESC,measured DESC,id DESC LIMIT 1");
     lookup.bind(1, root.path);
     lookup.bind(2, root.volume);
-    lookup.bind_blob(3, root.identity);
-    lookup.bind(4, current.measured.toMSecsSinceEpoch());
-    lookup.bind(5, current.measured.addDays(-7).toMSecsSinceEpoch());
+    lookup.bind_blob(3, directory_id(root.identity, current.root_created));
+    lookup.bind_blob(4, root.identity);
+    lookup.bind(5, current.root_created);
+    lookup.bind(6, current.measured.toMSecsSinceEpoch());
+    lookup.bind(7, current.measured.addDays(-7).toMSecsSinceEpoch());
     if (!lookup.next())
         return {};
     const auto id = lookup.number(0);
     snapshot result;
     result.root = root;
+    result.root_created = current.root_created;
     result.measured = QDateTime::fromMSecsSinceEpoch(lookup.number(1));
     result.allocated = lookup.number(2);
     result.free = lookup.number(3);
@@ -474,6 +520,24 @@ snapshot baseline(sqlite3 *db, const snapshot &current, const archive::control &
                 result.files.size() < maximum_paths);
         result.files.append(std::move(item));
     }
+    if (result.skipped_count || current.skipped_count) {
+        SqliteStatement schema(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='folders'");
+        if (schema.next()) {
+            SqliteStatement folders(db, "SELECT identity,path FROM folders WHERE measurement=?");
+            folders.bind(1, id);
+            while (folders.next()) {
+                if (job.stopped())
+                    return {};
+                const auto identity = folders.blob(0);
+                const auto path = folders.qtext(1);
+                path_bytes += path.size() * sizeof(QChar);
+                require(!identity.isEmpty() && identity.size() <= 128 && inside(root.path, path) &&
+                        path_bytes <= maximum_path_bytes &&
+                        result.folders.size() + result.files.size() < maximum_paths);
+                result.folders.append({path, 0, 0, identity});
+            }
+        }
+    }
     return result;
 }
 
@@ -487,7 +551,7 @@ bool store(sqlite3 *db, const snapshot &current, const comparison &change, const
                                "VALUES(?,?,?,?,?,?,?)");
     header.bind(1, current.root.path);
     header.bind(2, current.root.volume);
-    header.bind_blob(3, current.root.identity);
+    header.bind_blob(3, directory_id(current.root.identity, current.root_created));
     header.bind(4, current.measured.toMSecsSinceEpoch());
     header.bind(5, current.allocated);
     header.bind(6, current.free);
@@ -498,6 +562,18 @@ bool store(sqlite3 *db, const snapshot &current, const comparison &change, const
     // a large snapshot allows SQLite to reuse space inside this same transaction.
     sqlite_execute(db, "DELETE FROM measurements WHERE id NOT IN "
                        "(SELECT id FROM measurements ORDER BY id DESC LIMIT 32)");
+    SqliteStatement directory(db, "INSERT INTO folders(measurement,identity,path) VALUES(?,?,?)");
+    for (const auto &folder : current.folders) {
+        if (job.stopped())
+            return false;
+        if (folder.name == current.root.path)
+            continue;
+        directory.bind(1, id);
+        directory.bind_blob(2, folder.directory_id);
+        directory.bind(3, folder.name);
+        directory.next();
+        directory.reset();
+    }
     SqliteStatement entry(db, "INSERT INTO files(measurement,identity,path,allocated,links,modified,created) "
                               "VALUES(?,?,?,?,?,?,?)");
     for (const auto &item : current.files) {
@@ -532,7 +608,7 @@ bool store(sqlite3 *db, const snapshot &current, const comparison &change, const
     }
     if (job.stopped())
         return false;
-    require(archive::available(current.root));
+    require(current_scope(current.root, current.root_created));
     sqlite_execute(db, "COMMIT");
     return true;
 }
@@ -543,7 +619,7 @@ comparison review(const QString &settings_file, const snapshot &current, bool sa
     if (!current.ready() || job.stopped())
         return result;
     try {
-        require(archive::available(current.root));
+        require(current_scope(current.root, current.root_created));
         auto db = history(settings_file, save, save);
         if (!db)
             return result;

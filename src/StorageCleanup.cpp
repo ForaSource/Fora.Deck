@@ -30,7 +30,7 @@ bool inside(const QString &folder, const QString &path) {
     return normalized_path(path).startsWith(key.endsWith('/') ? key : key + '/');
 }
 
-bool settings_current(const protections &rules) {
+bool settings_current(const protections &rules, QVariantMap &locations) {
     if (rules.settings_file.isEmpty())
         return true;
     QSettings settings(rules.settings_file, QSettings::IniFormat);
@@ -45,9 +45,65 @@ bool settings_current(const protections &rules) {
     for (auto it = metadata.cbegin(); it != metadata.cend(); ++it)
         if (it.value().toMap().value("favorite").toBool() && !rules.linked.contains(normalized_path(it.key())))
             return false;
-    return settings.status() == QSettings::NoError && archive::reference_location(settings) == rules.reference &&
+    locations = settings.value("archive/cleanupLocations").toMap();
+    return archive::reference_location(settings) == rules.reference &&
            archive::cleanup_exclusions(settings) + settings.value("files/exclusions").toStringList() ==
-               rules.exclusions;
+               rules.exclusions &&
+           settings.status() == QSettings::NoError;
+}
+
+bool missing_on_volume(QString path, const QString &volume) {
+    // Older path-only settings and search exclusions do not record a drive. Use the
+    // nearest accessible parent, so an unplugged drive need not block an unrelated one.
+    while (!QFileInfo::exists(path)) {
+        const auto parent = QFileInfo(path).path();
+        if (parent == path)
+            return false;
+        path = parent;
+    }
+    return FileManager::content_volume(path) == volume;
+}
+
+issue check_protections(const review &list, QHash<QString, QByteArray> &ids, const archive::control &job) {
+    const auto &rules = list.rules;
+    QVariantMap locations;
+    if (!settings_current(rules, locations))
+        return issue::protections_changed;
+    // A rename keeps the protected data on the same filesystem but invalidates a
+    // path-only exclusion. A replacement at the old path must not silently take over.
+    const auto &reference = rules.reference;
+    if (reference.valid() && reference.volume == list.root.volume && !archive::available(reference))
+        return issue::protected_location;
+    for (const auto &path : rules.exclusions) {
+        if (job.stopped())
+            return issue::cancelled;
+        const auto key = normalized_path(path);
+        const auto saved = locations.value(key).toMap();
+        if (!saved.isEmpty()) {
+            const auto volume = saved.value("volume").toString();
+            if (!volume.isEmpty() && volume != list.root.volume)
+                continue;
+            const auto now = inspect_space(path, true);
+            if (!now.revision.valid() || now.revision.identity != saved.value("identity").toByteArray() ||
+                now.created != saved.value("created").toLongLong() || FileManager::content_volume(path) != volume)
+                return issue::protected_location;
+            ids.insert(key, now.revision.identity);
+        } else if ((!reference.valid() || key != normalized_path(reference.path)) && QDir::isAbsolutePath(key) &&
+                   !key.startsWith("//")) {
+            const QFileInfo info(path);
+            const auto target = info.canonicalFilePath();
+            if (target.isEmpty()) {
+                if (missing_on_volume(key, list.root.volume))
+                    return issue::protected_location;
+            } else if (FileManager::content_volume(target) == list.root.volume) {
+                const auto now = inspect_space(target, info.isDir());
+                if (!now.revision.valid())
+                    return issue::protected_location;
+                ids.insert(key, now.revision.identity);
+            }
+        }
+    }
+    return issue::none;
 }
 
 QSet<QString> protected_paths(const protections &rules, const archive::control &job) {
@@ -242,11 +298,13 @@ issue validate_copy(const item &row, const review &list, const archive::control 
 issue valid_group(const review &list, const protections &current, const archive::control &job) {
     if (job.stopped())
         return issue::cancelled;
-    if (!list.ready() || !archive::available(list.root))
+    if (!list.ready() || !storage_survey::current_scope(list.root, list.root_created))
         return issue::unavailable;
-    if (list.rules != current || !settings_current(current))
+    if (list.rules != current)
         return issue::protections_changed;
-    return issue::none;
+    QHash<QString, QByteArray> ids;
+    const auto result = check_protections(list, ids, job);
+    return result == issue::none && ids != list.exclusion_ids ? issue::protected_location : result;
 }
 
 issue valid_item(const review &list, const item &row, const QSet<QString> &excluded, const archive::control &job,
@@ -270,13 +328,13 @@ bool add(qint64 &total, qint64 value) {
     return true;
 }
 
-std::optional<qint64> free_space(const archive::folder &root) {
-    if (!archive::available(root))
+std::optional<qint64> free_space(const review &list) {
+    if (!storage_survey::current_scope(list.root, list.root_created))
         return {};
-    QStorageInfo volume(root.path);
+    QStorageInfo volume(list.root.path);
     volume.refresh();
     if (!volume.isValid() || !volume.isReady() || volume.bytesFree() < 0 || volume.bytesFree() > volume.bytesTotal() ||
-        !archive::available(root))
+        !storage_survey::current_scope(list.root, list.root_created))
         return {};
     return volume.bytesFree();
 }
@@ -286,14 +344,14 @@ bool system_trash(const item &row);
 
 review inspect(const storage_survey::snapshot &measurement, const protections &rules, const archive::control &job) {
     review list{measurement.root, measurement.measured, rules, {}};
-    if (!measurement.ready() || !archive::available(measurement.root)) {
+    list.root_created = measurement.root_created;
+    if (!measurement.ready() || !storage_survey::current_scope(list.root, list.root_created)) {
         list.error = issue::unavailable;
         return list;
     }
-    if (!settings_current(rules)) {
-        list.error = issue::protections_changed;
+    list.error = check_protections(list, list.exclusion_ids, job);
+    if (list.error != issue::none)
         return list;
-    }
     if (measurement.limited) {
         list.skipped = measurement.files.size();
         return list;
@@ -324,8 +382,8 @@ review inspect(const storage_survey::snapshot &measurement, const protections &r
         }
         list.files.append({file, *why, rules.opened_seconds.value(normalized_path(file.path))});
     }
-    if (!archive::available(list.root))
-        list.error = issue::unavailable;
+    if (list.error == issue::none)
+        list.error = valid_group(list, rules, job);
     if (list.error != issue::none)
         list.files.clear();
     std::sort(list.files.begin(), list.files.end(), [](const item &left, const item &right) {
@@ -364,6 +422,8 @@ selection prepare(const review &list, const QSet<int> &rows, const protections &
     selection result;
     result.approved = {list.root, list.measured, list.rules, {}};
     auto &approved = result.approved;
+    approved.root_created = list.root_created;
+    approved.exclusion_ids = list.exclusion_ids;
     approved.error = valid_group(list, current, job);
     if (approved.error != issue::none)
         return result;
@@ -420,7 +480,7 @@ outcome detail::dispatch(const selection &confirmed, const protections &current,
         result.error = checked.ready() ? issue::stale : checked.approved.error;
         return result;
     }
-    result.free_before = free_space(list.root);
+    result.free_before = free_space(list);
     if (!result.free_before) {
         result.error = issue::unavailable;
         return result;
@@ -459,7 +519,7 @@ outcome detail::dispatch(const selection &confirmed, const protections &current,
         result.moved_bytes += row.file.allocated;
         result.stopped_at.clear();
     }
-    result.free_after = free_space(list.root);
+    result.free_after = free_space(list);
     return result;
 }
 

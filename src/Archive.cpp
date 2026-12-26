@@ -237,6 +237,25 @@ void save_folders(QSettings &settings, const QStringList &important, const folde
     if (settings.property("profile_locked").toBool())
         return;
     const auto selected = paths(important);
+    const auto excluded = paths(exclusions);
+    // Keep the original binding when an existing protection is saved again, even if a
+    // different folder now occupies its path. Only removing the entry forgets that binding.
+    const auto previous_locations = settings.value("archive/cleanupLocations").toMap();
+    QVariantMap locations;
+    for (const auto &path : paths(selected + excluded)) {
+        const auto key = normalized_path(path);
+        if (previous_locations.contains(key)) {
+            locations.insert(key, previous_locations.value(key));
+            continue;
+        }
+        const auto folder = inspect_folder(path);
+        if (!folder.valid())
+            continue;
+        const auto info = storage::inspect_space(path, true);
+        if (info.revision.identity == folder.identity)
+            locations.insert(
+                key, QVariantMap{{"volume", folder.volume}, {"identity", folder.identity}, {"created", info.created}});
+    }
     if (reference_location(settings) != reference) {
         settings.remove("archive/checks");
         settings.remove("archive/reconnectRelative");
@@ -248,7 +267,8 @@ void save_folders(QSettings &settings, const QStringList &important, const folde
     settings.setValue("archive/folder", reference.path);
     settings.setValue("archive/volume", reference.volume);
     settings.setValue("archive/identity", reference.identity);
-    settings.setValue("archive/excluded", paths(exclusions));
+    settings.setValue("archive/excluded", excluded);
+    settings.setValue("archive/cleanupLocations", locations);
 }
 
 QImage preview(const entry &item, bool other, int maximum_side) {
