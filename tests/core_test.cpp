@@ -172,6 +172,75 @@ private slots:
         }
     }
 
+    void date_qualifiers_and_skipped_days() {
+        using search_query::file_period;
+        using search_query::parse_file_period;
+        const QDateTime now(QDate(2026, 1, 2), QTime(10, 30), QTimeZone::utc());
+        const auto midnight = [](QDate date) { return date.startOfDay(QTimeZone::utc()).toMSecsSinceEpoch(); };
+        for (const auto &query :
+             {"opened for last week txt", "opened in the last week txt", "opened in the previous week txt"}) {
+            const auto period = parse_file_period(query, now);
+            QCOMPARE(period.terms, QString("txt"));
+            QCOMPARE(period.field, file_period::source::opened);
+            QCOMPARE(period.from_ms, midnight(QDate(2025, 12, 22)));
+            QCOMPARE(period.until_ms, midnight(QDate(2025, 12, 29)));
+        }
+        QCOMPARE(parse_file_period("for this week txt", now).from_ms, midnight(QDate(2025, 12, 29)));
+        const auto month = parse_file_period("added in the last month .pdf", now);
+        QCOMPARE(month.terms, QString(".pdf"));
+        QCOMPARE(month.field, file_period::source::added);
+        QCOMPARE(month.from_ms, midnight(QDate(2025, 12, 1)));
+        QCOMPARE(month.until_ms, midnight(QDate(2026, 1, 1)));
+        const auto duration = parse_file_period("opened for the last 20 minutes txt", now);
+        QCOMPARE(duration.terms, QString("txt"));
+        QCOMPARE(duration.field, file_period::source::opened);
+        QCOMPARE(duration.from_ms, now.addSecs(-1200).toMSecsSinceEpoch());
+        const QTimeZone berlin("Europe/Berlin");
+        if (berlin.isValid()) {
+            const auto fall = parse_file_period("вчера", QDateTime(QDate(2026, 10, 26), QTime(12, 0), berlin));
+            QCOMPARE(fall.until_ms - fall.from_ms, 25 * 60 * 60 * 1000LL);
+        }
+        const QTimeZone apia("Pacific/Apia");
+        if (apia.isValid() && !QDate(2011, 12, 30).startOfDay(apia).isValid()) {
+            const QDateTime after(QDate(2011, 12, 31), QTime(12, 0), apia);
+            const auto skipped = parse_file_period("вчера txt", after);
+            QVERIFY(skipped.active());
+            QCOMPARE(skipped.from_ms, QDate(2011, 12, 31).startOfDay(apia).toMSecsSinceEpoch());
+            QCOMPARE(skipped.until_ms, skipped.from_ms);
+            QVERIFY(!skipped.contains(skipped.from_ms - 1, 0, 0));
+            QVERIFY(!skipped.contains(skipped.until_ms, 0, 0));
+            const auto previous = parse_file_period("позавчера txt", after);
+            QCOMPARE(previous.until_ms, skipped.from_ms);
+            QCOMPARE(previous.until_ms - previous.from_ms, 24 * 60 * 60 * 1000LL);
+        }
+    }
+
+    void quoted_order_numbers_are_not_tags() {
+        const QString query = "txt yesterday \"Order #452 and -#work yesterday\" #work -#draft";
+        const auto period = search_query::parse_file_period(query);
+        QVERIFY(period.active());
+        QCOMPARE(period.terms, QString("txt \"Order #452 and -#work yesterday\" #work -#draft"));
+        QStringList tags;
+        QCOMPARE(search_query::without_tags(period.terms, &tags).trimmed(),
+                 QString("txt \"Order #452 and -#work yesterday\""));
+        QCOMPARE(tags, QStringList({"#work", "-#draft"}));
+        QCOMPARE(search_query::rewrite_tag(query, "work", "team"),
+                 QString("txt yesterday \"Order #452 and -#work yesterday\" #team -#draft"));
+        QCOMPARE(search_query::rewrite_tag(query, "452", "new"), query);
+        const auto renamed = search_query::rewrite_tag("#work #flight вчера \"Заказ #452\" .txt", "work", "wo\"rk");
+        QCOMPARE(search_query::rewrite_tag(renamed, "flight", "trip"),
+                 QString("#wo\"rk #trip вчера \"Заказ #452\" .txt"));
+        QCOMPARE(search_query::parse_file_period(renamed).terms, QString("#wo\"rk #flight \"Заказ #452\" .txt"));
+        QCOMPARE(search_query::without_tags(renamed).trimmed(), QString("вчера \"Заказ #452\" .txt"));
+        QCOMPARE(search_query::without_tags("-#wo\"rk *.txt #flight").trimmed(), QString("*.txt"));
+        QVERIFY(SearchQuery(query).tag_hint({"work", "draft"}).isEmpty());
+        QVERIFY(!SearchQuery("#").tag_hint({}).isEmpty());
+        QVERIFY(!SearchQuery("-#").tag_hint({}).isEmpty());
+        QVERIFY(!search_query::file_pattern("\"Close? Verify*\""));
+        const auto mask = search_query::file_pattern("PDF report-??.txt");
+        QVERIFY(mask && mask->match("PDF report-12.txt").hasMatch());
+    }
+
     void exact_before_fuzzy() {
         const SearchQuery query("visual");
         const auto exact = query.rank("visual", "", {});

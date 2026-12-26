@@ -32,11 +32,12 @@ template <typename Result, typename Start> Result wait_for_result(Start start) {
 
 QVector<file_match> search_files(FileManager &manager, const QString &query = {},
                                  file_search_target target = file_search_target::names,
-                                 const QHash<QString, usage_record> &usage = {}, int limit = 30) {
+                                 const QHash<QString, usage_record> &usage = {}, int limit = 30,
+                                 const file_collection &collection = {}) {
     return wait_for_result<QVector<file_match>>([&](QObject *receiver, auto completed) {
         manager.search(
             query, 1, receiver, [completed](quint64, QVector<file_match> rows) { completed(std::move(rows)); },
-            std::make_shared<std::atomic<quint64>>(1), usage, {}, false, limit, 0, target);
+            std::make_shared<std::atomic<quint64>>(1), usage, {}, false, limit, 0, target, {}, {}, collection);
     });
 }
 
@@ -696,6 +697,54 @@ private slots:
         QCOMPARE(FileManager::filter_matches("opened yesterday *.txt", names).value(0).name, QString("second.txt"));
         QCOMPARE(FileManager::filter_matches("photo yesterday", names).value(0).name, QString("123.png"));
         QCOMPARE(FileManager::filter_matches("добавлено вчера", names).size(), 0);
+    }
+
+    void dates_keep_quoted_text_and_filename_masks_intact() {
+        QTemporaryDir directory(QDir::current().filePath("dated-quotes-XXXXXX"));
+        const auto root = directory.filePath("chosen");
+        const auto one = root + "/PDF report-12.txt";
+        const auto two = root + "/PDF report-13.txt";
+        const auto third = root + "/photo sample-24.txt";
+        const auto yesterday = QDateTime(QDate::currentDate().addDays(-1), QTime(12, 0));
+        QVERIFY(write_file(one, "Order #452. Заказ #452. Close? Verify*. Смета за 20 минут."));
+        QVERIFY(write_file(two, "Order 452. Заказ 452. Close. Verify."));
+        QVERIFY(write_file(third, "Order #452. Заказ #452."));
+        for (const auto &path : {one, two, third}) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(yesterday, QFileDevice::FileModificationTime));
+        }
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::selected, {root}, {}, {true, {root}});
+        QTRY_COMPARE_WITH_TIMEOUT(files.analysis_progress().ready, 3, 10000);
+        files.update_metadata(one, {"work", "wo\"rk"}, false);
+        files.update_metadata(two, {"work"}, false);
+        files.update_metadata(third, {"draft"}, false);
+        file_collection rule;
+        rule.target = file_search_target::documents;
+        rule.extensions.insert("txt");
+        const auto saved = file_collection::parse(rule.serialize());
+        for (const auto &query :
+             {"TXT yesterday \"Order #452\" #work", "txt вчера \"Заказ #452\" -#draft", "\"Close?\" вчера txt",
+              "\"Verify*\" yesterday txt", "вчера \"Смета за 20 минут\" .txt", "#wo\"rk вчера \"Order #452\" txt"}) {
+            const auto results = search_files(files, query, saved.target, {}, 30, saved);
+            QCOMPARE(results.size(), 1);
+            QCOMPARE(results.first().path, FileManager::saved_path_identity(one));
+            QVERIFY(results.first().by_content());
+        }
+        QCOMPARE(FileManager::content_phrase("TXT yesterday \"Order #452\" #work"), QString("\"Order #452\""));
+        QCOMPARE(search_files(files, "\"Order #452\"", file_search_target::content).size(), 2);
+        QCOMPARE(search_files(files, "\"Order 452\"", file_search_target::content).value(0).name, "PDF report-13.txt");
+        const auto names = search_files(files);
+        const QList<QPair<QString, qsizetype>> masks{
+            {"PDF report-??.txt", 2}, {"photo sample-??.txt", 1}, {"*.txt #work", 2}, {"#wo\"rk *.txt", 1}};
+        for (const auto &[mask, expected] : masks) {
+            const auto dated = QStringLiteral("вчера ") + mask;
+            QCOMPARE(search_files(files, mask).size(), expected);
+            QCOMPARE(search_files(files, dated).size(), expected);
+            QCOMPARE(search_files(files, dated, saved.target).size(), expected);
+            QCOMPARE(FileManager::filter_matches(dated, names).size(), expected);
+        }
     }
 
     void explicit_sources_also_apply_to_masks_periods_tags_and_empty_rules() {

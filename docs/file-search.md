@@ -43,13 +43,15 @@ as a search root.
 | `открытые на прошлой неделе txt` | Text files last opened through Fora.Deck in the previous Monday to Sunday week |
 | `invoice .pdf in October` or `счёт .pdf за октябрь` | Matching PDFs modified in the most recent October, including the current one |
 | `*.pdf за октябрь 2024 года` | PDFs modified in October 2024 |
+| `TXT yesterday "Order #452" #work` | Text files tagged `work`, modified yesterday and containing the exact phrase `Order #452` |
 
 Dates use local calendar boundaries. Without a qualifier, the date applies to the
 modification time reported by the filesystem. Use **added** or **добавленные** for first
 indexing, and **opened** or **открытые** for the last known opening. A file can be copied
 with its original modification date. A background scan never counts as opening a file.
 The opening filter uses the latest recorded opening, without tracking a complete log or
-openings from other apps. Quote a literal word such as `"yesterday"` to search it as text.
+openings from other apps. In quoted document text, date words and characters such as `#`, `*` and `?`
+are literal. A filename mask such as `PDF report-??.txt` keeps its full pattern when you add a date.
 
 ## How updates work
 

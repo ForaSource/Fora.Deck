@@ -26,8 +26,32 @@ QString search_query::switch_layout(const QString &text) {
     return result;
 }
 
+namespace {
+QString visible_syntax(QString text) {
+    // Preserve offsets so dates and tags can be removed from the original without touching quoted text.
+    if (!text.contains('"'))
+        return text;
+    bool quoted = false;
+    bool tag = false;
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        auto &character = text[i];
+        // A quote in an existing tag name is part of that tag, even after a rename.
+        if (!quoted && (!i || text.at(i - 1).isSpace()))
+            tag = character == '#' || (character == '-' && i + 1 < text.size() && text.at(i + 1) == '#');
+        if (tag)
+            continue;
+        if (character == '"')
+            quoted = !quoted;
+        if (quoted || character == '"')
+            character = '_';
+    }
+    return text;
+}
+}
+
 std::optional<QRegularExpression> search_query::file_pattern(const QString &text) {
-    if (!text.contains('*') && !text.contains('?'))
+    const auto visible = visible_syntax(text);
+    if (!visible.contains('*') && !visible.contains('?'))
         return std::nullopt;
     // Escape every other regex metacharacter so filenames such as "report[1].txt" stay literal.
     auto expression = QRegularExpression::escape(text.normalized(QString::NormalizationForm_C));
@@ -77,22 +101,15 @@ search_query::file_period search_query::parse_file_period(const QString &text, c
     file_period result{text.simplified()};
     if (result.terms.isEmpty() || !now.isValid() || is_path(result.terms))
         return result;
-    auto visible = result.terms;
-    bool quoted = false;
-    for (auto &character : visible) {
-        if (character == '"')
-            quoted = !quoted;
-        if (quoted || character == '"')
-            character = '_';
-    }
+    const auto visible = visible_syntax(result.terms);
     // Require whole words. A date inside a literal, a tag or yesterday.txt
     // remains searchable as text. Do not treat a report year as a file date.
     static const QRegularExpression date(
         QStringLiteral(
             R"((?<!\S)(?:(?:(?:за|for) )?(?<day>вчера|сегодня|позавчера|today|yesterday|the day before yesterday))"
-            R"(|(?<week>на прошлой неделе|за прошлую неделю|на этой неделе|за эту неделю|last week|this week))"
-            R"(|(?<previous>в прошлом месяце|за прошлый месяц|last month))"
-            R"(|(?:за(?: последние| последний| последнюю)?|последние|(?:in )?(?:the )?(?:last|past)) )"
+            R"(|(?<week>на прошлой неделе|за прошлую неделю|на этой неделе|за эту неделю|(?:(?:in|for) )?(?:the )?(?:last|previous|this) week))"
+            R"(|(?<previous>в прошлом месяце|за прошлый месяц|(?:(?:in|for) )?(?:the )?(?:last|previous) month))"
+            R"(|(?:за(?: последние| последний| последнюю)?|последние|(?:(?:in|for) )?(?:the )?(?:last|past)) )"
             R"((?<amount>[0-9]{1,6}) (?<unit>минут(?:у|ы)?|мин|час(?:а|ов)?|день|дня|дней|сутки|суток|minutes?|mins?|hours?|days?))"
             R"(|(?:за|в|in|for) (?<month>\p{L}+)(?: (?<year>[0-9]{4})(?: года?)?)?)(?!\S))"),
         QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
@@ -108,7 +125,7 @@ search_query::file_period search_query::parse_file_period(const QString &text, c
             end = start.addDays(1);
         } else if (match.hasCaptured("week")) {
             const auto week = match.captured("week").toCaseFolded();
-            const bool previous = week.startsWith("last") || week.contains("прошл");
+            const bool previous = week.contains("last") || week.contains("previous") || week.contains("прошл");
             start = today.addDays(1 - today.dayOfWeek() - (previous ? 7 : 0));
             end = start.addDays(7);
         } else if (match.hasCaptured("previous")) {
@@ -137,8 +154,17 @@ search_query::file_period search_query::parse_file_period(const QString &text, c
         }
         if (start.isValid()) {
             // Calendar boundaries use the local zone, including 23/25-hour days.
-            result.from_ms = start.startOfDay(now.timeRepresentation()).toMSecsSinceEpoch();
-            result.until_ms = end.startOfDay(now.timeRepresentation()).toMSecsSinceEpoch();
+            // A dateline change can skip a whole date. Its boundary is the next valid midnight.
+            const auto boundary = [&](QDate date) {
+                const auto time = date.startOfDay(now.timeRepresentation());
+                return time.isValid() ? time : date.addDays(1).startOfDay(now.timeRepresentation());
+            };
+            const auto from = boundary(start);
+            const auto until = boundary(end);
+            if (!from.isValid() || !until.isValid())
+                continue;
+            result.from_ms = from.toMSecsSinceEpoch();
+            result.until_ms = until.toMSecsSinceEpoch();
         }
         auto first = match.capturedStart();
         auto last = match.capturedEnd();
@@ -305,22 +331,21 @@ int fuzzy_field_rank(const QString &query, const SearchQuery::SearchField &field
 }
 
 SearchQuery::SearchQuery(const QString &text) {
-    const auto words = normalized_search(text).split(' ', Qt::SkipEmptyParts);
-    QStringList names;
-    for (const auto &word : words) {
+    QStringList tags;
+    const auto names = search_query::without_tags(normalized_search(text), &tags).split(' ', Qt::SkipEmptyParts);
+    for (const auto &word : tags) {
         if (word == "#" || word == "-#")
             incomplete_tag = true;
         else if (word.startsWith("-#"))
             excluded_tags.append(word.mid(2));
-        else if (word.startsWith('#'))
+        else
             required_tags.append(word.mid(1));
-        else {
-            const auto maximum_distance = word.size() < 4 || word.size() > maximum_fuzzy_length ? 0
-                                          : word.size() < 6                                     ? 1
-                                                                                                : 2;
-            terms.append({word, search_query::switch_layout(word), maximum_distance});
-            names.append(word);
-        }
+    }
+    for (const auto &word : names) {
+        const auto maximum_distance = word.size() < 4 || word.size() > maximum_fuzzy_length ? 0
+                                      : word.size() < 6                                     ? 1
+                                                                                            : 2;
+        terms.append({word, search_query::switch_layout(word), maximum_distance});
     }
     phrase = names.join(' ');
     alternate_phrase = search_query::switch_layout(phrase);
@@ -359,32 +384,41 @@ QString SearchQuery::tag_hint(const QStringList &known_tags) const {
 }
 
 namespace {
-const QRegularExpression &tag_pattern() {
-    static const QRegularExpression token("(?<!\\S)(-?#)(\\S+)", QRegularExpression::UseUnicodePropertiesOption);
-    return token;
-}
-}
-
-QString search_query::without_tags(const QString &text) {
-    auto result = text;
-    return result.remove(tag_pattern());
-}
-
-QString search_query::rewrite_tag(const QString &text, const QString &old_name, const QString &new_name) {
-    const auto previous = normalized_search(old_name);
-    auto matches = tag_pattern().globalMatch(text);
+QString transform_tags(const QString &text, const auto &replace) {
+    if (!text.contains('#'))
+        return text;
+    static const QRegularExpression token("(?<!\\S)(-?#)(\\S*)", QRegularExpression::UseUnicodePropertiesOption);
+    const auto visible = visible_syntax(text);
+    auto matches = token.globalMatch(text);
     QString result;
     qsizetype position = 0;
     while (matches.hasNext()) {
         const auto match = matches.next();
+        if (visible.at(match.capturedStart()) == '_')
+            continue;
         result += text.mid(position, match.capturedStart() - position);
-        if (normalized_search(match.captured(2)) != previous)
-            result += match.captured();
-        else if (!new_name.isEmpty())
-            result += match.captured(1) + new_name;
+        result += replace(match);
         position = match.capturedEnd();
     }
     return result + text.mid(position);
+}
+}
+
+QString search_query::without_tags(const QString &text, QStringList *tags) {
+    return transform_tags(text, [tags](const auto &match) {
+        if (tags)
+            tags->append(match.captured());
+        return QString{};
+    });
+}
+
+QString search_query::rewrite_tag(const QString &text, const QString &old_name, const QString &new_name) {
+    const auto previous = normalized_search(old_name);
+    return transform_tags(text, [&](const auto &match) {
+        if (normalized_search(match.captured(2)) != previous)
+            return match.captured();
+        return new_name.isEmpty() ? QString{} : match.captured(1) + new_name;
+    });
 }
 
 int SearchQuery::rank(const QString &name, const QString &file_name, const QStringList &tags,

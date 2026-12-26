@@ -155,11 +155,9 @@ const QSet<QString> &extensions() {
     return allowed;
 }
 QPair<QString, QString> split_file_query(const QString &text) {
-    QStringList filename_terms;
     QStringList tag_terms;
-    for (const auto &term : text.simplified().split(' ', Qt::SkipEmptyParts))
-        (term.startsWith('#') || term.startsWith("-#") ? tag_terms : filename_terms).append(term);
-    return {filename_terms.join(' '), tag_terms.join(' ')};
+    const auto phrase = search_query::without_tags(text, &tag_terms);
+    return {phrase.simplified(), tag_terms.join(' ')};
 }
 
 enum class media_kind { any, photo, video, document };
@@ -238,7 +236,8 @@ struct file_terms {
 
     explicit file_terms(const search_query::file_period &period) {
         auto parts = split_file_query(period.terms);
-        if (period.active()) {
+        pattern = search_query::file_pattern(parts.first);
+        if (period.active() && !pattern) {
             media = take_media_hint(parts.first, true);
             // Both "PDF вчера invoice" and "invoice PDF вчера" restrict the
             // same query. Never split an extension off a literal or a mask.
@@ -253,7 +252,6 @@ struct file_terms {
                 }
             }
         }
-        pattern = search_query::file_pattern(parts.first);
         text = pattern ? parts.second : file_query_text(parts.first + ' ' + parts.second, extension);
     }
     bool accepts(const QString &suffix) const {
