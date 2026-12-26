@@ -806,9 +806,11 @@ void AiService::dispatch(const job &work, const QJsonObject &args) {
             const auto live = std::ranges::find(items, before.id, &saved_filter::id);
             if (live == items.cend() || live->name != before.name || live->query != before.query ||
                 live->section != before.section || live->tag != before.tag || live->sort_mode != before.sort_mode ||
-                live->sort_order != before.sort_order)
+                live->sort_order != before.sort_order || live->collection != before.collection)
                 return stale();
-            service.apply_filter(*live);
+            if (live->collection && (live->collection->paused || !service.files->is_enabled()))
+                return reply(error("unavailable"));
+            service.apply_filter(before);
             reply(status("applied"));
         });
     }

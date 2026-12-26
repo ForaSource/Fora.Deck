@@ -119,6 +119,10 @@ QIcon appearance::icon(const QString &name, const QColor &requested_color, const
     } else if (name == "file") {
         painter.drawPolyline(QPolygonF{QPointF(14, 3), QPointF(14, 9), QPointF(20, 9)});
         painter.drawPolygon(QPolygonF{QPointF(4, 3), QPointF(14, 3), QPointF(20, 9), QPointF(20, 21), QPointF(4, 21)});
+    } else if (name == "overview") {
+        painter.drawRoundedRect(QRectF(3, 3, 18, 18), 2, 2);
+        painter.drawLine(QPointF(3, 10), QPointF(21, 10));
+        painter.drawLine(QPointF(11, 10), QPointF(11, 21));
     } else if (name == "library" || name == "grid" || name == "cards") {
         for (int x : {4, 14})
             for (int y : {4, 14})
@@ -452,7 +456,8 @@ void appearance::apply(const QSettings &settings) {
     palette.setColor(QPalette::Disabled, QPalette::Text, secondary);
     palette.setColor(QPalette::Disabled, QPalette::PlaceholderText, QColor(dark ? "#8D96A3" : "#747E8B"));
     palette.setColor(QPalette::Disabled, QPalette::ButtonText, secondary);
-    qApp->setPalette(palette);
+    if (qApp->palette() != palette)
+        qApp->setPalette(palette);
     static const bool fonts_loaded = [] {
         bool loaded = true;
         for (const auto *path : {":/assets/fonts/inter-regular.ttf", ":/assets/fonts/inter-medium.ttf",
@@ -463,7 +468,8 @@ void appearance::apply(const QSettings &settings) {
     QFont font(fonts_loaded ? "Inter" : "sans-serif");
     font.setStyleHint(QFont::SansSerif);
     font.setPixelSize(scaled(settings, 14));
-    qApp->setFont(font);
+    if (qApp->font() != font)
+        qApp->setFont(font);
     // Keep each stylesheet literal below MSVC's length limit.
     QString style = R"(
         QWidget { color: %1; font-family: "@font_family@"; font-size: %11px; }
@@ -503,6 +509,7 @@ void appearance::apply(const QSettings &settings) {
         QPushButton[disclosure="true"]:checked { background: %5; }
         QPushButton[disclosure="true"]:checked:hover { background: %17; }
         QPushButton[navigation="true"] { background: transparent; border: 2px solid transparent; border-radius: 8px; padding: 8px 10px; min-height: @navigation_height@px; text-align: left; }
+        QPushButton[sidebar_link="true"] { padding: 5px 10px; min-height: @sidebar_height@px; }
         QPushButton[navigation="true"]:hover { background: %17; }
         QPushButton[navigation="true"]:checked { background: %7; border-color: transparent; }
         QPushButton[navigation="true"][keyboard_focus="true"]:focus, QPushButton[quiet="true"][keyboard_focus="true"]:focus { border-color: %16; }
@@ -532,19 +539,19 @@ void appearance::apply(const QSettings &settings) {
         QTextEdit#inspector_application_path:focus { border-color: %16; border-radius: 5px; }
         QDialog[fit_content="true"] QPlainTextEdit#application_aliases { background: %5; border: 2px solid @input_border@; border-radius: 8px; padding: 2px 4px; selection-background-color: %7; }
         QDialog[fit_content="true"] QPlainTextEdit#application_aliases:focus { border-color: %16; }
-        QTabWidget#workspaces_tabs::pane { border: 0; background: transparent; }
+        QTabWidget#workspaces_tabs::pane, QTabWidget#storage_results::pane { border: 0; background: transparent; }
         QTabBar#shortcut_tabs::tab, QTabBar#workspace_report_tabs::tab { background: transparent; color: %4; border: 1px solid transparent; border-radius: 8px; padding: 8px 12px; margin-right: 8px; min-height: %10px; }
         QTabBar#shortcut_tabs::tab:last, QTabBar#workspace_report_tabs::tab:last { margin-right: 0; }
         QTabBar#shortcut_tabs::tab:hover, QTabBar#workspace_report_tabs::tab:hover { background: %5; }
         QTabBar#shortcut_tabs::tab:selected, QTabBar#workspace_report_tabs::tab:selected { color: %1; background: %7; border-color: %16; }
         QTabBar#shortcut_tabs::scroller, QTabBar#workspace_report_tabs::scroller { width: 2em; }
         QTabBar#shortcut_tabs QToolButton, QTabBar#workspace_report_tabs QToolButton { padding: 0; min-width: 0; min-height: 0; border-radius: 6px; }
-        QTabBar#application_options_tabs::tab { background: %5; color: %4; border: 1px solid transparent; border-radius: 8px; padding: 5px 10px; margin-right: 6px; min-height: %10px; }
-        QTabBar#application_options_tabs::tab:hover { color: %1; background: %17; }
-        QTabBar#application_options_tabs::tab:selected { color: %1; background: %7; font-weight: 600; }
-        QTabBar#application_options_tabs[keyboard_focus="true"]::tab:selected:focus { border-color: %16; }
-        QTabBar#application_options_tabs::scroller { width: 2em; }
-        QTabBar#application_options_tabs QToolButton { padding: 0; min-width: 0; min-height: 0; border-radius: 6px; })"
+        QTabBar#application_options_tabs::tab, QTabBar#storage_tabs::tab { background: %5; color: %4; border: 1px solid transparent; border-radius: 8px; padding: 5px 10px; margin-right: 6px; min-height: %10px; }
+        QTabBar#application_options_tabs::tab:hover, QTabBar#storage_tabs::tab:hover { color: %1; background: %17; }
+        QTabBar#application_options_tabs::tab:selected, QTabBar#storage_tabs::tab:selected { color: %1; background: %7; font-weight: 600; }
+        QTabBar#application_options_tabs[keyboard_focus="true"]::tab:selected:focus, QTabBar#storage_tabs[keyboard_focus="true"]::tab:selected:focus { border-color: %16; }
+        QTabBar#application_options_tabs::scroller, QTabBar#storage_tabs::scroller { width: 2em; }
+        QTabBar#application_options_tabs QToolButton, QTabBar#storage_tabs QToolButton { padding: 0; min-width: 0; min-height: 0; border-radius: 6px; })"
                     R"(
         QAbstractItemView { background: %2; border: none; outline: none; selection-background-color: %7; }
         QAbstractItemView::item { padding: 6px; border: 2px solid transparent; border-radius: 8px; }
@@ -628,8 +635,8 @@ void appearance::apply(const QSettings &settings) {
         QToolButton#notification_dismiss:hover { background: %7; }
         QToolButton#notification_dismiss:pressed { background: %3; }
         QToolButton#notification_dismiss[keyboard_focus="true"]:focus { border-color: %16; }
-        QProgressBar#workspace_progress { background: %5; border: none; border-radius: 4px; }
-        QProgressBar#workspace_progress::chunk { background: #F16647; border-radius: 4px; }
+        QProgressBar#workspace_progress, QProgressBar#storage_usage { background: %5; border: none; border-radius: 4px; }
+        QProgressBar#workspace_progress::chunk, QProgressBar#storage_usage::chunk { background: #F16647; border-radius: 4px; }
         QProgressBar#notification_progress { background: %3; border: none; border-radius: 2px; }
         QProgressBar#notification_progress::chunk { background: #F16647; border-radius: 2px; }
         QFrame#discovery_panel { background: %3; border: 1px solid %6; border-radius: 12px; }
@@ -657,7 +664,9 @@ void appearance::apply(const QSettings &settings) {
     style.replace("@success@", dark ? "#7CCDA6" : "#237A55");
     style.replace("@warning@", dark ? "#E7BD6A" : "#8A5D00");
     style.replace("@launch_height@", QString::number(scaled(settings, 44) - 16));
+    style.replace("@sidebar_height@", QString::number(scaled(settings, 36) - 14));
     style.replace("@navigation_height@", QString::number(scaled(settings, 40) - 20));
     style.replace("@indicator_size@", QString::number(scaled(settings, 18) - 4));
-    qApp->setStyleSheet(style);
+    if (qApp->styleSheet() != style)
+        qApp->setStyleSheet(style);
 }

@@ -104,11 +104,12 @@ QIcon LibraryModel::application_icon(const app_record &record, const QString &ke
     return fallback_icon(kind);
 }
 
-QIcon LibraryModel::file_icon(const QString &path, const qint64 modified, const qint64 size) const {
+QIcon LibraryModel::file_icon(const QString &path, const qint64 modified, const qint64 size,
+                              const qint64 revision) const {
     const auto normalized = normalized_path(path);
     // File metadata is collected by the query worker, never by the paint/data path.
     const auto key = "document:" + QString::number(normalized.size()) + ':' + normalized + ':' +
-                     QString::number(modified) + ':' + QString::number(size);
+                     QString::number(modified) + ':' + QString::number(size) + ':' + QString::number(revision);
     if (const auto *icon = icons.object(key))
         return icon->isNull() ? fallback_icon("file") : *icon;
     app_record record;

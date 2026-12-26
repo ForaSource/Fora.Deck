@@ -312,6 +312,9 @@ QJsonObject exact_record(const record &value) {
         fields.insert("configurationId", QString::number(app->configuration_id));
         fields.insert("sources", QJsonArray::fromStringList(app->discovery_sources));
     }
+    // A pending rename must not roll back exclusions or a pause. Keep these paths out of the plugin API.
+    if (const auto *filter = std::get_if<saved_filter>(&value); filter && filter->collection)
+        fields.insert("fileCollection", filter->collection->serialize());
     return fields;
 }
 
@@ -562,6 +565,7 @@ saved_filter filter_draft(saved_filter item, const QJsonObject &patch) {
     if (patch.contains("sortOrder"))
         item.sort_order = static_cast<Qt::SortOrder>(int_value(patch.value("sortOrder"), 0, 1));
     if (item.name.trimmed().isEmpty() ||
+        (item.collection && (item.section == "running" || !file_collection::valid_query(item.query))) ||
         (item.section != "library" && item.section != "favorites" && item.section != "running") ||
         (!item.tag.isEmpty() && !valid_tag_name(item.tag)))
         throw api_error("invalid_input");
@@ -940,8 +944,9 @@ void PluginCatalog::catalog_changed() {
           application_sensitive_equal);
     if (observed.tags != current.tags)
         emit collection_changed(collection_name(collection::tags), false);
-    check(collection::filters, observed.filters, current.filters, filter_basic_equal,
-          [](const auto &a, const auto &b) { return a.query == b.query && a.tag == b.tag; });
+    check(collection::filters, observed.filters, current.filters, filter_basic_equal, [](const auto &a, const auto &b) {
+        return a.query == b.query && a.tag == b.tag && a.collection == b.collection;
+    });
     check(
         collection::workspaces, observed.workspaces, current.workspaces,
         [&](const auto &a, const auto &b) { return named_equal(a, b) && a.items.size() == b.items.size(); },

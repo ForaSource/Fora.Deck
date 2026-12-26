@@ -13,6 +13,7 @@
 #include <QDragEnterEvent>
 #include <QFile>
 #include <QFileDialog>
+#include <QFontDatabase>
 #include <QGroupBox>
 #include <QHash>
 #include <QHeaderView>
@@ -32,6 +33,7 @@
 #include <QNetworkProxy>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
@@ -70,6 +72,7 @@
 #include "BrowserImportProtocol.h"
 #include "content_search_fixture.h"
 #include "ContentModels.h"
+#include "ContentOcr.h"
 #include "DesktopService.h"
 #include "MainWindow.h"
 #include "PathHelpers.h"
@@ -336,6 +339,7 @@ private slots:
         QTest::addColumn<QString>("dismissal");
         QTest::newRow("close") << QString("close");
         QTest::newRow("escape") << QString("escape");
+        QTest::newRow("skip") << QString("skip");
         QTest::newRow("finish") << QString("finish");
     }
 
@@ -364,6 +368,13 @@ private slots:
             QVERIFY(dialog->close());
         } else if (dismissal == "escape") {
             QTest::keyClick(dialog, Qt::Key_Escape);
+        } else if (dismissal == "skip") {
+            auto *skip = dialog->findChild<QPushButton *>("tutorial_skip");
+            QVERIFY(skip && skip->isVisible() && skip->isEnabled());
+            QTest::mouseClick(skip, Qt::LeftButton);
+            QVERIFY(!dialog->isVisible());
+            QVERIFY(desktop.service->catalog().applications.isEmpty());
+            QVERIFY(!desktop.service->files->is_enabled());
         } else {
             auto *surface = dialog->findChild<QFrame *>("tutorial_surface");
             auto *pages = dialog->findChild<QStackedWidget *>();
@@ -414,6 +425,10 @@ private slots:
     void large_text_keeps_navigation_and_plugin_actions_separate() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());
+        auto *tag_search = desktop.window->findChild<QLineEdit *>("tag_search");
+        QVERIFY(tag_search && !tag_search->isVisible());
+        QVERIFY(desktop.service->save_tag({}, "Work"));
+        QTRY_VERIFY(tag_search->isVisible());
         desktop.service->settings.setValue("appearance/text_scale", 200);
         desktop.service->settings.setValue("appearance/theme", "light");
         emit desktop.service->appearance_changed();
@@ -5014,6 +5029,328 @@ private slots:
         dialog->reject();
     }
 
+    void connect_only_one_folder() {
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        QTemporaryDir directory(QDir::current().filePath("setup-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("chosen");
+        QVERIFY(QDir().mkpath(root));
+        for (const auto &path : {root + "/fixture-chosen.txt", directory.filePath("fixture-outside.txt")}) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QVERIFY(file.write("private text") > 0);
+        }
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *results = desktop.window->findChild<SearchResults *>("file_list");
+        auto *find = desktop.window->findChild<QPushButton *>("library_find_file");
+        QVERIFY(input && results && find && find->isVisible());
+        capture_widget(desktop.window.get(), "empty-library.png");
+        input->setText("fixture");
+        find->click();
+        const auto setup = [&] { return desktop.window->findChild<QDialog *>("file_search_setup"); };
+        QTRY_VERIFY(setup() && setup()->isVisible());
+        auto *dialog = setup();
+        QVERIFY(dialog->property("foradeckPluginProtected").toBool());
+        auto *folder = dialog->findChild<QLineEdit *>("setup_folder");
+        auto *apply = dialog->findChild<QPushButton *>("setup_connect");
+        auto *ocr = dialog->findChild<QCheckBox *>("setup_ocr");
+        auto *documents = dialog->findChild<QCheckBox *>("setup_documents");
+        QVERIFY(folder && apply && ocr && documents);
+        QVERIFY(!ocr->isChecked() && !documents->isChecked());
+        folder->setText(directory.filePath("missing"));
+        apply->click();
+        QVERIFY(dialog->isVisible());
+        QVERIFY(!service.files->is_enabled());
+        dialog->reject();
+        QTRY_VERIFY(!setup());
+        QVERIFY(!service.settings.contains("files/mode"));
+        QCOMPARE(input->text(), "fixture");
+        find->click();
+        QTRY_VERIFY(setup());
+        setup()->findChild<QLineEdit *>("setup_folder")->setText(root);
+        capture_widget(setup(), "setup-folder.png");
+        setup()->findChild<QPushButton *>("setup_connect")->click();
+        QTRY_VERIFY(!setup());
+        QVERIFY(service.file_search_active());
+        QCOMPARE(service.settings.value("files/mode").toString(), "selected");
+        QCOMPARE(service.settings.value("files/roots").toStringList(),
+                 QStringList{QFileInfo(root).canonicalFilePath()});
+        QVERIFY(service.files->analysis_scope().roots.isEmpty());
+        QVERIFY(!service.files->content_available());
+        QTRY_COMPARE(results->result_count(), 1);
+        QCOMPARE(service.files->sources().size(), 1);
+        QCOMPARE(input->text(), "fixture");
+        QCOMPARE(service.selected_file(), FileManager::saved_path_identity(root + "/fixture-chosen.txt"));
+        service.set_file_target(file_search_target::ocr);
+        QTRY_COMPARE(results->result_count(), 0);
+        QTRY_COMPARE(results->model()->index(0, 0).data().toString(),
+                     QCoreApplication::translate("Fora.Deck", "Text recognition in images is off."));
+        QCOMPARE(input->text(), "fixture");
+        service.setup_file_search(desktop.window.get());
+        QVERIFY(setup());
+        QVERIFY(!setup()->findChild<QPushButton *>("setup_connect")->isEnabled());
+        setup()->reject();
+        desktop.reopen();
+        QTRY_VERIFY(desktop.service->files->is_enabled());
+        QVERIFY(!desktop.service->files->content_available());
+        QVERIFY(!desktop.service->files->models()->downloading());
+        desktop.service->setup_file_search(desktop.window.get());
+        QVERIFY(setup());
+        auto *change = setup()->findChild<QPushButton *>("setup_connect");
+        auto *replace = setup()->findChild<QCheckBox *>("setup_replace");
+        auto *read = setup()->findChild<QCheckBox *>("setup_documents");
+        auto *location = setup()->findChild<QLineEdit *>("setup_folder");
+        QVERIFY(change && replace && read && location);
+        QVERIFY(!change->isEnabled() && !replace->isVisible());
+        read->click();
+        QVERIFY(change->isEnabled());
+        change->click();
+        QTRY_VERIFY(!setup());
+        QTRY_VERIFY(desktop.service->files->content_available());
+        const auto area = desktop.service->files->analysis_scope();
+        QCOMPARE(area.roots, QStringList{FileManager::saved_path_identity(root)});
+        QVERIFY(area.features.documents && !area.features.ocr && !area.features.photos && !area.features.video);
+        desktop.service->setup_file_search(desktop.window.get());
+        QVERIFY(setup());
+        change = setup()->findChild<QPushButton *>("setup_connect");
+        replace = setup()->findChild<QCheckBox *>("setup_replace");
+        read = setup()->findChild<QCheckBox *>("setup_documents");
+        location = setup()->findChild<QLineEdit *>("setup_folder");
+        QVERIFY(change && replace && read && location);
+        QVERIFY(read->isChecked() && !change->isEnabled());
+        location->setText(directory.path());
+        QVERIFY(replace->isVisible() && !replace->isChecked() && !change->isEnabled());
+        QVERIFY(!read->isChecked());
+        replace->click();
+        QVERIFY(change->isEnabled());
+        location->setText(root);
+        QVERIFY(read->isChecked() && !replace->isVisible() && !change->isEnabled());
+        setup()->reject();
+    }
+
+    void screenshot_to_attachment() {
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        if (!qEnvironmentVariableIsSet("FORADECK_TEST_OCR"))
+            QSKIP("Set FORADECK_TEST_OCR to exercise a local OCR engine.");
+        QVERIFY(content_ocr::languages().contains("en"));
+        QTemporaryDir directory(QDir::current().filePath("live-ocr-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("screenshots");
+        QVERIFY(QDir().mkpath(root));
+        const int family = QFontDatabase::addApplicationFont(QFINDTESTDATA("../assets/fonts/inter-regular.ttf"));
+        QVERIFY(family >= 0);
+        const auto screenshot = [&](const QString &component, int id) {
+            QImage image(1050, 170, QImage::Format_RGB32);
+            image.fill(Qt::white);
+            QPainter painter(&image);
+            painter.setFont(QFont(QFontDatabase::applicationFontFamilies(family).first(), 34));
+            painter.drawText(image.rect(), Qt::AlignCenter, "Error LNK2019 in " + component);
+            painter.end();
+            const auto path =
+                QDir(root).filePath(QStringLiteral("Длинное имя снимка экрана с сообщением об ошибке %1.png").arg(id));
+            return image.save(path) ? path : QString{};
+        };
+        QVERIFY(!screenshot("Client", 1).isEmpty());
+        QVERIFY(!screenshot("Editor", 2).isEmpty());
+        const auto server = screenshot("Server", 3);
+        QVERIFY(!server.isEmpty());
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *library = desktop.window->findChild<SearchResults *>("file_list");
+        QVERIFY(input && library);
+        input->setText("LNK2019");
+        service.setup_file_search(desktop.window.get());
+        auto *dialog = desktop.window->findChild<QDialog *>("file_search_setup");
+        QVERIFY(dialog);
+        dialog->findChild<QLineEdit *>("setup_folder")->setText(root);
+        dialog->findChild<QCheckBox *>("setup_ocr")->click();
+        dialog->findChild<QPushButton *>("setup_connect")->click();
+        QTRY_VERIFY(service.files->content_available());
+        const auto area = service.files->analysis_scope();
+        QCOMPARE(area.roots, QStringList{FileManager::saved_path_identity(root)});
+        QVERIFY(area.features.ocr && !area.features.documents && !area.features.photos && !area.features.video);
+        QVERIFY(!service.files->models()->installed() && !service.files->models()->downloading());
+        QTRY_COMPARE_WITH_TIMEOUT(library->result_count(), 3, 30000);
+        QCOMPARE(input->text(), "LNK2019");
+        if (!content_ocr::languages().contains("ru")) {
+            for (const auto target :
+                 {file_search_target::ocr, file_search_target::everywhere, file_search_target::content})
+                QTRY_COMPARE(service.empty_search_hint(target, "ошибка"), DesktopService::recognition_status("ошибка"));
+        }
+        desktop.window->resize(780, 740);
+        auto *apps = desktop.window->findChild<QPushButton *>("search_applications");
+        QVERIFY(apps);
+        QTRY_VERIFY(apps->width() >= apps->sizeHint().width());
+        QCoreApplication::processEvents();
+        capture_widget(desktop.window.get(), "live-ocr-library.png");
+        desktop.window->resize(appearance::scaled(service.settings, 1450), appearance::scaled(service.settings, 880));
+        QTRY_VERIFY(desktop.window->findChild<QWidget *>("details")->isVisible());
+        capture_widget(desktop.window.get(), "live-ocr-wide.png");
+        input->setText("LNK2019 Server");
+        QTRY_COMPARE(service.selected_file(), FileManager::saved_path_identity(server));
+        desktop.window->show_overlay();
+        QWidget *overlay = nullptr;
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (widget->objectName() == "search_overlay" && widget->isVisible())
+                overlay = widget;
+        QVERIFY(overlay);
+        auto *quick = overlay->findChild<SearchResults *>();
+        auto *quick_input = overlay->findChild<QLineEdit *>("overlay_search_input");
+        QVERIFY(quick && quick_input);
+        quick_input->setText("LNK2019");
+        QTRY_COMPARE(quick->result_count(), 3);
+        capture_widget(overlay, "live-ocr-overlay.png");
+        const auto fourth = screenshot("Mobile", 4);
+        QVERIFY(!fourth.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(quick->result_count(), 4, 30000);
+        quick_input->setText("LNK2019 Editor");
+        quick_input->setText("LNK2019 Mobile");
+        QTRY_COMPARE(quick->result_count(), 1);
+        QTRY_VERIFY(quick->model()->index(0, 0).data().toString().contains("4.png"));
+        quick_input->selectAll();
+        QTest::keyClick(quick_input, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(), quick_input->text());
+        quick_input->deselect();
+        QTest::keyClick(quick_input, Qt::Key_C, Qt::ControlModifier);
+        QTRY_VERIFY(QApplication::clipboard()->mimeData()->hasUrls());
+        QCOMPARE(normalized_path(QApplication::clipboard()->mimeData()->urls().first().toLocalFile()),
+                 normalized_path(fourth));
+        QVERIFY(QFileInfo::exists(fourth));
+    }
+
+    void settings_cannot_restore_replaced_search_scope() {
+        QTemporaryDir directory(QDir::current().filePath("settings-scope-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto first = directory.filePath("first");
+        const auto second = directory.filePath("second");
+        QVERIFY(QDir().mkpath(first) && QDir().mkpath(second));
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        const auto setup = [&] { return desktop.window->findChild<QDialog *>("file_search_setup"); };
+        service.setup_file_search(desktop.window.get());
+        QVERIFY(setup());
+        setup()->findChild<QLineEdit *>("setup_folder")->setText(first);
+        setup()->findChild<QCheckBox *>("setup_documents")->click();
+        setup()->findChild<QPushButton *>("setup_connect")->click();
+        QTRY_VERIFY(!setup());
+        QTRY_VERIFY(service.files->content_available());
+
+        desktop.trigger("settings");
+        QPointer<QDialog> settings = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(settings);
+        settings->findChild<QPushButton *>("settings_appearance_category")->click();
+        auto *rows = settings->findChild<QSlider *>("overlay_rows");
+        QVERIFY(rows);
+        rows->setValue(8);
+        settings->findChild<QPushButton *>("settings_smart_search_category")->click();
+        QVERIFY(settings->findChild<QCheckBox *>("smart_search_enabled")->isChecked());
+        settings->findChild<QPushButton *>("settings_help_category")->click();
+        auto *help = settings->findChild<QWidget *>("settings_help");
+        auto *tutorial = desktop.window->findChild<QAction *>("tutorial");
+        QVERIFY(help && tutorial);
+        for (auto *button : help->findChildren<QPushButton *>())
+            if (button->text() == tutorial->text())
+                button->click();
+        auto *tour = settings->findChild<QDialog *>("tutorial");
+        QVERIFY(tour);
+        tour->findChild<QPushButton *>("tutorial_find_file")->click();
+        QTRY_VERIFY(setup());
+        setup()->findChild<QLineEdit *>("setup_folder")->setText(second);
+        setup()->findChild<QCheckBox *>("setup_replace")->click();
+        setup()->findChild<QPushButton *>("setup_connect")->click();
+        QTRY_VERIFY(!setup());
+        QVERIFY(!service.files->content_available());
+        QVERIFY(settings && settings->isVisible());
+        settings->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save)->click();
+        QVERIFY(!service.settings.value("content/enabled").toBool());
+        QVERIFY(service.settings.value("content/roots").toStringList().isEmpty());
+        QVERIFY(service.files->analysis_scope().roots.isEmpty());
+        QCOMPARE(service.settings.value("files/roots").toStringList(),
+                 QStringList{QFileInfo(second).canonicalFilePath()});
+        QVERIFY(settings && settings->isVisible());
+        settings->findChild<QPushButton *>("settings_smart_search_category")->click();
+        QVERIFY(!settings->findChild<QCheckBox *>("smart_search_enabled")->isChecked());
+        settings->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY(!settings);
+        QCOMPARE(service.settings.value("search/overlay_rows").toInt(), 8);
+        QTRY_VERIFY(!service.files->indexing_names());
+        QCOMPARE(service.files->sources().size(), 1);
+        QCOMPARE(service.files->sources().first().root, FileManager::saved_path_identity(second));
+    }
+
+    void setup_cannot_overwrite_permissions_from_another_window() {
+        QTemporaryDir directory(QDir::current().filePath("parallel-setup-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto chosen = directory.filePath("chosen");
+        QVERIFY(QDir().mkpath(chosen));
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        service.setup_file_search(desktop.window.get());
+        QPointer<QDialog> old = desktop.window->findChild<QDialog *>("file_search_setup");
+        QVERIFY(old);
+        old->findChild<QLineEdit *>("setup_folder")->setText(directory.path());
+        old->findChild<QCheckBox *>("setup_documents")->click();
+
+        QWidget other_window;
+        other_window.show();
+        service.setup_file_search(&other_window);
+        QPointer<QDialog> current = other_window.findChild<QDialog *>("file_search_setup");
+        QVERIFY(current);
+        current->findChild<QLineEdit *>("setup_folder")->setText(chosen);
+        current->findChild<QPushButton *>("setup_connect")->click();
+        QTRY_VERIFY(!current);
+        QVERIFY(old && old->isVisible());
+        old->findChild<QPushButton *>("setup_connect")->click();
+        QCOMPARE(service.settings.value("files/roots").toStringList(),
+                 QStringList{QFileInfo(chosen).canonicalFilePath()});
+        QVERIFY(!service.settings.value("content/enabled").toBool());
+        QVERIFY(!service.files->content_available());
+        QVERIFY(old && old->isVisible());
+        old->reject();
+    }
+
+    void setup_requires_an_available_folder_when_granting_content_access() {
+        QTemporaryDir directory(QDir::current().filePath("offline-setup-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto chosen = directory.filePath("disconnected");
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        service.setup_file_search(desktop.window.get());
+        QPointer<QDialog> dialog = desktop.window->findChild<QDialog *>("file_search_setup");
+        QVERIFY(dialog);
+        dialog->findChild<QLineEdit *>("setup_folder")->setText(chosen);
+        auto *documents = dialog->findChild<QCheckBox *>("setup_documents");
+        auto *apply = dialog->findChild<QPushButton *>("setup_connect");
+        QVERIFY(documents && apply);
+        documents->click();
+        QVERIFY(QDir().mkpath(chosen));
+        apply->click();
+        QVERIFY(dialog && dialog->isVisible());
+        QVERIFY(!service.files->is_enabled());
+        QVERIFY(!service.settings.contains("content/roots"));
+        QVERIFY(!documents->isChecked());
+        documents->click();
+        apply->click();
+        QTRY_VERIFY(!dialog);
+        QCOMPARE(service.approved_content_folders(), QStringList{QFileInfo(chosen).canonicalFilePath()});
+    }
+
     void smart_search_follows_file_search_by_default() {
         TestDesktop desktop;
         auto &service = *desktop.service;
@@ -5057,6 +5394,139 @@ private slots:
         QVERIFY(dialog);
         QVERIFY(!dialog->findChild<QCheckBox *>("smart_search_enabled")->isChecked());
         QVERIFY(!desktop.service->files->models()->downloading());
+    }
+
+    void selected_mode_requires_explicit_content_consent_data() {
+        QTest::addColumn<bool>("visit_smart_first");
+        QTest::newRow("settings-first") << true;
+        QTest::newRow("choose-first") << false;
+    }
+
+    void selected_mode_requires_explicit_content_consent() {
+        QFETCH(bool, visit_smart_first);
+        QTemporaryDir directory(QDir::current().filePath("consent-XXXXXX"));
+        QVERIFY(directory.isValid());
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        const auto open = [&] {
+            desktop.trigger("settings");
+            return desktop.window->findChild<QDialog *>("settings");
+        };
+        auto *dialog = open();
+        QVERIFY(dialog);
+        auto *smart = dialog->findChild<QPushButton *>("settings_smart_search_category");
+        auto *files = dialog->findChild<QPushButton *>("settings_files_category");
+        QVERIFY(smart && files);
+        if (visit_smart_first)
+            smart->click();
+        files->click();
+        auto *mode = dialog->findChild<QComboBox *>("file_search_mode");
+        auto *folders = dialog->findChild<QListWidget *>("file_search_roots");
+        QVERIFY(mode && folders);
+        mode->setCurrentIndex(mode->findData("selected"));
+        folders->addItem(directory.path());
+        smart->click();
+        auto *enabled = dialog->findChild<QCheckBox *>("smart_search_enabled");
+        QVERIFY(enabled && !enabled->isChecked());
+        dialog->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
+        QVERIFY(desktop.service->files->is_enabled());
+        QVERIFY(!desktop.service->files->content_available());
+        desktop.reopen();
+        QTRY_VERIFY(desktop.service->is_ready() && !desktop.service->files->indexing_names());
+        QVERIFY(desktop.service->files->analysis_scope().roots.isEmpty());
+        dialog = open();
+        QVERIFY(dialog);
+        dialog->findChild<QPushButton *>("settings_smart_search_category")->click();
+        enabled = dialog->findChild<QCheckBox *>("smart_search_enabled");
+        QVERIFY(enabled && !enabled->isChecked());
+        enabled->click();
+        dialog->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
+        QTRY_COMPARE(desktop.service->files->analysis_scope().roots,
+                     QStringList{FileManager::saved_path_identity(directory.path())});
+    }
+
+    void smart_search_approval_does_not_restore_old_filename_roots() {
+        QTemporaryDir directory(QDir::current().filePath("content-scope-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("chosen");
+        QVERIFY(QDir().mkpath(root));
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.service->settings.setValue("files/roots", QStringList{directory.path()});
+        desktop.trigger("settings");
+        auto *dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        dialog->findChild<QPushButton *>("settings_smart_search_category")->click();
+        auto *limited = dialog->findChild<QCheckBox *>("smart_search_limited");
+        auto *folders = dialog->findChild<QListWidget *>("smart_search_roots");
+        QVERIFY(limited && folders);
+        limited->setChecked(true);
+        folders->addItem(root);
+        auto *apply = dialog->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save);
+        apply->click();
+        QVERIFY(dialog->isVisible());
+        QVERIFY(!desktop.service->files->is_enabled());
+        QCOMPARE(desktop.service->settings.value("files/roots").toStringList(), QStringList{directory.path()});
+        auto *old = dialog->findChild<QListWidget *>("file_search_roots");
+        QVERIFY(old && old->isVisible());
+        old->clear();
+        apply->click();
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
+        QTRY_VERIFY(desktop.service->files->is_enabled() && !desktop.service->files->indexing_names());
+        QCOMPARE(desktop.service->settings.value("files/mode").toString(), "selected");
+        QCOMPARE(desktop.service->files->sources().size(), 1);
+        QCOMPARE(desktop.service->files->analysis_scope().roots, QStringList{FileManager::saved_path_identity(root)});
+    }
+
+    void default_content_access_stays_with_its_profile_data() {
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("basic") << QString("basic");
+        QTest::newRow("full") << QString("full");
+    }
+
+    void default_content_access_stays_with_its_profile() {
+        QFETCH(QString, mode);
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.trigger("settings");
+        QPointer<QDialog> dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        dialog->findChild<QPushButton *>("settings_files_category")->click();
+        auto *choice = dialog->findChild<QComboBox *>("file_search_mode");
+        auto *exclusions = dialog->findChild<QListWidget *>("file_search_exclusions");
+        QVERIFY(choice && exclusions);
+        QVERIFY(!dialog->findChild<QWidget *>("settings_smart_search"));
+        // Verify the automatic permission without enumerating the test host's files.
+        exclusions->addItems(FileManager::volume_roots());
+        choice->setCurrentIndex(choice->findData(mode));
+        dialog->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY(!dialog);
+        const auto binding = service.settings.value("content/binding").toString();
+        QVERIFY(!binding.isEmpty());
+        QVERIFY(!service.limit_content_folders());
+        QTRY_VERIFY(service.files->content_available());
+
+        QTemporaryDir moved;
+        QVERIFY(moved.isValid());
+        service.settings.sync();
+        QVERIFY(QFile::copy(service.settings.fileName(), moved.filePath("settings.ini")));
+        DesktopService copy(nullptr, moved.path(), moved.filePath("library.sqlite"));
+        MainWindow window(copy);
+        window.show();
+        QTRY_VERIFY(copy.is_ready() && copy.files->is_enabled());
+        QVERIFY(copy.limit_content_folders());
+        QVERIFY(!copy.files->content_available());
+        window.findChild<QAction *>("settings")->trigger();
+        dialog = window.findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        dialog->findChild<QPushButton *>("settings_files_category")->click();
+        dialog->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY(!dialog);
+        QCOMPARE(copy.settings.value("content/binding").toString(), binding);
+        QVERIFY(!copy.files->content_available());
     }
 
     void smart_search_requires_local_folder_approval() {
@@ -5243,6 +5713,7 @@ private slots:
         const QStringList exclusions{desktop.file("notes.txt", "notes")};
         QVERIFY(!exclusions.first().isEmpty());
         service.settings.setValue("files/roots", roots);
+        service.settings.setValue("files/hidden_recent", roots);
         service.settings.setValue("files/exclusions", exclusions);
         desktop.trigger("settings");
         auto *dialog = desktop.window->findChild<QDialog *>("settings");
@@ -5256,9 +5727,10 @@ private slots:
         for (auto *button : page->findChildren<QPushButton *>())
             if (button->text() == QCoreApplication::translate("Fora.Deck", "Remove selected"))
                 buttons.append(button);
-        QCOMPARE(buttons.size(), 2);
+        const QStringList lists{"file_search_roots", "file_search_exclusions", "recent_exclusions"};
+        QCOMPARE(buttons.size(), lists.size());
         for (int i = 0; i < buttons.size(); ++i) {
-            auto *list = page->findChild<QListWidget *>(i == 0 ? "file_search_roots" : "file_search_exclusions");
+            auto *list = page->findChild<QListWidget *>(lists.at(i));
             QVERIFY(list);
             QCOMPARE(list->count(), 1);
             auto *remove = buttons.at(i);
@@ -5277,6 +5749,7 @@ private slots:
         }
         dialog->reject();
         QCOMPARE(service.settings.value("files/roots").toStringList(), roots);
+        QCOMPARE(service.settings.value("files/hidden_recent").toStringList(), roots);
         QCOMPARE(service.settings.value("files/exclusions").toStringList(), exclusions);
     }
 

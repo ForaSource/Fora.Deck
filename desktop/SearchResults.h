@@ -22,6 +22,7 @@
 class DesktopService;
 class SearchResultModel;
 class QMenu;
+class QDialog;
 struct search_entry {
     enum class kind { application, file, working_file, directory, calculation, message, open_folder, workspace };
     kind type = kind::file;
@@ -48,10 +49,22 @@ struct search_entry {
     QString excerpt{};
     QVector<qint64> moments{};
     qint64 speech_ms = -1;
+    qint64 revision = 0;
+    int text_position = 0;
+    QString location_label{};
+    QString context{};
+    QVector<QPair<int, int>> highlights{};
+    QString phrase{};
+    bool is_file() const { return type == kind::file || type == kind::working_file; }
+    qint64 first_moment() const { return speech_ms >= 0 ? speech_ms : moments.value(0, -1); }
     bool operator==(const search_entry &) const = default;
 };
 
 namespace search_results {
+search_entry file_entry(const file_match &match, bool compact = false, bool similar = false);
+bool paint_match(QPainter &painter, const QModelIndex &index, const QRect &area, const QPalette &palette,
+                 const QColor &secondary);
+
 // Bound memory and metadata I/O per keystroke; a final action explains partial results.
 inline constexpr int result_limit = 50;
 inline constexpr int scan_limit = 20000;
@@ -146,6 +159,8 @@ inline QVector<search_entry> directory_entries(
         const auto key = normalized_path(entry.path);
         entry.modified = file.lastModified().toMSecsSinceEpoch();
         entry.size = file.size();
+        if (!file.isDir())
+            entry.revision = FileManager::file_revision(entry.path);
         entry.extension = file.isDir() ? QString{} : file.suffix().toCaseFolded();
         entry.added = added_dates.value(key);
         const auto properties = metadata.value(key).toMap();
@@ -195,6 +210,8 @@ class SearchResults : public QTreeView {
     quint64 active_generation = 0;
     bool special = false;
     bool files_enabled = false;
+    std::optional<bool> mixed_override;
+    bool mixed = false;
     bool search_active = true;
     int sort_mode = 0;
     QTimer file_delay;
@@ -209,20 +226,24 @@ class SearchResults : public QTreeView {
         int limit;
         file_search_target target;
         image_sample sample{};
+        file_collection collection{};
         bool operator==(const file_query &) const = default;
     };
     std::optional<file_query> rendered_file_query;
     QVector<search_entry> application_entries;
     QVector<file_match> file_matches;
     file_query current_file_query() const;
+    void configure_files();
     void update_files();
     void update_entries(bool refine_files = true);
     bool path_busy = false;
     quint64 pending_launch = 0;
     QMenu *action_menu = nullptr;
+    QDialog *preview = nullptr;
     void update_query(bool debounce_files = false);
     void update_applications();
     void sync_file_selection(const QModelIndex &index);
+    void update_columns();
     void read_path();
     void replace_entries(QVector<search_entry> entries);
     QAbstractItemView *active_view();
@@ -236,15 +257,23 @@ public:
                   bool file_workspace = false);
     ~SearchResults() override;
     bool handles_query() const { return special; }
+    bool mixed_search() const { return mixed; }
+    bool showing_recent() const;
+    void set_mixed_search(bool enabled);
     void set_search_active(bool active);
     void activate_current();
     void show_actions();
+    void show_preview();
+    QWidget *action_bar(QWidget *parent);
+    search_entry selected_file_entry() const;
     void find_similar(const QString &path, bool external = false);
     void toggle_favorite();
     int result_count() const;
     void set_sort_mode(int mode);
 
 signals:
+    void mode_changed();
+    void layout_changed();
     void sort_requested(int mode);
     void height_changed();
     void application_activated();

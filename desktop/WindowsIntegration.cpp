@@ -158,6 +158,19 @@ void desktop_platform::open_folder(const QString &path) {
             QCoreApplication::translate("Fora.Deck", "Could not open the application folder.").toStdString());
 }
 
+bool desktop_platform::reveal_file(const QString &path) {
+    const foradeck::ComScope com;
+    const auto target = QDir::toNativeSeparators(path).toStdWString();
+    if (auto *item = ILCreateFromPathW(target.c_str())) {
+        const auto release = qScopeGuard([&] { ILFree(item); });
+        if (SUCCEEDED(SHOpenFolderAndSelectItems(item, 0, nullptr, 0)))
+            return true;
+    }
+    const auto folder = QDir::toNativeSeparators(QFileInfo(path).absolutePath()).toStdWString();
+    return reinterpret_cast<INT_PTR>(
+               ShellExecuteW(nullptr, L"explore", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+}
+
 bool desktop_platform::open_url(const QUrl &url) {
     return QDesktopServices::openUrl(url);
 }

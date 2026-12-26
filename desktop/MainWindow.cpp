@@ -15,6 +15,9 @@
 #include "ai_service.h"
 #include "appearance.h"
 #include "ApplicationPaths.h"
+#include "Archive.h"
+#include "archive_view.h"
+#include "attachments.h"
 #include "CatalogReview.h"
 #include "editors.h"
 #include "GithubTokenStore.h"
@@ -23,9 +26,12 @@
 #include "localization.h"
 #include "MainWindow.h"
 #include "NotificationBanner.h"
+#include "organizer_view.h"
+#include "overview.h"
 #include "PluginManager.h"
 #include "ProfileView.h"
 #include "SettingsView.h"
+#include "storage_view.h"
 #include "system_monitor.h"
 #include "UiHelpers.h"
 
@@ -86,7 +92,14 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
     body->addWidget(search_bar);
     auto *search_gap = new QSpacerItem(0, 20, QSizePolicy::Minimum, QSizePolicy::Fixed);
     body->addSpacerItem(search_gap);
+    // Attach the containers before populating them so each child inherits the final style only once.
+    auto *splitter = new LibrarySplitter(*context.settings, navigation, center, widget, [service] {
+        return !service->profile_busy() && !service->restart_required();
+    });
+    root->addWidget(splitter);
     auto *pages = new QStackedWidget;
+    auto *transition = new PageTransition(pages);
+    body->addWidget(transition, 1);
     pages->addWidget(context.registry->create("library", context, pages));
     pages->addWidget(context.registry->create("scenarios", context, pages));
     pages->addWidget(context.registry->create("my_files", context, pages));
@@ -103,9 +116,29 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
         plugin_page = new PluginPageView;
         pages->addWidget(plugin_page);
     }
-    const int monitor_index = pages->addWidget(SystemMonitor::for_service(*service).create_page(pages));
-    auto *transition = new PageTransition(pages);
-    body->addWidget(transition, 1);
+    // Build the larger tools on first use. Monitoring itself belongs to the service and stays independent.
+    using page_factory = QWidget *(*)(DesktopService &, QWidget *);
+    const QHash<QString, page_factory> tools{{"archive", archive_view},
+                                             {"overview", overview},
+                                             {"storage", storage_view},
+                                             {"organizer", organizer_view},
+                                             {"system_monitor", [](DesktopService &owner, QWidget *parent) {
+                                                  return SystemMonitor::for_service(owner).create_page(parent);
+                                              }}};
+    const auto tool_page = [=](const QString &section) {
+        const auto id = "tool_page_" + section;
+        if (auto *existing = pages->findChild<QWidget *>(id, Qt::FindDirectChildrenOnly))
+            return pages->indexOf(existing);
+        auto *page = tools.value(section)(*service, pages);
+        page->setObjectName(id);
+        const auto index = pages->addWidget(page);
+        if (presentation)
+            presentation->apply_palette(page);
+        return index;
+    };
+    // A user who asked for reconnect notices should not have to open Archives after each restart.
+    if (archive::reconnect_reminder(service->settings).enabled())
+        tool_page("archive");
     auto *notice = new NotificationBanner(*context.settings, 20);
     QObject::connect(service, &DesktopService::appearance_changed, notice, &NotificationBanner::refresh_appearance);
     body->addWidget(notice);
@@ -152,10 +185,7 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
     });
     QObject::connect(&service->updates, &UpdateChecker::channel_changed, update_notice, &QWidget::hide);
     update_notice->activated = [=] { context.actions.value("update_settings")->trigger(); };
-    auto *splitter =
-        new LibrarySplitter(*context.settings, navigation, center, context.registry->create("details", context, widget),
-                            widget, [service] { return !service->profile_busy() && !service->restart_required(); });
-    root->addWidget(splitter);
+    splitter->set_details(context.registry->create("details", context, widget));
     if (presentation)
         presentation->apply_region(
             "shell", widget,
@@ -163,7 +193,7 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
             body);
     const auto show_section = [=] {
         const auto section = service->section();
-        const bool show_search = section != "workspaces" && section != "system_monitor" && !is_plugin_section(section);
+        const bool show_search = section != "workspaces" && !tools.contains(section) && !is_plugin_section(section);
         if (search_bar->isHidden() == show_search) {
             search_gap->changeSize(0, show_search ? 20 : 0, QSizePolicy::Minimum, QSizePolicy::Fixed);
             search_bar->setVisible(show_search);
@@ -191,7 +221,7 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
                          : section == "scenarios"              ? 1
                          : section == "files"                  ? 2
                          : section == "workspaces"             ? 4
-                         : section == "system_monitor"         ? monitor_index
+                         : tools.contains(section)             ? tool_page(section)
                          : section == "plugins" && plugin_page ? 5
                                                                : 0;
         if (next == pages->currentIndex())
@@ -256,8 +286,8 @@ MainWindow::MainWindow(DesktopService &service)
         apply_theme_images();
         refresh_actions();
     });
-    overlay = std::make_unique<SearchOverlay>(service);
     appearance::apply(service.settings);
+    overlay = std::make_unique<SearchOverlay>(service);
     setCentralWidget(registry.create("shell", context, this));
     auto *tray_menu = new QMenu(this);
     auto *show_action = tray_menu->addAction(QCoreApplication::translate("Fora.Deck", "Open Fora.Deck"));
@@ -299,6 +329,8 @@ MainWindow::MainWindow(DesktopService &service)
         this->service.navigate("workspaces");
     });
     connect(&service, &DesktopService::selection_changed, this, &MainWindow::refresh_actions);
+    connect(&service, &DesktopService::selection_changed, this, &MainWindow::update_layout);
+    connect(&service, &DesktopService::file_selection_changed, this, &MainWindow::update_layout);
     connect(&service, &DesktopService::file_selection_changed, this, &MainWindow::refresh_actions);
     connect(&service, &DesktopService::catalog_changed, this, &MainWindow::refresh_actions);
     connect(&service, &DesktopService::profile_state_changed, this, &MainWindow::refresh_actions);
@@ -321,7 +353,10 @@ MainWindow::MainWindow(DesktopService &service)
     connect(&service, &DesktopService::discovery_progress_changed, this, &MainWindow::refresh_actions);
     connect(&service, &DesktopService::navigation_changed, this, &MainWindow::update_layout);
     connect(&service, &DesktopService::navigation_changed, this, &MainWindow::refresh_actions);
-    connect(&service, &DesktopService::appearance_changed, this, &MainWindow::apply_settings);
+    connect(&service, &DesktopService::appearance_changed, this, [this] {
+        appearance::apply(this->service.settings);
+        apply_settings();
+    });
     connect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
         if (this->service.settings.value("appearance/theme").toString() == "system")
             emit this->service.appearance_changed();
@@ -622,7 +657,6 @@ void MainWindow::apply_theme_images() {
 }
 
 void MainWindow::apply_settings() {
-    appearance::apply(service.settings);
     refresh_icons();
     for (auto *control : findChildren<QAbstractButton *>()) {
         control->setIconSize(QSize(appearance::scaled(service.settings, 20), appearance::scaled(service.settings, 20)));
@@ -663,8 +697,11 @@ void MainWindow::update_layout() {
     if (centralWidget())
         for (auto *splitter : centralWidget()->findChildren<QSplitter *>("library_splitter"))
             if (auto *library = dynamic_cast<LibrarySplitter *>(splitter))
-                library->update_layout(service.section() != "scenarios" && service.section() != "workspaces" &&
-                                       service.section() != "system_monitor" && !is_plugin_section(service.section()));
+                library->update_layout(service.file_search_active() || service.section() == "files"
+                                           ? !service.selected_file().isEmpty()
+                                           : (service.section() == "library" || service.section() == "favorites" ||
+                                              service.section() == "running") &&
+                                                 service.selected());
 }
 
 void MainWindow::show_library() {
@@ -843,6 +880,10 @@ void MainWindow::show_welcome() {
             QTimer::singleShot(0, this, callback);
         });
     };
+    choice(
+        QCoreApplication::translate("Fora.Deck", "Find a file"),
+        QCoreApplication::translate("Fora.Deck", "Connect one folder and optionally search for text in screenshots."),
+        "search", [this] { service.setup_file_search(this); });
     choice(QCoreApplication::translate("Fora.Deck", "Find my applications"),
            QCoreApplication::translate("Fora.Deck", "Review installed applications and choose what to keep."), "scan",
            [this] { service.discover(); });
@@ -900,6 +941,11 @@ void MainWindow::show_tutorial() {
     bar->setTextVisible(false);
     bar->setFixedHeight(8);
     header->addWidget(bar, 1);
+    auto *skip = button(QCoreApplication::translate("Fora.Deck", "Skip tour"), "quiet");
+    skip->setObjectName("tutorial_skip");
+    skip->setAutoDefault(false);
+    header->addWidget(skip);
+    connect(skip, &QPushButton::clicked, dialog, &QDialog::reject);
     root->addLayout(header);
     auto *pages = new QStackedWidget;
     const QList<QStringList> topics{
@@ -916,9 +962,9 @@ void MainWindow::show_tutorial() {
          QCoreApplication::translate("Fora.Deck", "#work browser     ·     (2 + 3) * 4")},
         {"saved_file", QCoreApplication::translate("Fora.Deck", "Keep documents handy"),
          QCoreApplication::translate(
-             "Fora.Deck", "Drop a document into the window to add it to My files. To find other files by name, "
-                          "enable file search, save your settings and switch to Files above the results."),
-         QCoreApplication::translate("Fora.Deck", "Settings → File search")},
+             "Fora.Deck", "Drop a document into My files or connect a folder. To find a screenshot by its words, "
+                          "enable text recognition and type the error code. You can copy or drag the result."),
+         QCoreApplication::translate("Fora.Deck", "Example search → LNK2019")},
         {"scenarios", QCoreApplication::translate("Fora.Deck", "Launch apps in sequence"),
          QCoreApplication::translate(
              "Fora.Deck", "Create a scenario and set a delay before each launch. For example, give your local "
@@ -964,6 +1010,16 @@ void MainWindow::show_tutorial() {
         title->addWidget(label(topic[1], "heading"), 1);
         layout->addLayout(title);
         layout->addWidget(label(topic[2]));
+        if (topic[0] == "library" || topic[0] == "saved_file") {
+            auto *folder = button(QCoreApplication::translate("Fora.Deck", "Find a file"), nullptr, "search");
+            folder->setObjectName("tutorial_find_file");
+            folder->setAutoDefault(false);
+            layout->addWidget(folder, 0, Qt::AlignLeft);
+            connect(folder, &QPushButton::clicked, dialog, [this, dialog] {
+                dialog->accept();
+                QTimer::singleShot(0, this, [this] { service.setup_file_search(this); });
+            });
+        }
         layout->addStretch();
         auto *divider = new QFrame;
         divider->setObjectName("settings_divider");
@@ -1065,7 +1121,9 @@ void MainWindow::open_add_items() {
         connect(dialog, &QDialog::accepted, this, [this, dialog] {
             if (!can_add_items())
                 return;
-            if (dialog->property("manual_application").toBool())
+            if (dialog->property("prepare_attachments").toBool())
+                service.attachments->show(this);
+            else if (dialog->property("manual_application").toBool())
                 context.actions.value("add_application")->trigger();
             else
                 review_add_items(dialog->property("selected_paths").toStringList());

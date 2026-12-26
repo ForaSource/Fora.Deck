@@ -666,6 +666,14 @@ void desktop_platform::open_folder(const QString &path) {
                 .toStdString());
 }
 
+bool desktop_platform::reveal_file(const QString &path) {
+    auto message = QDBusMessage::createMethodCall("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+                                                  "org.freedesktop.FileManager1", "ShowItems");
+    message << QStringList{QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded)} << QString{};
+    const auto reply = QDBusConnection::sessionBus().call(message, QDBus::Block, 2000);
+    return reply.type() == QDBusMessage::ReplyMessage || open_url(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+}
+
 bool desktop_platform::open_url(const QUrl &url) {
     const auto executable = QStandardPaths::findExecutable("xdg-open");
     if (executable.isEmpty())

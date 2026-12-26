@@ -1,6 +1,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
@@ -57,6 +58,7 @@ private slots:
     void cancelled_unresolved_target_never_writes();
     void confirmed_edits_recheck_records_and_revocation();
     void tag_rename_preview_includes_saved_filters();
+    void changes_to_smart_folder_exclusions_invalidate_a_pending_edit();
     void application_removal_preview_includes_launch_links();
     void replacing_resources_cannot_drop_a_recorded_condition();
 };
@@ -297,6 +299,38 @@ void PluginCatalogTest::confirmed_edits_recheck_records_and_revocation() {
     QTRY_COMPARE(outcome(reply), "applied");
     QCOMPARE(test.db.read().applications.first().name, "Changed");
     QVERIFY(!reply.value("result").toObject().contains("path"));
+}
+
+void PluginCatalogTest::changes_to_smart_folder_exclusions_invalidate_a_pending_edit() {
+    fixture test;
+    file_collection rule;
+    rule.folder = test.directory.filePath("private-invoices");
+    test.db.save_filter({0, "Orders", "452", "library", {}, 0, Qt::AscendingOrder, rule});
+    DesktopService service(nullptr, test.profile, test.path);
+    QTRY_VERIFY(service.is_ready());
+    PluginCatalog catalog(service, &test.window);
+    auto original = service.catalog().filters.front();
+    const auto id = QString::number(original.id);
+    QJsonObject reply;
+    const auto complete = [&](const QJsonObject &value) { reply = value; };
+    const QSet<QString> grants{"catalog.savedFilters.read", "catalog.savedFilters.readSensitive",
+                               "catalog.savedFilters.edit"};
+    catalog.call("catalog.savedFilters.get", {{"id", id}}, grants, test.active, complete);
+    QCOMPARE(reply.value("result").toObject().value("query").toString(), "452");
+    QVERIFY(!QJsonDocument(reply).toJson().contains("private-invoices"));
+    reply = {};
+    catalog.call("catalog.savedFilters.proposeUpdate", {{"target", id}, {"patch", QJsonObject{{"name", "New orders"}}}},
+                 grants, test.active, complete);
+    QTRY_VERIFY(test.buttons());
+    original.collection->excluded.insert(test.directory.filePath("private-invoices/client.pdf"));
+    original.collection->paused = true;
+    test.db.save_filter(original);
+    test.buttons()->button(QDialogButtonBox::Ok)->click();
+    QTRY_COMPARE(error_code(reply), "stale_target");
+    const auto stored = test.db.read().filters.front();
+    QCOMPARE(stored.name, "Orders");
+    QVERIFY(stored.collection && stored.collection->paused);
+    QCOMPARE(stored.collection->excluded.size(), 1);
 }
 
 void PluginCatalogTest::tag_rename_preview_includes_saved_filters() {

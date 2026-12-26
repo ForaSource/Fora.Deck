@@ -25,6 +25,28 @@
 #include "UiRegistry.h"
 
 namespace ui_helpers {
+// The recipient owns the data. A file manager must treat pasting these URLs as a copy.
+inline QMimeData *file_mime_data(const QStringList &paths) {
+    QList<QUrl> urls;
+    for (const auto &path : paths) {
+        if (!QDir::isAbsolutePath(path) || path.startsWith(':') || path.contains(QChar::Null))
+            return nullptr;
+        urls.append(QUrl::fromLocalFile(path));
+    }
+    if (urls.isEmpty())
+        return nullptr;
+    auto *data = new QMimeData;
+    data->setUrls(urls);
+#ifdef Q_OS_LINUX
+    QByteArray copied("copy");
+    for (const auto &url : std::as_const(urls))
+        copied += '\n' + url.toEncoded();
+    data->setData("x-special/gnome-copied-files", copied);
+    data->setData("application/x-kde-cutselection", "0");
+#endif
+    return data;
+}
+
 inline QStringList local_drop_paths(const QDropEvent &event) {
     if (!event.possibleActions().testFlag(Qt::CopyAction) || !event.mimeData()->hasUrls())
         return {};

@@ -14,7 +14,9 @@
 #include <QTableWidget>
 #include <QTabWidget>
 
+#include "ArchiveStorage.h"
 #include "DesktopService.h"
+#include "PathHelpers.h"
 #include "ProfileView.h"
 #include "UiHelpers.h"
 
@@ -59,24 +61,31 @@ QString manifest_summary(const profile_manifest &manifest) {
     return lines.join('\n');
 }
 
-void select_root_recovery(const ui_context &context, QWidget *const parent) {
+void select_root_recovery(const ui_context &context, QWidget *const parent, QString old_root = {},
+                          QString new_root = {}, const std::function<bool(const path_relocation &)> &transferred = {}) {
     auto *service = static_cast<DesktopService *>(context.service);
-    bool accepted = false;
-    const auto old_root = QDir::fromNativeSeparators(QInputDialog::getText(
-        parent, QCoreApplication::translate("Fora.Deck", "Recover moved folder"),
-        QCoreApplication::translate("Fora.Deck", "Previous absolute folder path:"), QLineEdit::Normal, {}, &accepted));
-    if (!accepted || old_root.isEmpty())
-        return;
+    if (old_root.isEmpty()) {
+        bool accepted = false;
+        old_root = QDir::fromNativeSeparators(
+            QInputDialog::getText(parent, QCoreApplication::translate("Fora.Deck", "Recover moved folder"),
+                                  QCoreApplication::translate("Fora.Deck", "Previous absolute folder path:"),
+                                  QLineEdit::Normal, {}, &accepted));
+        if (!accepted || old_root.isEmpty())
+            return;
+    }
     if (!QFileInfo(old_root).isAbsolute()) {
         service->notify(QCoreApplication::translate("Fora.Deck", "Enter an absolute path to the previous folder."));
         return;
     }
-    const auto new_root = QFileDialog::getExistingDirectory(
-        parent, QCoreApplication::translate("Fora.Deck", "Select the replacement folder"));
+    if (new_root.isEmpty())
+        new_root = QFileDialog::getExistingDirectory(
+            parent, QCoreApplication::translate("Fora.Deck", "Select the replacement folder"));
     if (new_root.isEmpty())
         return;
 
     auto *dialog = new QDialog(parent);
+    if (transferred)
+        dialog->setObjectName("archive_path_recovery");
     dialog->setProperty("foradeckPluginProtected", true);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "Preview path recovery"));
@@ -85,6 +94,17 @@ void select_root_recovery(const ui_context &context, QWidget *const parent) {
     layout->addWidget(label(QCoreApplication::translate(
         "Fora.Deck", "Select the valid replacements to apply. Application IDs, arguments, tags, favorites, history, "
                      "and scenario steps are preserved.")));
+    if (transferred) {
+        layout->addWidget(
+            label(QCoreApplication::translate("Fora.Deck", "Only checked files from this transfer are eligible. Choose "
+                                                           "trusted applications. Nothing launches automatically.")));
+#ifdef Q_OS_LINUX
+        layout->addWidget(label(QCoreApplication::translate(
+                                    "Fora.Deck", "Copies do not inherit executable permissions. Set permissions for "
+                                                 "trusted programs on the destination and check the files again."),
+                                "muted"));
+#endif
+    }
     auto *status = label(QCoreApplication::translate("Fora.Deck", "Checking replacement paths…"), "muted");
     layout->addWidget(status);
     auto *table = new QTableWidget(0, 6);
@@ -129,40 +149,40 @@ void select_root_recovery(const ui_context &context, QWidget *const parent) {
                                 .arg(selected)
                                 .arg(changes->size()));
     };
-    QObject::connect(service, &DesktopService::paths_preview_ready, dialog,
-                     [=](const quint64 id, const QVector<path_relocation> &result) {
-                         if (id != *request_id)
-                             return;
-                         const QSignalBlocker blocker(table);
-                         *changes = result;
-                         table->setRowCount(static_cast<int>(result.size()));
-                         for (int row = 0; row < table->rowCount(); ++row) {
-                             const auto &change = result.at(row);
-                             const QStringList values{
-                                 change.name,
-                                 QDir::toNativeSeparators(change.old_path),
-                                 QDir::toNativeSeparators(change.new_path),
-                                 QDir::toNativeSeparators(change.old_directory),
-                                 QDir::toNativeSeparators(change.new_directory),
-                                 !change.issue.isEmpty() ? change.issue
-                                 : change.uses_existing_configuration
-                                     ? QCoreApplication::translate("Fora.Deck", "Uses existing launch configuration")
-                                     : QCoreApplication::translate("Fora.Deck", "Ready")};
-                             for (int column = 0; column < values.size(); ++column) {
-                                 auto *item = new QTableWidgetItem(values.at(column));
-                                 item->setToolTip(values.at(column));
-                                 if (column == 0) {
-                                     item->setCheckState(change.issue.isEmpty() ? Qt::Checked : Qt::Unchecked);
-                                     if (!change.issue.isEmpty())
-                                         item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
-                                 }
-                                 table->setItem(row, column, item);
-                             }
-                         }
-                         status->setText(
-                             QCoreApplication::translate("Fora.Deck", "No applications match this folder."));
-                         update();
-                     });
+    QObject::connect(
+        service, &DesktopService::paths_preview_ready, dialog,
+        [=](const quint64 id, const QVector<path_relocation> &result) {
+            if (id != *request_id)
+                return;
+            const QSignalBlocker blocker(table);
+            *changes = result;
+            table->setRowCount(static_cast<int>(result.size()));
+            for (int row = 0; row < table->rowCount(); ++row) {
+                const auto &change = result.at(row);
+                const QStringList values{
+                    change.name,
+                    QDir::toNativeSeparators(change.old_path),
+                    QDir::toNativeSeparators(change.new_path),
+                    QDir::toNativeSeparators(change.old_directory),
+                    QDir::toNativeSeparators(change.new_directory),
+                    !change.issue.isEmpty() ? change.issue
+                    : change.uses_existing_configuration
+                        ? QCoreApplication::translate("Fora.Deck", "Uses existing launch configuration")
+                        : QCoreApplication::translate("Fora.Deck", "Ready")};
+                for (int column = 0; column < values.size(); ++column) {
+                    auto *item = new QTableWidgetItem(values.at(column));
+                    item->setToolTip(values.at(column).toHtmlEscaped());
+                    if (column == 0) {
+                        item->setCheckState(change.issue.isEmpty() && !transferred ? Qt::Checked : Qt::Unchecked);
+                        if (!change.issue.isEmpty())
+                            item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
+                    }
+                    table->setItem(row, column, item);
+                }
+            }
+            status->setText(QCoreApplication::translate("Fora.Deck", "No applications match this folder."));
+            update();
+        });
     QObject::connect(table, &QTableWidget::itemChanged, dialog, update);
     QObject::connect(service, &DesktopService::profile_state_changed, dialog, update);
     QObject::connect(service, &DesktopService::discovery_changed, dialog, update);
@@ -180,14 +200,49 @@ void select_root_recovery(const ui_context &context, QWidget *const parent) {
                 selected.append(changes->at(row));
         if (selected.isEmpty())
             return;
-        service->recover_paths(selected);
-        dialog->accept();
+        if (service->recover_paths(selected, transferred))
+            dialog->accept();
     });
     dialog->open();
-    *request_id = service->preview_paths(old_root, new_root);
+    *request_id = service->preview_paths(old_root, new_root, transferred);
     if (!*request_id)
         dialog->reject();
 }
+}
+
+void preview_transferred_paths(const ui_context &context, QWidget *parent, const archive::report &transfer) {
+    using archive::task;
+    if (!transfer.ready() || transfer.operation == task::compare || transfer.operation == task::duplicates ||
+        (!transfer.transferred && transfer.operation != task::verify))
+        return;
+    const bool verification = transfer.operation == task::verify;
+    const bool restore = transfer.operation == task::restore;
+    const auto root = verification ? transfer.source : transfer.target;
+    const auto destination = restore ? root.path : QDir(root.path).filePath("Files");
+    const auto original = restore || verification ? QString{} : transfer.source.path;
+    QHash<QString, archive::revision> checked;
+    for (const auto &item : transfer.entries) {
+        if (item.state == archive::status::copied)
+            checked.insert(normalized_path(item.peer), item.other);
+        else if (item.state == archive::status::verified)
+            checked.insert(normalized_path(item.path), item.original);
+    }
+    if (checked.isEmpty())
+        return;
+    // Called on the catalog worker before preview and again inside the database transaction.
+    select_root_recovery(context, parent, original, destination, [root, checked](const path_relocation &change) {
+        const auto expected = checked.constFind(normalized_path(change.new_path));
+        if (expected == checked.cend() || !archive::available(root) ||
+            archive::storage::inspect_file(change.new_path) != *expected ||
+            FileManager::content_volume(change.new_path) != root.volume)
+            return false;
+        if (!change.new_directory.isEmpty() && change.old_directory != change.new_directory) {
+            const auto directory = archive::inspect_folder(change.new_directory);
+            if (!directory.valid() || directory.volume != root.volume)
+                return false;
+        }
+        return true;
+    });
 }
 
 void select_profile_restore(const ui_context &context, QWidget *const parent) {

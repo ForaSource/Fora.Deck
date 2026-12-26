@@ -1828,6 +1828,146 @@
         <source>Could not save the selected history duration.</source>
         <translation>Не удалось сохранить выбранную длительность истории.</translation>
     </message>
+    <message>
+        <source>Clear observations</source>
+        <translation>Очистить историю наблюдений</translation>
+    </message>
+    <message>
+        <source>Clock changed</source>
+        <translation>Время изменилось</translation>
+    </message>
+    <message>
+        <source>Include application</source>
+        <translation>Учитывать приложение</translation>
+    </message>
+    <message>
+        <source>Exclude application</source>
+        <translation>Исключить приложение</translation>
+    </message>
+    <message>
+        <source>Excluded</source>
+        <translation>Исключено</translation>
+    </message>
+    <message>
+        <source>No matching library applications with a known executable.</source>
+        <translation>В библиотеке нет подходящих приложений с известным исполняемым файлом.</translation>
+    </message>
+    <message>
+        <source>Showing %1 of %2 executables. Shortcuts to the same program share a count.</source>
+        <translation>Исполняемые файлы — %1 из %2. У ярлыков одной программы общий счётчик.</translation>
+    </message>
+    <message>
+        <source>Open a library to manage observations.</source>
+        <translation>Откройте библиотеку, чтобы настроить учёт запусков.</translation>
+    </message>
+    <message>
+        <source>Enable observations</source>
+        <translation>Включить учёт запусков</translation>
+    </message>
+    <message>
+        <source>Turn off</source>
+        <translation>Выключить</translation>
+    </message>
+    <message>
+        <source>Resume</source>
+        <translation>Возобновить</translation>
+    </message>
+    <message>
+        <source>Pause</source>
+        <translation>Приостановить</translation>
+    </message>
+    <message>
+        <source>Local observations are unavailable. Clear observations to reset.</source>
+        <translation>История наблюдений недоступна. Очистите её для сброса.</translation>
+    </message>
+    <message>
+        <source>Waiting for the profile.</source>
+        <translation>Ожидание доступа к профилю.</translation>
+    </message>
+    <message>
+        <source>Observations off</source>
+        <translation>Учёт запусков выключен</translation>
+    </message>
+    <message>
+        <source>Observations paused</source>
+        <translation>Учёт запусков приостановлен</translation>
+    </message>
+    <message>
+        <source>Observations on</source>
+        <translation>Учёт запусков включён</translation>
+    </message>
+    <message>
+        <source>No readings yet.</source>
+        <translation>Наблюдений пока нет.</translation>
+    </message>
+    <message>
+        <source>Since %1 · Last reading %2</source>
+        <translation>С %1 · Последнее наблюдение %2</translation>
+    </message>
+    <message>
+        <source>Could not save local observations.</source>
+        <translation>Не удалось сохранить историю наблюдений на этом устройстве.</translation>
+    </message>
+    <message>
+        <source>Count new instances of library apps, including starts outside Fora.Deck. Already running apps and starts during gaps are skipped. The launch source is unknown.</source>
+        <translation>Учитываются новые запуски приложений из библиотеки, в том числе запущенных вне Fora.Deck. Уже работающие приложения и запуски в перерывах пропускаются. Источник запуска неизвестен.</translation>
+    </message>
+    <message>
+        <source>Stored only on this device. No window titles, messages or command lines. Turning off keeps saved counts.</source>
+        <translation>Данные хранятся только на этом устройстве. Заголовки окон, переписка и командные строки не сохраняются. При выключении счётчики сохранятся.</translation>
+    </message>
+    <message>
+        <source>Find a library app or executable</source>
+        <translation>Найти приложение из библиотеки или исполняемый файл</translation>
+    </message>
+    <message>
+        <source>Observed starts</source>
+        <translation>Замеченные запуски</translation>
+    </message>
+    <message>
+        <source>Latest start seen</source>
+        <translation>Последний замеченный запуск</translation>
+    </message>
+    <message>
+        <source>From</source>
+        <translation>Начало</translation>
+    </message>
+    <message>
+        <source>To</source>
+        <translation>Конец</translation>
+    </message>
+    <message>
+        <source>Gap before (h:mm:ss)</source>
+        <translation>Перерыв (ч:мм:сс)</translation>
+    </message>
+    <message>
+        <source>Observation periods · latest 100</source>
+        <translation>Последние 100 периодов наблюдения</translation>
+    </message>
+    <message>
+        <source>Clear observed starts and observation periods? Application exclusions and the library open counter are kept.</source>
+        <translation>Очистить данные о запусках и периодах наблюдения? Исключения и счётчик открытий через библиотеку сохранятся.</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>Очистить</translation>
+    </message>
+    <message>
+        <source>Stop observing %1 and clear its observed starts?</source>
+        <translation>Прекратить учёт запусков «%1» и очистить данные об этих запусках?</translation>
+    </message>
+    <message>
+        <source>Exclude</source>
+        <translation>Исключить</translation>
+    </message>
+    <message>
+        <source>Back to live readings</source>
+        <translation>К текущей активности</translation>
+    </message>
+    <message>
+        <source>Another instance is using these observations. Reopen the library after it closes.</source>
+        <translation>Эти наблюдения открыты в другом экземпляре приложения. Закройте его и снова откройте библиотеку.</translation>
+    </message>
 </context>
 <context>
     <name>ContentModels</name>
@@ -5628,6 +5768,10 @@ Qt: %4
         <translation>Шаг %1 из %2</translation>
     </message>
     <message>
+        <source>Skip tour</source>
+        <translation>Пропустить</translation>
+    </message>
+    <message>
         <source>Take a quick tour</source>
         <translation>Пройти обучение</translation>
     </message>
@@ -6632,6 +6776,1262 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
     <message>
         <source>Fora.Deck checks for new applications at startup. Manually removed entries stay hidden until you reset exclusions.</source>
         <translation>При запуске Fora.Deck предлагает новые приложения. Удалённые вручную записи скрыты до сброса исключений.</translation>
+    </message>
+    <message>
+        <source>Not found in checked files</source>
+        <translation>Не найдено среди проверенных</translation>
+    </message>
+    <message>
+        <source>Exact copy</source>
+        <translation>Точная копия</translation>
+    </message>
+    <message>
+        <source>Similar picture</source>
+        <translation>Похожее изображение</translation>
+    </message>
+    <message>
+        <source>Possible edition</source>
+        <translation>Возможная редакция</translation>
+    </message>
+    <message>
+        <source>Hard link · same file</source>
+        <translation>Жёсткая ссылка · тот же файл</translation>
+    </message>
+    <message>
+        <source>Path conflict</source>
+        <translation>Конфликт путей</translation>
+    </message>
+    <message>
+        <source>Not checked</source>
+        <translation>Не проверено</translation>
+    </message>
+    <message>
+        <source>Copied and verified</source>
+        <translation>Скопировано и проверено</translation>
+    </message>
+    <message>
+        <source>Ready to copy</source>
+        <translation>Готово к копированию</translation>
+    </message>
+    <message>
+        <source>Verified in backup</source>
+        <translation>Проверено в копии</translation>
+    </message>
+    <message>
+        <source>Changed or unreadable</source>
+        <translation>Изменено или недоступно</translation>
+    </message>
+    <message>
+        <source>Incomplete</source>
+        <translation>Не завершено</translation>
+    </message>
+    <message>
+        <source>Not selected</source>
+        <translation>Не выбрано</translation>
+    </message>
+    <message>
+        <source>Copy not verified</source>
+        <translation>Копия не проверена</translation>
+    </message>
+    <message>
+        <source>Same volume. These copies cannot protect against drive failure.</source>
+        <translation>Обе папки на одном томе. При поломке диска можно потерять обе копии.</translation>
+    </message>
+    <message>
+        <source>Different volumes on the same physical drive.</source>
+        <translation>Разные тома на одном физическом диске.</translation>
+    </message>
+    <message>
+        <source>The system reports different physical drives.</source>
+        <translation>По данным системы, это разные физические диски.</translation>
+    </message>
+    <message>
+        <source>Could not confirm whether the drives are independent.</source>
+        <translation>Не удалось подтвердить независимость накопителей.</translation>
+    </message>
+    <message>
+        <source>Verified: %1 · One known copy: %2 · Changed since copying: %3 · Unchecked: %4</source>
+        <translation>Проверено: %1 · Единственный экземпляр: %2 · Изменено после копирования: %3 · Не проверено: %4</translation>
+    </message>
+    <message>
+        <source>Choose an empty destination. Check the source, including hidden files, then select what to copy. Files remain readable without Fora.Deck.</source>
+        <translation>Выберите пустую папку назначения. Проверьте исходную папку со скрытыми файлами и выберите, что скопировать. Файлы можно открыть без Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>Select the folder containing Fora.Deck.json. Check the bytes of each listed file without the original computer.</source>
+        <translation>Выберите папку с Fora.Deck.json. Программа проверит содержимое каждого файла из списка без исходного компьютера.</translation>
+    </message>
+    <message>
+        <source>Select the folder containing Fora.Deck.json and an empty destination. Only files that pass verification can be restored.</source>
+        <translation>Выберите папку с Fora.Deck.json и пустую папку назначения. Восстановить можно только проверенные файлы.</translation>
+    </message>
+    <message>
+        <source>Select the original folder and the interrupted backup. Only missing files matching the original checksums can be added.</source>
+        <translation>Выберите исходную папку и незавершённую копию. Программа добавит только недостающие файлы с исходными контрольными суммами.</translation>
+    </message>
+    <message>
+        <source>Read selected folders including hidden files. Compressed archives are not unpacked. Search and activity settings stay unchanged.</source>
+        <translation>Проверка включает скрытые файлы в выбранных папках. Сжатые архивы не распаковываются. Настройки поиска и учёта активности сохранятся.</translation>
+    </message>
+    <message>
+        <source>Stopped. Verified before stopping: %1. Check again to continue.</source>
+        <translation>Остановлено. До остановки проверено: %1. Для продолжения повторите проверку.</translation>
+    </message>
+    <message>
+        <source> · Exact copies: %1 · Hard links: %2</source>
+        <translation> · Точные копии: %1 · Жёсткие ссылки: %2</translation>
+    </message>
+    <message>
+        <source> · Review: %1 · Not found: %2 · Conflicts: %3</source>
+        <translation> · На рассмотрение: %1 · Не найдено: %2 · Конфликты: %3</translation>
+    </message>
+    <message>
+        <source> · Missing: %1 · Changed or unreadable: %2</source>
+        <translation> · Отсутствует: %1 · Изменено или недоступно: %2</translation>
+    </message>
+    <message>
+        <source> · Verified: %1</source>
+        <translation> · Проверено: %1</translation>
+    </message>
+    <message>
+        <source> · Ready to copy: %1</source>
+        <translation> · Готово к копированию: %1</translation>
+    </message>
+    <message>
+        <source> · Empty folders: %1</source>
+        <translation> · Пустых папок: %1</translation>
+    </message>
+    <message>
+        <source>This transfer covers a selection of files.</source>
+        <translation>Перенос включает только выбранные файлы.</translation>
+    </message>
+    <message>
+        <source> · Copied and verified: %1 · Failed: %2</source>
+        <translation> · Скопировано и проверено: %1 · Ошибок: %2</translation>
+    </message>
+    <message>
+        <source>Change tracking is limited to 10,000 files per folder.</source>
+        <translation>Для отслеживания изменений сохраняются данные не более чем о 10 000 файлах в каждой папке.</translation>
+    </message>
+    <message>
+        <source>Partial check. Counts cover only the files that could be checked.</source>
+        <translation>Проверка выполнена частично. Учтены только доступные для проверки файлы.</translation>
+    </message>
+    <message>
+        <source>Match: %1</source>
+        <translation>Совпадение: %1</translation>
+    </message>
+    <message>
+        <source>Destination: %1</source>
+        <translation>Назначение: %1</translation>
+    </message>
+    <message>
+        <source>Review this candidate. Its contents are different.</source>
+        <translation>Сравните с найденным вариантом. Содержимое различается.</translation>
+    </message>
+    <message>
+        <source>Only one instance was found in the two folders.</source>
+        <translation>В двух папках найден только один экземпляр.</translation>
+    </message>
+    <message>
+        <source>The original changed since the copy verified on %1.</source>
+        <translation>Оригинал изменился после проверки копии от %1.</translation>
+    </message>
+    <message>
+        <source>New path since the previous check.</source>
+        <translation>Новый путь с прошлой проверки.</translation>
+    </message>
+    <message>
+        <source>Contents changed since the previous check.</source>
+        <translation>Содержимое изменилось с прошлой проверки.</translation>
+    </message>
+    <message>
+        <source>Match or destination</source>
+        <translation>Совпадение или назначение</translation>
+    </message>
+    <message>
+        <source>Changed since copying</source>
+        <translation>Изменено после копирования</translation>
+    </message>
+    <message>
+        <source>Unknown size</source>
+        <translation>Размер неизвестен</translation>
+    </message>
+    <message>
+        <source>Compare pictures</source>
+        <translation>Сравнение изображений</translation>
+    </message>
+    <message>
+        <source>Archive candidate</source>
+        <translation>Вариант из архива</translation>
+    </message>
+    <message>
+        <source>Original</source>
+        <translation>Оригинал</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>Загрузка…</translation>
+    </message>
+    <message>
+        <source>Image unavailable or changed. Check again.</source>
+        <translation>Изображение недоступно или изменилось. Повторите проверку.</translation>
+    </message>
+    <message>
+        <source>Last check on %1. Current files have not been checked.</source>
+        <translation>Последняя проверка — %1. Текущее состояние файлов ещё не проверено.</translation>
+    </message>
+    <message>
+        <source>Backup</source>
+        <translation>Резервная копия</translation>
+    </message>
+    <message>
+        <source>Empty folder</source>
+        <translation>Пустая папка</translation>
+    </message>
+    <message>
+        <source>Archive</source>
+        <translation>Архив</translation>
+    </message>
+    <message>
+        <source>Choose the backup folder</source>
+        <translation>Выберите папку резервной копии</translation>
+    </message>
+    <message>
+        <source>Choose the source folder</source>
+        <translation>Выберите исходную папку</translation>
+    </message>
+    <message>
+        <source>Choose an empty folder</source>
+        <translation>Выберите пустую папку</translation>
+    </message>
+    <message>
+        <source>Choose the archive folder</source>
+        <translation>Выберите папку архива</translation>
+    </message>
+    <message>
+        <source>Select missing</source>
+        <translation>Выбрать недостающие</translation>
+    </message>
+    <message>
+        <source>Select ready files</source>
+        <translation>Выбрать готовые файлы</translation>
+    </message>
+    <message>
+        <source>Copy folder structure</source>
+        <translation>Копировать структуру папок</translation>
+    </message>
+    <message>
+        <source>Restore selected (%1 · %2)</source>
+        <translation>Восстановить выбранные (%1 · %2)</translation>
+    </message>
+    <message>
+        <source>Copy selected (%1 · %2)</source>
+        <translation>Копировать выбранные (%1 · %2)</translation>
+    </message>
+    <message>
+        <source>Checking folders…</source>
+        <translation>Проверка папок…</translation>
+    </message>
+    <message>
+        <source>Protected folders</source>
+        <translation>Защищённые папки</translation>
+    </message>
+    <message>
+        <source>Cleanup skips important folders, the reference archive and your exclusions. Nothing is scanned or copied automatically.</source>
+        <translation>Очистка пропускает важные папки, эталонный архив и ваши исключения. Автоматической проверки и копирования нет.</translation>
+    </message>
+    <message>
+        <source>Add folder…</source>
+        <translation>Добавить папку…</translation>
+    </message>
+    <message>
+        <source>Remove from list</source>
+        <translation>Убрать из списка</translation>
+    </message>
+    <message>
+        <source>Comparing an important folder with the reference archive saves the last check and local fingerprints. Removing the folder from this list clears its record.</source>
+        <translation>После сверки важной папки с эталонным архивом на этом компьютере сохраняются результат последней проверки и контрольные суммы. Удаление папки из списка стирает эту запись.</translation>
+    </message>
+    <message>
+        <source>Important folders</source>
+        <translation>Важные папки</translation>
+    </message>
+    <message>
+        <source>Other cleanup exclusions</source>
+        <translation>Другие исключения из очистки</translation>
+    </message>
+    <message>
+        <source>Reference archive</source>
+        <translation>Эталонный архив</translation>
+    </message>
+    <message>
+        <source>Choose archive…</source>
+        <translation>Выбрать архив…</translation>
+    </message>
+    <message>
+        <source>Forget archive</source>
+        <translation>Забыть архив</translation>
+    </message>
+    <message>
+        <source>Offer a check when the archive reconnects</source>
+        <translation>Предлагать проверку при подключении архива</translation>
+    </message>
+    <message>
+        <source>No stable volume ID is available. Select this drive manually after reconnecting it.</source>
+        <translation>Постоянный идентификатор тома недоступен. После подключения выберите диск вручную.</translation>
+    </message>
+    <message>
+        <source>Choose an accessible local folder without links.</source>
+        <translation>Выберите доступную локальную папку без ссылок в пути.</translation>
+    </message>
+    <message>
+        <source>While the app is running it checks the volume and folder IDs only. Reading files and adding copies require your confirmation.</source>
+        <translation>Во время работы программа проверяет только идентификаторы тома и папки. Для чтения файлов и пополнения архива потребуется ваше подтверждение.</translation>
+    </message>
+    <message>
+        <source>Connect the original archive or turn off the reminder.</source>
+        <translation>Подключите исходный архив или отключите напоминание.</translation>
+    </message>
+    <message>
+        <source>Cannot save protected folders.</source>
+        <translation>Не удалось сохранить защищённые папки.</translation>
+    </message>
+    <message>
+        <source>Review the reconnected archive</source>
+        <translation>Проверить подключённый архив</translation>
+    </message>
+    <message>
+        <source>Previous archive path: %1</source>
+        <translation>Прежний путь к архиву: %1</translation>
+    </message>
+    <message>
+        <source>Use this reference archive: %1</source>
+        <translation>Использовать эталонный архив: %1</translation>
+    </message>
+    <message>
+        <source>Confirm the reference location, then start a new check. New or edited files will be highlighted when a previous check is available. Nothing will be copied or removed automatically.</source>
+        <translation>Подтвердите расположение архива и запустите новую проверку. Если сохранилась прошлая проверка, программа выделит новые и изменённые файлы. Автоматического копирования и удаления нет.</translation>
+    </message>
+    <message>
+        <source>Use this location</source>
+        <translation>Использовать эту папку</translation>
+    </message>
+    <message>
+        <source>The selected archive is no longer available.</source>
+        <translation>Выбранный архив больше недоступен.</translation>
+    </message>
+    <message>
+        <source>Confirm file copy</source>
+        <translation>Подтвердите копирование файлов</translation>
+    </message>
+    <message>
+        <source>New files: %1 · %2</source>
+        <translation>Новые файлы: %1 · %2</translation>
+    </message>
+    <message>
+        <source>Selected file paths</source>
+        <translation>Пути выбранных файлов</translation>
+    </message>
+    <message>
+        <source>Only the listed files will be copied. Originals stay in place. Existing files are never replaced. Each new copy will be read back.</source>
+        <translation>Будут скопированы только перечисленные файлы. Оригиналы останутся на месте. Существующие файлы сохранятся. Программа перечитает каждую новую копию.</translation>
+    </message>
+    <message>
+        <source>Fora.Deck.json will store the description, relative paths and checksums. File contents will be placed in Files.</source>
+        <translation>В Fora.Deck.json сохранятся описание, относительные пути и контрольные суммы, а в папке Files — сами файлы.</translation>
+    </message>
+    <message>
+        <source> · Folders: %1</source>
+        <translation> · Папок: %1</translation>
+    </message>
+    <message>
+        <source>Copy files</source>
+        <translation>Копировать файлы</translation>
+    </message>
+    <message>
+        <source>All results (%1)</source>
+        <translation>Все результаты (%1)</translation>
+    </message>
+    <message>
+        <source>One known copy (%1)</source>
+        <translation>Единственный экземпляр (%1)</translation>
+    </message>
+    <message>
+        <source>Changed since copying (%1)</source>
+        <translation>Изменено после копирования (%1)</translation>
+    </message>
+    <message>
+        <source>New or edited since %1 (%2)</source>
+        <translation>Новые или изменённые с %1 (%2)</translation>
+    </message>
+    <message>
+        <source>Archives</source>
+        <translation>Архивы</translation>
+    </message>
+    <message>
+        <source>Archive operation</source>
+        <translation>Действие с архивом</translation>
+    </message>
+    <message>
+        <source>Compare folders</source>
+        <translation>Сверить папки</translation>
+    </message>
+    <message>
+        <source>Find duplicates</source>
+        <translation>Найти дубликаты</translation>
+    </message>
+    <message>
+        <source>Back up or transfer</source>
+        <translation>Создать копию или перенести</translation>
+    </message>
+    <message>
+        <source>Check a backup</source>
+        <translation>Проверить копию</translation>
+    </message>
+    <message>
+        <source>Restore to an empty folder</source>
+        <translation>Восстановить в пустую папку</translation>
+    </message>
+    <message>
+        <source>Resume a backup</source>
+        <translation>Продолжить копирование</translation>
+    </message>
+    <message>
+        <source>Protected folders…</source>
+        <translation>Защищённые папки…</translation>
+    </message>
+    <message>
+        <source>Archive reconnected · Review updates…</source>
+        <translation>Архив подключён · Посмотреть изменения…</translation>
+    </message>
+    <message>
+        <source>Optional description saved with the files</source>
+        <translation>Описание для сохранения вместе с файлами</translation>
+    </message>
+    <message>
+        <source>Read files for this check</source>
+        <translation>Разрешить чтение файлов для этой проверки</translation>
+    </message>
+    <message>
+        <source>Compare pictures visually</source>
+        <translation>Искать похожие изображения</translation>
+    </message>
+    <message>
+        <source>Check</source>
+        <translation>Проверить</translation>
+    </message>
+    <message>
+        <source>Checking files</source>
+        <translation>Проверка файлов</translation>
+    </message>
+    <message>
+        <source>Filter by status</source>
+        <translation>Фильтр по состоянию</translation>
+    </message>
+    <message>
+        <source>Skipped paths…</source>
+        <translation>Пропущенные пути…</translation>
+    </message>
+    <message>
+        <source>File comparison</source>
+        <translation>Сверка файлов</translation>
+    </message>
+    <message>
+        <source>Selected file details</source>
+        <translation>Сведения о выбранном файле</translation>
+    </message>
+    <message>
+        <source>Compare pictures…</source>
+        <translation>Сравнить изображения…</translation>
+    </message>
+    <message>
+        <source>Find albums and dates…</source>
+        <translation>Найти альбомы и даты…</translation>
+    </message>
+    <message>
+        <source>Review application paths…</source>
+        <translation>Проверить пути приложений…</translation>
+    </message>
+    <message>
+        <source>Reference archive reconnected. Open Archives to check for changes.</source>
+        <translation>Эталонный архив подключён. Откройте «Архивы», чтобы проверить изменения.</translation>
+    </message>
+    <message>
+        <source>Not checked. Reconnect the drive and check again.</source>
+        <translation>Не проверено. Подключите диск и повторите проверку.</translation>
+    </message>
+    <message>
+        <source>Album selected for this comparison only. Confirm the folders and check again before copying.</source>
+        <translation>Альбом выбран только для этой сверки. Подтвердите папки и проверьте их ещё раз перед копированием.</translation>
+    </message>
+    <message>
+        <source>Skipped paths</source>
+        <translation>Пропущенные пути</translation>
+    </message>
+    <message>
+        <source>Examples of paths that could not be checked. These may include links, unreadable files, nested drives or a folder exceeding the scan limit.</source>
+        <translation>Примеры путей, которые не удалось проверить. Среди них могут быть ссылки, недоступные файлы, вложенные тома и папки, превышающие лимит проверки.</translation>
+    </message>
+    <message>
+        <source>Attachments</source>
+        <translation>Вложения</translation>
+    </message>
+    <message>
+        <source>Choose an available local file.</source>
+        <translation>Выберите доступный локальный файл.</translation>
+    </message>
+    <message>
+        <source>This file is already in the set.</source>
+        <translation>Этот файл уже в комплекте.</translation>
+    </message>
+    <message>
+        <source>A set can hold up to %1 files.</source>
+        <translation>В комплект можно добавить до %1 файлов.</translation>
+    </message>
+    <message>
+        <source>Paste an image up to 40 megapixels.</source>
+        <translation>Вставьте изображение размером до 40 Мп.</translation>
+    </message>
+    <message>
+        <source>Could not create the temporary PNG.</source>
+        <translation>Не удалось создать временный PNG.</translation>
+    </message>
+    <message>
+        <source>%1 changed or is unavailable. Remove it and review the set again.</source>
+        <translation>Файл %1 изменился или недоступен. Уберите его и проверьте комплект ещё раз.</translation>
+    </message>
+    <message>
+        <source>Attachment set</source>
+        <translation>Комплект вложений</translation>
+    </message>
+    <message>
+        <source>Check the list, then drag any row to transfer all files. Clearing the set leaves the originals in place.</source>
+        <translation>Проверьте список и перетащите любую строку, чтобы передать все файлы. Очистка комплекта сохранит оригиналы.</translation>
+    </message>
+    <message>
+        <source>Clipboard PNGs stay available until you quit Fora.Deck.</source>
+        <translation>PNG из буфера обмена доступны до выхода из Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>Paste image as PNG</source>
+        <translation>Вставить как PNG</translation>
+    </message>
+    <message>
+        <source>Add files…</source>
+        <translation>Добавить файлы…</translation>
+    </message>
+    <message>
+        <source>Clear set</source>
+        <translation>Очистить комплект</translation>
+    </message>
+    <message>
+        <source>Create a copy…</source>
+        <translation>Создать копию…</translation>
+    </message>
+    <message>
+        <source>%1 files · %2</source>
+        <translation>Файлов · %1 · %2</translation>
+    </message>
+    <message>
+        <source>Files copied.</source>
+        <translation>Файлы скопированы.</translation>
+    </message>
+    <message>
+        <source>Recent items cleared.</source>
+        <translation>Список недавних очищен.</translation>
+    </message>
+    <message>
+        <source>This smart folder is paused.</source>
+        <translation>Эта умная папка приостановлена.</translation>
+    </message>
+    <message>
+        <source>Connect a folder first.</source>
+        <translation>Сначала подключите папку.</translation>
+    </message>
+    <message>
+        <source>Prepare attachments…</source>
+        <translation>Подготовить вложения…</translation>
+    </message>
+    <message>
+        <source>Install an English or Russian OCR language pack and restart.</source>
+        <translation>Установите английский или русский языковой пакет OCR и перезапустите приложение.</translation>
+    </message>
+    <message>
+        <source>Russian text recognition is unavailable. Install the Russian language pack and restart.</source>
+        <translation>Распознавание русского текста недоступно. Установите русский языковой пакет и перезапустите приложение.</translation>
+    </message>
+    <message>
+        <source>English text recognition is unavailable. Install the English language pack and restart.</source>
+        <translation>Распознавание английского текста недоступно. Установите английский языковой пакет и перезапустите приложение.</translation>
+    </message>
+    <message>
+        <source>Russian</source>
+        <translation>Русский</translation>
+    </message>
+    <message>
+        <source>English</source>
+        <translation>Английский</translation>
+    </message>
+    <message>
+        <source>Available OCR languages · %1</source>
+        <translation>Доступные языки распознавания · %1</translation>
+    </message>
+    <message>
+        <source>Connect a folder to search files.</source>
+        <translation>Подключите папку для поиска файлов.</translation>
+    </message>
+    <message>
+        <source>Text recognition in images is off.</source>
+        <translation>Распознавание текста на изображениях выключено.</translation>
+    </message>
+    <message>
+        <source>Document text search is off.</source>
+        <translation>Поиск по тексту документов выключен.</translation>
+    </message>
+    <message>
+        <source>This source is off in Smart search.</source>
+        <translation>Источник выключен в настройках умного поиска.</translation>
+    </message>
+    <message>
+        <source>Photo and video descriptions need the optional visual model.</source>
+        <translation>Для поиска фото и видео по описанию нужна дополнительная визуальная модель.</translation>
+    </message>
+    <message>
+        <source>Video scene search needs FFmpeg.</source>
+        <translation>Для поиска сцен в видео нужен FFmpeg.</translation>
+    </message>
+    <message>
+        <source>Enable speech recognition with FFmpeg, whisper-cli and a local model.</source>
+        <translation>Для распознавания речи подключите FFmpeg, whisper-cli и локальную модель.</translation>
+    </message>
+    <message>
+        <source>Checking folders. Results will update automatically.</source>
+        <translation>Проверяем папки. Результаты обновятся автоматически.</translation>
+    </message>
+    <message>
+        <source>No connected folder is available. Check the drive and exclusions.</source>
+        <translation>Подключённые папки недоступны. Проверьте диск и исключения.</translation>
+    </message>
+    <message>
+        <source>No recent files in the visible folders.</source>
+        <translation>В видимых папках нет недавних файлов.</translation>
+    </message>
+    <message>
+        <source>No folder is connected for content search.</source>
+        <translation>Для поиска по содержимому не подключено ни одной папки.</translation>
+    </message>
+    <message>
+        <source>No matches in checked files. %1 files were skipped.</source>
+        <translation>В проверенных файлах совпадений нет. Пропущено файлов · %1.</translation>
+    </message>
+    <message>
+        <source>No matches in the accessible folders. Some folders could not be checked.</source>
+        <translation>В доступных папках совпадений нет. Часть папок не удалось проверить.</translation>
+    </message>
+    <message>
+        <source>No matches. Text recognition in images is off.</source>
+        <translation>Совпадений нет. Распознавание текста на изображениях выключено.</translation>
+    </message>
+    <message>
+        <source>No matches in the connected folders.</source>
+        <translation>В подключённых папках совпадений нет.</translation>
+    </message>
+    <message>
+        <source>Connect a folder</source>
+        <translation>Подключить папку</translation>
+    </message>
+    <message>
+        <source>Find files in one folder</source>
+        <translation>Искать в одной папке</translation>
+    </message>
+    <message>
+        <source>Search names in this folder and its subfolders. Exclusions still apply. Content stays on this computer.</source>
+        <translation>Поиск по именам в этой папке и её подпапках с учётом исключений. Содержимое остаётся на компьютере.</translation>
+    </message>
+    <message>
+        <source>Recognize text in images</source>
+        <translation>Распознавать текст на изображениях</translation>
+    </message>
+    <message>
+        <source>Read document text</source>
+        <translation>Читать текст документов</translation>
+    </message>
+    <message>
+        <source>No model download. For example, search for LNK2019 to find a screenshot of that error.</source>
+        <translation>Загрузка модели не нужна. Например, введите LNK2019, чтобы найти снимок с этим кодом ошибки.</translation>
+    </message>
+    <message>
+        <source>Replace my search scope</source>
+        <translation>Заменить область поиска</translation>
+    </message>
+    <message>
+        <source>Only the folder and sources above will be searched. To keep other sources, use Settings → File search.</source>
+        <translation>Поиск будет идти только в указанной папке и выбранных источниках. Чтобы сохранить остальные, откройте «Настройки → Поиск файлов».</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Подключить</translation>
+    </message>
+    <message>
+        <source>Choose a readable folder inside a connected drive.</source>
+        <translation>Выберите доступную для чтения папку на подключённом диске.</translation>
+    </message>
+    <message>
+        <source>This folder is excluded in File search settings.</source>
+        <translation>Эта папка исключена из поиска в настройках.</translation>
+    </message>
+    <message>
+        <source>Overview</source>
+        <translation>Обзор</translation>
+    </message>
+    <message>
+        <source>Organizer</source>
+        <translation>Органайзер</translation>
+    </message>
+    <message>
+        <source>Storage</source>
+        <translation>Хранилище</translation>
+    </message>
+    <message>
+        <source>Save search</source>
+        <translation>Сохранить поиск</translation>
+    </message>
+    <message>
+        <source>Save this search as a smart folder</source>
+        <translation>Сохранить этот запрос как умную папку</translation>
+    </message>
+    <message>
+        <source>Close folder</source>
+        <translation>Закрыть папку</translation>
+    </message>
+    <message>
+        <source>Attachments · %1</source>
+        <translation>Вложения · %1</translation>
+    </message>
+    <message>
+        <source>Find a file</source>
+        <translation>Найти файл</translation>
+    </message>
+    <message>
+        <source>Check a folder</source>
+        <translation>Проверить папку</translation>
+    </message>
+    <message>
+        <source>Find files and applications</source>
+        <translation>Поиск файлов и приложений</translation>
+    </message>
+    <message>
+        <source>Search screenshots by text or add installed applications.</source>
+        <translation>Найдите снимок по тексту или добавьте установленные приложения.</translation>
+    </message>
+    <message>
+        <source>Opens via Fora.Deck</source>
+        <translation>Открытия через Fora.Deck</translation>
+    </message>
+    <message>
+        <source>Includes switching to an application already running.</source>
+        <translation>Включая переключение на уже запущенное приложение.</translation>
+    </message>
+    <message>
+        <source>Last opened via Fora.Deck</source>
+        <translation>Последнее открытие через Fora.Deck</translation>
+    </message>
+    <message>
+        <source>Manage installation</source>
+        <translation>Управление установкой</translation>
+    </message>
+    <message>
+        <source>Open the system list of installed applications to manage or uninstall a program.</source>
+        <translation>Открыть системный список установленных приложений для изменения или удаления программы.</translation>
+    </message>
+    <message>
+        <source>No supported system software manager was found.</source>
+        <translation>Поддерживаемый системный менеджер программ не найден.</translation>
+    </message>
+    <message>
+        <source>Could not open the system software manager.</source>
+        <translation>Не удалось открыть системный менеджер программ.</translation>
+    </message>
+    <message>
+        <source>Connect one folder and optionally search for text in screenshots.</source>
+        <translation>Подключите одну папку и при желании включите поиск текста на снимках.</translation>
+    </message>
+    <message>
+        <source>Drop a document into My files or connect a folder. To find a screenshot by its words, enable text recognition and type the error code. You can copy or drag the result.</source>
+        <translation>Перетащите документ в «Мои файлы» или подключите папку. Чтобы найти снимок по тексту, включите распознавание и введите код ошибки. Результат можно скопировать или перетащить.</translation>
+    </message>
+    <message>
+        <source>Example search → LNK2019</source>
+        <translation>Пример запроса → LNK2019</translation>
+    </message>
+    <message>
+        <source>EXIF capture (possible scan)</source>
+        <translation>Дата съёмки EXIF (возможно, скан)</translation>
+    </message>
+    <message>
+        <source>EXIF capture</source>
+        <translation>Дата съёмки EXIF</translation>
+    </message>
+    <message>
+        <source>EXIF digitization</source>
+        <translation>Оцифровка по EXIF</translation>
+    </message>
+    <message>
+        <source>EXIF modification</source>
+        <translation>Изменение по EXIF</translation>
+    </message>
+    <message>
+        <source>Folder name</source>
+        <translation>Имя папки</translation>
+    </message>
+    <message>
+        <source>File name</source>
+        <translation>Имя файла</translation>
+    </message>
+    <message>
+        <source>Possible stamp (OCR)</source>
+        <translation>Возможный штамп (OCR)</translation>
+    </message>
+    <message>
+        <source>File created here (may be a copy)</source>
+        <translation>Файл создан здесь (возможно, копия)</translation>
+    </message>
+    <message>
+        <source>File modified</source>
+        <translation>Изменение файла</translation>
+    </message>
+    <message>
+        <source>Exact file matches: %1</source>
+        <translation>Точные совпадения: %1</translation>
+    </message>
+    <message>
+        <source>Matching folder name</source>
+        <translation>Совпадает имя папки</translation>
+    </message>
+    <message>
+        <source>Matching file names: %1</source>
+        <translation>Совпадают имена файлов: %1</translation>
+    </message>
+    <message>
+        <source>Source to recheck: %1</source>
+        <translation>Источник для сверки: %1</translation>
+    </message>
+    <message>
+        <source>Existing album: %1</source>
+        <translation>Существующий альбом: %1</translation>
+    </message>
+    <message>
+        <source>No matching existing albums. Try a different year or a narrower source folder.</source>
+        <translation>Подходящих альбомов не найдено. Попробуйте выбрать другой год или более узкую исходную папку.</translation>
+    </message>
+    <message>
+        <source>Select an existing album and review both paths below. Matching subfolders are paired to avoid duplicating a year.</source>
+        <translation>Выберите существующий альбом и проверьте оба пути ниже. Для совпадающих вложенных папок программа предложит прямую сверку без повторного создания папки года.</translation>
+    </message>
+    <message>
+        <source>Possibly %1</source>
+        <translation>Возможно, %1</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Неизвестно</translation>
+    </message>
+    <message>
+        <source>Dates differ · Review</source>
+        <translation>Даты различаются · Проверьте</translation>
+    </message>
+    <message>
+        <source>Possible scan</source>
+        <translation>Возможно, скан</translation>
+    </message>
+    <message>
+        <source>All matching years</source>
+        <translation>Все подходящие годы</translation>
+    </message>
+    <message>
+        <source>Photos and videos: %1 · Different dates: %2</source>
+        <translation>Фото и видео: %1 · Различаются даты: %2</translation>
+    </message>
+    <message>
+        <source>With recognized text: %1</source>
+        <translation>С распознанным текстом: %1</translation>
+    </message>
+    <message>
+        <source>Partial suggestions. Some paths are unavailable, ambiguous or exceed the review limits.</source>
+        <translation>Подбор выполнен частично. Некоторые пути недоступны, неоднозначны или вышли за пределы проверки.</translation>
+    </message>
+    <message>
+        <source>Looking for existing albums and photo dates…</source>
+        <translation>Поиск существующих альбомов и дат снимков…</translation>
+    </message>
+    <message>
+        <source>Existing albums and photo dates</source>
+        <translation>Существующие альбомы и даты снимков</translation>
+    </message>
+    <message>
+        <source>Confirm a year for this comparison only. A visible date may be unrelated to the event. Photo metadata and protected folders stay unchanged.</source>
+        <translation>Подтвердите год для этой сверки. Видимая дата может не относиться к событию. Метаданные снимков и защищённые папки останутся без изменений.</translation>
+    </message>
+    <message>
+        <source>Album year</source>
+        <translation>Год альбома</translation>
+    </message>
+    <message>
+        <source>Check existing OCR for dates</source>
+        <translation>Найти даты в результатах OCR</translation>
+    </message>
+    <message>
+        <source>OCR uses only previously recognized images in approved search folders. It does not start recognition.</source>
+        <translation>Используется уже распознанный текст изображений из разрешённых для поиска папок. Новое распознавание не запускается.</translation>
+    </message>
+    <message>
+        <source>Matching albums</source>
+        <translation>Подходящие альбомы</translation>
+    </message>
+    <message>
+        <source>Date sources</source>
+        <translation>Источники дат</translation>
+    </message>
+    <message>
+        <source>Existing album</source>
+        <translation>Существующий альбом</translation>
+    </message>
+    <message>
+        <source>Why it matches</source>
+        <translation>Причины совпадения</translation>
+    </message>
+    <message>
+        <source>Examples</source>
+        <translation>Примеры</translation>
+    </message>
+    <message>
+        <source>Suggested year</source>
+        <translation>Возможный год</translation>
+    </message>
+    <message>
+        <source>Selected album or photo details</source>
+        <translation>Сведения о выбранном альбоме или снимке</translation>
+    </message>
+    <message>
+        <source>Confirm and use album</source>
+        <translation>Подтвердить и выбрать альбом</translation>
+    </message>
+    <message>
+        <source>Only checked files from this transfer are eligible. Choose trusted applications. Nothing launches automatically.</source>
+        <translation>Доступны только проверенные файлы из этого переноса. Выберите доверенные приложения. Программа ничего не запустит автоматически.</translation>
+    </message>
+    <message>
+        <source>Copies do not inherit executable permissions. Set permissions for trusted programs on the destination and check the files again.</source>
+        <translation>Копии не наследуют права на выполнение. Задайте их для доверенных программ на новом устройстве и повторите проверку файлов.</translation>
+    </message>
+    <message>
+        <source>This file changed or is unavailable. Search again to check it.</source>
+        <translation>Файл изменился или недоступен. Повторите поиск, чтобы проверить его.</translation>
+    </message>
+    <message>
+        <source>Added to attachments · %1</source>
+        <translation>Добавлено во вложения · %1</translation>
+    </message>
+    <message>
+        <source>File copied. Paste it into a compatible application.</source>
+        <translation>Файл скопирован. Вставьте его в приложение, которое поддерживает вставку файлов.</translation>
+    </message>
+    <message>
+        <source>Could not read the image. Try copying the file.</source>
+        <translation>Не удалось прочитать изображение. Попробуйте скопировать файл.</translation>
+    </message>
+    <message>
+        <source>Image copied.</source>
+        <translation>Изображение скопировано.</translation>
+    </message>
+    <message>
+        <source>File preview</source>
+        <translation>Просмотр файла</translation>
+    </message>
+    <message>
+        <source>Drag the file into a chat or editor.</source>
+        <translation>Перетащите файл в чат или редактор.</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Предыдущее совпадение</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Следующее совпадение</translation>
+    </message>
+    <message>
+        <source>To find spoken words, enable speech recognition in Smart search.</source>
+        <translation>Чтобы находить реплики, включите распознавание речи в умном поиске.</translation>
+    </message>
+    <message>
+        <source>Match in context</source>
+        <translation>Совпадение в контексте</translation>
+    </message>
+    <message>
+        <source>Matching moments</source>
+        <translation>Найденные моменты</translation>
+    </message>
+    <message>
+        <source>Copy time</source>
+        <translation>Скопировать время</translation>
+    </message>
+    <message>
+        <source>Copy file</source>
+        <translation>Скопировать файл</translation>
+    </message>
+    <message>
+        <source>Copy image</source>
+        <translation>Скопировать изображение</translation>
+    </message>
+    <message>
+        <source>Copy with source</source>
+        <translation>Скопировать с источником</translation>
+    </message>
+    <message>
+        <source>Add to attachments</source>
+        <translation>Добавить во вложения</translation>
+    </message>
+    <message>
+        <source>Zoom to match</source>
+        <translation>Увеличить совпадение</translation>
+    </message>
+    <message>
+        <source>Fit page</source>
+        <translation>Страница целиком</translation>
+    </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>Показать в папке</translation>
+    </message>
+    <message>
+        <source>Loading preview…</source>
+        <translation>Загрузка предпросмотра…</translation>
+    </message>
+    <message>
+        <source>Preview unavailable</source>
+        <translation>Предпросмотр недоступен</translation>
+    </message>
+    <message>
+        <source>F3 Preview</source>
+        <translation>F3 Просмотр</translation>
+    </message>
+    <message>
+        <source>Tab Actions</source>
+        <translation>Tab Действия</translation>
+    </message>
+    <message>
+        <source>Clear recent</source>
+        <translation>Очистить недавние</translation>
+    </message>
+    <message>
+        <source>Exclude from this virtual folder</source>
+        <translation>Исключить из этой виртуальной папки</translation>
+    </message>
+    <message>
+        <source>Find screenshots by text in a folder you choose.</source>
+        <translation>Искать снимки экрана по тексту в выбранной папке.</translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>Всё</translation>
+    </message>
+    <message>
+        <source>Selected folders only</source>
+        <translation>Только выбранные папки</translation>
+    </message>
+    <message>
+        <source>Only the folders selected here and in Smart search are indexed, including subfolders.</source>
+        <translation>Индексируются только выбранные здесь и в умном поиске папки вместе с подпапками.</translation>
+    </message>
+    <message>
+        <source>Choose an indexing mode and save to search files in both windows.</source>
+        <translation>Выберите режим индексации и сохраните настройки для поиска файлов в обоих окнах.</translation>
+    </message>
+    <message>
+        <source>Folders to search recursively</source>
+        <translation>Папки для поиска с подпапками</translation>
+    </message>
+    <message>
+        <source>Hide folders from recent files</source>
+        <translation>Скрыть папки из недавних</translation>
+    </message>
+    <message>
+        <source>Clear recent items</source>
+        <translation>Очистить недавние</translation>
+    </message>
+    <message>
+        <source>Hides previous items in quick search. Your files and opening counts stay unchanged.</source>
+        <translation>Скрывает прежние результаты в быстром поиске. Файлы и счётчики открытий сохранятся.</translation>
+    </message>
+    <message>
+        <source>Saving your first folder enables file search only in the selected folders.</source>
+        <translation>После сохранения первой папки поиск файлов включится только для выбранных папок.</translation>
+    </message>
+    <message>
+        <source>File search is off. Choose a folder below or enable File search to start indexing.</source>
+        <translation>Поиск файлов выключен. Выберите папку ниже или включите поиск файлов для индексации.</translation>
+    </message>
+    <message>
+        <source>Connected folders · %1   Content search · %2</source>
+        <translation>Подключено папок · %1   Поиск по содержимому · %2</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <translation>По умолчанию</translation>
+    </message>
+    <message>
+        <source>This year already has an album at %1. Use Find albums and dates to compare it first.</source>
+        <translation>Уже есть альбом за этот год — %1. Сначала сверьте его через «Найти альбомы и даты».</translation>
+    </message>
+    <message>
+        <source>Could not verify both files. Check again.</source>
+        <translation>Не удалось сверить оба файла. Повторите проверку.</translation>
+    </message>
+    <message>
+        <source>Reconnect the selected drive or choose the folder again.</source>
+        <translation>Подключите выбранный диск или выберите папку заново.</translation>
+    </message>
+    <message>
+        <source>The file changed or could not be read.</source>
+        <translation>Файл изменился или недоступен для чтения.</translation>
+    </message>
+    <message>
+        <source>Choose two separate folders. One cannot contain the other.</source>
+        <translation>Выберите две отдельные папки без вложения одной в другую.</translation>
+    </message>
+    <message>
+        <source>A candidate in the archive could not be checked.</source>
+        <translation>Не удалось проверить один из подходящих файлов в архиве.</translation>
+    </message>
+    <message>
+        <source>Destination already exists or is blocked. Nothing will be replaced.</source>
+        <translation>Путь назначения занят или заблокирован. Программа ничего не заменит.</translation>
+    </message>
+    <message>
+        <source>Select missing files from a completed check.</source>
+        <translation>После проверки выберите недостающие файлы.</translation>
+    </message>
+    <message>
+        <source>Select an empty destination folder, or resume a previous backup.</source>
+        <translation>Выберите пустую папку или продолжите создание прежней копии.</translation>
+    </message>
+    <message>
+        <source>Choose a folder containing a readable, valid Fora.Deck.json backup description.</source>
+        <translation>Выберите папку с доступным и корректным описанием копии Fora.Deck.json.</translation>
+    </message>
+    <message>
+        <source>The listed file is unreadable or its size or SHA-256 differs. It will not be replaced.</source>
+        <translation>Файл из списка недоступен для чтения либо отличается размером или суммой SHA-256. Программа его не заменит.</translation>
+    </message>
+    <message>
+        <source>The listed file is missing from this backup.</source>
+        <translation>В копии нет этого файла из списка.</translation>
+    </message>
+    <message>
+        <source>No unchanged original was found to resume this file.</source>
+        <translation>Для продолжения копирования нужен неизменённый оригинал. Найти его не удалось.</translation>
+    </message>
+    <message>
+        <source>Some paths collide on a case-insensitive drive. Choose a smaller source folder.</source>
+        <translation>На диске без учёта регистра некоторые пути совпадают. Выберите более узкую исходную папку.</translation>
+    </message>
+    <message>
+        <source>The backup description changed. Check again.</source>
+        <translation>Описание копии изменилось. Повторите проверку.</translation>
+    </message>
+    <message>
+        <source>This selection is too large for one backup description.</source>
+        <translation>Для одного описания выбрано слишком много файлов.</translation>
+    </message>
+    <message>
+        <source>Not enough free space. The original is unchanged.</source>
+        <translation>На диске не хватает места. Исходный файл сохранён.</translation>
+    </message>
+    <message>
+        <source>Could not write and verify the backup description.</source>
+        <translation>Не удалось записать и проверить описание копии.</translation>
+    </message>
+    <message>
+        <source>Could not create the destination folder %1.</source>
+        <translation>Не удалось создать папку назначения %1.</translation>
+    </message>
+    <message>
+        <source>The source, drive or destination changed. Check again.</source>
+        <translation>Изменился источник, диск или путь назначения. Повторите проверку.</translation>
+    </message>
+    <message>
+        <source>Cannot create a new file in the selected folder.</source>
+        <translation>Не удалось создать новый файл в выбранной папке.</translation>
+    </message>
+    <message>
+        <source>Copy interrupted or file changed. Check the folder again.</source>
+        <translation>Копирование прервалось или файл изменился. Проверьте папку ещё раз.</translation>
+    </message>
+    <message>
+        <source>A file was written but could not be verified.</source>
+        <translation>Файл записан, но проверить его не удалось.</translation>
+    </message>
+    <message>
+        <source>Unreadable file, link, unfinished copy or unsupported path.</source>
+        <translation>Файл недоступен, является ссылкой, не докопирован или имеет неподдерживаемый путь.</translation>
+    </message>
+    <message>
+        <source>Choose a new name in an available folder. Nothing will be replaced.</source>
+        <translation>Укажите новое имя в доступной папке. Существующие файлы не изменятся.</translation>
+    </message>
+    <message>
+        <source>Check the file name and availability of %1.</source>
+        <translation>Проверьте имя и доступность файла %1.</translation>
+    </message>
+    <message>
+        <source>ZIP is unavailable for this set. Create a folder instead.</source>
+        <translation>Для этого комплекта ZIP недоступен. Создайте папку.</translation>
+    </message>
+    <message>
+        <source>The selection or destination changed. Review the set again.</source>
+        <translation>Состав комплекта или место назначения изменились. Проверьте ещё раз.</translation>
+    </message>
+    <message>
+        <source>Export did not finish. Check the destination before retrying.</source>
+        <translation>Экспорт не завершён. Проверьте папку назначения перед повторной попыткой.</translation>
+    </message>
+    <message>
+        <source>A transferred file changed. Check the transfer again.</source>
+        <translation>Перенесённый файл изменился. Проверьте перенос ещё раз.</translation>
+    </message>
+    <message>
+        <source>Enable file search to index these folders.</source>
+        <translation>Включите поиск файлов для индексации этих папок.</translation>
+    </message>
+    <message>
+        <source>Folders changed or unavailable. Compare them again.</source>
+        <translation>Папки изменились или недоступны. Сверьте их заново.</translation>
+    </message>
+    <message>
+        <source>The selected folder or drive changed or is unavailable. Choose it again.</source>
+        <translation>Выбранная папка или диск изменились либо недоступны. Выберите их заново.</translation>
+    </message>
+    <message>
+        <source>Could not total the checked space.</source>
+        <translation>Не удалось подсчитать объём проверенных данных.</translation>
+    </message>
+    <message>
+        <source>Could not read or save measurement history. The current measurement is still available.</source>
+        <translation>Не удалось прочитать или сохранить историю замеров. Текущий результат доступен.</translation>
+    </message>
+    <message>
+        <source>Review the previous folders and choose a file search mode before connecting this folder.</source>
+        <translation>Проверьте ранее выбранные папки и укажите режим поиска файлов, прежде чем подключать эту папку.</translation>
+    </message>
+    <message>
+        <source>File search changed in another window. Close this dialog and reopen it to review access.</source>
+        <translation>Поиск файлов изменён в другом окне. Закройте это окно и откройте его снова, чтобы проверить разрешения.</translation>
+    </message>
+    <message>
+        <source>File search changed in another window. Review the updated search settings and save again.</source>
+        <translation>Поиск файлов изменён в другом окне. Проверьте обновлённые настройки поиска и сохраните их ещё раз.</translation>
     </message>
 </context>
 <context>
@@ -8089,4 +9489,1415 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Не удалось изолировать JavaScript-плагин. Проверьте, может ли Bubblewrap создавать пространства имён пользователей.</translation>
     </message>
   </context>
+<context>
+    <name>AttachmentExportDialog</name>
+    <message>
+        <source>Create a ZIP instead of a folder</source>
+        <translation>Создать ZIP вместо папки</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>Обзор…</translation>
+    </message>
+    <message>
+        <source>Review copies</source>
+        <translation>Проверить список</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Checking files and destination…</source>
+        <translation>Проверяем файлы и место назначения…</translation>
+    </message>
+    <message>
+        <source>%1 files · %2
+%3</source>
+        <translation>Файлов · %1 · %2
+%3</translation>
+    </message>
+    <message>
+        <source>Create ZIP</source>
+        <translation>Создать ZIP</translation>
+    </message>
+    <message>
+        <source>Create folder</source>
+        <translation>Создать папку</translation>
+    </message>
+    <message>
+        <source>Copying and verifying…</source>
+        <translation>Копируем и проверяем…</translation>
+    </message>
+    <message>
+        <source>Verified copies · %1
+%2</source>
+        <translation>Копий проверено · %1
+%2</translation>
+    </message>
+    <message>
+        <source>Copy ready · %1</source>
+        <translation>Копия готова · %1</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>Stopping after the current file…</source>
+        <translation>Остановка после текущего файла…</translation>
+    </message>
+    <message>
+        <source>Create a copy to share</source>
+        <translation>Создать копию для передачи</translation>
+    </message>
+    <message>
+        <source>Check the output names before copying. Files with the same name get a number. Existing items will stay in place.</source>
+        <translation>Проверьте имена перед копированием. К одинаковым именам добавятся номера. Существующие файлы останутся на месте.</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>Папка назначения</translation>
+    </message>
+    <message>
+        <source>Attachments %1</source>
+        <translation>Вложения %1</translation>
+    </message>
+    <message>
+        <source>New name</source>
+        <translation>Новое имя</translation>
+    </message>
+    <message>
+        <source>ZIP is available for sets up to %1.</source>
+        <translation>ZIP доступен для комплектов до %1.</translation>
+    </message>
+    <message>
+        <source>File names</source>
+        <translation>Имена файлов</translation>
+    </message>
+    <message>
+        <source>Original</source>
+        <translation>Оригинал</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Копировать</translation>
+    </message>
+</context>
+<context>
+    <name>CollectionEditor</name>
+    <message>
+        <source>Photo album</source>
+        <translation>Фотоальбом</translation>
+    </message>
+    <message>
+        <source>Favorites only</source>
+        <translation>Только избранное</translation>
+    </message>
+    <message>
+        <source>Pause this rule</source>
+        <translation>Приостановить правило</translation>
+    </message>
+    <message>
+        <source>Include again</source>
+        <translation>Вернуть в подборку</translation>
+    </message>
+    <message>
+        <source>Search uses the installed visual model where available.</source>
+        <translation>Поиск использует установленную визуальную модель, когда она доступна.</translation>
+    </message>
+    <message>
+        <source>Using names, tags and indexed text. No visual model is required.</source>
+        <translation>Поиск по именам, тегам и доступному тексту. Визуальная модель не нужна.</translation>
+    </message>
+    <message>
+        <source>Checking the current index…</source>
+        <translation>Проверяем текущий индекс…</translation>
+    </message>
+    <message>
+        <source>Choose a subfolder</source>
+        <translation>Выбрать вложенную папку</translation>
+    </message>
+    <message>
+        <source>Choose a folder inside an existing search location.</source>
+        <translation>Выберите папку в уже подключённой области поиска.</translation>
+    </message>
+    <message>
+        <source>Check the formats and exclusions. Use extensions such as PDF or DOCX.</source>
+        <translation>Проверьте форматы и исключения. Укажите расширения, например PDF или DOCX.</translation>
+    </message>
+    <message>
+        <source>Use a search phrase or tags. Choose the folder in the location list.</source>
+        <translation>Введите запрос или теги. Папку выберите в списке областей поиска.</translation>
+    </message>
+    <message>
+        <source>Connect a search folder to see a preview.</source>
+        <translation>Подключите папку для предварительного просмотра.</translation>
+    </message>
+    <message>
+        <source>First %1 matches. Uncheck a file to exclude it.</source>
+        <translation>Первые %1 совпадений. Снимите отметку, чтобы исключить файл.</translation>
+    </message>
+    <message>
+        <source>%1 matches. Uncheck a file to exclude it.</source>
+        <translation>Совпадений · %1. Снимите отметку, чтобы исключить файл.</translation>
+    </message>
+    <message>
+        <source>Enter a name for this smart folder.</source>
+        <translation>Укажите название умной папки.</translation>
+    </message>
+    <message>
+        <source>Edit smart folder</source>
+        <translation>Изменить умную папку</translation>
+    </message>
+    <message>
+        <source>Save smart folder</source>
+        <translation>Сохранить умную папку</translation>
+    </message>
+    <message>
+        <source>This is a live search. Originals stay in place and may appear in several folders.</source>
+        <translation>Результаты обновляются автоматически. Один файл может входить в несколько папок и останется на своём месте.</translation>
+    </message>
+    <message>
+        <source>Smart folder name</source>
+        <translation>Название умной папки</translation>
+    </message>
+    <message>
+        <source>Folder name, e.g. Order 452</source>
+        <translation>Например, Заказ 452</translation>
+    </message>
+    <message>
+        <source>Search phrase, date and tags</source>
+        <translation>Запрос, дата и теги</translation>
+    </message>
+    <message>
+        <source>Search files by</source>
+        <translation>Способ поиска файлов</translation>
+    </message>
+    <message>
+        <source>Try invoice #work, PDF yesterday or an exact phrase in quotes.</source>
+        <translation>Например, счёт #работа, PDF вчера или точная фраза в кавычках.</translation>
+    </message>
+    <message>
+        <source>Search location</source>
+        <translation>Где искать</translation>
+    </message>
+    <message>
+        <source>All connected folders</source>
+        <translation>Все подключённые папки</translation>
+    </message>
+    <message>
+        <source>Subfolder…</source>
+        <translation>Вложенная папка…</translation>
+    </message>
+    <message>
+        <source>PDF, DOCX</source>
+        <translation>PDF, DOCX</translation>
+    </message>
+    <message>
+        <source>File extensions</source>
+        <translation>Расширения файлов</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>Просмотр</translation>
+    </message>
+    <message>
+        <source>Include</source>
+        <translation>Включить</translation>
+    </message>
+    <message>
+        <source>Match or path</source>
+        <translation>Совпадение или путь</translation>
+    </message>
+    <message>
+        <source>Excluded files</source>
+        <translation>Исключённые файлы</translation>
+    </message>
+</context>
+<context>
+    <name>DocumentChecklist</name>
+    <message>
+        <source>Check list</source>
+        <translation>Проверить список</translation>
+    </message>
+    <message>
+        <source>Attachments</source>
+        <translation>Вложения</translation>
+    </message>
+    <message>
+        <source>Add selected file</source>
+        <translation>Добавить выбранный файл</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>Просмотр</translation>
+    </message>
+    <message>
+        <source>Related documents</source>
+        <translation>Связанные документы</translation>
+    </message>
+    <message>
+        <source>Names</source>
+        <translation>Имена файлов</translation>
+    </message>
+    <message>
+        <source>Document text</source>
+        <translation>Текст документов</translation>
+    </message>
+    <message>
+        <source>Text in images</source>
+        <translation>Текст на изображениях</translation>
+    </message>
+    <message>
+        <source>Checked sources · %1 · Folders · %2</source>
+        <translation>Проверенные источники · %1 · Папки · %2</translation>
+    </message>
+    <message>
+        <source> · Coverage is incomplete.</source>
+        <translation> · Область проверена частично.</translation>
+    </message>
+    <message>
+        <source>Select a file below the request. Check the edition and the recipient before attaching.</source>
+        <translation>Выберите файл под запросом. Перед добавлением проверьте редакцию и получателя.</translation>
+    </message>
+    <message>
+        <source>Found</source>
+        <translation>Найдено</translation>
+    </message>
+    <message>
+        <source>Options available</source>
+        <translation>Есть варианты</translation>
+    </message>
+    <message>
+        <source>Not found in the checked locations</source>
+        <translation>Не найдено в проверенной области</translation>
+    </message>
+    <message>
+        <source>Name match</source>
+        <translation>Совпадение по имени</translation>
+    </message>
+    <message>
+        <source>Check again</source>
+        <translation>Проверить снова</translation>
+    </message>
+    <message>
+        <source>Found · %1    Review · %2    Missing · %3</source>
+        <translation>Найдено · %1    Варианты · %2    Не найдено · %3</translation>
+    </message>
+    <message>
+        <source> · Some sources or results could not be checked.</source>
+        <translation> · Часть источников или результатов проверить не удалось.</translation>
+    </message>
+    <message>
+        <source>Checking %1 of %2</source>
+        <translation>Проверяем %1 из %2</translation>
+    </message>
+    <message>
+        <source>Enter between 1 and %1 requests, one per line.</source>
+        <translation>Введите от 1 до %1 запросов, каждый с новой строки.</translation>
+    </message>
+    <message>
+        <source>Check line %1. Use a short file name, document type or reference.</source>
+        <translation>Проверьте строку %1. Укажите короткое имя файла, тип или номер документа.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Check a document list</source>
+        <translation>Проверить комплект документов</translation>
+    </message>
+    <message>
+        <source>Paste one file name or document type and number per line. Only the local index is searched.</source>
+        <translation>Вставьте имена файлов или типы и номера документов по одному в строке. Поиск идёт только по локальному индексу.</translation>
+    </message>
+    <message>
+        <source>Invoice 452
+Contract 831
+approved terms.pdf</source>
+        <translation>Счёт 452
+Договор 831
+Согласованные условия.pdf</translation>
+    </message>
+    <message>
+        <source>Requested documents</source>
+        <translation>Запрошенные документы</translation>
+    </message>
+    <message>
+        <source>Request and file</source>
+        <translation>Запрос и файл</translation>
+    </message>
+    <message>
+        <source>Status and evidence</source>
+        <translation>Статус и основание</translation>
+    </message>
+    <message>
+        <source>Matching documents</source>
+        <translation>Подходящие документы</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>This file changed or is unavailable. Check the list again.</source>
+        <translation>Файл изменился или недоступен. Проверьте список ещё раз.</translation>
+    </message>
+    <message>
+        <source>Added to attachments · %1</source>
+        <translation>Добавлено во вложения · %1</translation>
+    </message>
+    <message>
+        <source>The index changed. Check the list again.</source>
+        <translation>Индекс изменился. Проверьте список ещё раз.</translation>
+    </message>
+    <message>
+        <source>Order 452: contract, invoice and certificate</source>
+        <translation>По заказу 452 нужны договор, счёт и акт</translation>
+    </message>
+</context>
+<context>
+    <name>DocumentReviewDialog</name>
+    <message>
+        <source>Refresh</source>
+        <translation>Обновить</translation>
+    </message>
+    <message>
+        <source>Check archive copies…</source>
+        <translation>Сверить с архивом…</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>Просмотр</translation>
+    </message>
+    <message>
+        <source>Related documents</source>
+        <translation>Связанные документы</translation>
+    </message>
+    <message>
+        <source>Add to attachments</source>
+        <translation>Добавить во вложения</translation>
+    </message>
+    <message>
+        <source>Open archives</source>
+        <translation>Открыть архивы</translation>
+    </message>
+    <message>
+        <source>Set year</source>
+        <translation>Указать год</translation>
+    </message>
+    <message>
+        <source>Use detected year</source>
+        <translation>Вернуть найденный год</translation>
+    </message>
+    <message>
+        <source>Draft</source>
+        <translation>Черновик</translation>
+    </message>
+    <message>
+        <source>Revised</source>
+        <translation>Исправленная</translation>
+    </message>
+    <message>
+        <source>Final</source>
+        <translation>Итоговая</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>Подписанная</translation>
+    </message>
+    <message>
+        <source>Unclear</source>
+        <translation>Неясно</translation>
+    </message>
+    <message>
+        <source>Contract</source>
+        <translation>Договор</translation>
+    </message>
+    <message>
+        <source>Invoice</source>
+        <translation>Счёт</translation>
+    </message>
+    <message>
+        <source>Certificate</source>
+        <translation>Акт</translation>
+    </message>
+    <message>
+        <source>Order</source>
+        <translation>Заказ</translation>
+    </message>
+    <message>
+        <source>Report</source>
+        <translation>Отчёт</translation>
+    </message>
+    <message>
+        <source>Other</source>
+        <translation>Другое</translation>
+    </message>
+    <message>
+        <source>Same reference and party</source>
+        <translation>Совпадают номер и контрагент</translation>
+    </message>
+    <message>
+        <source>Check the party</source>
+        <translation>Проверьте контрагента</translation>
+    </message>
+    <message>
+        <source>Another edition</source>
+        <translation>Другая редакция</translation>
+    </message>
+    <message>
+        <source>Not checked</source>
+        <translation>Не проверено</translation>
+    </message>
+    <message>
+        <source>No exact copy found</source>
+        <translation>Точная копия не найдена</translation>
+    </message>
+    <message>
+        <source>Exact · same volume</source>
+        <translation>Точная копия · тот же том</translation>
+    </message>
+    <message>
+        <source>Exact · same drive</source>
+        <translation>Точная копия · тот же диск</translation>
+    </message>
+    <message>
+        <source>Exact · separate drive</source>
+        <translation>Точная копия · другой диск</translation>
+    </message>
+    <message>
+        <source>Exact · drive unknown</source>
+        <translation>Точная копия · диск неизвестен</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Choose a reference folder in Archives first.</source>
+        <translation>Сначала выберите эталонную папку в разделе «Архивы».</translation>
+    </message>
+    <message>
+        <source>Modified %1</source>
+        <translation>Изменено %1</translation>
+    </message>
+    <message>
+        <source>Opened via Fora.Deck %1</source>
+        <translation>Открыто через Fora.Deck %1</translation>
+    </message>
+    <message>
+        <source>No known opening</source>
+        <translation>Нет данных об открытии</translation>
+    </message>
+    <message>
+        <source>Favorite</source>
+        <translation>В избранном</translation>
+    </message>
+    <message>
+        <source>Used in %1</source>
+        <translation>Используется в %1</translation>
+    </message>
+    <message>
+        <source>Name only</source>
+        <translation>Только имя</translation>
+    </message>
+    <message>
+        <source>Protected folder</source>
+        <translation>Защищённая папка</translation>
+    </message>
+    <message>
+        <source>Checked %1</source>
+        <translation>Проверено %1</translation>
+    </message>
+    <message>
+        <source>Copy · %1</source>
+        <translation>Копия · %1</translation>
+    </message>
+    <message>
+        <source>Reference %1 · %2
+%3</source>
+        <translation>Номер %1 · %2
+%3</translation>
+    </message>
+    <message>
+        <source>Party not identified</source>
+        <translation>Контрагент не определён</translation>
+    </message>
+    <message>
+        <source>The party is missing. Verify this document manually.</source>
+        <translation>Контрагент не указан. Проверьте документ вручную.</translation>
+    </message>
+    <message>
+        <source>Check the edition and signature in the original.</source>
+        <translation>Проверьте редакцию и подпись в оригинале.</translation>
+    </message>
+    <message>
+        <source>No reliable reporting period was found.</source>
+        <translation>Не удалось надёжно определить отчётный период.</translation>
+    </message>
+    <message>
+        <source>Conflicting periods · %1</source>
+        <translation>Периоды расходятся · %1</translation>
+    </message>
+    <message>
+        <source>File name · %1</source>
+        <translation>Имя файла · %1</translation>
+    </message>
+    <message>
+        <source>Text · %1</source>
+        <translation>Текст · %1</translation>
+    </message>
+    <message>
+        <source>Your correction · %1
+%2</source>
+        <translation>Ваше исправление · %1
+%2</translation>
+    </message>
+    <message>
+        <source>Review this extra draft in Downloads. A byte-for-byte copy was checked on another drive. Use Storage to review cleanup.</source>
+        <translation>Проверьте лишний черновик в «Загрузках». На другом диске подтверждена побайтовая копия. Перейдите в «Хранилище» для проверки перед очисткой.</translation>
+    </message>
+    <message>
+        <source>Check retention requirements. Consider archiving this file.</source>
+        <translation>Уточните срок хранения. Возможно, файл стоит добавить в архив.</translation>
+    </message>
+    <message>
+        <source>Check the archive before deciding what to keep.</source>
+        <translation>Сверьте файл с архивом, прежде чем решать, что оставить.</translation>
+    </message>
+    <message>
+        <source>Keep the original. A matching copy does not establish a retention period.</source>
+        <translation>Сохраните оригинал. Наличие копии не определяет срок хранения документа.</translation>
+    </message>
+    <message>
+        <source>No matches in the checked locations.</source>
+        <translation>В проверенной области совпадений нет.</translation>
+    </message>
+    <message>
+        <source>Documents · %1</source>
+        <translation>Документов · %1</translation>
+    </message>
+    <message>
+        <source> · Partial results. Check the index or narrow the search.</source>
+        <translation> · Проверена только часть. Проверьте индекс или сузьте поиск.</translation>
+    </message>
+    <message>
+        <source>Check again to see current results.</source>
+        <translation>Проверьте ещё раз, чтобы увидеть актуальные данные.</translation>
+    </message>
+    <message>
+        <source>No document number found. Use an indexed document with a reference in the heading or file name.</source>
+        <translation>Номер документа не найден. Выберите проиндексированный документ с номером в заголовке или имени.</translation>
+    </message>
+    <message>
+        <source>Selected · %1
+References · %2   %3</source>
+        <translation>Выбрано · %1
+Номера · %2   %3</translation>
+    </message>
+    <message>
+        <source>Reviewing indexed documents…</source>
+        <translation>Проверяем проиндексированные документы…</translation>
+    </message>
+    <message>
+        <source>This file changed or is unavailable. Check again.</source>
+        <translation>Файл изменился или недоступен. Проверьте ещё раз.</translation>
+    </message>
+    <message>
+        <source>Could not save your correction.</source>
+        <translation>Не удалось сохранить исправление.</translation>
+    </message>
+    <message>
+        <source>Checking the selected archive…</source>
+        <translation>Проверяем выбранный архив…</translation>
+    </message>
+    <message>
+        <source>Check archive copies</source>
+        <translation>Сверить с архивом</translation>
+    </message>
+    <message>
+        <source>Read the listed reports and files of matching sizes in the reference folder to verify exact copies. Nothing will be written or removed.
+%1</source>
+        <translation>Для проверки точных копий будут прочитаны перечисленные отчёты и файлы совпадающего размера в эталонной папке. Файлы останутся без изменений.
+%1</translation>
+    </message>
+    <message>
+        <source>Reports to check</source>
+        <translation>Отчёты для проверки</translation>
+    </message>
+    <message>
+        <source>Compare files</source>
+        <translation>Сравнить файлы</translation>
+    </message>
+    <message>
+        <source>A source or copy changed or disconnected. Verify again.</source>
+        <translation>Исходник или копия изменились либо стали недоступны. Повторите проверку.</translation>
+    </message>
+    <message>
+        <source>Review reports</source>
+        <translation>Ревизия отчётов</translation>
+    </message>
+    <message>
+        <source>Look for the same document reference, type and party in indexed files.</source>
+        <translation>Поиск по номеру, типу документа и контрагенту среди проиндексированных файлов.</translation>
+    </message>
+    <message>
+        <source>Periods come from headings and file names. A comparison year or modification date does not establish a reporting period.</source>
+        <translation>Период определяется по заголовкам и именам файлов. Год для сравнения и дата изменения не определяют отчётный период.</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>Файл</translation>
+    </message>
+    <message>
+        <source>Type</source>
+        <translation>Тип</translation>
+    </message>
+    <message>
+        <source>Year</source>
+        <translation>Год</translation>
+    </message>
+    <message>
+        <source>Edition</source>
+        <translation>Редакция</translation>
+    </message>
+    <message>
+        <source>Link</source>
+        <translation>Связь</translation>
+    </message>
+    <message>
+        <source>Archive</source>
+        <translation>Архив</translation>
+    </message>
+    <message>
+        <source>Reporting year</source>
+        <translation>Отчётный год</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>Added to attachments · %1</source>
+        <translation>Добавлено во вложения · %1</translation>
+    </message>
+</context>
+<context>
+    <name>OrganizerView</name>
+    <message>
+        <source>Review reports</source>
+        <translation>Ревизия отчётов</translation>
+    </message>
+    <message>
+        <source>Check a list</source>
+        <translation>Проверить список</translation>
+    </message>
+    <message>
+        <source>Connect a folder</source>
+        <translation>Подключить папку</translation>
+    </message>
+    <message>
+        <source>New smart folder</source>
+        <translation>Новая умная папка</translation>
+    </message>
+    <message>
+        <source>Photo album</source>
+        <translation>Фотоальбом</translation>
+    </message>
+    <message>
+        <source>Sort downloads</source>
+        <translation>Разобрать загрузки</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Открыть</translation>
+    </message>
+    <message>
+        <source>Edit</source>
+        <translation>Изменить</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Убрать</translation>
+    </message>
+    <message>
+        <source>Save a search such as “Order 452” to find new matches here.</source>
+        <translation>Сохраните запрос, например «Заказ 452». Новые совпадения появятся здесь.</translation>
+    </message>
+    <message>
+        <source>Attachments · %1</source>
+        <translation>Вложения · %1</translation>
+    </message>
+    <message>
+        <source>Pause</source>
+        <translation>Приостановить</translation>
+    </message>
+    <message>
+        <source>Resume</source>
+        <translation>Возобновить</translation>
+    </message>
+    <message>
+        <source>All connected folders</source>
+        <translation>Все подключённые папки</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>Приостановлено</translation>
+    </message>
+    <message>
+        <source>Search off</source>
+        <translation>Поиск выключен</translation>
+    </message>
+    <message>
+        <source>Album</source>
+        <translation>Альбом</translation>
+    </message>
+    <message>
+        <source>Live</source>
+        <translation>Активна</translation>
+    </message>
+    <message>
+        <source>Organizer</source>
+        <translation>Органайзер</translation>
+    </message>
+    <message>
+        <source>Collect files from several searches or check what is missing before sending.</source>
+        <translation>Соберите файлы из нескольких поисков или проверьте, чего не хватает перед отправкой.</translation>
+    </message>
+    <message>
+        <source>Smart folders</source>
+        <translation>Умные папки</translation>
+    </message>
+    <message>
+        <source>These searches update automatically. Your files stay where they are.</source>
+        <translation>Результаты обновляются автоматически. Файлы остаются на своих местах.</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Название</translation>
+    </message>
+    <message>
+        <source>Rule</source>
+        <translation>Правило</translation>
+    </message>
+    <message>
+        <source>Status</source>
+        <translation>Статус</translation>
+    </message>
+    <message>
+        <source>Downloaded documents</source>
+        <translation>Загруженные документы</translation>
+    </message>
+    <message>
+        <source>Remove smart folder</source>
+        <translation>Убрать умную папку</translation>
+    </message>
+    <message>
+        <source>Remove “%1”? The files will stay in place.</source>
+        <translation>Убрать папку «%1»? Файлы останутся на своих местах.</translation>
+    </message>
+</context>
+<context>
+    <name>Overview</name>
+    <message>
+        <source>%1 · %2 free of %3</source>
+        <translation>%1 · свободно %2 из %3</translation>
+    </message>
+    <message>
+        <source>Measured %1 · %2 · %3</source>
+        <translation>Замер %1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>+%1 · %2</source>
+        <translation>+%1 · %2</translation>
+    </message>
+    <message>
+        <source>Skipped during measurement · %1</source>
+        <translation>Пропущено при замере · %1</translation>
+    </message>
+    <message>
+        <source>No comparison yet</source>
+        <translation>Сверка ещё не проводилась</translation>
+    </message>
+    <message>
+        <source>Not checked · source or archive unavailable</source>
+        <translation>Не проверено · исходная папка или архив недоступны</translation>
+    </message>
+    <message>
+        <source>Last check %1</source>
+        <translation>Последняя проверка %1</translation>
+    </message>
+    <message>
+        <source>Exact copies %1 · Single files %2 · Changed %3 · Unchecked %4</source>
+        <translation>Точных копий · %1   Единственных экземпляров · %2   Изменено · %3   Не проверено · %4</translation>
+    </message>
+    <message>
+        <source>Partial check</source>
+        <translation>Неполная проверка</translation>
+    </message>
+    <message>
+        <source>Same drive</source>
+        <translation>Тот же диск</translation>
+    </message>
+    <message>
+        <source>Drive independence unknown</source>
+        <translation>Независимость дисков не подтверждена</translation>
+    </message>
+    <message>
+        <source>Overview</source>
+        <translation>Обзор</translation>
+    </message>
+    <message>
+        <source>Recent files</source>
+        <translation>Недавние файлы</translation>
+    </message>
+    <message>
+        <source>Organizer</source>
+        <translation>Органайзер</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Имя файла</translation>
+    </message>
+    <message>
+        <source>Folder</source>
+        <translation>Папка</translation>
+    </message>
+    <message>
+        <source>Last activity</source>
+        <translation>Последняя активность</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>Просмотр</translation>
+    </message>
+    <message>
+        <source>Add to attachments</source>
+        <translation>Добавить во вложения</translation>
+    </message>
+    <message>
+        <source>Disk space</source>
+        <translation>Место на дисках</translation>
+    </message>
+    <message>
+        <source>Storage</source>
+        <translation>Хранилище</translation>
+    </message>
+    <message>
+        <source>Important folders</source>
+        <translation>Важные папки</translation>
+    </message>
+    <message>
+        <source>Archives</source>
+        <translation>Архивы</translation>
+    </message>
+</context>
+<context>
+    <name>StorageCleanupDialog</name>
+    <message>
+        <source>Download</source>
+        <translation>Загрузка</translation>
+    </message>
+    <message>
+        <source>Installer</source>
+        <translation>Установщик</translation>
+    </message>
+    <message>
+        <source>Large file</source>
+        <translation>Крупный файл</translation>
+    </message>
+    <message>
+        <source>Unchanged for %1 days</source>
+        <translation>Без изменений от %1 дней</translation>
+    </message>
+    <message>
+        <source>Verified copy on another drive</source>
+        <translation>Проверенная копия на другом накопителе</translation>
+    </message>
+    <message>
+        <source>Review retention · copy required</source>
+        <translation>Проверьте срок хранения · нужна копия</translation>
+    </message>
+    <message>
+        <source>%1 on disk (%2 bytes) · %3</source>
+        <translation>На диске %1 (%2 байт) · %3</translation>
+    </message>
+    <message>
+        <source>Modified %1 · Last opened via Fora.Deck %2</source>
+        <translation>Изменён %1 · Последнее открытие через Fora.Deck %2</translation>
+    </message>
+    <message>
+        <source>Verified copy in %1</source>
+        <translation>Проверенная копия в %1</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>Файл</translation>
+    </message>
+    <message>
+        <source>On disk</source>
+        <translation>На диске</translation>
+    </message>
+    <message>
+        <source>Reason for review</source>
+        <translation>Причина проверки</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>Изменён</translation>
+    </message>
+    <message>
+        <source>Last opened via Fora.Deck</source>
+        <translation>Последнее открытие через Fora.Deck</translation>
+    </message>
+    <message>
+        <source>Path</source>
+        <translation>Путь</translation>
+    </message>
+    <message>
+        <source>Check archived copy…</source>
+        <translation>Проверить архивную копию…</translation>
+    </message>
+    <message>
+        <source>Review selected files</source>
+        <translation>Проверить выбранные файлы</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>The folder or drive is unavailable. Measure it again.</source>
+        <translation>Папка или накопитель недоступны. Повторите замер.</translation>
+    </message>
+    <message>
+        <source>Protection settings or library links changed. Start a new review.</source>
+        <translation>Настройки защиты или связи с библиотекой изменились. Начните проверку заново.</translation>
+    </message>
+    <message>
+        <source>A file, link, permission or location changed. Measure the folder again.</source>
+        <translation>Файл, ссылка, разрешения или расположение изменились. Измерьте папку ещё раз.</translation>
+    </message>
+    <message>
+        <source>Check the files to review.</source>
+        <translation>Отметьте файлы для проверки.</translation>
+    </message>
+    <message>
+        <source>The selected size could not be verified.</source>
+        <translation>Не удалось подтвердить объём выбранных файлов.</translation>
+    </message>
+    <message>
+        <source>Check the archived copy on an independent drive first.</source>
+        <translation>Сначала проверьте архивную копию на независимом накопителе.</translation>
+    </message>
+    <message>
+        <source>Choose a regular file inside the reference archive.</source>
+        <translation>Выберите обычный файл в эталонном архиве.</translation>
+    </message>
+    <message>
+        <source>The copies are on the same drive or drive independence could not be verified.</source>
+        <translation>Копии находятся на одном накопителе или их независимость не удалось подтвердить.</translation>
+    </message>
+    <message>
+        <source>The files differ or could not be read completely.</source>
+        <translation>Файлы различаются или их не удалось прочитать полностью.</translation>
+    </message>
+    <message>
+        <source>Stopped at your request.</source>
+        <translation>Остановлено по вашему запросу.</translation>
+    </message>
+    <message>
+        <source>The system could not confirm a move to Trash. Check the original location and Trash.</source>
+        <translation>Система не подтвердила отправку в корзину. Проверьте исходную папку и корзину.</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>Остановить</translation>
+    </message>
+    <message>
+        <source>Shown %1 · Selected %2 · Selected size on disk %3</source>
+        <translation>Показано %1 · Выбрано %2 · На диске %3</translation>
+    </message>
+    <message>
+        <source>Files for this operation</source>
+        <translation>Файлы для этой операции</translation>
+    </message>
+    <message>
+        <source>Choose the archived copy</source>
+        <translation>Выберите архивную копию</translation>
+    </message>
+    <message>
+        <source>Verify an archived copy</source>
+        <translation>Проверить архивную копию</translation>
+    </message>
+    <message>
+        <source>Allow reading both files byte for byte? They will be checked again before moving the selected file to Trash. The archive stays in place.</source>
+        <translation>Разрешить побайтовое чтение обоих файлов? Перед отправкой выбранного файла в корзину проверка повторится. Архив останется на месте.</translation>
+    </message>
+    <message>
+        <source>Read and compare</source>
+        <translation>Прочитать и сравнить</translation>
+    </message>
+    <message>
+        <source>Checking the drives and file contents…</source>
+        <translation>Проверка накопителей и содержимого файлов…</translation>
+    </message>
+    <message>
+        <source>Moved to Trash %1 of %2 · Selected size %3 · Moved size %4</source>
+        <translation>В корзине %1 из %2 · Выбрано %3 · Перемещено %4</translation>
+    </message>
+    <message>
+        <source>Free before %1 · Free after %2 · Measured change %3</source>
+        <translation>Свободно до %1 · После %2 · Измеренное изменение %3</translation>
+    </message>
+    <message>
+        <source>Trash can still occupy space on this drive. Other programs can also change the measured free space. Trash was not emptied.</source>
+        <translation>Корзина может по-прежнему занимать место на этом накопителе. На объём свободного места влияют и другие программы. Корзина не очищалась.</translation>
+    </message>
+    <message>
+        <source>Rechecking files, links and drive identity…</source>
+        <translation>Повторная проверка файлов, ссылок и накопителя…</translation>
+    </message>
+    <message>
+        <source>Move only these %1 files to the system Trash? Selected size on disk %2 (%3 bytes). A file can be the only copy unless marked verified. The operation stops on the first failure. Trash will not be emptied.</source>
+        <translation>Отправить в системную корзину только эти файлы (%1)? На диске они занимают %2 (%3 байт). У файлов без отметки о проверке может не быть других копий. Операция остановится при первой ошибке. Корзина не будет очищена.</translation>
+    </message>
+    <message>
+        <source>Review the move to Trash</source>
+        <translation>Проверка перед отправкой в корзину</translation>
+    </message>
+    <message>
+        <source>Move to Trash</source>
+        <translation>Отправить в корзину</translation>
+    </message>
+    <message>
+        <source>Checking again and moving selected files to Trash…</source>
+        <translation>Повторная проверка и отправка выбранных файлов в корзину…</translation>
+    </message>
+    <message>
+        <source>Stopping…</source>
+        <translation>Остановка…</translation>
+    </message>
+    <message>
+        <source>Review files</source>
+        <translation>Проверка файлов</translation>
+    </message>
+    <message>
+        <source>Measured %1 · %2</source>
+        <translation>Замер %1 · %2</translation>
+    </message>
+    <message>
+        <source>Only measured files are shown. Protected items and personal media are omitted. An old modification date alone does not mean a file is safe to remove.</source>
+        <translation>Показаны только измеренные файлы. Защищённые объекты и личные медиа пропущены. По одной дате изменения нельзя определить, безопасно ли удалять файл.</translation>
+    </message>
+    <message>
+        <source>The measurement is incomplete. Some locations could not be checked.</source>
+        <translation>Замер неполный. Часть расположений не удалось проверить.</translation>
+    </message>
+    <message>
+        <source>All review items</source>
+        <translation>Все файлы для проверки</translation>
+    </message>
+    <message>
+        <source>Downloads</source>
+        <translation>Загрузки</translation>
+    </message>
+    <message>
+        <source>Installers</source>
+        <translation>Установщики</translation>
+    </message>
+    <message>
+        <source>At least %1 on disk</source>
+        <translation>На диске от %1</translation>
+    </message>
+    <message>
+        <source>Files to review</source>
+        <translation>Файлы для проверки</translation>
+    </message>
+    <message>
+        <source>Documents and files shown only because of age require a verified copy on an independent drive. Choose a reference archive to check copies. A dash means no known date.</source>
+        <translation>Для документов и файлов, попавших в список только по возрасту, нужна проверенная копия на независимом накопителе. Для проверки выберите эталонный архив. Прочерк означает, что дата неизвестна.</translation>
+    </message>
+    <message>
+        <source>Reviewing the measured files…</source>
+        <translation>Проверка файлов из замера…</translation>
+    </message>
+    <message>
+        <source>No eligible files were found in this measurement.</source>
+        <translation>В этом замере нет подходящих файлов.</translation>
+    </message>
+</context>
+<context>
+    <name>StorageView</name>
+    <message>
+        <source>Refresh</source>
+        <translation>Обновить</translation>
+    </message>
+    <message>
+        <source>Measure drive…</source>
+        <translation>Измерить весь диск…</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>Обзор…</translation>
+    </message>
+    <message>
+        <source>Measure</source>
+        <translation>Измерить</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Save this measurement for comparison</source>
+        <translation>Сохранить этот замер для сравнения</translation>
+    </message>
+    <message>
+        <source>Clear history</source>
+        <translation>Очистить историю</translation>
+    </message>
+    <message>
+        <source>Review files</source>
+        <translation>Проверить файлы</translation>
+    </message>
+    <message>
+        <source>Last saved on %1 · %2 in %3</source>
+        <translation>Последний замер %1 · %2 в %3</translation>
+    </message>
+    <message>
+        <source>Choose a folder to see which files and folders take up space.</source>
+        <translation>Выберите папку, чтобы узнать, какие файлы и каталоги занимают место.</translation>
+    </message>
+    <message>
+        <source>No local drive is available.</source>
+        <translation>Нет доступных локальных дисков.</translation>
+    </message>
+    <message>
+        <source>%1 used · %2 free · %3 total</source>
+        <translation>Занято %1 · Свободно %2 · Всего %3</translation>
+    </message>
+    <message>
+        <source> · %1 available to this account</source>
+        <translation> · Для этой учётной записи доступно %1</translation>
+    </message>
+    <message>
+        <source>The measured drive is unavailable. Reconnect it and measure again.</source>
+        <translation>Диск недоступен. Подключите его и повторите замер.</translation>
+    </message>
+    <message>
+        <source>Images</source>
+        <translation>Изображения</translation>
+    </message>
+    <message>
+        <source>Video</source>
+        <translation>Видео</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <translation>Аудио</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>Документы</translation>
+    </message>
+    <message>
+        <source>Archives and disk images</source>
+        <translation>Архивы и образы дисков</translation>
+    </message>
+    <message>
+        <source>Installers and executables</source>
+        <translation>Установщики и исполняемые файлы</translation>
+    </message>
+    <message>
+        <source>Directory data</source>
+        <translation>Данные каталогов</translation>
+    </message>
+    <message>
+        <source>Other files</source>
+        <translation>Другие файлы</translation>
+    </message>
+    <message>
+        <source>Other folders · %1</source>
+        <translation>Другие папки · %1</translation>
+    </message>
+    <message>
+        <source>Files here and directory data</source>
+        <translation>Файлы в этой папке и данные каталога</translation>
+    </message>
+    <message>
+        <source>First saved measurement for this folder and drive. Measure again to see changes.</source>
+        <translation>Это первый сохранённый замер для этой папки и диска. Повторите замер, чтобы увидеть изменения.</translation>
+    </message>
+    <message>
+        <source>No earlier measurement for this folder and drive. Earlier changes cannot be reconstructed.</source>
+        <translation>Для этой папки и диска нет предыдущего замера. Восстановить прошлые изменения нельзя.</translation>
+    </message>
+    <message>
+        <source>%1 → %2 · Measured space %3 · Free on drive %4</source>
+        <translation>%1 → %2 · Изменение объёма %3 · Изменение свободного места %4</translation>
+    </message>
+    <message>
+        <source>Moved or renamed · %1 files (%2). Skipped before · %3. Skipped now · %4. Uncertain changes · %5. Other activity can also change free space.</source>
+        <translation>Перемещено или переименовано файлов · %1 (%2). Пропущено раньше · %3. Сейчас · %4. Неясных изменений · %5. На свободное место могут влиять и другие операции.</translation>
+    </message>
+    <message>
+        <source>%1 measured · %2 files · %3</source>
+        <translation>Занято %1 · Файлов %2 · %3</translation>
+    </message>
+    <message>
+        <source>Unchecked or outside this folder · %1. Skipped · %2. Extra hard links · %3.</source>
+        <translation>Не проверено или вне этой папки · %1. Пропущено · %2. Дополнительных жёстких ссылок · %3.</translation>
+    </message>
+    <message>
+        <source>Measurement limit reached. Choose a smaller folder.</source>
+        <translation>Достигнут предел замера. Выберите папку меньшего объёма.</translation>
+    </message>
+    <message>
+        <source>Saved locally.</source>
+        <translation>Сохранено локально.</translation>
+    </message>
+    <message>
+        <source>Measuring…</source>
+        <translation>Идёт замер…</translation>
+    </message>
+    <message>
+        <source>Measurement cancelled.</source>
+        <translation>Замер отменён.</translation>
+    </message>
+    <message>
+        <source>Free space change %1</source>
+        <translation>Изменение свободного места %1</translation>
+    </message>
+    <message>
+        <source>Choose an available local folder.</source>
+        <translation>Выберите доступную локальную папку.</translation>
+    </message>
+    <message>
+        <source>Measure this drive?</source>
+        <translation>Измерить весь диск?</translation>
+    </message>
+    <message>
+        <source>Measure all accessible folders on %1, including hidden files and files excluded from search? This can take time. Inaccessible paths will be listed separately. File contents stay unread.</source>
+        <translation>Измерить все доступные папки на %1, включая скрытые и исключённые из поиска файлы? Это может занять время. Недоступные пути будут указаны отдельно. Содержимое файлов не считывается.</translation>
+    </message>
+    <message>
+        <source>Measure drive</source>
+        <translation>Измерить диск</translation>
+    </message>
+    <message>
+        <source>Clear measurement history?</source>
+        <translation>Очистить историю замеров?</translation>
+    </message>
+    <message>
+        <source>Remove all saved storage measurements in this profile? Original files stay in place.</source>
+        <translation>Удалить сохранённые в этом профиле замеры хранилища? Исходные файлы останутся на месте.</translation>
+    </message>
+    <message>
+        <source>Measurement history cleared.</source>
+        <translation>История замеров очищена.</translation>
+    </message>
+    <message>
+        <source>Could not clear measurement history.</source>
+        <translation>Не удалось очистить историю замеров.</translation>
+    </message>
+    <message>
+        <source>Storage</source>
+        <translation>Хранилище</translation>
+    </message>
+    <message>
+        <source>Local drive</source>
+        <translation>Локальный диск</translation>
+    </message>
+    <message>
+        <source>Used disk space</source>
+        <translation>Занятое место на диске</translation>
+    </message>
+    <message>
+        <source>Measure a folder</source>
+        <translation>Измерить папку</translation>
+    </message>
+    <message>
+        <source>Counts space on disk, including hidden files and items excluded from search. File contents stay unread. Links and inaccessible paths can leave gaps.</source>
+        <translation>Замер учитывает скрытые и исключённые из поиска файлы без чтения их содержимого. Ссылки и недоступные пути могут привести к пропускам.</translation>
+    </message>
+    <message>
+        <source>Choose a local folder</source>
+        <translation>Выберите локальную папку</translation>
+    </message>
+    <message>
+        <source>Saved measurements keep file paths, sizes, timestamps and file IDs locally. The 32 most recent measurements are retained.</source>
+        <translation>Локальная история хранит пути, размеры, даты и идентификаторы файлов за последние 32 замера.</translation>
+    </message>
+    <message>
+        <source>Folder</source>
+        <translation>Папка</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>Файлы</translation>
+    </message>
+    <message>
+        <source>Space on disk</source>
+        <translation>Место на диске</translation>
+    </message>
+    <message>
+        <source>File type</source>
+        <translation>Тип файла</translation>
+    </message>
+    <message>
+        <source>Largest increases by folder</source>
+        <translation>Папки с наибольшим ростом</translation>
+    </message>
+    <message>
+        <source>Growth</source>
+        <translation>Прирост</translation>
+    </message>
+    <message>
+        <source>Folders</source>
+        <translation>Папки</translation>
+    </message>
+    <message>
+        <source>File types</source>
+        <translation>Типы файлов</translation>
+    </message>
+    <message>
+        <source>Changes</source>
+        <translation>Изменения</translation>
+    </message>
+    <message>
+        <source>Skipped paths</source>
+        <translation>Пропущенные пути</translation>
+    </message>
+    <message>
+        <source>Skipped</source>
+        <translation>Пропущено</translation>
+    </message>
+    <message>
+        <source>Cancelling…</source>
+        <translation>Отмена…</translation>
+    </message>
+    <message>
+        <source>Checked entries · %1</source>
+        <translation>Проверено объектов · %1</translation>
+    </message>
+    <message>
+        <source>Moved or renamed · %1 (%2). Skipped before · %3. Skipped now · %4. Uncertain changes · %5. Other activity can also change free space.</source>
+        <translation>Перемещено или переименовано файлов · %1 (%2). Пропущено раньше · %3. Сейчас · %4. Неясных изменений · %5. На свободное место могут влиять и другие операции.</translation>
+    </message>
+    <message>
+        <source>Measured %1 · File count %2 · %3</source>
+        <translation>Занято %1 · Файлов %2 · %3</translation>
+    </message>
+</context>
+<context>
+    <name>SearchPreview</name>
+    <message>
+        <source>Preview</source>
+        <translation>Просмотр</translation>
+    </message>
+</context>
 </TS>

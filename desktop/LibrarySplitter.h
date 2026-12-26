@@ -16,8 +16,9 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
 
 public:
-    LibrarySplitter(QSettings &settings, QWidget *navigation, QWidget *center, QWidget *details, QWidget *parent,
+    LibrarySplitter(QSettings &settings, QWidget *navigation, QWidget *center, QWidget *parent,
                     std::function<bool()> can_save_layout = {});
+    void set_details(QWidget *details);
     void update_layout(bool show_details);
 };
 

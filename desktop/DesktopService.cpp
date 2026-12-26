@@ -16,6 +16,7 @@
 #include <QUrl>
 
 #include "ApplicationPaths.h"
+#include "attachments.h"
 #include "ContentModels.h"
 #include "Database.h"
 #include "DesktopService.h"
@@ -43,6 +44,7 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
         settings.setValue("onboarding/completed", true);
     files = new FileManager(QFileInfo(settings.fileName()).absolutePath(), settings.value("files/saved").toStringList(),
                             this);
+    attachments = new AttachmentSet(*this);
     files->restore_metadata(settings.value("files/metadata").toMap());
     connect(files, &FileManager::metadata_changed, this, [this] {
         if (searching_files())
@@ -314,19 +316,49 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
                 styles.insert(tag_name_key(new_name), style);
             settings.setValue("appearance/tags", styles);
         }
-        // File metadata updates can remove the last occurrence of a selected file-only tag.
+        // A metadata refresh must not temporarily drop the folder and exclusion rules of an active search.
         auto renamed_tags = current_tags;
+        auto query = search_query::rewrite_tag(filter.text(), old_name, new_name);
+        if (!search_query::is_path(filter.text()) && search_query::is_path(query))
+            query.clear();
+        if (active_folder) {
+            active_folder->query = query;
+            if (tag_name_key(active_folder->tag) == tag_name_key(old_name))
+                active_folder->tag = new_name;
+        }
         files->rename_tag(old_name, new_name);
-        filter.set_query(search_query::rewrite_tag(filter.text(), old_name, new_name));
+        filter.set_query(query);
         for (auto &tag : renamed_tags)
             if (tag_name_key(tag) == tag_name_key(old_name))
                 tag = new_name;
         renamed_tags.removeAll(QString{});
-        if (renamed_tags != current_tags)
-            navigate_tags(current_section, renamed_tags);
+        if (renamed_tags != current_tags) {
+            if (active_folder) {
+                current_tags = renamed_tags;
+                filter.set_tag_section(current_section, current_tags);
+                emit navigation_changed();
+            } else {
+                navigate_tags(current_section, renamed_tags);
+            }
+        }
+    });
+    connect(&filter, &LibraryFilter::query_changed, this, [this](const QString &text) {
+        if (active_folder && active_folder->query != text)
+            leave_collection();
     });
     connect(worker, &Manager::loaded, this, [this](const catalog_snapshot &value) {
         snapshot = value;
+        if (active_folder) {
+            const auto item = std::ranges::find(value.filters, active_collection(), &saved_filter::id);
+            if (item == value.filters.cend() || !item->collection || item->collection->paused ||
+                item->query != active_folder->query || item->tag != active_folder->tag ||
+                item->section != active_folder->section || item->collection->target != search_target) {
+                leave_collection();
+            } else if (item->collection != active_folder->collection || item->name != active_folder->name) {
+                active_folder = *item;
+                emit collection_changed();
+            }
+        }
         clear_stale_scenario_run();
         refresh_tag_filter();
         model.replace(value.applications);
@@ -686,26 +718,45 @@ void DesktopService::apply_file_settings() {
     if (settings.value("content/speech", false).toBool())
         features.speech_model = settings.value("content/speech_model").toString();
     features.quota_bytes = qBound(1, settings.value("content/quota", 4).toInt(), 256) * 1024LL * 1024 * 1024;
-    files->configure(FileManager::mode_from_setting(settings.value("files/mode", "off").toString()),
-                     settings.value("files/roots").toStringList(), settings.value("files/exclusions").toStringList(),
-                     {settings.value("content/enabled", true).toBool() && !application_paths::startup_check(),
+    const auto mode = FileManager::mode_from_setting(settings.value("files/mode", "off").toString());
+    files->set_recent_filter(settings.value("files/hidden_recent").toStringList(), recent_cutoff());
+    files->configure(mode, settings.value("files/roots").toStringList(),
+                     settings.value("files/exclusions").toStringList(),
+                     {settings.value("content/enabled", mode != file_search_mode::selected).toBool() &&
+                          !application_paths::startup_check(),
                       limited ? approved_content_folders() : QStringList{},
                       settings.value("content/paused", false).toBool(), settings.value("content/volumes").toMap(),
                       !limited, features, settings.value("content/policy").toString() == "manual"});
 }
 
+qint64 DesktopService::recent_cutoff() const {
+    return qMax<qint64>(0, settings.value("files/recent_since").toLongLong());
+}
+
+void DesktopService::clear_recent() {
+    if (profile_busy() || restart_required())
+        return;
+    settings.setValue("files/recent_since", QDateTime::currentMSecsSinceEpoch());
+    settings.sync();
+    files->set_recent_filter(settings.value("files/hidden_recent").toStringList(), recent_cutoff());
+    notify(settings.status() == QSettings::NoError
+               ? QCoreApplication::translate("Fora.Deck", "Recent items cleared.")
+               : QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
+}
+
 void DesktopService::set_file_target(file_search_target target) {
     if (search_target == target)
         return;
+    leave_collection();
     search_target = target;
     emit file_target_changed();
 }
 
 void DesktopService::select_file(const QString &path, const QString &volume_root, const QString &volume_device,
-                                 const QString &match_detail, qint64 size, qint64 modified) {
+                                 const QString &match_detail, qint64 size, qint64 modified, qint64 revision) {
     if (selected_file_path == path && selected_file_volume_root == volume_root &&
         selected_file_volume_device == volume_device && selected_match_detail == match_detail &&
-        (match_detail.isEmpty() || (selected_match_size == size && selected_match_modified == modified)))
+        selected_match_revision == revision && selected_match_size == size && selected_match_modified == modified)
         return;
     selected_file_path = path;
     selected_file_volume_root = volume_root;
@@ -713,6 +764,7 @@ void DesktopService::select_file(const QString &path, const QString &volume_root
     selected_match_detail = match_detail;
     selected_match_size = size;
     selected_match_modified = modified;
+    selected_match_revision = revision;
     emit file_selection_changed();
 }
 
@@ -734,6 +786,7 @@ void DesktopService::navigate(const QString &section, const QString &tag) {
 }
 
 void DesktopService::navigate_tags(const QString &section, const QStringList &tags) {
+    leave_collection();
     selected_file_path.clear();
     selected_match_detail.clear();
     current_section = section;
@@ -768,6 +821,9 @@ void DesktopService::set_searching_files(const bool selected) {
 }
 
 void DesktopService::refresh_tag_filter(const bool mode_changed) {
+    // A saved tag remains a criterion even if the last matching file is temporarily missing.
+    if (!mode_changed && active_folder)
+        return;
     auto remaining = current_tags;
     const auto file_tags = !remaining.isEmpty() && searching_files() ? files->tag_names() : QStringList{};
     remaining.removeIf([&](const QString &tag) { return !has_tag(snapshot.tags, tag) && !has_tag(file_tags, tag); });
@@ -858,7 +914,48 @@ void DesktopService::remove_filter(const qint64 id) {
     enqueue("remove_filter", [id](Manager &worker) { worker.remove_filter(id); });
 }
 
+void DesktopService::leave_collection() {
+    if (!active_folder)
+        return;
+    active_folder.reset();
+    emit collection_changed();
+}
+
+void DesktopService::exclude_collection_file(const QString &path) {
+    if (!active_folder || !active_folder->collection->accepts(path) || !QFileInfo(path).isAbsolute())
+        return;
+    // Merge consecutive exclusions with the worker's latest revision, even when both were queued in one frame.
+    enqueue("filter", [id = active_collection(), key = normalized_path(path)](Manager &manager) {
+        const auto &filters = manager.catalog.filters;
+        const auto found = std::ranges::find(filters, id, &saved_filter::id);
+        if (found == filters.cend() || !found->collection || !found->collection->accepts(key))
+            return;
+        auto updated = *found;
+        updated.collection->excluded.insert(key);
+        manager.save_filter(updated);
+    });
+}
+
 void DesktopService::apply_filter(const saved_filter &record) {
+    if (record.collection) {
+        if (!file_collection::valid_query(record.query)) {
+            notify(QCoreApplication::translate("Fora.Deck", "Invalid saved filter."));
+            return;
+        }
+        if (!files->is_enabled() || record.collection->paused) {
+            notify(record.collection->paused ? QCoreApplication::translate("Fora.Deck", "This smart folder is paused.")
+                                             : QCoreApplication::translate("Fora.Deck", "Connect a folder first."));
+            return;
+        }
+        set_searching_files(true);
+        set_file_target(record.collection->target);
+        navigate(record.section, record.tag);
+        active_folder = record;
+        filter.set_query(record.query);
+        emit collection_changed();
+        return;
+    }
+    set_searching_files(false);
     navigate(record.section, record.tag);
     filter.set_query(record.query);
     filter.set_sort_mode(record.sort_mode, record.sort_order);
@@ -1657,7 +1754,8 @@ quint64 DesktopService::export_diagnostics(const QString &path) {
         operation_error_source::filesystem);
 }
 
-quint64 DesktopService::preview_paths(const QString &old_root, const QString &new_root) {
+quint64 DesktopService::preview_paths(const QString &old_root, const QString &new_root,
+                                      const std::function<bool(const path_relocation &)> &transferred) {
     if (workspaces->active() || workspaces->capturing()) {
         notify(QCoreApplication::translate("Workspaces", "Finish the workspace operation first."));
         return 0;
@@ -1667,11 +1765,13 @@ quint64 DesktopService::preview_paths(const QString &old_root, const QString &ne
             "Fora.Deck", "Wait for the current profile operation or stop the scan and scenario first."));
         return 0;
     }
-    return enqueue("profile_paths_preview",
-                   [old_root, new_root](Manager &worker) { worker.preview_paths(old_root, new_root); });
+    return enqueue("profile_paths_preview", [old_root, new_root, transferred](Manager &worker) {
+        worker.preview_paths(old_root, new_root, transferred);
+    });
 }
 
-quint64 DesktopService::recover_paths(const QVector<path_relocation> &changes) {
+quint64 DesktopService::recover_paths(const QVector<path_relocation> &changes,
+                                      const std::function<bool(const path_relocation &)> &transferred) {
     if (workspaces->active() || workspaces->capturing()) {
         notify(QCoreApplication::translate("Workspaces", "Finish the workspace operation first."));
         return 0;
@@ -1681,7 +1781,8 @@ quint64 DesktopService::recover_paths(const QVector<path_relocation> &changes) {
             "Fora.Deck", "Wait for the current profile operation or stop the scan and scenario first."));
         return 0;
     }
-    return enqueue("profile_paths_recovery", [changes](Manager &worker) { worker.recover_paths(changes); });
+    return enqueue("profile_paths_recovery",
+                   [changes, transferred](Manager &worker) { worker.recover_paths(changes, transferred); });
 }
 
 bool DesktopService::reset_settings() {

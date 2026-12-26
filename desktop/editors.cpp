@@ -213,12 +213,19 @@ QDialog *add_items_dialog(const ui_context &context, QWidget *parent) {
     auto *service = static_cast<DesktopService *>(context.service);
     auto *dialog = new QDialog(parent);
     dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "Add"));
-    prepare_dialog(dialog, context, QSize(460, 215), QSize(330, 195));
+    prepare_dialog(dialog, context, QSize(460, 270), QSize(330, 235));
     auto *layout = new QVBoxLayout(dialog);
     auto *picker = button(QCoreApplication::translate("Fora.Deck", "Choose files…"), nullptr, "folder");
     auto *zone =
         new FileDropZone(picker, QCoreApplication::translate("Fora.Deck", "Drop files or applications here"), 0);
     layout->addWidget(zone, 1);
+    auto *attachments = button(QCoreApplication::translate("Fora.Deck", "Prepare attachments…"), "quiet", "copy");
+    attachments->setObjectName("add_attachments");
+    layout->addWidget(attachments);
+    QObject::connect(attachments, &QPushButton::clicked, dialog, [=] {
+        dialog->setProperty("prepare_attachments", true);
+        dialog->accept();
+    });
     auto *error = label({}, "error");
     error->hide();
     layout->addWidget(error);
@@ -234,6 +241,7 @@ QDialog *add_items_dialog(const ui_context &context, QWidget *parent) {
     const auto update_controls = [=] {
         zone->setEnabled(available());
         manual->setEnabled(available());
+        attachments->setEnabled(available());
     };
     zone->available = available;
     zone->received = [=](const QStringList &paths) {

@@ -317,6 +317,24 @@ private slots:
         QVERIFY(f.service.catalog().workspaces.first().items.first().condition);
     }
 
+    void applying_a_paused_or_disconnected_smart_folder_is_unavailable() {
+        fixture f;
+        QTRY_VERIFY(f.service.is_ready());
+        f.enable({"filters.read", "navigate"});
+        file_collection rule;
+        rule.paused = true;
+        f.service.save_filter({0, "Local", "ticket", "library", {}, 0, Qt::AscendingOrder, rule});
+        QTRY_COMPARE(f.service.catalog().filters.size(), 1);
+        auto filter = f.service.catalog().filters.front();
+        const QJsonObject target{{"id", QString::number(filter.id)}};
+        QCOMPARE(f.run("apply_filter", target, "paused", true).value("code"), "unavailable");
+        filter.collection->paused = false;
+        f.service.save_filter(filter);
+        QTRY_VERIFY(!f.service.catalog().filters.front().collection->paused);
+        QCOMPARE(f.run("apply_filter", target, "disconnected", true).value("code"), "unavailable");
+        QCOMPARE(f.service.active_collection(), 0);
+    }
+
     void files_tags_filters_and_activity() {
         fixture f;
         QTRY_VERIFY(f.service.is_ready());

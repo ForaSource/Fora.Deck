@@ -21,6 +21,7 @@
 #include "UpdateChecker.h"
 #include "WorkspaceCoordinator.h"
 
+class AttachmentSet;
 class Manager;
 class PluginCatalog;
 
@@ -126,7 +127,9 @@ private:
     QString selected_match_detail;
     qint64 selected_match_size = -1;
     qint64 selected_match_modified = 0;
+    qint64 selected_match_revision = 0;
     file_search_target search_target = file_search_target::everywhere;
+    std::optional<saved_filter> active_folder;
     QString current_section = "library";
     QStringList current_tags;
     void refresh_tag_filter(bool mode_changed = false);
@@ -148,6 +151,7 @@ public:
     LibraryFilter filter;
     QSettings settings;
     FileManager *files = nullptr;
+    AttachmentSet *attachments = nullptr;
     UpdateChecker updates;
     explicit DesktopService(QObject *parent = nullptr, const QString &profile_path = {},
                             const QString &database_path = {}, std::unique_ptr<WorkspaceCoordinator> coordinator = {});
@@ -155,9 +159,18 @@ public:
     void apply_file_settings();
     QStringList approved_content_folders() const;
     bool limit_content_folders() const;
-    file_search_target file_target() const {
-        return files->content_available() ? search_target : file_search_target::names;
+    file_search_target file_target() const { return search_target; }
+    void setup_file_search(QWidget *parent);
+    QString empty_search_hint(file_search_target target, const QString &query = {}) const;
+    static QString recognition_status(const QString &query = {});
+    qint64 recent_cutoff() const;
+    void clear_recent();
+    qint64 active_collection() const { return active_folder ? active_folder->id : 0; }
+    file_collection collection_options() const {
+        return active_folder ? *active_folder->collection : file_collection{};
     }
+    void leave_collection();
+    void exclude_collection_file(const QString &path);
     void set_file_target(file_search_target target);
     operation_state library_state() const { return library_status; }
     const operation_error &last_error() const { return last_failure; }
@@ -181,8 +194,10 @@ public:
     quint64 preview_profile(const QString &path);
     quint64 restore_profile(const QString &path, const QByteArray &fingerprint);
     quint64 export_diagnostics(const QString &path);
-    quint64 preview_paths(const QString &old_root, const QString &new_root);
-    quint64 recover_paths(const QVector<path_relocation> &changes);
+    quint64 preview_paths(const QString &old_root, const QString &new_root,
+                          const std::function<bool(const path_relocation &)> &transferred = {});
+    quint64 recover_paths(const QVector<path_relocation> &changes,
+                          const std::function<bool(const path_relocation &)> &transferred = {});
     void restart_application();
     bool reset_settings();
     void retry_library();
@@ -210,7 +225,7 @@ public:
     const app_record *selected() const { return model.find(selected_id); }
     const QString &selected_file() const { return selected_file_path; }
     void select_file(const QString &path, const QString &volume_root = {}, const QString &volume_device = {},
-                     const QString &match_detail = {}, qint64 size = -1, qint64 modified = 0);
+                     const QString &match_detail = {}, qint64 size = -1, qint64 modified = 0, qint64 revision = 0);
     const QString &file_match_detail() const { return selected_match_detail; }
     struct file_details {
         QString type;
@@ -221,7 +236,8 @@ public:
     QFuture<file_details> inspect_selected_file() const;
     bool selected_file_available() const {
         return files->can_open_match(selected_file_path, selected_file_volume_root, selected_file_volume_device,
-                                     !selected_match_detail.isEmpty(), selected_match_size, selected_match_modified);
+                                     !selected_match_detail.isEmpty(), selected_match_size, selected_match_modified,
+                                     selected_match_revision);
     }
     const catalog_snapshot &catalog() const { return snapshot; }
     const QVector<qint64> &selections() const { return selected_ids; }
@@ -299,6 +315,7 @@ public:
 
 signals:
     void file_target_changed();
+    void collection_changed();
     void processes_sampled(qint64 timestamp_ms);
     void library_open_requested(quint64 request_id);
     void library_restore_requested(quint64 request_id, const QString &path);

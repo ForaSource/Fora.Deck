@@ -7,6 +7,7 @@
 
 #include "DesktopService.h"
 #include "PlatformIntegration.h"
+#include "SearchResults.h"
 #include "SearchTools.h"
 #include "UiHelpers.h"
 
@@ -177,6 +178,8 @@ QWidget *search_tools(DesktopService &service, QLineEdit &input, QWidget *const 
         filters->clear();
         filters->addItem(QCoreApplication::translate("Fora.Deck", "Saved filters"), qint64(0));
         for (const auto &record : service.catalog().filters) {
+            if (record.collection)
+                continue;
             filters->addItem(record.name, record.id);
             if (record.query == service.saved_filter_query() && record.section == service.section() &&
                 record.tag == service.tag() && record.sort_mode == service.filter.sort_mode_value() &&
@@ -287,8 +290,82 @@ QWidget *search_tools(DesktopService &service, QLineEdit &input, QWidget *const 
     return widget;
 }
 
-QWidget *file_search_switch(DesktopService &service, QWidget *parent) {
-    auto *segments = new SearchSegments(parent);
+QComboBox *search_choice(QWidget *parent) {
+    // Let long alternatives use the popup width instead of permanently shrinking the results.
+    class SearchChoice final : public QComboBox {
+    public:
+        using QComboBox::QComboBox;
+        QSize sizeHint() const override {
+            auto normal = QComboBox::sizeHint();
+            const auto metrics = fontMetrics();
+            const auto current = metrics.horizontalAdvance(currentText());
+            int widest = current;
+            for (int i = 0; i < count(); ++i)
+                widest = qMax(widest, metrics.horizontalAdvance(itemText(i)));
+            // Keep the style's own padding, arrow and icon width across platforms and text scales.
+            normal.rwidth() -= qMax(0, widest - current - 4);
+            return normal;
+        }
+        QSize minimumSizeHint() const override { return sizeHint(); }
+        void showPopup() override {
+            view()->setMinimumWidth(QComboBox::sizeHint().width());
+            QComboBox::showPopup();
+        }
+    };
+    auto *choice = new SearchChoice(parent);
+    QObject::connect(choice, &QComboBox::currentIndexChanged, choice, [choice] {
+        choice->setToolTip(choice->currentText());
+        choice->updateGeometry();
+    });
+    return choice;
+}
+
+void populate_file_sources(QComboBox *target) {
+    target->addItem(QCoreApplication::translate("Fora.Deck", "Everywhere"), "everywhere");
+    target->addItem(QCoreApplication::translate("Fora.Deck", "By name"), "names");
+    target->addItem(QCoreApplication::translate("Fora.Deck", "By content"), "content");
+    target->addItem(QCoreApplication::translate("Fora.Deck", "Photos"), "photos");
+    target->addItem(QCoreApplication::translate("Fora.Deck", "Video scenes"), "video");
+    target->addItem(QCoreApplication::translate("Fora.Deck", "Document text"), "documents");
+    target->addItem(QCoreApplication::translate("Fora.Deck", "Text in images"), "ocr");
+    target->addItem(QCoreApplication::translate("Fora.Deck", "Speech"), "speech");
+}
+
+file_search_target file_source(const QComboBox &target) {
+    const auto value = target.currentData();
+    return value == "names"       ? file_search_target::names
+           : value == "photos"    ? file_search_target::photos
+           : value == "video"     ? file_search_target::video
+           : value == "documents" ? file_search_target::documents
+           : value == "ocr"       ? file_search_target::ocr
+           : value == "speech"    ? file_search_target::speech
+           : value == "content"   ? file_search_target::content
+                                  : file_search_target::everywhere;
+}
+
+void select_file_source(QComboBox &target, file_search_target current) {
+    target.setCurrentIndex(target.findData(current == file_search_target::names       ? "names"
+                                           : current == file_search_target::photos    ? "photos"
+                                           : current == file_search_target::video     ? "video"
+                                           : current == file_search_target::documents ? "documents"
+                                           : current == file_search_target::ocr       ? "ocr"
+                                           : current == file_search_target::speech    ? "speech"
+                                           : current == file_search_target::content   ? "content"
+                                                                                      : "everywhere"));
+}
+
+QWidget *file_search_switch(DesktopService &service, QWidget *parent, SearchResults *quick) {
+    auto *container = new QWidget(parent);
+    auto *row = new AdaptiveToolbar;
+    container->setLayout(row);
+    auto *setup = button(QCoreApplication::translate("Fora.Deck", "Connect a folder"), "quiet", "folder");
+    setup->setObjectName("connect_search_folder");
+    setup->setToolTip(QCoreApplication::translate("Fora.Deck", "Find screenshots by text in a folder you choose."));
+    row->addWidget(setup);
+    QObject::connect(setup, &QPushButton::clicked, container,
+                     [&service, container] { service.setup_file_search(container); });
+    auto *segments = new SearchSegments(container);
+    row->addWidget(segments);
     segments->setObjectName("file_search_switch");
     segments->setProperty("segmented", true);
     auto *layout = new QHBoxLayout(segments);
@@ -307,55 +384,51 @@ QWidget *file_search_switch(DesktopService &service, QWidget *parent) {
         layout->addWidget(control);
         return control;
     };
+    auto *all = quick ? make_segment(QCoreApplication::translate("Fora.Deck", "All"), "search_all") : nullptr;
     auto *applications = make_segment(QCoreApplication::translate("Fora.Deck", "Applications"), "search_applications");
     auto *files = make_segment(QCoreApplication::translate("Fora.Deck", "Files"), "search_files");
-    auto *target = new QComboBox(segments);
+    auto *target = search_choice(container);
     target->setObjectName("file_search_target");
     target->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Search files by"));
-    target->addItem(QCoreApplication::translate("Fora.Deck", "Everywhere"), "everywhere");
-    target->addItem(QCoreApplication::translate("Fora.Deck", "By name"), "names");
-    target->addItem(QCoreApplication::translate("Fora.Deck", "By content"), "content");
-    target->addItem(QCoreApplication::translate("Fora.Deck", "Photos"), "photos");
-    target->addItem(QCoreApplication::translate("Fora.Deck", "Video scenes"), "video");
-    target->addItem(QCoreApplication::translate("Fora.Deck", "Document text"), "documents");
-    target->addItem(QCoreApplication::translate("Fora.Deck", "Text in images"), "ocr");
-    target->addItem(QCoreApplication::translate("Fora.Deck", "Speech"), "speech");
-    layout->addWidget(target);
-    QObject::connect(target, &QComboBox::currentIndexChanged, segments, [target, &service] {
-        const auto value = target->currentData();
-        service.set_file_target(value == "names"       ? file_search_target::names
-                                : value == "photos"    ? file_search_target::photos
-                                : value == "video"     ? file_search_target::video
-                                : value == "documents" ? file_search_target::documents
-                                : value == "ocr"       ? file_search_target::ocr
-                                : value == "speech"    ? file_search_target::speech
-                                : value == "content"   ? file_search_target::content
-                                                       : file_search_target::everywhere);
-    });
+    populate_file_sources(target);
+    row->addWidget(target);
+    QObject::connect(target, &QComboBox::currentIndexChanged, segments,
+                     [target, &service] { service.set_file_target(file_source(*target)); });
     const auto refresh = [=, &service] {
         const bool enabled = service.files->is_enabled();
+        setup->setVisible(!enabled);
+        auto policy = target->sizePolicy();
+        policy.setRetainSizeWhenHidden(enabled && !quick);
+        target->setSizePolicy(policy);
         if (segments->isHidden() == enabled)
             segments->setVisible(enabled);
-        applications->setChecked(!service.searching_files());
-        files->setChecked(service.searching_files());
-        segments->select(service.searching_files() ? files : applications);
+        const bool combined = quick && quick->mixed_search();
+        if (all)
+            all->setChecked(combined);
+        applications->setChecked(!combined && !service.searching_files());
+        files->setChecked(!combined && service.searching_files());
+        segments->select(combined ? all : service.searching_files() ? files : applications);
         const QSignalBlocker blocker(target);
-        target->setVisible(service.searching_files() && service.files->content_available());
-        const auto current = service.file_target();
-        target->setCurrentIndex(target->findData(current == file_search_target::names       ? "names"
-                                                 : current == file_search_target::photos    ? "photos"
-                                                 : current == file_search_target::video     ? "video"
-                                                 : current == file_search_target::documents ? "documents"
-                                                 : current == file_search_target::ocr       ? "ocr"
-                                                 : current == file_search_target::speech    ? "speech"
-                                                 : current == file_search_target::content   ? "content"
-                                                                                            : "everywhere"));
+        target->setVisible(!combined && service.searching_files());
+        select_file_source(*target, service.file_target());
     };
-    QObject::connect(applications, &QPushButton::clicked, &service, [&service] { service.set_searching_files(false); });
-    QObject::connect(files, &QPushButton::clicked, &service, [&service] { service.set_searching_files(true); });
+    if (quick) {
+        QObject::connect(quick, &SearchResults::mode_changed, segments, refresh);
+        QObject::connect(all, &QPushButton::clicked, quick, [quick] { quick->set_mixed_search(true); });
+    }
+    QObject::connect(applications, &QPushButton::clicked, segments, [&service, quick] {
+        service.set_searching_files(false);
+        if (quick)
+            quick->set_mixed_search(false);
+    });
+    QObject::connect(files, &QPushButton::clicked, segments, [&service, quick] {
+        service.set_searching_files(true);
+        if (quick)
+            quick->set_mixed_search(false);
+    });
     QObject::connect(service.files, &FileManager::configuration_changed, segments, refresh);
     QObject::connect(&service, &DesktopService::file_target_changed, segments, refresh);
     QObject::connect(&service, &DesktopService::navigation_changed, segments, refresh);
     refresh();
-    return segments;
+    return container;
 }

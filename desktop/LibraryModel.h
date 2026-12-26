@@ -65,7 +65,7 @@ public:
     void set_process_display(bool memory, bool cpu);
     QString process_usage(const app_record &record) const;
     QIcon application_icon(const app_record &record) const;
-    QIcon file_icon(const QString &path, qint64 modified, qint64 size) const;
+    QIcon file_icon(const QString &path, qint64 modified, qint64 size, qint64 revision = 0) const;
     void retry_file_icons();
     void refresh_fallback_icons();
     int row_for_id(qint64 id) const { return rows_by_id.value(id, -1); }

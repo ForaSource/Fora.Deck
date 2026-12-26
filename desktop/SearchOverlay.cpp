@@ -17,6 +17,7 @@
 #include <QWindow>
 
 #include "appearance.h"
+#include "attachments.h"
 #include "DesktopService.h"
 #include "NotificationBanner.h"
 #include "PlatformIntegration.h"
@@ -24,6 +25,7 @@
 #include "SearchOverlay.h"
 #include "SearchResults.h"
 #include "SearchTools.h"
+#include "UiHelpers.h"
 
 SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
     : QWidget(parent,
@@ -81,9 +83,23 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
     open_button->setCursor(Qt::PointingHandCursor);
     row->addWidget(open_button);
     layout->addLayout(row);
-    auto *mode = file_search_switch(service, contents);
-    layout->addWidget(mode, 0, Qt::AlignLeft);
+    auto *mode = new ui_helpers::AdaptiveToolbar;
+    mode->addWidget(file_search_switch(service, contents, results), 1);
+    auto *attachments = ui_helpers::button({}, "quiet", "copy");
+    attachments->setObjectName("open_attachments");
+    const auto refresh_set = [this, attachments] {
+        attachments->setText(
+            QCoreApplication::translate("Fora.Deck", "Attachments · %1").arg(this->service.attachments->size()));
+        attachments->setEnabled(!this->service.profile_busy() && !this->service.restart_required());
+    };
+    connect(service.attachments, &AttachmentSet::changed, attachments, refresh_set);
+    connect(&service, &DesktopService::profile_state_changed, attachments, refresh_set);
+    connect(attachments, &QPushButton::clicked, this, [this] { this->service.attachments->show(this); });
+    refresh_set();
+    mode->addWidget(attachments);
+    layout->addLayout(mode);
     layout->addWidget(results);
+    layout->addWidget(results->action_bar(contents));
     layout->addWidget(notice);
     shortcut_hint->setProperty("caption", true);
     shortcut_hint->setWordWrap(true);
@@ -144,7 +160,7 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
     if (auto *presentation = service.findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly)) {
         presentation->apply_region("quick_search", contents,
                                    {{"search", row},
-                                    {"mode", layout->itemAt(layout->indexOf(mode))},
+                                    {"mode", mode},
                                     {"results", layout->itemAt(layout->indexOf(results))},
                                     {"shortcuts", layout->itemAt(layout->indexOf(shortcut_hint))}});
         connect(presentation, &PluginPresentation::changed, this, [this] { update_height(); }, Qt::QueuedConnection);
@@ -161,9 +177,10 @@ void SearchOverlay::refresh_appearance() {
             service.settings.value("shortcuts/overlay", desktop_platform::default_overlay_shortcut()).toString(),
             QKeySequence::PortableText)
             .toString(QKeySequence::NativeText);
-    QStringList hints{QCoreApplication::translate("Fora.Deck", "↑↓ Select"),
-                      QCoreApplication::translate("Fora.Deck", "Enter Open"),
-                      QCoreApplication::translate("Fora.Deck", "Esc Close")};
+    QStringList hints{
+        QCoreApplication::translate("Fora.Deck", "↑↓ Select"), QCoreApplication::translate("Fora.Deck", "Enter Open"),
+        QCoreApplication::translate("Fora.Deck", "F3 Preview"), QCoreApplication::translate("Fora.Deck", "Tab Actions"),
+        QCoreApplication::translate("Fora.Deck", "Esc Close")};
     if (!shortcut.isEmpty())
         hints.append(QCoreApplication::translate("Fora.Deck", "%1 Quick search").arg(shortcut));
     for (auto &hint : hints)
@@ -206,13 +223,18 @@ void SearchOverlay::update_height() {
     contents->ensurePolished();
     contents->layout()->activate();
     const auto available = screen()->availableGeometry();
+    const auto content_width = qMax(1, width() - inset * 2);
+    const auto natural_height = [&] {
+        const auto *layout = contents->layout();
+        return layout->hasHeightForWidth() ? layout->totalHeightForWidth(content_width) : layout->sizeHint().height();
+    };
     const int natural_results_height = results->property("preferred_height").toInt();
     if (!results->isHidden() && natural_results_height > 0) {
-        const int overhead = contents->layout()->sizeHint().height() - results->height();
+        const int overhead = natural_height() - results->height();
         results->setFixedHeight(qMin(natural_results_height, qMax(0, available.height() - inset * 2 - overhead)));
         contents->layout()->activate();
     }
-    const int content_height = contents->layout()->sizeHint().height();
+    const int content_height = natural_height();
     // The painted surface starts 8 px below the window; keep both inner insets equal.
     const qreal target = content_height + (inset - 8) * 2;
     const int desired_height = qMin(qRound(target) + 16, available.height());
@@ -224,7 +246,7 @@ void SearchOverlay::update_height() {
     if (isVisible() && bounds.bottom() > available.bottom())
         bounds.moveTop(qMax(available.top(), available.bottom() - bounds.height() + 1));
     setGeometry(bounds);
-    contents->setGeometry(inset, inset, qMax(1, width() - inset * 2), content_height);
+    contents->setGeometry(inset, inset, content_width, content_height);
     height_animation->stop();
     if (animate) {
         height_animation->setStartValue(surface_height);
@@ -357,10 +379,22 @@ bool SearchOverlay::event(QEvent *const event) {
             notice->dismiss();
         }
     } else if (event->type() == QEvent::WindowDeactivate && isVisible() && dismiss_on_deactivate) {
-        const auto *popup = QApplication::activePopupWidget();
-        const auto *modal = QApplication::activeModalWidget();
-        if ((!popup || !isAncestorOf(popup)) && (!modal || !isAncestorOf(modal)))
-            hide();
+        // QWidget::isAncestorOf stops at window boundaries, including child dialogs and menus.
+        const auto owned = [this](const QWidget *widget) {
+            for (; widget; widget = widget->parentWidget())
+                if (widget == this)
+                    return true;
+            return false;
+        };
+        if (owned(QApplication::activePopupWidget()) || owned(QApplication::activeModalWidget()))
+            return QWidget::event(event);
+        // Qt can temporarily clear activeWindow while switching to or closing a child surface.
+        QTimer::singleShot(0, this, [this, owned] {
+            if (isVisible() && dismiss_on_deactivate && !isActiveWindow() &&
+                QGuiApplication::focusWindow() != windowHandle() && !owned(QApplication::activePopupWidget()) &&
+                !owned(QApplication::activeModalWidget()) && !owned(QApplication::activeWindow()))
+                hide();
+        });
     }
     return QWidget::event(event);
 }

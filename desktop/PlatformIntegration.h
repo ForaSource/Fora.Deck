@@ -28,6 +28,8 @@ using launch_mode = Application::launch_mode;
 qint64 launch_application(const app_record &record, launch_mode mode);
 
 void open_folder(const QString &path);
+// Run on a worker. Fall back to opening the parent directory if selection isn't supported.
+bool reveal_file(const QString &path);
 bool open_url(const QUrl &url);
 bool installed_for_updates();
 bool start_update_installer(const QString &path, QString &error);

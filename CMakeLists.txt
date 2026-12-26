@@ -228,11 +228,24 @@ add_library(foradeck_desktop STATIC
         desktop/localization.h desktop/localization.cpp
         desktop/LibraryModel.h desktop/LibraryModel.cpp
         desktop/system_monitor.h desktop/system_monitor.cpp
+        desktop/installation_manager.h desktop/installation_manager.cpp
+        desktop/storage_view.h desktop/storage_view.cpp
+        desktop/storage_cleanup.h desktop/storage_cleanup.cpp
         desktop/usage_charts.h desktop/usage_charts.cpp
         desktop/SearchTools.h desktop/SearchTools.cpp
         desktop/SearchResults.h desktop/SearchResults.cpp
+        desktop/search_preview.h desktop/search_preview.cpp
         desktop/SearchOverlay.h desktop/SearchOverlay.cpp
         desktop/DesktopService.h desktop/DesktopService.cpp
+        desktop/file_search_setup.cpp desktop/file_search_setup.h desktop/collection_editor.cpp
+        desktop/overview.h desktop/overview.cpp
+        desktop/organizer_view.h desktop/organizer_view.cpp
+        desktop/document_checklist.h desktop/document_checklist.cpp
+        desktop/document_review.h desktop/document_review.cpp
+        desktop/attachments.h desktop/attachments.cpp
+        desktop/attachment_export_dialog.h desktop/attachment_export_dialog.cpp
+        desktop/archive_view.h desktop/archive_view.cpp
+        desktop/photo_albums.h desktop/photo_albums.cpp
         desktop/WorkspaceWindowBackend.h
         desktop/workspace_action.h desktop/workspace_action.cpp
         desktop/workspace_automation.h desktop/workspace_automation.cpp

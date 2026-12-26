@@ -104,29 +104,32 @@ QSplitterHandle *LibrarySplitter::createHandle() {
 }
 
 LibrarySplitter::LibrarySplitter(QSettings &settings, QWidget *const navigation, QWidget *const center,
-                                 QWidget *const details, QWidget *const parent, std::function<bool()> can_save_layout)
+                                 QWidget *const parent, std::function<bool()> can_save_layout)
     : QSplitter(Qt::Horizontal, parent), settings(settings), can_save_layout(std::move(can_save_layout)) {
     setObjectName("library_splitter");
     setChildrenCollapsible(false);
     setHandleWidth(appearance::scaled(settings, 19));
     addWidget(navigation);
     addWidget(center);
-    addWidget(details);
     setStretchFactor(0, 0);
     setStretchFactor(1, 1);
-    setStretchFactor(2, 0);
     handle(1)->setToolTip(QCoreApplication::translate("Fora.Deck", "Drag to resize the navigation pane"));
     handle(1)->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Navigation width"));
-    handle(2)->setToolTip(QCoreApplication::translate("Fora.Deck", "Drag to resize the details pane"));
-    handle(2)->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Details width"));
     connect(this, &QSplitter::splitterMoved, this, [this] {
-        if (applying_layout || (this->can_save_layout && !this->can_save_layout()))
+        if (applying_layout || count() != 3 || (this->can_save_layout && !this->can_save_layout()))
             return;
         const auto scale = appearance::scaled(this->settings, 100) / 100.0;
         this->settings.setValue("window/navigation_width", qRound(widget(0)->width() / scale));
         if (widget(2)->isVisible())
             this->settings.setValue("window/details_width", qRound(widget(2)->width() / scale));
     });
+}
+
+void LibrarySplitter::set_details(QWidget *details) {
+    addWidget(details);
+    setStretchFactor(2, 0);
+    handle(2)->setToolTip(QCoreApplication::translate("Fora.Deck", "Drag to resize the details pane"));
+    handle(2)->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Details width"));
 }
 
 void LibrarySplitter::update_layout(const bool show_details) {

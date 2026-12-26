@@ -38,6 +38,7 @@
 #include "ContentVideo.h"
 #include "ContentWorker.h"
 #include "DesktopService.h"
+#include "file_search_setup.h"
 #include "GithubTokenStore.h"
 #include "localization.h"
 #include "PlatformIntegration.h"
@@ -96,12 +97,13 @@ public:
     }
 };
 
-void checkbox(QWidget *const page, QSettings &settings, const QString &key, const QString &text,
-              const bool default_value) {
+QCheckBox *checkbox(QWidget *const page, QSettings &settings, const QString &key, const QString &text,
+                    const bool default_value) {
     auto *control = new SettingsCheckBox(text);
     control->setProperty("setting_key", key);
     control->setChecked(settings.value(key, default_value).toBool());
     page->layout()->addWidget(control);
+    return control;
 }
 
 QComboBox *choices(QWidget *const page, QSettings &settings, const QString &key, const QString &text,
@@ -562,9 +564,10 @@ QListWidget *folder_setting(const ui_context &context, QWidget *widget, const QS
                             bool allow_files) {
     settings_section(static_cast<QVBoxLayout *>(widget->layout()), title);
     auto *paths = new QListWidget;
-    paths->setObjectName(key == "content/roots" ? "smart_search_roots"
-                         : allow_files          ? "file_search_exclusions"
-                                                : "file_search_roots");
+    paths->setObjectName(key == "files/hidden_recent" ? "recent_exclusions"
+                         : key == "content/roots"     ? "smart_search_roots"
+                         : allow_files                ? "file_search_exclusions"
+                                                      : "file_search_roots");
     paths->setProperty("setting_key", key);
     paths->setAccessibleName(title);
     paths->setFixedHeight(appearance::scaled(*context.settings, 90));
@@ -632,6 +635,7 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
     mode->setObjectName("file_search_mode");
     mode->setProperty("setting_key", "files/mode");
     mode->addItem(QCoreApplication::translate("Fora.Deck", "Off"), "off");
+    mode->addItem(QCoreApplication::translate("Fora.Deck", "Selected folders only"), "selected");
     mode->addItem(QCoreApplication::translate("Fora.Deck", "Basic"), "basic");
     mode->addItem(QCoreApplication::translate("Fora.Deck", "Full (not recommended)"), "full");
     mode->setCurrentIndex(qMax(0, mode->findData(context.settings->value("files/mode", "off").toString())));
@@ -642,7 +646,10 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
     widget->layout()->addWidget(scope);
     const auto describe_scope = [mode, scope] {
         const auto selected = FileManager::mode_from_setting(mode->currentData().toString());
-        if (selected == file_search_mode::basic)
+        if (selected == file_search_mode::selected)
+            scope->setText(QCoreApplication::translate(
+                "Fora.Deck", "Only the folders selected here and in Smart search are indexed, including subfolders."));
+        else if (selected == file_search_mode::basic)
             scope->setText(QCoreApplication::translate(
                 "Fora.Deck", "Desktop, Documents and Downloads include all subfolders. Elsewhere, only drive roots and "
                              "their immediate subfolders are scanned."));
@@ -651,7 +658,7 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
                 "Fora.Deck", "All folders on accessible local drives are scanned. This can take a long time."));
         else
             scope->setText(QCoreApplication::translate(
-                "Fora.Deck", "Choose Basic or Full and save to show Files in the library and quick search."));
+                "Fora.Deck", "Choose an indexing mode and save to search files in both windows."));
     };
     QObject::connect(mode, &QComboBox::currentIndexChanged, scope, describe_scope);
     describe_scope();
@@ -686,7 +693,7 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
     const auto limit_label = QCoreApplication::translate("Fora.Deck", "Maximum results in the Files tab");
     limit_preset->setAccessibleName(limit_label);
     setting_field(static_cast<QVBoxLayout *>(widget->layout()), limit_label, limit_control);
-    folder_setting(context, widget, QCoreApplication::translate("Fora.Deck", "Additional recursive folders"),
+    folder_setting(context, widget, QCoreApplication::translate("Fora.Deck", "Folders to search recursively"),
                    "files/roots", false);
     folder_setting(context, widget, QCoreApplication::translate("Fora.Deck", "Excluded folders and files"),
                    "files/exclusions", true);
@@ -719,6 +726,16 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
     };
     QObject::connect(service->files, &FileManager::configuration_changed, widget, refresh_diagnostics);
     refresh_diagnostics();
+    folder_setting(context, widget, QCoreApplication::translate("Fora.Deck", "Hide folders from recent files"),
+                   "files/hidden_recent", false);
+    auto *clear_recent = button(QCoreApplication::translate("Fora.Deck", "Clear recent items"));
+    clear_recent->setObjectName("clear_recent");
+    settings_actions(static_cast<QVBoxLayout *>(widget->layout()), {clear_recent});
+    widget->layout()->addWidget(
+        label(QCoreApplication::translate(
+                  "Fora.Deck", "Hides previous items in quick search. Your files and opening counts stay unchanged."),
+              "caption"));
+    QObject::connect(clear_recent, &QPushButton::clicked, service, &DesktopService::clear_recent);
     static_cast<QVBoxLayout *>(widget->layout())->addStretch(1);
     return widget;
 }
@@ -732,7 +749,14 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
     auto *enabled = new SettingsCheckBox(QCoreApplication::translate("Fora.Deck", "Search file contents"));
     enabled->setObjectName("smart_search_enabled");
     enabled->setProperty("setting_key", "content/enabled");
-    enabled->setChecked(context.settings->value("content/enabled", true).toBool());
+    enabled->setChecked(
+        context.settings->value("content/enabled", context.settings->value("files/mode") != "selected").toBool());
+    // Visiting this page must not turn a mode-specific default into a lasting grant.
+    enabled->setProperty("follows_mode", !context.settings->contains("content/enabled"));
+    QObject::connect(enabled, &QCheckBox::toggled, enabled, [enabled] { enabled->setProperty("follows_mode", false); });
+    auto *sources = label({}, "muted");
+    sources->setObjectName("smart_search_summary");
+    layout->addWidget(sources);
     layout->addWidget(enabled);
     layout->addWidget(label(
         QCoreApplication::translate("Fora.Deck",
@@ -766,27 +790,28 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
         label(QCoreApplication::translate(
                   "Fora.Deck", "Save to index these folders and their subfolders. File search exclusions apply."),
               "caption"));
-    auto *basic = label(QCoreApplication::translate(
-                            "Fora.Deck", "Saving your first folder also enables Basic file search. It indexes "
-                                         "names in Desktop, Documents, Downloads and the top levels of local drives."),
-                        "caption");
-    basic->setVisible(!files->is_enabled() && !folders->count());
-    selection_layout->addWidget(basic);
+    auto *scope_note =
+        label(QCoreApplication::translate("Fora.Deck",
+                                          "Saving your first folder enables file search only in the selected folders."),
+              "caption");
+    scope_note->setVisible(!files->is_enabled() && !folders->count());
+    selection_layout->addWidget(scope_note);
     settings_section(layout, QCoreApplication::translate("Fora.Deck", "Search sources"));
     checkbox(widget, *context.settings, "content/documents", QCoreApplication::translate("Fora.Deck", "Document text"),
              true);
-    checkbox(widget, *context.settings, "content/photos",
-             QCoreApplication::translate("Fora.Deck", "Photo descriptions"), true);
-    checkbox(widget, *context.settings, "content/video", QCoreApplication::translate("Fora.Deck", "Video scenes"),
-             true);
-    checkbox(widget, *context.settings, "content/ocr", QCoreApplication::translate("Fora.Deck", "Text in images (OCR)"),
-             false);
-    layout->addWidget(label(content_ocr::available()
-                                ? content_ocr::engine()
-                                : QCoreApplication::translate("Fora.Deck", "No local OCR engine found."),
-                            "caption"));
-    checkbox(widget, *context.settings, "content/speech",
-             QCoreApplication::translate("Fora.Deck", "Speech in audio and video"), false);
+    auto *photos = checkbox(widget, *context.settings, "content/photos",
+                            QCoreApplication::translate("Fora.Deck", "Photo descriptions"), true);
+    auto *video = checkbox(widget, *context.settings, "content/video",
+                           QCoreApplication::translate("Fora.Deck", "Video scenes"), true);
+    auto *ocr = checkbox(widget, *context.settings, "content/ocr",
+                         QCoreApplication::translate("Fora.Deck", "Text in images (OCR)"), false);
+    ocr->setObjectName("smart_search_ocr");
+    auto *ocr_status = label(DesktopService::recognition_status(), "caption");
+    ocr_status->setObjectName("ocr_languages");
+    layout->addWidget(ocr_status);
+    auto *speech = checkbox(widget, *context.settings, "content/speech",
+                            QCoreApplication::translate("Fora.Deck", "Speech in audio and video"), false);
+    speech->setObjectName("smart_search_speech");
     auto *speech_model = new QLineEdit(context.settings->value("content/speech_model").toString());
     speech_model->setObjectName("speech_model");
     speech_model->setReadOnly(true);
@@ -811,12 +836,16 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
     settings_actions(layout, {choose_model});
     layout->addWidget(speech_note);
     refresh_speech();
-    settings_section(layout, QCoreApplication::translate("Fora.Deck", "Photos and videos"));
+    auto *visual = new QWidget;
+    auto *visual_layout = new QVBoxLayout(visual);
+    visual_layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(visual);
+    settings_section(visual_layout, QCoreApplication::translate("Fora.Deck", "Photos and videos"));
     const auto size = QLocale{}.formattedDataSize(model->download_bytes(), 2);
     auto *description = label(QCoreApplication::translate("Fora.Deck", "SigLIP 2 Base 224 · CPU · %1").arg(size));
     description->setToolTip(QDir::toNativeSeparators(model->directory()));
-    layout->addWidget(description);
-    layout->addWidget(label(
+    visual_layout->addWidget(description);
+    visual_layout->addWidget(label(
         content_video::available()
             ? QCoreApplication::translate(
                   "Fora.Deck", "Videos are sampled every 5 seconds with FFmpeg. Document search needs no model.")
@@ -825,16 +854,16 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
         "caption"));
     auto *model_status = label({}, "caption");
     model_status->setObjectName("smart_search_model_status");
-    layout->addWidget(model_status);
+    visual_layout->addWidget(model_status);
     auto *bar = new QProgressBar;
     bar->setRange(0, 100);
     bar->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Model download"));
-    layout->addWidget(bar);
+    visual_layout->addWidget(bar);
     auto *download = button(QCoreApplication::translate("Fora.Deck", "Download model"), "primary");
     download->setObjectName("smart_search_download");
     auto *cancel = button(QCoreApplication::translate("Fora.Deck", "Cancel download"));
     auto *remove = button(QCoreApplication::translate("Fora.Deck", "Remove model"));
-    settings_actions(layout, {download, cancel, remove});
+    settings_actions(visual_layout, {download, cancel, remove});
     settings_section(layout, QCoreApplication::translate("Fora.Deck", "Content index"));
     QList<QPair<QString, QVariant>> policies{
         {QCoreApplication::translate("Fora.Deck", "In the background"), "background"},
@@ -886,9 +915,31 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
         const auto installed = model->installed();
         const bool runtime = ContentWorker::available();
         const bool writable = !service->restart_required() && !service->profile_busy();
+        const bool active = enabled->isChecked();
+        const bool visuals = active && (photos->isChecked() || video->isChecked());
+        const bool voice = active && speech->isChecked();
+        speech_model->setVisible(voice);
+        speech_note->setVisible(voice);
+        choose_model->setVisible(voice);
+        visual->setVisible(visuals || installing || model->has_files());
+        if (!files->is_enabled())
+            sources->setText(QCoreApplication::translate(
+                "Fora.Deck", "File search is off. Choose a folder below or enable File search to start indexing."));
+        else {
+            QStringList roots;
+            for (const auto &source : files->sources())
+                if (source.state != "unavailable")
+                    roots.append(QDir::toNativeSeparators(source.root));
+            const auto checked_roots = files->analysis_scope().roots;
+            sources->setText(QCoreApplication::translate("Fora.Deck", "Connected folders · %1   Content search · %2")
+                                 .arg(roots.size())
+                                 .arg(checked_roots.size()) +
+                             "\n" + files->content_status());
+            sources->setToolTip(roots.join('\n'));
+        }
         bar->setVisible(installing);
         bar->setValue(static_cast<int>(100 * model->received() / model->download_bytes()));
-        download->setVisible(!installed && !installing && runtime);
+        download->setVisible(visuals && !installed && !installing && runtime);
         download->setEnabled(writable && enabled->isChecked());
         cancel->setVisible(installing);
         remove->setVisible(!installing && model->has_files());
@@ -924,7 +975,10 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
     QObject::connect(model, &ContentModels::progress, widget, refresh);
     QObject::connect(files, &FileManager::content_status_changed, widget, refresh);
     QObject::connect(service, &DesktopService::profile_state_changed, widget, refresh);
-    QObject::connect(enabled, &QCheckBox::toggled, widget, refresh);
+    for (auto *feature : {static_cast<QCheckBox *>(enabled), photos, video, speech})
+        QObject::connect(feature, &QCheckBox::toggled, widget, refresh);
+    QObject::connect(files, &FileManager::configuration_changed, widget, refresh);
+    QObject::connect(files, &FileManager::index_refreshed, widget, refresh);
     refresh();
     return widget;
 }
@@ -1373,12 +1427,31 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         {AiService::tr("Artificial intelligence"), "settings_ai"},
         {QCoreApplication::translate("Fora.Deck", "Quick help"), "settings_help"},
         {QCoreApplication::translate("Fora.Deck", "About"), "settings_about"}};
+    const auto search_permissions = std::make_shared<QVariantMap>();
+    const auto search_page = [](const QString &id) { return id == "settings_files" || id == "settings_smart_search"; };
     const auto load_page = [=](const int index) {
         auto *page = static_cast<QScrollArea *>(pages->widget(index));
         if (page->widget())
             return;
         const auto &id = sections.at(index).second;
         page->setWidget(context.registry->create(id, context, pages));
+        if (search_page(id)) {
+            if (search_permissions->isEmpty())
+                *search_permissions = file_search_setup::permissions(service->settings);
+            // Settings pages are created on demand, in either order. Reflect the pending selection.
+            auto *mode = pages->findChild<QComboBox *>("file_search_mode");
+            auto *contents = pages->findChild<QCheckBox *>("smart_search_enabled");
+            if (mode && contents) {
+                const auto follow_mode = [mode, contents] {
+                    if (contents->property("follows_mode").toBool()) {
+                        contents->setChecked(mode->currentData() != "selected");
+                        contents->setProperty("follows_mode", true);
+                    }
+                };
+                QObject::connect(mode, &QComboBox::currentIndexChanged, contents, follow_mode);
+                follow_mode();
+            }
+        }
         if (id == "settings_ai") {
             if (auto *tabs = page->findChild<QTabBar *>("application_options_tabs"))
                 QObject::connect(tabs, &QTabBar::currentChanged, page,
@@ -1498,6 +1571,23 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                 "Settings cannot be saved while a profile operation is running or a restart is required."));
             return;
         }
+        if (!search_permissions->isEmpty() &&
+            *search_permissions != file_search_setup::permissions(service->settings)) {
+            // Quick setup is reachable from the welcome screen and tour without closing Settings.
+            // Reload the two linked pages together, keeping unsaved changes in other sections.
+            search_permissions->clear();
+            for (int index = 0; index < pages->count(); ++index)
+                if (search_page(sections.at(index).second))
+                    delete static_cast<QScrollArea *>(pages->widget(index))->takeWidget();
+            if (search_page(sections.at(pages->currentIndex()).second))
+                load_page(pages->currentIndex());
+            else if (auto *files = dialog->findChild<QPushButton *>("settings_files_category"))
+                files->click();
+            show_error(QCoreApplication::translate(
+                "Fora.Deck",
+                "File search changed in another window. Review the updated search settings and save again."));
+            return;
+        }
         QVariantMap values;
         for (auto *control : dialog->findChildren<QWidget *>()) {
             const auto key = control->property("setting_key").toString();
@@ -1538,12 +1628,13 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                 for (int i = 0; !automatic && i < list->count(); ++i) {
                     const QFileInfo entry(list->item(i)->text());
                     if (!entry.isAbsolute() ||
-                        ((key == "files/roots" || key == "content/roots") && entry.exists() && !entry.isDir())) {
+                        ((key == "files/roots" || key == "content/roots" || key == "files/hidden_recent") &&
+                         entry.exists() && !entry.isDir())) {
                         show_error(QCoreApplication::translate("Fora.Deck", "Choose an absolute file or folder path."));
                         return;
                     }
                     const auto canonical = entry.canonicalFilePath();
-                    if (key == "content/roots" && !canonical.isEmpty() &&
+                    if ((key == "content/roots" || key == "files/roots") && !canonical.isEmpty() &&
                         FileManager::saved_path_identity(entry.absoluteFilePath()) !=
                             FileManager::saved_path_identity(canonical)) {
                         show_error(
@@ -1560,7 +1651,10 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                         }
                         volumes.insert(FileManager::saved_path_identity(entry.absoluteFilePath()), volume);
                     }
-                    paths.append(canonical.isEmpty() ? QDir::cleanPath(entry.absoluteFilePath()) : canonical);
+                    // A temporarily redirected exclusion must still cover its original name after saving.
+                    const bool exclusion = key == "files/exclusions" || key == "files/hidden_recent";
+                    paths.append(exclusion || canonical.isEmpty() ? QDir::cleanPath(entry.absoluteFilePath())
+                                                                  : canonical);
                 }
                 paths.removeDuplicates();
                 if (key == "content/roots")
@@ -1574,12 +1668,31 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         }
         if (const auto *model = dialog->findChild<QLineEdit *>("speech_model"))
             values.insert("content/speech_model", model->text());
-        if (values.contains("content/roots"))
+        // Basic and Full enable content indexing by default, even if Smart search was never opened.
+        // Bind that default locally without approving roots carried over from a previous profile.
+        const auto mode = FileManager::mode_from_setting(values.value("files/mode").toString());
+        if (values.contains("content/roots") || ((mode == file_search_mode::basic || mode == file_search_mode::full) &&
+                                                 service->settings.value("content/binding").toString().isEmpty() &&
+                                                 service->settings.value("content/roots").toStringList().isEmpty()))
             values.insert("content/binding", profile_settings::profile_identity(service->settings));
-        if (values.value("content/enabled").toBool() && !values.value("content/roots").toStringList().isEmpty() &&
+        const bool content_folders = !values.value("content/roots").toStringList().isEmpty();
+        if (const auto *contents = dialog->findChild<QCheckBox *>("smart_search_enabled");
+            contents && contents->property("follows_mode").toBool() && !content_folders)
+            values.remove("content/enabled");
+        if (values.value("content/enabled").toBool() && content_folders &&
             service->approved_content_folders().isEmpty() && !service->files->is_enabled() &&
-            FileManager::mode_from_setting(values.value("files/mode").toString()) == file_search_mode::off)
-            values.insert("files/mode", "basic");
+            mode == file_search_mode::off) {
+            // A restored profile can retain old filename roots while file search is off.
+            if (!values.value("files/roots", service->settings.value("files/roots")).toStringList().isEmpty()) {
+                if (auto *files = dialog->findChild<QPushButton *>("settings_files_category"))
+                    files->click();
+                show_error(QCoreApplication::translate(
+                    "Fora.Deck",
+                    "Review the previous folders and choose a file search mode before connecting this folder."));
+                return;
+            }
+            values.insert("files/mode", "selected");
+        }
         QVariantMap ai_changes;
         if (auto *ai = dialog->findChild<QWidget *>("settings_ai")) {
             if (ai->property("ai_invalid").toBool()) {
@@ -1678,6 +1791,10 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             previous.value("files/exclusions") != values.value("files/exclusions") ||
             previous.value("files/mode") != values.value("files/mode"))
             service->apply_file_settings();
+        else if (values.contains("files/hidden_recent") &&
+                 previous.value("files/hidden_recent") != values.value("files/hidden_recent"))
+            service->files->set_recent_filter(values.value("files/hidden_recent").toStringList(),
+                                              service->recent_cutoff());
         if (!ai_changes.isEmpty())
             if (auto *ai = context.window->findChild<AiService *>(QString{}, Qt::FindDirectChildrenOnly))
                 ai->reload();

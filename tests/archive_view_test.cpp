@@ -1,0 +1,472 @@
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMainWindow>
+#include <QPlainTextEdit>
+#include <QPointer>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QTableView>
+#include <QTableWidget>
+#include <QTabWidget>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTranslator>
+
+#include "appearance.h"
+#include "Archive.h"
+#include "archive_view.h"
+#include "DesktopService.h"
+#include "PluginPresentation.h"
+
+namespace {
+bool write_file(const QString &path, const QByteArray &bytes) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+}
+void capture(QWidget *widget, const QString &name) {
+    const auto directory = qEnvironmentVariable("FORADECK_TEST_CAPTURES");
+    if (!directory.isEmpty())
+        QVERIFY(widget->grab().save(QDir(directory).filePath("archive-" + name + ".png")));
+}
+void apply_test_theme(DesktopService &service) {
+    service.settings.setValue("appearance/theme", qEnvironmentVariable("FORADECK_TEST_THEME", "dark"));
+    const auto scale = qEnvironmentVariableIntValue("FORADECK_TEST_SCALE");
+    service.settings.setValue("appearance/text_scale", scale > 0 ? scale : 100);
+    service.settings.setValue("appearance/animations", false);
+    appearance::apply(service.settings);
+}
+}
+
+class ArchiveViewTest final : public QObject {
+    Q_OBJECT
+    QTranslator translator;
+
+private slots:
+    void initTestCase() {
+        const auto translation = qEnvironmentVariable("FORADECK_TEST_TRANSLATION");
+        if (!translation.isEmpty()) {
+            QVERIFY(translator.load(translation));
+            QVERIFY(QCoreApplication::installTranslator(&translator));
+        }
+    }
+
+    void explicit_check_and_confirmed_transfer() {
+        QTemporaryDir directory(QDir::current().filePath("archive-view-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto source = directory.filePath("originals");
+        const auto target = directory.filePath("collection");
+        QVERIFY(QDir().mkdir(source));
+        QVERIFY(QDir().mkdir(target));
+        QVERIFY(write_file(source + "/one", "one"));
+        QVERIFY(write_file(source + "/two", "two"));
+        QVERIFY(write_file(target + "/different", "one"));
+        DesktopService service(nullptr, directory.path(), directory.filePath("foradeck.db"));
+        QTRY_VERIFY(service.is_ready());
+        apply_test_theme(service);
+        archive::save_folders(service.settings, {source}, archive::inspect_folder(target), {});
+        QMainWindow window;
+        auto *page = archive_view(service, &window);
+        window.setCentralWidget(page);
+        window.resize(980, 720);
+        window.show();
+        auto *consent = page->findChild<QCheckBox *>("archive_consent");
+        auto *check = page->findChild<QPushButton *>("archive_check");
+        auto *copy = page->findChild<QPushButton *>("archive_copy");
+        auto *table = page->findChild<QTableView *>("archive_results");
+        auto *target_field = page->findChild<QLineEdit *>("archive_target");
+        auto *source_field = page->findChild<QComboBox *>("archive_source");
+        auto *filter = page->findChild<QComboBox *>("archive_filter");
+        auto *summary = page->findChild<QLabel *>("archive_summary");
+        QVERIFY(consent && check && copy && table && target_field && source_field && filter && summary);
+        QCOMPARE(QDir::fromNativeSeparators(source_field->currentText()), source);
+        QCOMPARE(QDir::fromNativeSeparators(target_field->text()), target);
+        QVERIFY(!check->isEnabled());
+        QVERIFY(!copy->isVisible());
+        QCOMPARE(table->model()->rowCount(), 0);
+        consent->click();
+        QVERIFY(check->isEnabled());
+        check->click();
+        QTRY_COMPARE(table->model()->rowCount(), 2);
+        QCOMPARE(table->model()->index(0, 0).data(Qt::UserRole).toInt(), int(archive::status::exact));
+        capture(&window, "comparison");
+        QVERIFY(copy->isVisible() && copy->isEnabled());
+        filter->setCurrentIndex(filter->findData(int(archive::status::missing)));
+        QCOMPARE(table->model()->rowCount(), 1);
+        const auto row = table->model()->index(0, 0);
+        QCOMPARE(row.data(Qt::CheckStateRole).toInt(), int(Qt::Checked));
+        QVERIFY(table->model()->setData(row, Qt::Unchecked, Qt::CheckStateRole));
+        QVERIFY(!copy->isEnabled());
+        QVERIFY(table->model()->setData(row, Qt::Checked, Qt::CheckStateRole));
+        copy->click();
+        QPointer<QDialog> confirmation(page->findChild<QDialog *>("confirm_archive_copy"));
+        QVERIFY(confirmation && confirmation->isVisible());
+        QVERIFY(confirmation->property("foradeckPluginProtected").toBool());
+        auto *paths = confirmation->findChild<QPlainTextEdit *>("archive_confirmation_paths");
+        QVERIFY(paths);
+        QVERIFY(QDir::fromNativeSeparators(paths->toPlainText()).contains(source + "/two"));
+        QVERIFY(QDir::fromNativeSeparators(paths->toPlainText()).contains(target + "/two"));
+        capture(confirmation, "confirmation");
+        confirmation->reject();
+        QTRY_VERIFY(!confirmation);
+        QVERIFY(!QFileInfo::exists(target + "/two"));
+        copy->click();
+        confirmation = page->findChild<QDialog *>("confirm_archive_copy");
+        QVERIFY(confirmation && confirmation->isVisible());
+        auto *buttons = confirmation->findChild<QDialogButtonBox *>();
+        QVERIFY(buttons);
+        buttons->accepted();
+        QTRY_VERIFY(check->isEnabled());
+        QVERIFY(archive::same_content(source + "/two", target + "/two"));
+        QVERIFY(!QFileInfo::exists(target + "/one"));
+        QVERIFY(!copy->isVisible());
+        QCOMPARE(table->model()->rowCount(), 2);
+        QCOMPARE(table->model()->index(1, 0).data(Qt::UserRole).toInt(), int(archive::status::copied));
+        QVERIFY(QDir().rename(target, target + "-away"));
+        QTRY_VERIFY_WITH_TIMEOUT(table->model()->rowCount() == 0, 7000);
+        QCOMPARE(summary->text(),
+                 QCoreApplication::translate("Fora.Deck", "Not checked. Reconnect the drive and check again."));
+        QVERIFY(!consent->isChecked());
+        QVERIFY(QDir().mkdir(target));
+        consent->click();
+        check->click();
+        QTRY_VERIFY(check->isEnabled());
+        QCOMPARE(table->model()->rowCount(), 0);
+        QVERIFY(!copy->isVisible());
+        QVERIFY(!QFileInfo::exists(target + "/one"));
+        auto *mode = page->findChild<QComboBox *>("archive_mode");
+        QVERIFY(mode);
+        mode->setCurrentIndex(mode->findData(int(archive::task::duplicates)));
+        QVERIFY(!consent->isChecked());
+        QVERIFY(!target_field->isVisible());
+        QVERIFY(!check->isEnabled());
+        QVERIFY(write_file(source + "/one-duplicate", "one"));
+        consent->click();
+        check->click();
+        QTRY_COMPARE(table->model()->rowCount(), 1);
+        QVERIFY(!copy->isVisible());
+        QVERIFY(!QFileInfo::exists(target + "/one"));
+    }
+
+    void transfer_check_and_restore_without_originals() {
+        QTemporaryDir directory(QDir::current().filePath("archive-transfer-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto source = directory.filePath("originals");
+        const auto target = directory.filePath("transfer");
+        const auto output = directory.filePath("restored");
+        QVERIFY(QDir().mkpath(source + "/Family"));
+        QVERIFY(QDir().mkdir(target));
+        QVERIFY(QDir().mkdir(output));
+#ifdef Q_OS_WIN
+        const auto relative = QStringLiteral("/Family/editor.cmd");
+        QVERIFY(write_file(source + relative, "@echo off\r\n"));
+#else
+        const auto relative = QStringLiteral("/Family/org.example.Editor.desktop");
+        QVERIFY(
+            write_file(source + relative, "[Desktop Entry]\nType=Application\nName=Editor\nDBusActivatable=true\n"));
+#endif
+        QVERIFY(write_file(source + "/private", "private"));
+        DesktopService service(nullptr, directory.path(), directory.filePath("foradeck.db"));
+        QTRY_VERIFY(service.is_ready());
+        apply_test_theme(service);
+        app_record record;
+        record.name = "Editor";
+        record.path = source + relative;
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        QMainWindow window;
+        auto *page = archive_view(service, &window);
+        window.setCentralWidget(page);
+        window.resize(980, 720);
+        window.show();
+        auto *mode = page->findChild<QComboBox *>("archive_mode");
+        auto *consent = page->findChild<QCheckBox *>("archive_consent");
+        auto *check = page->findChild<QPushButton *>("archive_check");
+        auto *copy = page->findChild<QPushButton *>("archive_copy");
+        auto *table = page->findChild<QTableView *>("archive_results");
+        auto *target_field = page->findChild<QLineEdit *>("archive_target");
+        auto *source_field = page->findChild<QComboBox *>("archive_source");
+        auto *description = page->findChild<QLineEdit *>("archive_description");
+        auto *summary = page->findChild<QLabel *>("archive_summary");
+        QVERIFY(mode && consent && check && copy && table && target_field && source_field && description && summary);
+        mode->setCurrentIndex(mode->findData(int(archive::task::backup)));
+        source_field->setEditText(source);
+        target_field->setText(target);
+        QVERIFY(description->isVisible());
+        description->setText("Family photos");
+        consent->click();
+        check->click();
+        QTRY_COMPARE(table->model()->rowCount(), 2);
+        QVERIFY(table->model()->setData(table->model()->index(1, 0), Qt::Unchecked, Qt::CheckStateRole));
+        auto approve = [&] {
+            copy->click();
+            auto *dialog = page->findChild<QDialog *>("confirm_archive_copy");
+            QVERIFY(dialog && dialog->isVisible());
+            auto *review = dialog->findChild<QTableView *>();
+            QVERIFY(review && review->model()->rowCount() == 1);
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            QVERIFY(buttons);
+            buttons->accepted();
+            QTRY_VERIFY(check->isEnabled());
+            QVERIFY(!copy->isVisible());
+        };
+        approve();
+        QVERIFY(archive::same_content(source + relative, target + "/Files" + relative));
+        QVERIFY(!QFileInfo::exists(target + "/Files/private"));
+        QCOMPARE(table->model()->index(1, 0).data(Qt::UserRole).toInt(), int(archive::status::excluded));
+        auto *relocate = page->findChild<QPushButton *>("archive_relocate");
+        QVERIFY(relocate && relocate->isVisible());
+        relocate->click();
+        QPointer<QDialog> recovery(page->findChild<QDialog *>("archive_path_recovery"));
+        QVERIFY(recovery && recovery->isVisible());
+        QVERIFY(recovery->property("foradeckPluginProtected").toBool());
+        auto *changes = recovery->findChild<QTableWidget *>();
+        QVERIFY(changes);
+        QTRY_COMPARE(changes->rowCount(), 1);
+        QCOMPARE(changes->item(0, 0)->checkState(), Qt::Unchecked);
+        QCOMPARE(QDir::fromNativeSeparators(changes->item(0, 2)->text()), target + "/Files" + relative);
+        recovery->reject();
+        QTRY_VERIFY(!recovery);
+        QCOMPARE(service.catalog().applications.first().path, record.path);
+        relocate->click();
+        recovery = page->findChild<QDialog *>("archive_path_recovery");
+        QVERIFY(recovery);
+        changes = recovery->findChild<QTableWidget *>();
+        QVERIFY(changes);
+        QTRY_COMPARE(changes->rowCount(), 1);
+        QVERIFY(changes->item(0, 0)->flags() & Qt::ItemIsUserCheckable);
+        changes->item(0, 0)->setCheckState(Qt::Checked);
+        recovery->findChild<QDialogButtonBox *>()->accepted();
+        QTRY_COMPARE(service.catalog().applications.first().path, target + "/Files" + relative);
+        QVERIFY(QFileInfo::exists(record.path));
+        // A catalog update can arrive just before the profile operation releases the controls.
+        QTRY_VERIFY(!service.profile_busy() && mode->isEnabled());
+        mode->setCurrentIndex(mode->findData(int(archive::task::verify)));
+        QCOMPARE(QDir::fromNativeSeparators(source_field->currentText()), target);
+        QVERIFY(!description->isVisible());
+        QVERIFY(!target_field->isVisible());
+        QVERIFY(QDir().rename(source, source + "-offline"));
+        QVERIFY(!check->isEnabled());
+        QVERIFY(consent->isEnabled());
+        consent->click();
+        QVERIFY(check->isEnabled());
+        check->click();
+        QTRY_COMPARE(table->model()->rowCount(), 1);
+        QCOMPARE(table->model()->index(0, 0).data(Qt::UserRole).toInt(), int(archive::status::verified));
+        QVERIFY(summary->text().contains("Family photos"));
+        mode->setCurrentIndex(mode->findData(int(archive::task::restore)));
+        QVERIFY(target_field->isVisible() && target_field->text().isEmpty());
+        target_field->setText(output);
+        QVERIFY(!consent->isChecked());
+        consent->click();
+        check->click();
+        QTRY_COMPARE(table->model()->rowCount(), 1);
+        QCOMPARE(table->model()->index(0, 0).data(Qt::UserRole).toInt(), int(archive::status::planned));
+        approve();
+        QVERIFY(archive::same_content(output + relative, target + "/Files" + relative));
+        QVERIFY(!QFileInfo::exists(output + "/private"));
+    }
+
+    void choose_existing_album_and_require_a_new_comparison() {
+        QTemporaryDir directory(QDir::current().filePath("archive-album-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto source = directory.filePath("Originals");
+        const auto target = directory.filePath("Archive");
+        const auto originals = source + "/1998";
+        const auto album = target + "/Family/1998";
+        QVERIFY(QDir().mkpath(originals));
+        QVERIFY(QDir().mkpath(album));
+        QVERIFY(QDir().mkpath(target + "/Family/2001"));
+        QImage picture(32, 24, QImage::Format_RGB32);
+        picture.fill(Qt::red);
+        QVERIFY(picture.save(originals + "/one.png"));
+        QVERIFY(QFile::copy(originals + "/one.png", album + "/reddish.png"));
+        picture.fill(Qt::green);
+        QVERIFY(picture.save(originals + "/two.png"));
+        DesktopService service(nullptr, directory.path(), directory.filePath("foradeck.db"));
+        QTRY_VERIFY(service.is_ready());
+        apply_test_theme(service);
+        archive::save_folders(service.settings, {source}, archive::inspect_folder(target), {});
+        QMainWindow window;
+        auto *page = archive_view(service, &window);
+        window.setCentralWidget(page);
+        window.resize(980, 720);
+        window.show();
+        auto *consent = page->findChild<QCheckBox *>("archive_consent");
+        auto *check = page->findChild<QPushButton *>("archive_check");
+        auto *copy = page->findChild<QPushButton *>("archive_copy");
+        auto *find = page->findChild<QPushButton *>("archive_find_albums");
+        auto *target_field = page->findChild<QLineEdit *>("archive_target");
+        auto *source_field = page->findChild<QComboBox *>("archive_source");
+        auto *table = page->findChild<QTableView *>("archive_results");
+        QVERIFY(consent && check && copy && find && target_field && source_field && table);
+        QVERIFY(!find->isVisible());
+        consent->click();
+        check->click();
+        QTRY_VERIFY(find->isVisible());
+        find->click();
+        QPointer<QDialog> dialog(page->findChild<QDialog *>("archive_photo_albums"));
+        QVERIFY(dialog && dialog->isVisible());
+        auto *options = dialog->findChild<QTableWidget *>("album_options");
+        auto *dates = dialog->findChild<QTableWidget *>("album_dates");
+        auto *year = dialog->findChild<QComboBox *>("album_year");
+        auto *ocr = dialog->findChild<QPushButton *>("album_ocr");
+        auto *apply = dialog->findChild<QPushButton *>("album_apply");
+        auto *details = dialog->findChild<QPlainTextEdit *>("album_details");
+        auto *tabs = dialog->findChild<QTabWidget *>();
+        QVERIFY(options && dates && year && ocr && apply && details && tabs);
+        QTRY_COMPARE(options->rowCount(), 1);
+        QCOMPARE(dates->rowCount(), 2);
+        QCOMPARE(year->currentData().toInt(), 1998);
+        QVERIFY(!ocr->isEnabled());
+        tabs->setCurrentIndex(1);
+        QVERIFY(details->toPlainText().contains("1998"));
+        QVERIFY(!apply->isEnabled());
+        year->setCurrentIndex(year->findData(2001));
+        QCOMPARE(QDir::fromNativeSeparators(options->item(0, 0)->text()), QStringLiteral("Family/2001"));
+        year->setCurrentIndex(year->findData(1998));
+        options->selectRow(0);
+        QVERIFY(apply->isEnabled());
+        QVERIFY(QDir::fromNativeSeparators(details->toPlainText()).contains(originals));
+        capture(dialog, "albums");
+        apply->click();
+        QTRY_VERIFY(!dialog);
+        QVERIFY(!consent->isChecked() && !check->isEnabled());
+        QVERIFY(!copy->isVisible());
+        QCOMPARE(QDir::fromNativeSeparators(source_field->currentText()), originals);
+        QCOMPARE(QDir::fromNativeSeparators(target_field->text()), album);
+        QCOMPARE(archive::reference_folder(service.settings), target);
+        QVERIFY(!QFileInfo::exists(album + "/two.png"));
+        consent->click();
+        check->click();
+        QTRY_COMPARE(table->model()->rowCount(), 2);
+        QCOMPARE(table->model()->index(1, 0).data(Qt::UserRole).toInt(), int(archive::status::missing));
+        QCOMPARE(QDir::fromNativeSeparators(table->model()->index(1, 3).data().toString()), album + "/two.png");
+        QVERIFY(QDir().rename(album, album + "-old"));
+        QVERIFY(QDir().mkdir(album));
+        check->click();
+        QTRY_VERIFY(check->isEnabled());
+        QCOMPARE(table->model()->rowCount(), 0);
+        QVERIFY(!copy->isVisible());
+        QVERIFY(QDir(album).isEmpty());
+    }
+
+    void failed_reminder_does_not_remove_protections_when_cancelled() {
+        QTemporaryDir directory(QDir::current().filePath("archive-protection-XXXXXX"));
+        QVERIFY(directory.isValid());
+        DesktopService service(nullptr, directory.path(), directory.filePath("foradeck.db"));
+        QTRY_VERIFY(service.is_ready());
+        const auto important = directory.filePath("important");
+        const auto excluded = directory.filePath("excluded");
+        // A stored archive can have a stable ID but be temporarily disconnected.
+        archive::folder reference{directory.filePath("offline"), {}, QByteArray("archive-folder")};
+#ifdef Q_OS_WIN
+        reference.volume =
+            QString::fromLatin1(QByteArray(R"(\\?\Volume{fad51682-806d-4c64-b62d-af893f3fe22e}\)").toHex());
+#else
+        reference.volume = "uuid:fad51682-806d-4c64-b62d-af893f3fe22e:";
+#endif
+        QVERIFY(archive::supports_reminders(reference));
+        archive::save_folders(service.settings, {important}, reference, {excluded});
+        service.settings.sync();
+        const auto before = archive::cleanup_exclusions(service.settings);
+        QMainWindow window;
+        auto *page = archive_view(service, &window);
+        window.setCentralWidget(page);
+        window.show();
+        auto *preferences = page->findChild<QPushButton *>("archive_preferences");
+        QVERIFY(preferences);
+        preferences->click();
+        QPointer<QDialog> dialog = page->findChild<QDialog *>("archive_folders");
+        QVERIFY(dialog);
+        auto *folders = dialog->findChild<QListWidget *>("archive_important");
+        auto *exclusions = dialog->findChild<QListWidget *>("archive_exclusions");
+        auto *reminder = dialog->findChild<QCheckBox *>("archive_reconnect");
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(folders && exclusions && reminder && reminder->isEnabled() && buttons);
+        folders->clear();
+        exclusions->clear();
+        reminder->setChecked(true);
+        buttons->button(QDialogButtonBox::Save)->click();
+        QVERIFY(dialog && dialog->isVisible());
+        buttons->button(QDialogButtonBox::Cancel)->click();
+        QTRY_VERIFY(!dialog);
+        service.settings.sync();
+        QCOMPARE(archive::cleanup_exclusions(service.settings), before);
+        QCOMPARE(archive::reference_location(service.settings), reference);
+        QVERIFY(!archive::reconnect_reminder(service.settings).enabled());
+        QSettings reopened(service.settings.fileName(), QSettings::IniFormat);
+        QCOMPARE(archive::cleanup_exclusions(reopened), before);
+    }
+
+    void protected_lists_and_visual_theme_data() {
+        QTest::addColumn<QString>("theme");
+        QTest::newRow("dark") << QStringLiteral("dark");
+        QTest::newRow("light") << QStringLiteral("light");
+    }
+
+    void protected_lists_and_visual_theme() {
+        QFETCH(QString, theme);
+        QTemporaryDir directory(QDir::current().filePath("archive-theme-XXXXXX"));
+        QVERIFY(directory.isValid());
+        DesktopService service(nullptr, directory.path(), directory.filePath("foradeck.db"));
+        QTRY_VERIFY(service.is_ready());
+        service.settings.setValue("appearance/theme", theme);
+        service.settings.setValue("appearance/text_scale", 120);
+        appearance::apply(service.settings);
+        archive::save_folders(service.settings, {directory.filePath("Долгое название важной папки")}, {},
+                              {directory.filePath("drafts")});
+        PluginPresentation presentation;
+        QMainWindow window;
+        auto *page = archive_view(service, &window);
+        window.setCentralWidget(page);
+        presentation.set_main_window(&window);
+        presentation.apply_region("shell", page);
+        window.resize(570, 600);
+        window.show();
+        auto *preferences = page->findChild<QPushButton *>("archive_preferences");
+        QVERIFY(preferences && preferences->isVisible());
+        auto *scroll = qobject_cast<QScrollArea *>(page);
+        QVERIFY(scroll);
+        QTRY_COMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+        capture(&window, theme + "-small");
+        preferences->click();
+        auto *dialog = page->findChild<QDialog *>("archive_folders");
+        QVERIFY(dialog && dialog->isVisible());
+        auto *important = dialog->findChild<QListWidget *>("archive_important");
+        auto *excluded = dialog->findChild<QListWidget *>("archive_exclusions");
+        QVERIFY(important && excluded);
+        QCOMPARE(important->count(), 1);
+        QCOMPARE(excluded->count(), 1);
+        capture(dialog, theme + "-folders");
+        const auto style = dialog->styleSheet();
+        const QJsonObject palette{{"background", "#ffc0a0"},
+                                  {"surface", "#ffc0a0"},
+                                  {"text", "#000000"},
+                                  {"accent", "#000000"},
+                                  {"accentText", "#ffffff"}};
+        const QJsonObject popups{{"palette", palette}};
+        const QJsonObject surfaces{{"popups", popups}};
+        const QJsonObject values{{"surfaces", surfaces}, {"palette", palette}};
+        QVERIFY(presentation.publish("archive-test", "ui.themes.publish", {{"theme", values}}).contains("result"));
+        presentation.choose_theme("archive-test");
+        QTRY_VERIFY(dialog->styleSheet() != style);
+        capture(dialog, theme + "-plugin");
+        presentation.remove("archive-test");
+        QCOMPARE(dialog->styleSheet(), style);
+        excluded->clear();
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(buttons && buttons->button(QDialogButtonBox::Save)->isVisible());
+        buttons->button(QDialogButtonBox::Save)->click();
+        QCOMPARE(archive::cleanup_exclusions(service.settings), archive::important_folders(service.settings));
+    }
+};
+
+QTEST_MAIN(ArchiveViewTest)
+#include "archive_view_test.moc"
