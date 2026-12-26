@@ -168,6 +168,21 @@ int search_results::layout_message(QPainter *painter, const QFont &font, const Q
     return qCeil(height);
 }
 
+namespace {
+// OCR often places unrelated window controls directly below a match. Keep them in the preview
+// while the list and its copy action show the lines containing the highlighted words.
+qsizetype ocr_lines_end(const search_entry &entry) {
+    if (entry.highlights.isEmpty() || !ContentWorker::supports_image(entry.extension))
+        return -1;
+    const auto [last, length] = entry.highlights.constLast();
+    const auto first = entry.highlights.constFirst().first;
+    if (first < 0 || last < first || length <= 0 || length > entry.context.size() - last)
+        return -1;
+    const auto end = entry.context.indexOf('\n', qsizetype(last) + length);
+    return end < 0 ? entry.context.size() : end;
+}
+}
+
 bool search_results::paint_match(QPainter &painter, const QModelIndex &index, const QRect &area,
                                  const QPalette &palette, const QColor &secondary) {
     const auto *model = dynamic_cast<const SearchResultModel *>(index.model());
@@ -179,6 +194,8 @@ bool search_results::paint_match(QPainter &painter, const QModelIndex &index, co
     painter.save();
     painter.setClipRect(area, Qt::IntersectClip);
     auto content = entry.context.isEmpty() ? entry.excerpt : entry.context;
+    if (const auto end = ocr_lines_end(entry); end >= 0)
+        content.truncate(end);
     auto small = painter.font();
     small.setPixelSize(qMax(12, qRound(painter.fontMetrics().height() * 0.72)));
     const QFontMetrics caption(small);
@@ -1216,7 +1233,14 @@ search_entry search_results::file_entry(const file_match &match, bool compact, b
             row.location_label = media_time(match.speech_ms);
         else if (ContentWorker::supports_image(match.extension))
             row.location_label = QCoreApplication::translate("Fora.Deck", "Line %1").arg(match.text_position);
-        details.prepend(match.excerpt);
+        if (const auto end = ocr_lines_end(row); end >= 0) {
+            const auto before = QStringView(row.context).first(row.highlights.constFirst().first);
+            const auto start = before.lastIndexOf('\n') + 1;
+            const auto lines = row.context.mid(start, end - start).simplified();
+            if (!lines.isEmpty() && lines.size() <= row.excerpt.size())
+                row.excerpt = lines;
+        }
+        details.prepend(row.excerpt);
     }
     row.match_detail = details.join(QStringLiteral(" · "));
     return row;

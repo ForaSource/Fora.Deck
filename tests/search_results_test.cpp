@@ -214,6 +214,35 @@ private slots:
         QCOMPARE(query->text(), input->text());
     }
 
+    void image_excerpt_excludes_unrelated_ocr_lines() {
+        file_match match;
+        match.extension = "png";
+        match.context = "Build output\n\nError LNK2019 in Server\n\n1 error 0 warnings";
+        match.excerpt = match.context.simplified();
+        match.text_position = 3;
+        const auto start = static_cast<int>(match.context.indexOf("LNK2019"));
+        match.highlights = {{start, 7}};
+        for (const bool compact : {false, true}) {
+            const auto row = search_results::file_entry(match, compact);
+            QCOMPARE(row.excerpt, QString("Error LNK2019 in Server"));
+            QVERIFY(row.match_detail.startsWith(row.excerpt));
+            QVERIFY(!row.match_detail.contains("warnings"));
+            QCOMPARE(row.context, match.context);
+            QCOMPARE(row.highlights, match.highlights);
+            QCOMPARE(row.text_position, 3);
+        }
+        match.context.replace("in Server", "in\nServer");
+        match.highlights.append({static_cast<int>(match.context.indexOf("Server")), 6});
+        QCOMPARE(search_results::file_entry(match).excerpt, QString("Error LNK2019 in Server"));
+        match.extension = "txt";
+        QCOMPARE(search_results::file_entry(match).excerpt, match.excerpt);
+        match.extension = "png";
+        match.context = "LNK2019 " + QString(400, 'x');
+        match.excerpt = match.context.left(198) + QChar(0x2026);
+        match.highlights = {{0, 7}};
+        QCOMPARE(search_results::file_entry(match).excerpt, match.excerpt);
+    }
+
     void matching_text_precedes_long_names() {
         SearchFixture fixture;
         QTRY_VERIFY(fixture.service->is_ready());

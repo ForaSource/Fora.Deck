@@ -50,6 +50,8 @@ On small screens at large text sizes, quick search shortens **Preview**, **Copy 
 **Add to attachments** to **F3**, **Text** and **Attach** or shows their icons. Hover for the full
 action name. If a notification replaces the source controls, dismiss it to bring them back.
 
+* For a screenshot, **Copy excerpt** in the list copies the matching lines when they fit in the
+  short excerpt. Open the preview to select nearby text as well.
 * For a PDF with indexed text, use the arrows or **Ctrl+Page Up** and **Ctrl+Page Down** to step through
   occurrences. **Zoom to match** centers the selected passage. **Fit page** shows the full page.
   When an exact phrase continues onto the next page, both parts are highlighted on their respective
