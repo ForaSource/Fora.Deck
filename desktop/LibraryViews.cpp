@@ -348,7 +348,9 @@ class ApplicationDelegate : public QStyledItemDelegate {
 
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
-    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override {
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        if (index.isValid() && index.flags() == Qt::NoItemFlags && parent()->property("file_workspace").toBool())
+            return index.data(Qt::SizeHintRole).toSize();
         if (const auto *cards = qobject_cast<QListView *>(parent()); cards && cards->property("cards").toBool()) {
             const int width = scaled_size(option, 240);
             const int available = cards->viewport()->width();
@@ -408,7 +410,7 @@ public:
             painter->setPen(option.palette.color(QPalette::Disabled, QPalette::Text));
             const auto body = option.rect.adjusted(12, 0, -12, 0);
             if (parent()->property("file_workspace").toBool())
-                painter->drawText(body, Qt::AlignVCenter | Qt::TextWordWrap, index.data().toString());
+                search_results::layout_message(painter, option.font, body, index.data().toString());
             else
                 painter->drawText(body, Qt::AlignVCenter,
                                   option.fontMetrics.elidedText(index.data().toString(), Qt::ElideRight, body.width()));

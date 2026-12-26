@@ -160,7 +160,8 @@ public:
     QStringList approved_content_folders() const;
     bool limit_content_folders() const;
     file_search_target file_target() const { return search_target; }
-    void setup_file_search(QWidget *parent);
+    bool can_offer_ocr(file_search_target target) const;
+    void setup_file_search(QWidget *parent, bool request_ocr = false);
     QString empty_search_hint(file_search_target target, const QString &query = {}) const;
     static QString recognition_status(const QString &query = {});
     qint64 recent_cutoff() const;

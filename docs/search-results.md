@@ -10,6 +10,11 @@ lets you narrow a search to filenames, document text, text in images, scenes or 
 is unavailable, its empty result explains what needs attention. Check the selected folders and the
 status of the relevant recognizer before assuming a missing result means a file is absent.
 
+If you connected a single folder by name and a local OCR engine is ready, an empty result offers
+**Enable OCR for this folder…**. Review the folder and selected sources, then choose **Save**.
+Changing the folder clears the OCR request. Until you save, the search still uses the original
+permissions. Words used as date filters, tags and filename extensions do not require OCR language packs.
+
 Source filters also apply to tags, dates and masks. For example, choose **Text in images** and
 enter `*.png today` to see today's PNGs with indexed text. Use **By name** or **Everywhere** to
 find a new file before recognition finishes. A source-only filter uses the existing index and

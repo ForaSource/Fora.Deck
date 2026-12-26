@@ -61,6 +61,7 @@ struct search_entry {
 };
 
 namespace search_results {
+int layout_message(QPainter *painter, const QFont &font, const QRect &area, QString text);
 search_entry file_entry(const file_match &match, bool compact = false, bool similar = false);
 bool paint_match(QPainter &painter, const QModelIndex &index, const QRect &area, const QPalette &palette,
                  const QColor &secondary);
@@ -244,6 +245,7 @@ class SearchResults : public QTreeView {
     void update_applications();
     void sync_file_selection(const QModelIndex &index);
     void update_columns();
+    int message_height(const QString &text) const;
     void read_path();
     void replace_entries(QVector<search_entry> entries);
     QAbstractItemView *active_view();

@@ -51,18 +51,29 @@ bool excluded(const QString &path, const QStringList &exclusions) {
     return false;
 }
 
+bool single_folder(const QSettings &settings) {
+    const auto roots = settings.value("files/roots").toStringList();
+    const auto content_roots = settings.value("content/roots").toStringList();
+    return roots.size() == 1 && settings.value("files/mode") == "selected" &&
+           settings.value("content/limited").toBool() && !settings.value("content/photos", true).toBool() &&
+           !settings.value("content/video", true).toBool() && !settings.value("content/speech").toBool() &&
+           (content_roots.isEmpty() || content_roots == roots);
+}
+
 QString recognition_error(const QString &query) {
     if (!content_ocr::engine_present())
         return QCoreApplication::translate("Fora.Deck", "No local OCR engine found.");
     const auto languages = content_ocr::languages();
     if (languages.isEmpty())
         return QCoreApplication::translate("Fora.Deck", "Install an English or Russian OCR language pack and restart.");
+    // A folder tag, extension or calendar qualifier can use a different language from the image text.
+    const auto phrase = FileManager::content_phrase(query);
     if (!languages.contains("ru") &&
-        std::ranges::any_of(query, [](QChar c) { return c.script() == QChar::Script_Cyrillic; }))
+        std::ranges::any_of(phrase, [](QChar c) { return c.script() == QChar::Script_Cyrillic; }))
         return QCoreApplication::translate(
             "Fora.Deck", "Russian text recognition is unavailable. Install the Russian language pack and restart.");
     if (!languages.contains("en") &&
-        std::ranges::any_of(query, [](QChar c) { return c.script() == QChar::Script_Latin; }))
+        std::ranges::any_of(phrase, [](QChar c) { return c.script() == QChar::Script_Latin; }))
         return QCoreApplication::translate(
             "Fora.Deck", "English text recognition is unavailable. Install the English language pack and restart.");
     return {};
@@ -144,7 +155,16 @@ QString DesktopService::empty_search_hint(const file_search_target target, const
     return QCoreApplication::translate("Fora.Deck", "No matches in the connected folders.");
 }
 
-void DesktopService::setup_file_search(QWidget *parent) {
+bool DesktopService::can_offer_ocr(const file_search_target target) const {
+    using enum file_search_target;
+    if ((target != everywhere && target != content && target != ocr) || !files->is_enabled() ||
+        settings.value("content/ocr").toBool() || !single_folder(settings))
+        return false;
+    const auto &sources = files->sources();
+    return sources.size() == 1 && sources.first().state != "unavailable" && content_ocr::available();
+}
+
+void DesktopService::setup_file_search(QWidget *parent, const bool request_ocr) {
     using namespace ui_helpers;
     if (profile_busy() || restart_required() || !parent)
         return;
@@ -207,11 +227,8 @@ void DesktopService::setup_file_search(QWidget *parent) {
         "caption"));
     const auto content_roots = settings.value("content/roots").toStringList();
     const bool configured = files->is_enabled() || !previous.isEmpty() || !content_roots.isEmpty();
-    const bool can_edit_sources =
-        previous.size() == 1 && files->is_enabled() && settings.value("files/mode") == "selected" &&
-        settings.value("content/limited").toBool() && !settings.value("content/photos", true).toBool() &&
-        !settings.value("content/video", true).toBool() && !settings.value("content/speech").toBool() &&
-        (content_roots.isEmpty() || (content_roots == previous && approved_content_folders() == previous));
+    const bool can_edit_sources = files->is_enabled() && single_folder(settings) &&
+                                  (content_roots.isEmpty() || approved_content_folders() == previous);
     const bool reading = can_edit_sources && !content_roots.isEmpty() && settings.value("content/enabled").toBool();
     const bool read_documents = reading && settings.value("content/documents", true).toBool();
     const bool recognize = reading && settings.value("content/ocr").toBool();
@@ -269,6 +286,12 @@ void DesktopService::setup_file_search(QWidget *parent) {
         connect(option, &QCheckBox::toggled, dialog, refresh);
     connect(this, &DesktopService::profile_state_changed, dialog, refresh);
     update_path();
+    // Only the explicit OCR action can preselect this option. Saving still requires confirmation,
+    // and editing the folder above clears the request.
+    if (request_ocr && editing() && ocr->isEnabled() && !recognize) {
+        ocr->setChecked(true);
+        ocr->setFocus(Qt::ShortcutFocusReason);
+    }
     connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     connect(buttons, &QDialogButtonBox::accepted, dialog, [=, this] {
         if (!apply->isEnabled() || profile_busy() || restart_required())
@@ -336,9 +359,11 @@ void DesktopService::setup_file_search(QWidget *parent) {
             notice->show_message(QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
             return;
         }
+        const bool keep_ocr = request_ocr && editing() && ocr->isChecked() && file_target() == file_search_target::ocr;
         dialog->accept();
         apply_file_settings();
-        set_file_target(read ? file_search_target::everywhere : file_search_target::names);
+        // With names only, the empty state still explains how to find image text.
+        set_file_target(keep_ocr ? file_search_target::ocr : file_search_target::everywhere);
         set_searching_files(true);
         if (!file_search_active())
             navigate("library");

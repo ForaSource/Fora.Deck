@@ -8041,6 +8041,10 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <source>Attach</source>
         <translation>Вложить</translation>
     </message>
+    <message>
+        <source>Enable OCR for this folder…</source>
+        <translation>Включить OCR для этой папки…</translation>
+    </message>
 </context>
 <context>
     <name>MarketDescriptions</name>

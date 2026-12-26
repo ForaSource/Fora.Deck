@@ -259,8 +259,23 @@ struct file_terms {
     bool accepts(const QString &suffix) const {
         return (extension.isEmpty() || extension == suffix) && matches_media(media, suffix);
     }
+    struct content_query {
+        QString phrase;
+        QString tags;
+        media_kind hint = media_kind::any;
+    };
+    content_query for_content(bool similar = false) const {
+        auto [phrase, tags] = split_file_query(text);
+        const auto hint = similar ? media_kind::photo : media != media_kind::any ? media : take_media_hint(phrase);
+        return {std::move(phrase), std::move(tags), hint};
+    }
 };
 }
+
+QString FileManager::content_phrase(const QString &query) {
+    return file_terms(search_query::parse_file_period(query)).for_content().phrase;
+}
+
 bool file_index::contains_path(const QString &root, const QString &path) {
     return path.startsWith(root) && (path.size() == root.size() || root.endsWith('/') || path.at(root.size()) == '/');
 }
@@ -1686,14 +1701,10 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
     const auto period = search_query::parse_file_period(text);
     const file_terms terms(period);
     const auto extension = terms.extension;
-    const auto parts = target == file_search_target::names || target == file_search_target::recent
-                           ? QPair<QString, QString>{}
-                           : split_file_query(terms.text);
-    auto phrase = parts.first;
     const bool similar = !sample.path.isEmpty();
-    const auto hint = similar                          ? media_kind::photo
-                      : terms.media != media_kind::any ? terms.media
-                                                       : take_media_hint(phrase);
+    const auto [phrase, filter_tags, hint] = target == file_search_target::names || target == file_search_target::recent
+                                                 ? file_terms::content_query{}
+                                                 : terms.for_content(similar);
     const bool description =
         similar || (!phrase.isEmpty() && !phrase.startsWith('@') && !search_query::is_path(phrase) && !terms.pattern &&
                     !search_query::calculate(text).recognized);
@@ -1802,7 +1813,7 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
             });
     watcher->setFuture(QtConcurrent::run(
         &text_pool,
-        [area, encoder = visual ? language : nullptr, phrase, hint, extension, sample, similar, required = parts.second,
+        [area, encoder = visual ? language : nullptr, phrase, hint, extension, sample, similar, required = filter_tags,
          metadata = metadata, tags, usage, favorites_only, cancelled, limit, collection, period,
          pattern = terms.pattern]() -> content_reply {
             content_reply result;

@@ -41,6 +41,7 @@ class SearchResultModel : public QAbstractTableModel {
 
 public:
     QVector<search_entry> entries;
+    int hint_height = 0;
     std::function<void(const search_entry &, bool)> favorite_changed;
     explicit SearchResultModel(const bool compact, DesktopService &service, QObject *const parent)
         : QAbstractTableModel(parent), compact(compact), library(service.model), service(service) {
@@ -67,6 +68,8 @@ public:
         if (!index.isValid() || index.row() < 0 || index.row() >= entries.size())
             return {};
         const auto &entry = entries[index.row()];
+        if (role == Qt::SizeHintRole && entry.type == search_entry::kind::message)
+            return QSize(0, hint_height);
         if (role == Qt::DisplayRole) {
             if (index.column() == 1)
                 return entry.tags.join(", ");
@@ -145,6 +148,25 @@ public:
         endResetModel();
     }
 };
+
+int search_results::layout_message(QPainter *painter, const QFont &font, const QRect &area, QString text) {
+    // Prefer whole words, but let a single long tag or path break inside the viewport.
+    QTextLayout layout(text.replace('\n', QChar::LineSeparator), font);
+    QTextOption options;
+    options.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    layout.setTextOption(options);
+    layout.beginLayout();
+    qreal height = 0;
+    for (auto line = layout.createLine(); line.isValid(); line = layout.createLine()) {
+        line.setLineWidth(qMax(1, area.width()));
+        line.setPosition({0, height});
+        height += line.height();
+    }
+    layout.endLayout();
+    if (painter)
+        layout.draw(painter, QPointF(area.left(), area.top() + qMax<qreal>(0, (area.height() - height) / 2)));
+    return qCeil(height);
+}
 
 bool search_results::paint_match(QPainter &painter, const QModelIndex &index, const QRect &area,
                                  const QPalette &palette, const QColor &secondary) {
@@ -263,7 +285,9 @@ class SearchDelegate : public QStyledItemDelegate {
 public:
     SearchDelegate(DesktopService &service, const bool compact, QObject *const parent)
         : QStyledItemDelegate(parent), service(service), compact(compact) {}
-    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override {
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &index) const override {
+        if (index.isValid() && index.flags() == Qt::NoItemFlags)
+            return index.data(Qt::SizeHintRole).toSize();
         return {0, appearance::scaled(service.settings, 60)};
     }
     void paint(QPainter *const painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
@@ -370,7 +394,7 @@ public:
             painter->drawText(path_rect, Qt::AlignTop | Qt::AlignLeft,
                               QFontMetrics(detail_font).elidedText(detail, Qt::ElideMiddle, path_rect.width()));
         } else if (entry.type == search_entry::kind::message) {
-            painter->drawText(area.adjusted(14, 0, -14, 0), Qt::AlignVCenter | Qt::TextWordWrap, entry.title);
+            search_results::layout_message(painter, option.font, area.adjusted(14, 0, -14, 0), entry.title);
         } else {
             painter->drawText(
                 text_rect, Qt::AlignVCenter | Qt::AlignLeft,
@@ -708,8 +732,13 @@ QWidget *SearchResults::action_bar(QWidget *parent) {
         connect(action, &QPushButton::clicked, this, handler);
         return action;
     };
+    const auto offer_ocr = [this] {
+        return rendered_file_query && service.can_offer_ocr(rendered_file_query->target) &&
+               (!input.text().contains('#') ||
+                SearchQuery(input.text()).tag_hint(service.files->tag_names()).isEmpty());
+    };
     auto *setup = add("setup_empty_search", QCoreApplication::translate("Fora.Deck", "Connect a folder"),
-                      [this] { service.setup_file_search(this); });
+                      [this, offer_ocr] { service.setup_file_search(this, offer_ocr()); });
     auto *clear_recent = add("clear_recent", QCoreApplication::translate("Fora.Deck", "Clear recent"),
                              [this] { service.clear_recent(); });
     auto *inspect =
@@ -736,6 +765,9 @@ QWidget *SearchResults::action_bar(QWidget *parent) {
                            !input.text().trimmed().isEmpty() && result_count() == 0;
         const bool recent = showing_recent() && result_count() > 0;
         clear_recent->setVisible(recent);
+        if (empty)
+            setup->setText(offer_ocr() ? QCoreApplication::translate("Fora.Deck", "Enable OCR for this folder…")
+                                       : QCoreApplication::translate("Fora.Deck", "Connect a folder"));
         setup->setVisible(empty);
         inspect->setVisible(selected);
         file->setVisible(selected);
@@ -803,6 +835,9 @@ void SearchResults::replace_entries(QVector<search_entry> entries) {
         if (found != entries.end())
             entries.move(found - entries.begin(), previous_row);
     }
+    results->hint_height = entries.size() == 1 && entries.first().type == search_entry::kind::message
+                               ? message_height(entries.first().title)
+                               : 0;
     results->replace(std::move(entries));
     if (file_workspace)
         update_columns();
@@ -828,7 +863,8 @@ void SearchResults::replace_entries(QVector<search_entry> entries) {
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         setVisible(true);
     } else {
-        const auto preferred_height = rows * appearance::scaled(service.settings, 60) + (rows ? 4 : 0);
+        const auto preferred_height =
+            qMax(results->hint_height, rows * appearance::scaled(service.settings, 60)) + (rows ? 4 : 0);
         setProperty("preferred_height", preferred_height);
         setFixedHeight(preferred_height);
         setVisible(rows > 0);
@@ -1566,8 +1602,29 @@ void SearchResults::update_columns() {
     setColumnHidden(4, !dates || available < unit * 58);
 }
 
+int SearchResults::message_height(const QString &text) const {
+    // A translated explanation can be much longer than a result. Reserve the scrollbar gutter even when
+    // it is absent so that wrapping and scrollbar visibility cannot repeatedly undo one another.
+    const int available = qMax(1, maximumViewportSize().width() - verticalScrollBar()->sizeHint().width() - 32);
+    const int height = search_results::layout_message(nullptr, font(), QRect(0, 0, available, 0), text);
+    return qMax(appearance::scaled(service.settings, file_workspace ? 52 : 60), height + 10);
+}
+
 void SearchResults::resizeEvent(QResizeEvent *const event) {
     QTreeView::resizeEvent(event);
+    if (event->size().width() != event->oldSize().width() && results->hint_height && !results->entries.isEmpty()) {
+        const auto height = message_height(results->entries.first().title);
+        if (height != results->hint_height) {
+            results->hint_height = height;
+            scheduleDelayedItemsLayout();
+            if (!file_workspace) {
+                setProperty("preferred_height", height + 4);
+                if (!compact)
+                    setFixedHeight(height + 4);
+                emit height_changed();
+            }
+        }
+    }
     if (!file_workspace)
         return;
     emit layout_changed();

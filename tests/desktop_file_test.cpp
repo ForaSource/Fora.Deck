@@ -35,10 +35,19 @@
 #include "ContentOcr.h"
 #include "desktop_fixture.h"
 #include "PathHelpers.h"
+#include "PluginApi.h"
 #include "SearchResults.h"
 
 class DesktopFileTest : public QObject {
     Q_OBJECT
+
+    static QWidget *show_overlay(TestDesktop &desktop) {
+        desktop.window->show_overlay();
+        for (auto *window : QApplication::topLevelWidgets())
+            if (window->objectName() == "search_overlay" && window->isVisible())
+                return window;
+        return nullptr;
+    }
 
 private slots:
     void initTestCase() {
@@ -164,6 +173,107 @@ private slots:
         }
         QCOMPARE(folders, (QSet<QString>{FileManager::saved_path_identity(folder.filePath("first")),
                                          FileManager::saved_path_identity(folder.filePath("second"))}));
+    }
+
+    void empty_search_explanations_fit_both_windows() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        service.settings.setValue("appearance/text_scale", 200);
+        emit service.appearance_changed();
+        desktop.window->resize(780, 740);
+        desktop.enable_file_search();
+        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *library = desktop.window->findChild<SearchResults *>("file_list");
+        auto *overlay = show_overlay(desktop);
+        QVERIFY(overlay && input && library);
+        auto *quick = overlay->findChild<SearchResults *>();
+        auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
+        QVERIFY(quick && query);
+        QStringList tags;
+        for (int i = 0; i < 10; ++i)
+            tags.append(QString("#project-unknown-%1").arg(i));
+        const auto text = tags.join(' ');
+        const auto explanation = SearchQuery(text).tag_hint({});
+        QVERIFY(!explanation.isEmpty());
+        input->setText(text);
+        query->setText(text);
+        const auto fits = [&](SearchResults *view, int padding) {
+            const auto index = view->model()->index(0, 0);
+            const auto area = view->visualRect(index);
+            if (index.data().toString() != explanation || area.width() <= padding)
+                return false;
+            const auto needed = view->fontMetrics().boundingRect(QRect(0, 0, area.width() - padding, 10000),
+                                                                 Qt::TextWordWrap, explanation);
+            return needed.height() <= area.height();
+        };
+        QTRY_VERIFY(fits(library, 24));
+        QTRY_VERIFY(fits(quick, 32));
+        const auto narrow_height = library->visualRect(library->model()->index(0, 0)).height();
+        desktop.window->resize(2200, 1000);
+        QTRY_VERIFY(library->visualRect(library->model()->index(0, 0)).height() < narrow_height);
+        QTRY_VERIFY(fits(library, 24));
+        desktop.window->resize(780, 740);
+        QTRY_VERIFY(fits(library, 24));
+        QCOMPARE(input->text(), text);
+        QCOMPARE(query->text(), text);
+        service.set_file_target(file_search_target::ocr);
+        input->setText("LNK2019");
+        query->setText(input->text());
+        for (auto *view : {library, quick}) {
+            QTRY_COMPARE(view->model()->index(0, 0).data().toString(),
+                         service.empty_search_hint(file_search_target::ocr, input->text()));
+            QTRY_VERIFY(view->visualRect(view->model()->index(0, 0)).height() < narrow_height);
+        }
+    }
+
+    void search_explanation_contrast_data() {
+        QTest::addColumn<QString>("theme");
+        for (const auto *name : {"light", "dark"})
+            QTest::newRow(name) << QString(name);
+    }
+
+    void search_explanation_contrast() {
+        QFETCH(QString, theme);
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        service.settings.setValue("appearance/theme", theme);
+        emit service.appearance_changed();
+        desktop.enable_file_search();
+        service.set_file_target(file_search_target::ocr);
+        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *list = desktop.window->findChild<SearchResults *>("file_list");
+        auto *overlay = show_overlay(desktop);
+        QVERIFY(overlay && list && input);
+        auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
+        auto *quick = overlay->findChild<SearchResults *>();
+        QVERIFY(query && quick);
+        for (auto *field : {input, query})
+            field->setText("LNK2019");
+        const auto expected = service.empty_search_hint(file_search_target::ocr, input->text());
+        for (auto *view : {quick, list}) {
+            QTRY_COMPARE(view->model()->index(0, 0).data().toString(), expected);
+            QStyleOptionViewItem option;
+            option.initFrom(view);
+            option.state = QStyle::State_None;
+            option.rect = QRect(0, 0, 720, 140);
+            // The stylesheet can turn a placeholder into half-transparent text. Measure actual painted pixels.
+            const auto background = QApplication::palette().color(QPalette::Base);
+            QImage image(option.rect.size(), QImage::Format_RGB32);
+            image.fill(background);
+            QPainter painter(&image);
+            view->itemDelegate()->paint(&painter, option, view->model()->index(0, 0));
+            painter.end();
+            double contrast = 1;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x) {
+                    const auto pixel = image.pixelColor(x, y);
+                    if (pixel != background)
+                        contrast = qMax(contrast, foradeck::plugin_api::contrast(background, pixel));
+                }
+            QVERIFY2(contrast >= 4.5, qPrintable(view->objectName() + " contrast " + QString::number(contrast)));
+        }
     }
 
     void file_toolbar_stays_stable_when_scrolling_and_switching_views() {
@@ -983,6 +1093,11 @@ private slots:
         QCOMPARE(service.files->sources().size(), 1);
         QCOMPARE(input->text(), "fixture");
         QCOMPARE(service.selected_file(), FileManager::saved_path_identity(root + "/fixture-chosen.txt"));
+        input->setText("LNK2019");
+        QTRY_COMPARE(results->model()->index(0, 0).data().toString(),
+                     QCoreApplication::translate("Fora.Deck", "No matches. Text recognition in images is off."));
+        QCOMPARE(input->text(), "LNK2019");
+        input->setText("fixture");
         service.set_file_target(file_search_target::ocr);
         QTRY_COMPARE(results->result_count(), 0);
         QTRY_COMPARE(results->model()->index(0, 0).data().toString(),
@@ -1030,7 +1145,14 @@ private slots:
         setup()->reject();
     }
 
+    void screenshot_to_attachment_data() {
+        QTest::addColumn<bool>("from_empty_search");
+        QTest::newRow("one-folder-setup") << false;
+        QTest::newRow("enable-from-quick-search") << true;
+    }
+
     void screenshot_to_attachment() {
+        QFETCH(bool, from_empty_search);
         QTranslator translator;
         if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
             QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
@@ -1071,8 +1193,52 @@ private slots:
         auto *dialog = desktop.window->findChild<QDialog *>("file_search_setup");
         QVERIFY(dialog);
         dialog->findChild<QLineEdit *>("setup_folder")->setText(root);
-        dialog->findChild<QCheckBox *>("setup_ocr")->click();
+        if (!from_empty_search)
+            dialog->findChild<QCheckBox *>("setup_ocr")->click();
         dialog->findChild<QPushButton *>("setup_connect")->click();
+        if (from_empty_search) {
+            auto *window = show_overlay(desktop);
+            QVERIFY(window);
+            auto *quick_input = window->findChild<QLineEdit *>("overlay_search_input");
+            auto *files = window->findChild<QPushButton *>("search_files");
+            auto *enable = window->findChild<QPushButton *>("setup_empty_search");
+            QVERIFY(quick_input && files && enable);
+            files->click();
+            service.set_file_target(file_search_target::ocr);
+            quick_input->setText(input->text());
+            QTRY_VERIFY(enable->isVisible());
+            QTRY_COMPARE(enable->text(), QCoreApplication::translate("Fora.Deck", "Enable OCR for this folder…"));
+            capture_widget(window, "enable-search-ocr.png");
+            // Let Qt activate the modal before dismissing it, as it would for interactive input.
+            const auto setup = [=] { return window->findChild<QDialog *>("file_search_setup"); };
+            QTest::mouseClick(enable, Qt::LeftButton);
+            QTRY_VERIFY(setup() && setup()->isActiveWindow());
+            auto *path = setup()->findChild<QLineEdit *>("setup_folder");
+            auto *recognize = setup()->findChild<QCheckBox *>("setup_ocr");
+            QVERIFY(path && recognize && recognize->isChecked());
+            QCOMPARE(normalized_path(path->text()), normalized_path(root));
+            QVERIFY(!service.files->content_available());
+            path->setText(directory.path());
+            QVERIFY(!recognize->isChecked());
+            QVERIFY(!setup()->findChild<QPushButton *>("setup_connect")->isEnabled());
+            setup()->reject();
+            QTRY_VERIFY(!setup());
+            QVERIFY(window->isVisible());
+            QVERIFY(!service.files->content_available());
+            QCOMPARE(quick_input->text(), "LNK2019");
+            QTest::mouseClick(enable, Qt::LeftButton);
+            QTRY_VERIFY(setup() && setup()->isActiveWindow());
+            QVERIFY(setup()->property("foradeckPluginProtected").toBool());
+            QVERIFY(setup()->findChild<QCheckBox *>("setup_ocr")->isChecked());
+            QVERIFY(!setup()->findChild<QCheckBox *>("setup_documents")->isChecked());
+            setup()->findChild<QPushButton *>("setup_connect")->click();
+            QTRY_VERIFY(!setup());
+            QVERIFY(window->isVisible());
+            QCOMPARE(service.file_target(), file_search_target::ocr);
+            QTRY_COMPARE_WITH_TIMEOUT(window->findChild<SearchResults *>()->result_count(), 3, 30000);
+            QCOMPARE(quick_input->text(), "LNK2019");
+            window->hide();
+        }
         QTRY_VERIFY(service.files->content_available());
         const auto area = service.files->analysis_scope();
         QCOMPARE(area.roots, QStringList{FileManager::saved_path_identity(root)});
@@ -1081,6 +1247,10 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(library->result_count(), 3, 30000);
         QCOMPARE(input->text(), "LNK2019");
         if (!content_ocr::languages().contains("ru")) {
+            // Calendar words, type filters and tags are not words to recognize in an image.
+            for (const auto &filter : {"вчера", "скриншоты за 20 минут", "LNK2019 #работа", "LNK2019 вчера .png"})
+                QCOMPARE(service.empty_search_hint(file_search_target::ocr, filter),
+                         service.empty_search_hint(file_search_target::ocr, "LNK2019"));
             for (const auto target :
                  {file_search_target::ocr, file_search_target::everywhere, file_search_target::content})
                 QTRY_COMPARE(service.empty_search_hint(target, "ошибка"), DesktopService::recognition_status("ошибка"));
@@ -1096,11 +1266,7 @@ private slots:
         capture_widget(desktop.window.get(), "live-ocr-wide.png");
         input->setText("LNK2019 Server");
         QTRY_COMPARE(service.selected_file(), FileManager::saved_path_identity(server));
-        desktop.window->show_overlay();
-        QWidget *overlay = nullptr;
-        for (auto *widget : QApplication::topLevelWidgets())
-            if (widget->objectName() == "search_overlay" && widget->isVisible())
-                overlay = widget;
+        auto *overlay = show_overlay(desktop);
         QVERIFY(overlay);
         auto *quick = overlay->findChild<SearchResults *>();
         auto *quick_input = overlay->findChild<QLineEdit *>("overlay_search_input");

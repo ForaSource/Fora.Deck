@@ -2,8 +2,9 @@
 
 ## Choose where to search
 
-File search starts off. For a folder of screenshots, go to **Settings → File search**, select
-**Selected folders only**, add the folder under **Folders to search recursively** and save.
+File search starts off. Choose **Connect a folder** to [search screenshots](attachments.md#find-and-attach-a-screenshot).
+To manage multiple folders, go to **Settings → File search**, select **Selected folders only**,
+add folders under **Folders to search recursively** and save.
 This mode searches the chosen folders and the folders approved under **Smart search**.
 It does not add other drives, Desktop, Documents or Downloads automatically. Exclusions
 apply to the whole subtree. An individually saved file outside this selection stays in

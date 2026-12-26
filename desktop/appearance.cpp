@@ -553,6 +553,7 @@ void appearance::apply(const QSettings &settings) {
         QTabBar#application_options_tabs::scroller, QTabBar#storage_tabs::scroller { width: 2em; }
         QTabBar#application_options_tabs QToolButton, QTabBar#storage_tabs QToolButton { padding: 0; min-width: 0; min-height: 0; border-radius: 6px; })"
                     R"(
+        QAbstractItemView, QLineEdit { placeholder-text-color: %4; }
         QAbstractItemView { background: %2; border: none; outline: none; selection-background-color: %7; }
         QAbstractItemView::item { padding: 6px; border: 2px solid transparent; border-radius: 8px; }
         QAbstractItemView::item:hover { background: %17; }

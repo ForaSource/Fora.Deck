@@ -172,6 +172,7 @@ public:
                    content_settings analysis = {});
     content_scope analysis_scope() const;
     static QString content_volume(const QString &path);
+    static QString content_phrase(const QString &query);
     static QVector<file_match> merge_content(QVector<file_match> names, QVector<file_match> contents, int limit,
                                              int sort_mode);
     ContentModels *models() const { return model_files; }

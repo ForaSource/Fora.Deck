@@ -159,8 +159,9 @@ containers with the same scene can be placed in the same folder. Run `content_fo
 of a test photo of an airplane to exercise Russian and English queries in both search windows.
 Set `FORADECK_TEST_OCR=1` on a machine with local English OCR to run the synthetic screenshot checks.
 `desktop_file_test screenshot_to_attachment` creates three long filenames with distinct Client, Editor and
-Server errors. A fourth file arrives while the query is visible. Check both search windows, including
-the difference between copying a selected query and copying a local file. Run `file_manager_test` with
+Server errors. A fourth file arrives while the query is visible. The test covers direct OCR consent
+and the action offered after a name search, including cancellation and changing the proposed folder.
+Check both search windows, including the difference between copying a selected query and copying a local file. Run `file_manager_test` with
 `FORADECK_TEST_LARGE_WATCH=1` for the larger watch fixture.
 
 For a native transfer check, open a local draft in a separate application that accepts file URLs.
