@@ -395,7 +395,14 @@ private slots:
         QVERIFY_THROWS_EXCEPTION(std::exception, foradeck::validate_profile(db.get_connection()));
     }
 
+    void migration_data() {
+        QTest::addColumn<bool>("desktop");
+        QTest::newRow("version-one") << false;
+        QTest::newRow("unversioned-desktop") << true;
+    }
+
     void migration() {
+        QFETCH(bool, desktop);
         QTemporaryDir temporary;
         const auto path = temporary.filePath("old.db");
         sqlite3 *raw = nullptr;
@@ -416,6 +423,21 @@ private slots:
             insert.next();
         }
         foradeck::sqlite_execute(raw, "INSERT INTO application_tags VALUES(1,1);");
+        if (desktop)
+            foradeck::sqlite_execute(raw, R"(
+                CREATE TABLE desktop_application(
+                    application_id INTEGER PRIMARY KEY REFERENCES applications(id) ON DELETE CASCADE,
+                    arguments TEXT NOT NULL DEFAULT '',working_directory TEXT NOT NULL DEFAULT '',
+                    favorite INTEGER NOT NULL DEFAULT 0,last_launch INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE desktop_scenario(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL);
+                CREATE TABLE desktop_scenario_step(
+                    scenario_id INTEGER NOT NULL REFERENCES desktop_scenario(id) ON DELETE CASCADE,
+                    position INTEGER NOT NULL,application_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+                    delay_ms INTEGER NOT NULL,enabled INTEGER NOT NULL,PRIMARY KEY(scenario_id,position));
+                INSERT INTO desktop_scenario VALUES(1,'Legacy launch');
+                INSERT INTO desktop_scenario_step VALUES(1,0,1,0,1);
+                PRAGMA user_version=0;
+            )");
         connection.reset();
         Database migrated(path);
         QCOMPARE(migrated.schema_version(), foradeck::profile_schema_version);
@@ -423,6 +445,13 @@ private slots:
         QCOMPARE(apps.size(), 1);
         QCOMPARE(apps.front().name, QString("Legacy"));
         QCOMPARE(apps.front().tags, QStringList{"legacy"});
+        const auto workspaces = migrated.read().workspaces;
+        QCOMPARE(workspaces.size(), desktop ? 1 : 0);
+        if (desktop) {
+            QCOMPARE(workspaces.front().name, QString("Legacy launch"));
+            QCOMPARE(workspaces.front().items.front().application_id, 1);
+            QVERIFY(workspaces.front().items.front().launch_profile.isEmpty());
+        }
         foradeck::validate_profile(migrated.get_connection());
     }
     void first_run_survives_upgrade_and_restart() {
@@ -464,6 +493,8 @@ private slots:
         Database current(path);
         QCOMPARE(current.schema_version(), foradeck::profile_schema_version);
         QCOMPARE(current.read().scenarios.size(), 1);
+        QCOMPARE(current.read().workspaces.size(), 1);
+        QCOMPARE(current.read().workspaces.front().name, QString("Existing scenario"));
         QCOMPARE(current.read().applications.size(), 1);
         const auto backups =
             QDir(temporary.path())
@@ -477,6 +508,113 @@ private slots:
         const std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)> backup(raw, sqlite3_close_v2);
         QCOMPARE(foradeck::read_schema_version(raw), 9);
     }
+    void migrate_compatible_scenarios_once() {
+        QTemporaryDir directory;
+        const auto path = directory.filePath("v14.db");
+        const auto prefix = QString(123, 'A');
+        const auto long_name = prefix + QStringLiteral("\U0001f4c1xyz");
+        const auto name = QStringLiteral("Re\u0301union");
+        QVector<scenario_step> steps;
+        qint64 shortcut_id = 0;
+        {
+            Database previous(path);
+            const auto first = previous.save_application(record());
+            auto other = record();
+            other.name = "Second";
+            other.arguments = "--other";
+            const auto second = previous.save_application(other);
+            workspace_item item;
+            item.application_id = first;
+            previous.save_workspace({0, "RÉUNION", {item}});
+            previous.save_workspace({0, long_name, {item}});
+            steps = {{second, 0, true, "profile:Work"}, {first, 0, false, "private"}, {second, 0, true, {}}};
+            shortcut_id = previous.save_scenario({0, name, steps});
+            previous.save_target_shortcut(true, shortcut_id, "Ctrl+Alt+9");
+            previous.save_scenario({0, "réunion", {{first, 0, true, "configured"}}});
+            previous.save_scenario({0, long_name, QVector<scenario_step>(32, {first, 0, true, "normal"})});
+            previous.save_scenario({0, "Too many", QVector<scenario_step>(33, {second, 0, true, {}})});
+            previous.save_scenario({0, "Delay", {{first, 0, true, {}}, {second, 1, true, {}}}});
+            previous.save_scenario({0, "Disabled delay", {{first, 0, true, {}}, {second, 100, false, {}}}});
+            previous.save_scenario({0, "Long profile", {{first, 0, true, "profile:" + QString(1024, 'x')}}});
+            previous.save_scenario({0, "Invalid\nname", {{second, 0, true, {}}}});
+            // Older library cards can contain longer display names than the editor permits.
+            foradeck::SqliteStatement rename(previous.get_connection(), "UPDATE applications SET name=? WHERE id=?;");
+            rename.bind(1, QString(254, 'A') + QStringLiteral("\n\U0001f4c1"));
+            rename.bind(2, first);
+            rename.next();
+            foradeck::sqlite_execute(previous.get_connection(), "INSERT INTO desktop_scenario(name) VALUES('Empty');"
+                                                                "PRAGMA user_version=14;");
+        }
+        QVector<workspace_record> retained;
+        {
+            Database upgraded(path);
+            const auto snapshot = upgraded.read();
+            QCOMPARE(snapshot.scenarios.size(), 9);
+            QCOMPARE(snapshot.target_shortcuts.size(), 1);
+            QVERIFY(snapshot.target_shortcuts.front().scenario);
+            QCOMPARE(snapshot.target_shortcuts.front().target_id, shortcut_id);
+            QCOMPARE(snapshot.target_shortcuts.front().sequence, QString("Ctrl+Alt+9"));
+            const auto source = std::ranges::find(snapshot.scenarios, shortcut_id, &scenario_record::id);
+            QVERIFY(source != snapshot.scenarios.end());
+            QCOMPARE(source->steps, steps);
+            const auto &workspaces = snapshot.workspaces;
+            QCOMPARE(workspaces.size(), 5);
+            const auto copy = std::ranges::find(workspaces, name + " (2)", &workspace_record::name);
+            QVERIFY(copy != workspaces.end());
+            QCOMPARE(copy->items.size(), steps.size());
+            for (qsizetype i = 0; i < steps.size(); ++i) {
+                QCOMPARE(copy->items[i].application_id, steps[i].application_id);
+                QCOMPARE(copy->items[i].enabled, steps[i].enabled);
+                QCOMPARE(copy->items[i].launch_profile, steps[i].launch_profile);
+            }
+            QCOMPARE(copy->items.first().display_name, QString("Second"));
+            QCOMPARE(copy->items.at(1).display_name, QString(254, 'A'));
+            const auto next = std::ranges::find(workspaces, QString("réunion (3)"), &workspace_record::name);
+            QVERIFY(next != workspaces.end());
+            QCOMPARE(next->items.first().launch_profile, QString("configured"));
+            const auto large = std::ranges::find(workspaces, prefix + " (2)", &workspace_record::name);
+            QVERIFY(large != workspaces.end());
+            QCOMPARE(large->items.size(), 32);
+            upgraded.remove_workspace(copy->id);
+            retained = upgraded.read().workspaces;
+        }
+        Database reopened(path);
+        QCOMPARE(reopened.read().workspaces, retained);
+        foradeck::validate_profile(reopened.get_connection());
+        QCOMPARE(QDir(directory.path()).entryList({"v14.db.before-schema-v*.bak"}, QDir::Files).size(), 1);
+    }
+
+    void restore_scenarios_from_older_backup() {
+        QTemporaryDir directory;
+        const auto path = directory.filePath("source.db");
+        const auto restored = directory.filePath("restored.db");
+        const auto archive = directory.filePath("old.foradeckprofile");
+        const auto settings = directory.filePath("settings.ini");
+        {
+            Database source(path);
+            const auto app = source.save_application(record());
+            source.save_scenario({0, "Ready", {{app, 0, true, {}}}});
+            source.save_scenario({0, "Delayed", {{app, 500, true, {}}}});
+        }
+        ProfileBackup::create(archive, path, settings);
+        {
+            // Version 15 changes data only. Reproduce the old backup's matching manifest and schema version.
+            Database older(archive);
+            foradeck::sqlite_execute(older.get_connection(), "UPDATE _foradeck_profile_manifest SET schema_version=14;"
+                                                             "PRAGMA user_version=14;");
+        }
+        const auto manifest = ProfileBackup::inspect(archive);
+        QCOMPARE(manifest.schema_version, 14);
+        QCOMPARE(manifest.counts.value("workspace"), 0);
+        QCOMPARE(manifest.counts.value("desktop_scenario"), 2);
+        ProfileBackup::restore(archive, restored, settings, manifest.fingerprint);
+        QCOMPARE(ProfileBackup::inspect(archive).fingerprint, manifest.fingerprint);
+        const auto snapshot = Database(restored).read();
+        QCOMPARE(snapshot.scenarios.size(), 2);
+        QCOMPARE(snapshot.workspaces.size(), 1);
+        QCOMPARE(snapshot.workspaces.front().name, QString("Ready"));
+    }
+
     void workspace_migration_rolls_back_on_table_collision() {
         QTemporaryDir temporary;
         const auto path = temporary.filePath("v9.db");
