@@ -830,7 +830,10 @@ void ArchiveView::confirm_copy() {
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "Confirm file copy"));
     prepare_dialog(dialog, context_for(service, this), {860, 540});
-    auto *layout = new QVBoxLayout(dialog);
+    auto *outer = new QVBoxLayout(dialog);
+    auto *contents = new QWidget;
+    auto *layout = new QVBoxLayout(contents);
+    layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(label(QCoreApplication::translate("Fora.Deck", "New files: %1 · %2")
                                 .arg(results.selected.size())
                                 .arg(results.selected_size()),
@@ -860,6 +863,8 @@ void ArchiveView::confirm_copy() {
     }
     preview->replace(std::move(chosen));
     review->setModel(preview);
+    review->setTabKeyNavigation(false);
+    review->setMinimumHeight(appearance::scaled(service.settings, 128));
     review->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Selected file paths"));
     review->setEditTriggers(QAbstractItemView::NoEditTriggers);
     review->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -874,6 +879,7 @@ void ArchiveView::confirm_copy() {
     layout->addWidget(review, 1);
     auto *paths = new QPlainTextEdit;
     paths->setReadOnly(true);
+    paths->setTabChangesFocus(true);
     paths->setObjectName("archive_confirmation_paths");
     paths->setAccessibleName(review->accessibleName());
     paths->setFixedHeight(appearance::scaled(service.settings, 82));
@@ -895,13 +901,23 @@ void ArchiveView::confirm_copy() {
             "\n" + QCoreApplication::translate("Fora.Deck", "Fora.Deck.json will store the description, relative paths "
                                                             "and checksums. File contents will be placed in Files.");
     }
+    auto *warning = label(note);
+    warning->setObjectName("archive_confirmation_note");
+    layout->insertWidget(1, warning);
     if (operation() != task::compare) {
-        note += "\n" + QCoreApplication::translate("Fora.Deck", "Destination: %1")
-                           .arg(QDir::toNativeSeparators(results.result.target.path));
+        auto destination = QCoreApplication::translate("Fora.Deck", "Destination: %1")
+                               .arg(QDir::toNativeSeparators(results.result.target.path));
         if (operation() == task::resume || results.selected.size() == results.rowCount())
-            note += QCoreApplication::translate("Fora.Deck", " · Folders: %1").arg(results.result.directories.size());
+            destination +=
+                QCoreApplication::translate("Fora.Deck", " · Folders: %1").arg(results.result.directories.size());
+        auto *target_path = new QLineEdit(destination);
+        target_path->setObjectName("archive_confirmation_destination");
+        target_path->setReadOnly(true);
+        target_path->setAccessibleName(destination);
+        target_path->setCursorPosition(0);
+        layout->addWidget(target_path);
     }
-    layout->addWidget(label(note));
+    outer->addWidget(ui_helpers::scroll(contents), 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("Fora.Deck", "Cancel"));
     auto *approve =
@@ -909,7 +925,7 @@ void ArchiveView::confirm_copy() {
     approve->setProperty("primary", true);
     approve->setAutoDefault(false);
     buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
-    layout->addWidget(buttons);
+    outer->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     connect(buttons, &QDialogButtonBox::accepted, dialog,
             [this, dialog, when = results.result.checked, rows = results.selected] {
@@ -1081,6 +1097,7 @@ ArchiveView::ArchiveView(DesktopService &service, QWidget *parent) : QWidget(par
     filtered.setSourceModel(&results);
     table = new QTableView;
     table->setObjectName("archive_results");
+    table->setTabKeyNavigation(false);
     table->setAccessibleName(QCoreApplication::translate("Fora.Deck", "File comparison"));
     table->setModel(&filtered);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -1103,6 +1120,7 @@ ArchiveView::ArchiveView(DesktopService &service, QWidget *parent) : QWidget(par
     layout->addWidget(table, 1);
     selected_item = new QPlainTextEdit;
     selected_item->setReadOnly(true);
+    selected_item->setTabChangesFocus(true);
     selected_item->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Selected file details"));
     selected_item->setFixedHeight(appearance::scaled(service.settings, 92));
     layout->addWidget(selected_item);

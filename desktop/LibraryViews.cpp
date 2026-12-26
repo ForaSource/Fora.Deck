@@ -62,6 +62,7 @@
 #include "SearchResults.h"
 #include "SearchTools.h"
 #include "SelectionButton.h"
+#include "system_monitor.h"
 #include "UiHelpers.h"
 #include "usage_charts.h"
 #include "WorkspacesView.h"
@@ -1196,11 +1197,11 @@ QWidget *search_bar(const ui_context &context, QWidget *const parent) {
     });
     QObject::connect(context.actions.value("focus_search"), &QAction::triggered, search, [=] {
         if (service->section() == "system_monitor") {
-            if (auto *filter = widget->window()->findChild<QLineEdit *>("monitor_filter")) {
+            if (auto *filter = SystemMonitor::for_service(*service).visible_filter()) {
                 filter->setFocus();
                 filter->selectAll();
-                return;
             }
+            return;
         }
         reveal_search();
         search->setFocus();

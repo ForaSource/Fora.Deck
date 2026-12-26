@@ -7,6 +7,7 @@
 #include <QObject>
 
 class DesktopService;
+class QLineEdit;
 class QWidget;
 class WorkspaceWindowBackend;
 
@@ -19,6 +20,7 @@ public:
     ~SystemMonitor() override;
 
     QWidget *create_page(QWidget *parent);
+    QLineEdit *visible_filter() const;
     bool set_history_minutes(int minutes);
     void set_observing(bool enabled);
     void refresh(bool include_windows = false);

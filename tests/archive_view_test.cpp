@@ -35,6 +35,17 @@ void capture(QWidget *widget, const QString &name) {
     if (!directory.isEmpty())
         QVERIFY(widget->grab().save(QDir(directory).filePath("archive-" + name + ".png")));
 }
+void verify_table_navigation(QTableView *table) {
+    QTRY_VERIFY(table->viewport()->height() >= table->rowHeight(0));
+    table->setFocus();
+    QTRY_VERIFY(table->hasFocus());
+    QTest::keyClick(table, Qt::Key_Tab);
+    QTRY_VERIFY(!table->hasFocus());
+    auto *next = table->window()->focusWidget();
+    QVERIFY(next && next->isVisible());
+    QTest::keyClick(next, Qt::Key_Backtab);
+    QTRY_VERIFY(table->hasFocus());
+}
 void apply_test_theme(DesktopService &service) {
     service.settings.setValue("appearance/theme", qEnvironmentVariable("FORADECK_TEST_THEME", "dark"));
     const auto scale = qEnvironmentVariableIntValue("FORADECK_TEST_SCALE");
@@ -103,7 +114,11 @@ private slots:
         QCOMPARE(row.data(Qt::CheckStateRole).toInt(), int(Qt::Checked));
         QVERIFY(table->model()->setData(row, Qt::Unchecked, Qt::CheckStateRole));
         QVERIFY(!copy->isEnabled());
-        QVERIFY(table->model()->setData(row, Qt::Checked, Qt::CheckStateRole));
+        table->setCurrentIndex(row);
+        table->setFocus();
+        QTest::keyClick(table, Qt::Key_Space);
+        QVERIFY(copy->isEnabled());
+        verify_table_navigation(table);
         copy->click();
         QPointer<QDialog> confirmation(page->findChild<QDialog *>("confirm_archive_copy"));
         QVERIFY(confirmation && confirmation->isVisible());
@@ -210,8 +225,16 @@ private slots:
             QVERIFY(dialog && dialog->isVisible());
             auto *review = dialog->findChild<QTableView *>();
             QVERIFY(review && review->model()->rowCount() == 1);
+            dialog->resize(dialog->minimumSize());
+            auto *note = dialog->findChild<QLabel *>("archive_confirmation_note");
+            auto *destination = dialog->findChild<QLineEdit *>("archive_confirmation_destination");
+            QVERIFY(note && destination && destination->isReadOnly());
+            QVERIFY(destination->text().contains(QDir::toNativeSeparators(target_field->text())));
+            verify_table_navigation(review);
+            QTRY_VERIFY(note->height() >= note->heightForWidth(note->width()));
             auto *buttons = dialog->findChild<QDialogButtonBox *>();
-            QVERIFY(buttons);
+            QVERIFY(buttons && dialog->rect().contains(buttons->geometry()));
+            QVERIFY(buttons->button(QDialogButtonBox::Cancel)->isDefault());
             buttons->accepted();
             QTRY_VERIFY(check->isEnabled());
             QVERIFY(!copy->isVisible());
@@ -325,7 +348,10 @@ private slots:
         QCOMPARE(dates->rowCount(), 2);
         QCOMPARE(year->currentData().toInt(), 1998);
         QVERIFY(!ocr->isEnabled());
+        dialog->resize(dialog->minimumSize());
+        verify_table_navigation(options);
         tabs->setCurrentIndex(1);
+        verify_table_navigation(dates);
         QVERIFY(details->toPlainText().contains("1998"));
         QVERIFY(!apply->isEnabled());
         year->setCurrentIndex(year->findData(2001));
@@ -333,6 +359,7 @@ private slots:
         year->setCurrentIndex(year->findData(1998));
         options->selectRow(0);
         QVERIFY(apply->isEnabled());
+        QVERIFY(dialog->rect().contains(apply->mapTo(dialog, apply->rect().center())));
         QVERIFY(QDir::fromNativeSeparators(details->toPlainText()).contains(originals));
         capture(dialog, "albums");
         apply->click();

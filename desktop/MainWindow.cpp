@@ -555,8 +555,9 @@ void MainWindow::create_actions() {
             toggle->setChecked(false);
             return;
         }
-        if (auto *search =
-                findChild<QLineEdit *>(service.section() == "system_monitor" ? "monitor_filter" : "search_input"))
+        auto *search = service.section() == "system_monitor" ? SystemMonitor::for_service(service).visible_filter()
+                                                             : findChild<QLineEdit *>("search_input");
+        if (search)
             search->clear();
     });
 }

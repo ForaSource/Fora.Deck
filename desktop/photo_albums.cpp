@@ -74,6 +74,7 @@ QTableWidget *make_table(const QStringList &columns, const QString &name, const 
     table->setAccessibleName(caption);
     table->setHorizontalHeaderLabels(columns);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setTabKeyNavigation(false);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::SingleSelection);
     table->setWordWrap(false);
@@ -267,7 +268,10 @@ public:
         context.settings = &service.settings;
         context.window = parent->window();
         prepare_dialog(this, context, {1000, 700}, {460, 420});
-        auto *layout = new QVBoxLayout(this);
+        auto *outer = new QVBoxLayout(this);
+        auto *contents = new QWidget;
+        auto *layout = new QVBoxLayout(contents);
+        layout->setContentsMargins(0, 0, 0, 0);
         layout->addWidget(label(QCoreApplication::translate(
             "Fora.Deck", "Confirm a year for this comparison only. A visible date may be unrelated to the event. Photo "
                          "metadata and protected folders stay unchanged.")));
@@ -290,6 +294,7 @@ public:
         summary->setObjectName("album_summary");
         layout->addWidget(summary);
         tabs = new QTabWidget;
+        tabs->setMinimumHeight(appearance::scaled(service.settings, 148));
         const auto albums_label = QCoreApplication::translate("Fora.Deck", "Matching albums");
         const auto dates_label = QCoreApplication::translate("Fora.Deck", "Date sources");
         options = make_table({QCoreApplication::translate("Fora.Deck", "Existing album"),
@@ -311,8 +316,10 @@ public:
         details->setObjectName("album_details");
         details->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Selected album or photo details"));
         details->setReadOnly(true);
+        details->setTabChangesFocus(true);
         details->setFixedHeight(appearance::scaled(service.settings, 134));
         layout->addWidget(details);
+        outer->addWidget(ui_helpers::scroll(contents), 1);
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
         buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("Fora.Deck", "Cancel"));
         accept_album = buttons->addButton(QCoreApplication::translate("Fora.Deck", "Confirm and use album"),
@@ -320,7 +327,7 @@ public:
         accept_album->setObjectName("album_apply");
         accept_album->setProperty("primary", true);
         buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
-        layout->addWidget(buttons);
+        outer->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
         connect(buttons, &QDialogButtonBox::accepted, this, [this] {
             const auto row = options->currentRow();

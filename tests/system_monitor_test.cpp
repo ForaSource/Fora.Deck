@@ -453,6 +453,7 @@ private slots:
         alias.name = "Another shortcut";
         service.model.replace({record, alias});
         auto &monitor = SystemMonitor::for_service(service);
+        QVERIFY(!monitor.visible_filter());
         auto *panel = monitor.create_page(&test.main);
         test.main.setCentralWidget(panel);
         test.main.resize(900, 650);
@@ -467,6 +468,12 @@ private slots:
         QVERIFY(manage && toggle && pause && clear && exclude && apps && periods);
         manage->click();
         QTRY_VERIFY(toggle->isVisible());
+        QCOMPARE(monitor.visible_filter(), panel->findChild<QLineEdit *>("observation_filter"));
+        periods->setFocus();
+        QTRY_VERIFY(periods->hasFocus());
+        QTest::keyClick(periods, Qt::Key_Tab);
+        QTRY_VERIFY(manage->hasFocus());
+        QTRY_VERIFY(!manage->visibleRegion().isEmpty());
         QCOMPARE(apps->topLevelItemCount(), 1);
         QVERIFY(!pause->isVisible());
         QCOMPARE(periods->topLevelItemCount(), 0);
@@ -502,6 +509,9 @@ private slots:
         QVERIFY(!pause->isVisible());
         manage->click();
         QTRY_VERIFY(panel->findChild<QTreeWidget *>("monitor_table")->isVisible());
+        QCOMPARE(monitor.visible_filter(), panel->findChild<QLineEdit *>("monitor_filter"));
+        test.main.hide();
+        QVERIFY(!monitor.visible_filter());
         QVERIFY(!monitor.set_history_minutes(-1));
     }
 
@@ -654,6 +664,41 @@ private slots:
         QVERIFY(!power->isChecked() && !power->isVisible() && !cpu->isVisible() && memory->isVisible());
         charts.set_system(buffer, 0, true, false, false);
         QVERIFY(!charts.isVisible());
+    }
+
+    void system_charts_wrap_and_follow_keyboard_focus() {
+        fixture test;
+        DesktopService service(nullptr, test.directory.path(), test.path);
+        QTRY_VERIFY(service.is_ready());
+        service.settings.setValue("appearance/text_scale", 130);
+        appearance::apply(service.settings);
+        auto *panel = SystemMonitor::for_service(service).create_page(&test.main);
+        test.main.setCentralWidget(panel);
+        test.main.resize(383, 518);
+        test.main.show();
+        auto *cpu = panel->findChild<QAbstractButton *>("monitor_cpu_chart");
+        auto *memory = panel->findChild<QAbstractButton *>("monitor_memory_chart");
+        QVERIFY(cpu && memory);
+        auto *charts = cpu->parentWidget();
+        QTRY_VERIFY(memory->y() > cpu->geometry().bottom());
+        QTRY_VERIFY(charts->rect().contains(memory->geometry()));
+        cpu->setFocus();
+        QTRY_VERIFY(cpu->hasFocus() && !cpu->visibleRegion().isEmpty());
+        QTest::keyClick(cpu, Qt::Key_Tab);
+        QTRY_VERIFY(memory->hasFocus() && !memory->visibleRegion().isEmpty());
+        QTest::keyClick(memory, Qt::Key_Space);
+        QTRY_VERIFY(memory->isChecked() && !cpu->isVisible());
+        QTRY_COMPARE(memory->height(), memory->sizeHint().height());
+        QTRY_VERIFY(charts->rect().contains(memory->geometry()) && !memory->visibleRegion().isEmpty());
+        QTest::keyClick(memory, Qt::Key_Space);
+        QTRY_VERIFY(!memory->isChecked() && cpu->isVisible());
+        QTest::keyClick(memory, Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_VERIFY(cpu->hasFocus() && !cpu->visibleRegion().isEmpty());
+        test.main.resize(1200, 800);
+        QTRY_COMPARE(memory->y(), cpu->y());
+        QTRY_COMPARE(charts->height(), cpu->sizeHint().height());
+        QVERIFY(charts->rect().contains(memory->geometry()));
+        QVERIFY(!cpu->geometry().intersects(memory->geometry()));
     }
 
     void empty_catalog_live_history_and_page() {

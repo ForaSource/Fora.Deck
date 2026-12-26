@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <atomic>
 #include <limits>
+#include <QApplication>
 #include <QCache>
 #include <QComboBox>
 #include <QDateTime>
@@ -1412,6 +1413,14 @@ public:
     }
 };
 
+QLineEdit *SystemMonitor::visible_filter() const {
+    if (!state->panel || !state->panel->isVisible())
+        return nullptr;
+    auto *filter =
+        state->panel->findChild<QLineEdit *>(state->showing_history ? "observation_filter" : "monitor_filter");
+    return filter && filter->isVisible() ? filter : nullptr;
+}
+
 QWidget *SystemMonitor::create_page(QWidget *parent) {
     if (state->panel)
         return state->panel;
@@ -1420,7 +1429,11 @@ QWidget *SystemMonitor::create_page(QWidget *parent) {
     contents->setAutoFillBackground(false);
     page->viewport()->setAutoFillBackground(false);
     page->setParent(parent);
-    page->setFocusProxy(contents->findChild<QLineEdit *>("monitor_filter"));
+    page->setFocusPolicy(Qt::NoFocus);
+    connect(qApp, &QApplication::focusChanged, page, [page, contents](QWidget *, QWidget *current) {
+        if (current && current->isVisible() && contents->isAncestorOf(current))
+            page->ensureWidgetVisible(current, 4, 4);
+    });
     state->panel = page;
     connect(page, &QObject::destroyed, this, [this] {
         state->panel.clear();

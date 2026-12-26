@@ -129,6 +129,10 @@ private slots:
         add->click();
         QCOMPARE(service.attachments->size(), 1);
         capture(window, "overview.png");
+        recent->setMaximumWidth(340);
+        QTRY_VERIFY(recent->width() <= 340);
+        QTRY_VERIFY(recent->columnWidth(0) >= recent->fontMetrics().horizontalAdvance("current.pdf") + 24);
+        recent->setMaximumWidth(QWIDGETSIZE_MAX);
         service.clear_recent();
         QTRY_VERIFY(!recent->isVisible());
         QVERIFY(QDir().rename(reference, reference + "-unplugged"));

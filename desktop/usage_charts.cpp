@@ -295,7 +295,8 @@ UsageCharts::UsageCharts(scope source, QWidget *parent) : QWidget(parent), compa
             row->addWidget(chart, 1);
         setLayout(row);
     }
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    // The system toolbar can wrap onto multiple rows, each as tall as one chart.
+    setSizePolicy(QSizePolicy::Expanding, compact ? QSizePolicy::Fixed : QSizePolicy::Preferred);
 }
 
 void UsageCharts::arrange() {

@@ -1,6 +1,7 @@
 #include <QFutureWatcher>
 #include <QHeaderView>
 #include <QHideEvent>
+#include <QScrollBar>
 #include <QShowEvent>
 #include <QtConcurrentRun>
 #include <QTreeWidget>
@@ -96,7 +97,7 @@ class Overview final : public QWidget {
                 files->setFixedHeight(
                     files->header()->sizeHint().height() +
                     (qMax(files->fontMetrics().height() + 8, files->sizeHintForRow(0)) * files->topLevelItemCount()) +
-                    8);
+                    files->horizontalScrollBar()->sizeHint().height() + 8);
             },
             generation, service.catalog().file_usage, {}, false, 5, 0, file_search_target::recent);
     }
@@ -232,6 +233,8 @@ public:
         files->setAccessibleName(tr("Recent files"));
         files->setRootIsDecorated(false);
         files->setHeaderLabels({tr("Name"), tr("Folder"), tr("Last activity")});
+        files->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+        files->header()->setMinimumSectionSize(appearance::scaled(service.settings, 160));
         files->header()->setStretchLastSection(false);
         files->header()->setSectionResizeMode(0, QHeaderView::Stretch);
         files->header()->setSectionResizeMode(1, QHeaderView::Interactive);
