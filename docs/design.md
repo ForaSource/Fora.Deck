@@ -8,8 +8,10 @@ that every screen has passed visual acceptance on every desktop environment.
 ## Layout and hierarchy
 
 The full library places navigation and tags on the left, search above the main
-list or compact cards, and details for the selected application on the right. Both views share the same
-model, filtering, sorting and selection. Related rows share
+list or compact cards, and details for the selected application on the right. On small screens with
+large text, the navigation button switches between the sidebar and the current page. The saved
+pane widths apply again when both fit. The list and card views share the same model,
+filtering, sorting and selection. Related rows share
 a surface; spacing and thin dividers separate groups. Primary launch actions use
 coral and placement for emphasis. In the inspector, launch precedes tags and technical details;
 browser launch-profile controls stay next to it. Removal is separated from the other actions.
@@ -22,8 +24,9 @@ message, with text describing the state.
 
 When file search is enabled and selected, the main Files workspace replaces the application
 list with a file-only workspace that fills the available height. Files reuse the application row/card delegate,
-header spacing, tag chips and selection treatment. A count, sorting and list/cards controls sit above the results;
-keyboard hints and file actions sit below. The last column identifies the containing folder.
+header spacing, tag chips and selection treatment. The count, sort order, view switch and file menu
+sit above the results. Actions for the selection appear below. When space permits, the list also
+shows tags, the date each file was added and the containing folder. The filename includes the extension.
 The details pane keeps its width when switching between applications and files, preserving the search layout.
 Selected files show their type, size, modification date, tags, path and default opening application, with a small
 application icon when available. The same inspector covers saved files; **Details** opens it in a dialog on narrow windows.

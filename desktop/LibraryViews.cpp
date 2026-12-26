@@ -1406,6 +1406,7 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
     refresh_sort_icons();
     header->addWidget(sort);
     auto *presentation = search_choice();
+    presentation->setObjectName("file_view_mode");
     presentation->addItems(
         {QCoreApplication::translate("Fora.Deck", "List"), QCoreApplication::translate("Fora.Deck", "Cards")});
     presentation->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Library view"));
@@ -1494,11 +1495,17 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
     stack->addWidget(view);
     stack->addWidget(cards);
     root->addLayout(stack, 1);
+    auto *area = scrollable_results(widget, view, cards);
+    // A wrapped toolbar can make the vertical scrollbar appear. Derive the
+    // breakpoints from the outer area so that the scrollbar cannot undo them.
+    const auto toolbar_width = [area] {
+        return area->maximumViewportSize().width() - area->verticalScrollBar()->sizeHint().width();
+    };
     const auto update_count = [=] {
         const auto value = QString::number(view->result_count());
-        const int minimum =
-            heading->sizeHint().width() + count->fontMetrics().horizontalAdvance(value) + sort->sizeHint().width() + 16;
-        const bool full = widget->width() >= minimum;
+        const int minimum = heading->sizeHint().width() + count->fontMetrics().horizontalAdvance(value) +
+                            sort->sizeHint().width() + presentation->sizeHint().width() + 3 * header->spacing();
+        const bool full = toolbar_width() >= minimum;
         heading->setVisible(full);
         count->setText(full ? value : heading->text() + " · " + value);
     };
@@ -1556,7 +1563,7 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
     QObject::connect(service->files, &FileManager::status_changed, status,
                      [=] { status->setText(service->files->status()); });
     const auto fit_controls = [=] {
-        const int width = widget->width();
+        const int width = toolbar_width();
         const int unit = qMax(1, widget->fontMetrics().height());
         hint->setVisible(width > unit * 41);
         const auto *panel = widget->window()->findChild<QWidget *>("details");
@@ -1585,7 +1592,7 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
     apply_plugin_region(
         service, "file_workspace", widget,
         {{"toolbar", header}, {"results", stack}, {"footer", footer}, {"status", root->itemAt(root->indexOf(status))}});
-    return scrollable_results(widget, view, cards);
+    return area;
 }
 
 QWidget *library(const ui_context &context, QWidget *const parent) {

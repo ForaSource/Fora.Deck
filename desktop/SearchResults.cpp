@@ -1455,6 +1455,9 @@ void SearchResults::show_actions() {
 }
 
 bool SearchResults::eventFilter(QObject *const object, QEvent *const event) {
+    if (file_workspace && event->type() == QEvent::Resize && object != this && object != &input &&
+        object == active_view())
+        emit layout_changed();
     if (search_active && files_enabled && (object == &input || object == active_view()) &&
         (event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride)) {
         const auto *key = static_cast<QKeyEvent *>(event);

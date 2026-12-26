@@ -351,8 +351,9 @@ private slots:
         emit desktop.service->appearance_changed();
         desktop.service->navigate("plugins");
         auto *navigation = desktop.window->findChild<QScrollArea *>("navigation");
+        auto *toggle = desktop.window->findChild<QPushButton *>("navigation_toggle");
         auto *page = desktop.window->findChild<QWidget *>("plugins_page");
-        QVERIFY(navigation && page);
+        QVERIFY(navigation && toggle && page);
         auto *brand = navigation->findChild<QLabel *>("brand_wordmark");
         auto *tabs = page->findChild<QTabBar *>("application_options_tabs");
         auto *reload = page->findChild<QPushButton *>("refresh_plugins");
@@ -362,7 +363,16 @@ private slots:
             desktop.window->resize(size);
             desktop.service->notify("Plugin notification");
             QCoreApplication::processEvents();
+            QVERIFY(page->isVisible());
             capture_widget(desktop.window.get(), "plugins-" + QString::number(size.width()) + ".png");
+            if (toggle->isVisible()) {
+                QVERIFY(!navigation->isVisible());
+                toggle->click();
+                QTRY_VERIFY(!page->isVisible());
+                QCoreApplication::processEvents();
+                capture_widget(desktop.window.get(), "navigation-" + QString::number(size.width()) + ".png");
+            }
+            QTRY_VERIFY(navigation->isVisible());
             QVERIFY(brand->height() >= brand->minimumSizeHint().height());
             QCOMPARE(navigation->horizontalScrollBar()->maximum(), 0);
             QVERIFY(navigation->verticalScrollBar()->maximum() > 0);
@@ -375,6 +385,11 @@ private slots:
                 bottom = button->geometry().bottom();
             }
             QVERIFY(navigation->findChild<QLineEdit *>()->y() > bottom);
+            if (toggle->isChecked()) {
+                toggle->click();
+                QCoreApplication::processEvents();
+            }
+            QTRY_VERIFY(page->isVisible());
             QVERIFY(!reload->geometry().intersects(add->geometry()));
             QVERIFY(tabs->y() > qMax(reload->geometry().bottom(), add->geometry().bottom()));
         }
@@ -3768,6 +3783,12 @@ private slots:
         QVERIFY(splitter);
         auto *navigation = qobject_cast<QScrollArea *>(splitter->widget(0));
         QVERIFY(navigation);
+        auto *toggle = desktop.window->findChild<QPushButton *>("navigation_toggle");
+        QVERIFY(toggle);
+        const auto open_navigation = [=] {
+            if (toggle->isVisible() && !toggle->isChecked())
+                toggle->click();
+        };
         const auto buttons = navigation->widget()->findChildren<QPushButton *>();
         const auto workspaces = std::ranges::find_if(buttons, [](const auto *button) {
             return button->property("navigation_section").toString() == "workspaces";
@@ -3789,6 +3810,8 @@ private slots:
             emit desktop.service->appearance_changed();
             desktop.window->resize(960, 640);
             desktop.service->navigate("files");
+            open_navigation();
+            QTRY_VERIFY(navigation->isVisible());
             QTRY_COMPARE_WITH_TIMEOUT(navigation->horizontalScrollBar()->maximum(), 0, 1000);
             for (auto *button : {*workspaces, *tutorial})
                 QVERIFY(button->width() >= button->sizeHint().width());
@@ -3815,6 +3838,8 @@ private slots:
             QTRY_COMPARE(navigation->width(), appearance::scaled(desktop.service->settings, 270));
             desktop.window->resize(1010, 690);
             for (auto *button : {*workspaces, *library}) {
+                open_navigation();
+                QTRY_VERIFY(button->isVisible());
                 QCOMPARE(button->toolTip(), button->text());
                 button->setFocus(Qt::TabFocusReason);
                 QTest::keyClick(button, Qt::Key_Space);

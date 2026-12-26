@@ -7791,7 +7791,7 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
     </message>
     <message>
         <source>Add to attachments</source>
-        <translation>Добавить во вложения</translation>
+        <translation>Во вложения</translation>
     </message>
     <message>
         <source>Zoom to match</source>

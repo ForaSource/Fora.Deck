@@ -82,6 +82,23 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
     auto *root = new QHBoxLayout(widget);
     root->setContentsMargins(16, 8, 16, 16);
     root->setSpacing(0);
+    auto *toggle = button({}, "quiet", "list");
+    toggle->setObjectName("navigation_toggle");
+    toggle->setProperty("icon_only", true);
+    toggle->setCheckable(true);
+    toggle->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Navigation"));
+    toggle->setToolTip(toggle->accessibleName());
+    QObject::connect(toggle, &QPushButton::toggled, toggle, [toggle](bool open) {
+        const auto icon = open ? QStringLiteral("x") : QStringLiteral("list");
+        toggle->setProperty("appearance_icon", icon);
+        toggle->setIcon(appearance::icon(icon, toggle->palette().color(QPalette::PlaceholderText)));
+        toggle->setToolTip(open ? QCoreApplication::translate("Fora.Deck", "Back") : toggle->accessibleName());
+    });
+    toggle->hide();
+    root->addWidget(toggle, 0, Qt::AlignTop);
+    const auto close_navigation = [toggle] { toggle->setChecked(false); };
+    QObject::connect(service, &DesktopService::navigation_changed, toggle, close_navigation);
+    QObject::connect(context.actions.value("focus_search"), &QAction::triggered, toggle, close_navigation);
     auto *navigation = context.registry->create("navigation", context, widget);
     auto *center = new QFrame(widget);
     center->setObjectName("library_workspace");
@@ -93,7 +110,7 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
     auto *search_gap = new QSpacerItem(0, 20, QSizePolicy::Minimum, QSizePolicy::Fixed);
     body->addSpacerItem(search_gap);
     // Attach the containers before populating them so each child inherits the final style only once.
-    auto *splitter = new LibrarySplitter(*context.settings, navigation, center, widget, [service] {
+    auto *splitter = new LibrarySplitter(*context.settings, *toggle, navigation, center, widget, [service] {
         return !service->profile_busy() && !service->restart_required();
     });
     root->addWidget(splitter);
@@ -527,6 +544,10 @@ void MainWindow::create_actions() {
     escape->setShortcut(QKeySequence(Qt::Key_Escape));
     addAction(escape);
     connect(escape, &QAction::triggered, this, [this] {
+        if (auto *toggle = findChild<QPushButton *>("navigation_toggle"); toggle && toggle->isChecked()) {
+            toggle->setChecked(false);
+            return;
+        }
         if (auto *search =
                 findChild<QLineEdit *>(service.section() == "system_monitor" ? "monitor_filter" : "search_input"))
             search->clear();

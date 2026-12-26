@@ -30,6 +30,8 @@ Use **Organizer** to [save searches, check a list and review reports](organizer.
 **Running applications** and **System activity** cover current processes and optional history.
 **Scenarios** and **Workspaces** remain available beside the tools for managing files.
 Settings and help are at the bottom of the navigation pane.
+When the window is too narrow for the current text size, choose the **Navigation** button in the upper left.
+Choose a section or press **Esc** to return to the current search. A wider window restores the sidebar.
 
 ## Application search
 
@@ -47,7 +49,6 @@ Review the suggested name and target in the editor, then click **Add**.
 Open **More options** for **Launch settings**, including launch arguments and a shortcut key, or choose a target such as a Steam game.
 Use **In the library** to set tags, favorites, or search aliases.
 Choose **Library actions** (…) → **Find installed applications** to start discovery.
-Settings and quick help are at the bottom of navigation.
 Right-click a sidebar tag to choose its **Icon** or **Color**. These choices are saved in the current profile.
 The details pane shows **Opens via Fora.Deck**, the last opening in local time, the global hotkey and aliases.
 Switching to an existing window can also count as an opening. [Process observations](monitoring.md) have a

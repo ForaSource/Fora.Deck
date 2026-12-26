@@ -166,6 +166,98 @@ private slots:
                                          FileManager::saved_path_identity(folder.filePath("second"))}));
     }
 
+    void file_toolbar_stays_stable_when_scrolling_and_switching_views() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.enable_file_search();
+        const auto path = desktop.file("toolbar-size.txt", "notes");
+        QVERIFY(!path.isEmpty());
+        service.files->save_files({path}, &service, [](const auto &result) { QCOMPARE(result.added.size(), 1); });
+        QTRY_VERIFY(!service.profile_busy());
+        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *area = desktop.window->findChild<QScrollArea *>("file_workspace");
+        auto *view = desktop.window->findChild<SearchResults *>("file_list");
+        auto *cards = desktop.window->findChild<QListView *>("file_cards");
+        auto *save = desktop.window->findChild<QPushButton *>("save_search");
+        QVERIFY(input && area && view && cards && save);
+        input->setText("toolbar-size.txt");
+        QTRY_COMPARE(view->result_count(), 1);
+        auto *presentation = area->findChild<QComboBox *>("file_view_mode");
+        QVERIFY(presentation);
+        const int threshold = area->widget()->fontMetrics().height() * 31;
+        const int bar = area->verticalScrollBar()->sizeHint().width();
+        // Showing a scrollbar used to change the toolbar, triggering another
+        // resize from inside QScrollArea's height-for-width calculation.
+        area->setFixedSize(threshold + bar / 2, 1200);
+        QTRY_VERIFY(!area->verticalScrollBar()->isVisible());
+        QVERIFY(!save->accessibleName().isEmpty());
+        const auto label = save->text();
+        area->setFixedHeight(160);
+        QTRY_VERIFY(area->verticalScrollBar()->isVisible());
+        QCOMPARE(save->text(), label);
+        presentation->setCurrentIndex(1);
+        QTRY_VERIFY(cards->isVisible());
+        area->setFixedSize(threshold + bar + 150, 750);
+        QTRY_VERIFY(!save->text().isEmpty());
+        area->setFixedWidth(threshold - 50);
+        QTRY_VERIFY(save->text().isEmpty());
+        QCOMPARE(service.selected_file(), FileManager::saved_path_identity(path));
+    }
+
+    void narrow_navigation_preserves_file_search_and_saved_pane_width() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        service.settings.setValue("appearance/text_scale", 200);
+        service.settings.setValue("window/navigation_width", 270);
+        emit service.appearance_changed();
+        desktop.window->setMinimumSize(720, 600);
+        desktop.window->resize(780, 700);
+        desktop.enable_file_search();
+        const auto path = desktop.file("narrow-search.txt", "notes");
+        QVERIFY(!path.isEmpty());
+        service.files->save_files({path}, &service, [](const auto &result) { QCOMPARE(result.added.size(), 1); });
+        QTRY_VERIFY(!service.profile_busy());
+        auto *toggle = desktop.window->findChild<QPushButton *>("navigation_toggle");
+        auto *sidebar = desktop.window->findChild<QScrollArea *>("navigation");
+        auto *area = desktop.window->findChild<QScrollArea *>("file_workspace");
+        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *view = desktop.window->findChild<SearchResults *>("file_list");
+        QVERIFY(toggle && sidebar && area && input && view);
+        input->setText("narrow-search.txt");
+        QTRY_COMPARE(view->result_count(), 1);
+        QTRY_VERIFY(toggle->isVisible() && !sidebar->isVisible());
+        QVERIFY(!toggle->accessibleName().isEmpty());
+        QTRY_COMPARE(area->horizontalScrollBar()->maximum(), 0);
+        const auto selected = service.selected_file();
+        QVERIFY(!selected.isEmpty());
+        toggle->setFocus();
+        QTest::keyClick(toggle, Qt::Key_Space);
+        QTRY_VERIFY(sidebar->isVisible() && !area->isVisible());
+        QTest::keyClick(toggle, Qt::Key_Escape);
+        QTRY_VERIFY(!sidebar->isVisible() && area->isVisible());
+        QCOMPARE(input->text(), "narrow-search.txt");
+        QCOMPARE(service.selected_file(), selected);
+        toggle->click();
+        desktop.trigger("focus_search");
+        QTRY_VERIFY(!sidebar->isVisible() && area->isVisible());
+        QCOMPARE(input->text(), "narrow-search.txt");
+        toggle->click();
+        const auto buttons = sidebar->findChildren<QPushButton *>();
+        const auto organizer = std::ranges::find_if(buttons, [](const auto *button) {
+            return button->property("navigation_section").toString() == "organizer";
+        });
+        QVERIFY(organizer != buttons.end());
+        (*organizer)->click();
+        QCOMPARE(service.section(), "organizer");
+        QTRY_VERIFY(!sidebar->isVisible() && !toggle->isChecked());
+        desktop.window->resize(1700, 900);
+        QTRY_VERIFY(!toggle->isVisible() && sidebar->isVisible());
+        QCOMPARE(service.settings.value("window/navigation_width").toInt(), 270);
+        QCOMPARE(sidebar->width(), appearance::scaled(service.settings, 270));
+    }
+
     void hidden_quick_search_does_not_repeat_the_library_file_query() {
         TestDesktop desktop;
         auto &service = *desktop.service;
