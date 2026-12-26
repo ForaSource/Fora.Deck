@@ -1,5 +1,7 @@
+#include <QBuffer>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QNetworkReply>
 #include <QtTest>
 
 #include "UpdateChecker.h"
@@ -15,6 +17,45 @@ bool start_update_installer(const QString &, QString &) {
 }
 
 namespace {
+class ReleaseReply final : public QNetworkReply {
+public:
+    ReleaseReply(const QNetworkRequest &request, QObject *parent) : QNetworkReply(parent) {
+        setRequest(request);
+        setUrl(request.url());
+        open(ReadOnly);
+    }
+    void finish(int status, const QByteArray &body = {}, const QUrl &redirect = {}) {
+        response.setData(body);
+        response.open(ReadOnly);
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, status);
+        setAttribute(QNetworkRequest::RedirectionTargetAttribute, redirect);
+        if (status >= 400)
+            setError(ContentAccessDenied, "rejected");
+        setFinished(true);
+        emit finished();
+    }
+    void abort() override { finish(0); }
+    qint64 bytesAvailable() const override { return response.bytesAvailable() + QNetworkReply::bytesAvailable(); }
+
+private:
+    qint64 readData(char *data, qint64 length) override { return response.read(data, length); }
+    QBuffer response;
+};
+
+class ReleaseNetwork final : public QNetworkAccessManager {
+public:
+    QList<ReleaseReply *> requests;
+    Operation last_operation = UnknownOperation;
+
+private:
+    QNetworkReply *createRequest(Operation operation, const QNetworkRequest &request, QIODevice *) override {
+        last_operation = operation;
+        auto *reply = new ReleaseReply(request, this);
+        requests.append(reply);
+        return reply;
+    }
+};
+
 QJsonObject release(const QString &tag, bool preview = false) {
     return {{"tag_name", tag},
             {"draft", false},
@@ -30,6 +71,98 @@ QByteArray json(const QJsonArray &releases) {
 class UpdateCheckerTest : public QObject {
     Q_OBJECT
 private slots:
+    void stable_rate_limit_uses_anonymous_release_redirect() {
+        QCoreApplication::setApplicationVersion("1.0.0");
+        ReleaseNetwork network;
+        UpdateChecker checker(nullptr, &network);
+        QSignalSpy updates(&checker, &UpdateChecker::update_available);
+        QSignalSpy errors(&checker, &UpdateChecker::failed);
+        checker.check("test_token");
+        QCOMPARE(network.requests.size(), 1);
+        QVERIFY(network.requests.first()->request().hasRawHeader("Authorization"));
+        network.requests.first()->finish(403);
+        QCOMPARE(network.requests.size(), 2);
+        QCOMPARE(network.last_operation, QNetworkAccessManager::HeadOperation);
+        const auto request = network.requests.last()->request();
+        QCOMPARE(request.url(), QUrl("https://github.com/ForaSource/Fora.Deck/releases/latest"));
+        QCOMPARE(request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
+                 int(QNetworkRequest::ManualRedirectPolicy));
+        QVERIFY(!request.hasRawHeader("Authorization"));
+        QVERIFY(checker.is_busy());
+        const QUrl target("https://github.com/ForaSource/Fora.Deck/releases/tag/v1.1.0");
+        network.requests.last()->finish(302, {}, target);
+        QCOMPARE(updates.size(), 1);
+        QVERIFY(errors.isEmpty());
+        QCOMPARE(checker.available_version(), "v1.1.0");
+        QCOMPARE(checker.available_release_url(), target);
+        QVERIFY(!checker.can_install());
+        checker.check("test_token");
+        QCOMPARE(updates.size(), 2);
+        QCOMPARE(network.requests.size(), 2);
+    }
+    void preview_rate_limit_reads_only_entry_links() {
+        QCoreApplication::setApplicationVersion("1.0.0");
+        ReleaseNetwork network;
+        UpdateChecker checker(nullptr, &network);
+        checker.set_channel("preview");
+        checker.check();
+        QCOMPARE(network.requests.size(), 1);
+        network.requests.first()->finish(429);
+        QCOMPARE(network.requests.size(), 2);
+        QCOMPARE(network.last_operation, QNetworkAccessManager::GetOperation);
+        QCOMPARE(network.requests.last()->url(), QUrl("https://github.com/ForaSource/Fora.Deck/releases.atom"));
+        network.requests.last()->finish(200, R"(<feed xmlns='http://www.w3.org/2005/Atom'>
+            <link rel='alternate' href='https://github.com/ForaSource/Fora.Deck/releases/tag/v4.0.0'/>
+            <entry><link rel='alternate' href='https://github.com/ForaSource/Fora.Deck/releases/tag/v1.1.0-rc.2'/>
+              <content><link rel='alternate' href='https://github.com/ForaSource/Fora.Deck/releases/tag/v3.0.0'/></content>
+            </entry>
+            <entry><link rel='alternate' href='https://github.com/ForaSource/Fora.Deck/releases/tag/v1.1.0-rc.11'/></entry>
+            <entry><link rel='alternate' href='https://github.com/ForaSource/Fora.Deck/releases/tag/v1.0.0'/></entry>
+        </feed>)");
+        QCOMPARE(checker.available_version(), "v1.1.0-rc.11");
+        QVERIFY(!checker.is_busy());
+    }
+    void rate_limit_never_downgrades_or_follows_untrusted_redirects() {
+        QCoreApplication::setApplicationVersion("1.1.0");
+        for (const auto &url : {"https://example.org/ForaSource/Fora.Deck/releases/tag/v2.0.0",
+                                "https://github.com/other/Fora.Deck/releases/tag/v2.0.0",
+                                "https://github.com/ForaSource/Fora.Deck/releases/tag/v2.0.0?bad=1",
+                                "/ForaSource/Fora.Deck/releases/tag/v1.0.0"}) {
+            ReleaseNetwork network;
+            UpdateChecker checker(nullptr, &network);
+            QSignalSpy current(&checker, &UpdateChecker::up_to_date);
+            QSignalSpy errors(&checker, &UpdateChecker::failed);
+            checker.check();
+            QCOMPARE(network.requests.size(), 1);
+            network.requests.first()->finish(429);
+            QCOMPARE(network.requests.size(), 2);
+            network.requests.last()->finish(302, {}, QUrl(url));
+            QCOMPARE(current.size(), url[0] == '/' ? 1 : 0);
+            QCOMPARE(errors.size(), url[0] == '/' ? 0 : 1);
+            QVERIFY(checker.available_release_url().isEmpty());
+            QVERIFY(!checker.is_busy());
+            QCOMPARE(network.requests.size(), 2);
+        }
+    }
+    void rate_limit_fallback_does_not_repeat_or_hide_bad_credentials() {
+        QCoreApplication::setApplicationVersion("1.0.0");
+        ReleaseNetwork network;
+        UpdateChecker checker(nullptr, &network);
+        QSignalSpy errors(&checker, &UpdateChecker::failed);
+        checker.check("rejected");
+        QCOMPARE(network.requests.size(), 1);
+        network.requests.last()->finish(401);
+        QCOMPARE(network.requests.size(), 1);
+        QCOMPARE(errors.size(), 1);
+        checker.check();
+        QCOMPARE(network.requests.size(), 2);
+        network.requests.last()->finish(403);
+        QCOMPARE(network.requests.size(), 3);
+        network.requests.last()->finish(429);
+        QCOMPARE(network.requests.size(), 3);
+        QCOMPARE(errors.size(), 2);
+        QVERIFY(!checker.is_busy());
+    }
     void channels() {
         const auto releases =
             json({release("0.7.0"), release("0.8.0-rc.1", true), release("0.8.0-beta.2", true), release("0.6.9")});

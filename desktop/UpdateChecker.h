@@ -33,13 +33,14 @@ private:
     QString update_channel = "stable";
     bool check_authenticated = false;
     bool channel_changing = false;
-    QNetworkAccessManager network;
+    QNetworkAccessManager *network;
     QTimer deadline;
     QNetworkReply *reply = nullptr;
     QByteArray response;
     QByteArray authorization_token;
     QJsonObject latest_release;
     int release_page = 0;
+    bool using_public_fallback = false;
     operation_state state = operation_state::ready;
     request_kind current_request = request_kind::check;
     quint64 request_sequence = 0;
@@ -54,7 +55,7 @@ private:
     QFile installer;
     QCryptographicHash download_hash{QCryptographicHash::Sha256};
     void clear_available_release();
-    void request_releases();
+    void request_releases(bool public_fallback = false);
     void read_response();
     void finish_reply();
     void select_release();
@@ -77,7 +78,7 @@ public:
     static std::optional<int> compare_release_versions(const QString &left, const QString &right);
     QString channel() const { return update_channel; }
     void set_channel(const QString &channel);
-    explicit UpdateChecker(QObject *parent = nullptr);
+    explicit UpdateChecker(QObject *parent = nullptr, QNetworkAccessManager *manager = nullptr);
     ~UpdateChecker() override;
     bool is_busy() const { return state == operation_state::loading; }
     QString available_version() const { return release_tag; }

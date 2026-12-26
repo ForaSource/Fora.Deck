@@ -9,6 +9,7 @@
 #include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QSysInfo>
+#include <QXmlStreamReader>
 
 #include "PlatformIntegration.h"
 #include "UpdateChecker.h"
@@ -84,6 +85,45 @@ bool release_link(const QUrl &url, const QString &tag) {
            url.path() == QString(repository_path) + "tag/" + tag;
 }
 
+void keep_newer_release(QJsonObject &latest, const QJsonObject &candidate) {
+    if (candidate.isEmpty())
+        return;
+    const auto tag = candidate.value("tag_name").toString();
+    if (latest.isEmpty() || *UpdateChecker::compare_release_versions(tag, latest.value("tag_name").toString()) > 0)
+        latest = candidate;
+}
+
+// Public release links carry no verified installer metadata. Only offer the release page.
+QJsonObject public_release(const QUrl &url) {
+    const auto tag = url.fileName();
+    if (!release_link(url, tag) || !parse_version(tag))
+        return {};
+    return {{"tag_name", tag}, {"html_url", url.toString()}};
+}
+
+QJsonObject preview_release(const QByteArray &feed) {
+    QXmlStreamReader xml(feed);
+    QJsonObject latest;
+    constexpr auto atom = u"http://www.w3.org/2005/Atom";
+    if (!xml.readNextStartElement() || xml.name() != u"feed" || xml.namespaceUri() != atom)
+        return {};
+    while (xml.readNextStartElement()) {
+        if (xml.name() != u"entry" || xml.namespaceUri() != atom) {
+            xml.skipCurrentElement();
+            continue;
+        }
+        while (xml.readNextStartElement()) {
+            if (xml.name() == u"link" && xml.namespaceUri() == atom && xml.attributes().value("rel") == u"alternate")
+                keep_newer_release(latest,
+                                   public_release(QUrl(xml.attributes().value("href").toString(), QUrl::StrictMode)));
+            xml.skipCurrentElement();
+        }
+    }
+    while (!xml.atEnd())
+        xml.readNext();
+    return xml.hasError() ? QJsonObject{} : latest;
+}
+
 bool asset_link(const QUrl &url, const QString &tag, const QString &name) {
     return secure_url(url) && url.host() == "github.com" && !url.hasQuery() &&
            url.path() == QString(repository_path) + "download/" + tag + '/' + name;
@@ -157,8 +197,7 @@ UpdateChecker::release_selection UpdateChecker::select_release_page(const QByteA
             result.error = "invalid_release_link";
             break;
         }
-        if (result.release.isEmpty() || *compare_release_versions(tag, result.release.value("tag_name").toString()) > 0)
-            result.release = release;
+        keep_newer_release(result.release, release);
     }
     if (!result.error.isEmpty()) {
         result.release = {};
@@ -193,7 +232,8 @@ void UpdateChecker::set_channel(const QString &channel) {
     emit channel_changed();
 }
 
-UpdateChecker::UpdateChecker(QObject *const parent) : QObject(parent) {
+UpdateChecker::UpdateChecker(QObject *const parent, QNetworkAccessManager *manager)
+    : QObject(parent), network(manager ? manager : new QNetworkAccessManager(this)) {
     qRegisterMetaType<operation_result>();
     deadline.setSingleShot(true);
     connect(&deadline, &QTimer::timeout, this, [this] {
@@ -331,15 +371,27 @@ quint64 UpdateChecker::check(const QString &token) {
     return id;
 }
 
-void UpdateChecker::request_releases() {
+void UpdateChecker::request_releases(const bool public_fallback) {
     response.clear();
-    auto query = request(QUrl(QString("https://api.github.com/repos/ForaSource/Fora.Deck/releases?per_page=100&page=%1")
-                                  .arg(++release_page)));
-    query.setRawHeader("Accept", "application/vnd.github+json");
-    query.setRawHeader("X-GitHub-Api-Version", "2022-11-28");
-    if (!authorization_token.isEmpty())
-        query.setRawHeader("Authorization", "Bearer " + authorization_token);
-    reply = network.get(query);
+    using_public_fallback = public_fallback;
+    if (public_fallback) {
+        authorization_token.clear();
+        // Read GitHub's public release links without spending a REST API request or forwarding credentials.
+        const bool preview = update_channel == "preview";
+        auto query = request(QUrl(preview ? "https://github.com/ForaSource/Fora.Deck/releases.atom"
+                                          : "https://github.com/ForaSource/Fora.Deck/releases/latest"));
+        query.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        reply = preview ? network->get(query) : network->head(query);
+    } else {
+        auto query =
+            request(QUrl(QString("https://api.github.com/repos/ForaSource/Fora.Deck/releases?per_page=100&page=%1")
+                             .arg(++release_page)));
+        query.setRawHeader("Accept", "application/vnd.github+json");
+        query.setRawHeader("X-GitHub-Api-Version", "2022-11-28");
+        if (!authorization_token.isEmpty())
+            query.setRawHeader("Authorization", "Bearer " + authorization_token);
+        reply = network->get(query);
+    }
     reply->setReadBufferSize(256 * 1024);
     connect(reply, &QNetworkReply::redirected, this, [this](const QUrl &) {
         fail(QCoreApplication::translate("Fora.Deck", "GitHub returned an unexpected redirect."),
@@ -397,6 +449,28 @@ void UpdateChecker::finish_reply() {
     const auto status = finished->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const auto network_reason =
         QString("network_error=%1; http_status=%2").arg(static_cast<int>(finished->error())).arg(status);
+    if (current_request == request_kind::check && using_public_fallback) {
+        QJsonObject release;
+        if (finished->error() == QNetworkReply::NoError) {
+            if (update_channel == "preview" && status == 200)
+                release = preview_release(response);
+            else if (update_channel == "stable" &&
+                     (status == 301 || status == 302 || status == 303 || status == 307 || status == 308))
+                release = public_release(
+                    finished->url().resolved(finished->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl()));
+        }
+        if (release.isEmpty()) {
+            fail(
+                QCoreApplication::translate("Fora.Deck", "GitHub has limited update requests. Please try again later."),
+                "public_release_unavailable: " + network_reason);
+            return;
+        }
+        keep_newer_release(latest_release, release);
+        deadline.stop();
+        cache_result();
+        select_release();
+        return;
+    }
     if (current_request == request_kind::check && status == 401) {
         fail(QCoreApplication::translate(
                  "Fora.Deck", "GitHub rejected the personal token. Replace or delete it in the update settings."),
@@ -404,6 +478,10 @@ void UpdateChecker::finish_reply() {
         return;
     }
     if (status == 403 || status == 429) {
+        if (current_request == request_kind::check) {
+            request_releases(true);
+            return;
+        }
         fail(QCoreApplication::translate("Fora.Deck", "GitHub has limited update requests. Please try again later."),
              network_reason);
         return;
@@ -547,7 +625,7 @@ quint64 UpdateChecker::download() {
     emit download_progress(0, installer_size);
     if (request_id != id || !is_busy())
         return id;
-    reply = network.get(request(installer_url));
+    reply = network->get(request(installer_url));
     reply->setReadBufferSize(256 * 1024);
     connect(reply, &QNetworkReply::redirected, this, [this](const QUrl &url) {
         if (download_redirect(url, installer_url))
