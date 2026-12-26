@@ -172,14 +172,19 @@ private slots:
             QCOMPARE(list->result_count(), 0);
             QCOMPARE(quick->result_count(), 0);
         }
-        QVERIFY(connect->isVisible());
-        connect->click();
-        auto *dialog = overlay->findChild<QDialog *>("file_search_setup");
-        QVERIFY(dialog);
-        dialog->reject();
-        QTRY_VERIFY(!overlay->findChild<QDialog *>("file_search_setup"));
-        QCOMPARE(query->text(), input->text());
-        QVERIFY(overlay->isVisible());
+        for (const bool immediate : {true, false}) {
+            QVERIFY(connect->isVisible());
+            connect->click();
+            auto *dialog = overlay->findChild<QDialog *>("file_search_setup");
+            QVERIFY(dialog);
+            if (!immediate)
+                QTRY_VERIFY(dialog->isActiveWindow());
+            dialog->reject();
+            QTRY_VERIFY(!overlay->findChild<QDialog *>("file_search_setup"));
+            QCOMPARE(query->text(), input->text());
+            QVERIFY(overlay->isVisible());
+            QTRY_VERIFY(query->hasFocus());
+        }
     }
 
     void rejected_replacement_clears_the_excerpt_in_both_windows() {

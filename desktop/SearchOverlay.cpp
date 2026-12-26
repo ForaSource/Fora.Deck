@@ -2,6 +2,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCursor>
+#include <QDialog>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QHideEvent>
@@ -437,6 +438,19 @@ bool SearchOverlay::event(QEvent *const event) {
             activation_notice = false;
             notice->dismiss();
         }
+    } else if (event->type() == QEvent::WindowBlocked && isVisible()) {
+        // Qt can clear the active window after a modal closes, even when the dialog was dismissed
+        // before receiving focus. Resume the same query after the pending activation events.
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (dialog && dialog->parentWidget() && dialog->parentWidget()->window() == this)
+            connect(
+                dialog, &QDialog::finished, this,
+                [this] {
+                    if (isVisible() && !QApplication::activeModalWidget() && !QApplication::activePopupWidget() &&
+                        (!QApplication::activeWindow() || isActiveWindow()))
+                        focus_search();
+                },
+                Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
     } else if (event->type() == QEvent::WindowDeactivate && isVisible() && dismiss_on_deactivate) {
         // QWidget::isAncestorOf stops at window boundaries, including child dialogs and menus.
         const auto owned = [this](const QWidget *widget) {
