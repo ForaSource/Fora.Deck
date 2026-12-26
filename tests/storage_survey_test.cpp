@@ -1,5 +1,6 @@
 #include <QFile>
 #include <QProcess>
+#include <QSaveFile>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QStandardPaths>
@@ -152,6 +153,69 @@ private slots:
         QVERIFY(!latest(settings).measured.isValid());
         QVERIFY(!review(settings_path, current, false).previous.isValid());
         QVERIFY(QFileInfo::exists(root + "/four/moved.bin"));
+    }
+
+    void atomic_save_in_a_renamed_folder_data() {
+        QTest::addColumn<int>("extra");
+        QTest::newRow("unchanged allocation") << 0;
+        QTest::newRow("larger replacement") << 512 * 1024;
+    }
+
+    void atomic_save_in_a_renamed_folder() {
+        QFETCH(int, extra);
+        QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("survey");
+        const auto original = root + "/before";
+        const auto renamed = root + "/after";
+        const auto settings = directory.filePath("settings.ini");
+        QVERIFY(QDir().mkpath(original));
+        QVERIFY(create_file(original + "/project.dat", 2 * 1024 * 1024));
+        const auto scope = archive::inspect_folder(root);
+        auto first = measure(scope);
+        QVERIFY(first.ready());
+        first.measured = first.measured.addDays(-8);
+        QVERIFY(review(settings, first, true).saved);
+        QVERIFY(QDir().rename(original, renamed));
+        const auto path = renamed + "/project.dat";
+        QFile input(path);
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        const auto data = input.readAll();
+        input.close();
+        QSaveFile replacement(path);
+        QVERIFY(replacement.open(QIODevice::WriteOnly));
+        QCOMPARE(replacement.write(data), data.size());
+        QCOMPARE(replacement.write(data.constData(), extra), extra);
+        QVERIFY(replacement.commit());
+
+        for (const bool reuse_name : {false, true}) {
+            if (reuse_name) {
+                QVERIFY(QDir().mkpath(original));
+                QVERIFY(create_file(original + "/added.dat", 128 * 1024));
+            }
+            const auto now = measure(scope);
+            QVERIFY(now.ready());
+            QCOMPARE(now.skipped_count, 0);
+            const auto *edited = find_file(now, path);
+            QVERIFY(edited);
+            QVERIFY(edited->revision.identity != first.files.constFirst().revision.identity);
+            const auto increase = edited->allocated - first.files.constFirst().allocated;
+            QVERIFY(extra ? increase > 0 : increase == 0);
+            for (const auto &result : {compare(first, now), review(settings, now, false)}) {
+                QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+                QCOMPARE(result.previous, first.measured);
+                QCOMPARE(result.allocated_change, now.allocated - first.allocated);
+                QCOMPARE(result.unchecked, 0);
+                QCOMPARE(result.growth.size(), int(reuse_name) + int(increase > 0));
+                if (increase > 0)
+                    QVERIFY(result.growth.contains({renamed, increase}));
+                if (reuse_name) {
+                    const auto *added = find_file(now, original + "/added.dat");
+                    QVERIFY(added);
+                    QVERIFY(result.growth.contains({original, added->allocated}));
+                }
+            }
+        }
     }
 
     void cancellation_and_replaced_root() {

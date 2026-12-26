@@ -5,7 +5,9 @@
 ## Choose a drive and a folder
 
 Open **Storage** and choose a local drive. The bar shows the drive's occupied capacity. **Refresh**
-updates the drive list and the total, used and free space reported by the filesystem. Your account
+updates the drive list and the total, used and free space reported by the filesystem. If the measured
+folder has moved, been replaced or become unavailable, refreshing clears its results. Measure
+again to update the file list and folder sizes. Your account
 may have less space available due to quotas or reserved blocks. The system activity graphs measure
 memory separately.
 
@@ -55,7 +57,9 @@ When possible, the baseline is the most recent saved measurement at least seven 
 Otherwise the latest earlier measurement is used. Check both timestamps. The table shows up to
 three folders with the largest net increases in the files directly inside them. A rename or move
 identified within the measured area appears separately. A moved file that grew contributes only its
-size change. Skipped paths and uncertain changes are reported separately. If a folder could not
+size change. When an editor saves a replacement file in a renamed folder, the comparison uses
+the folder's identity to subtract the original file's space from that folder's total growth.
+Skipped paths and uncertain changes are reported separately. If a folder could not
 be listed, its contents remain uncertain across a rename when both measurements identify the
 folder. Older history without directory identifiers can only track these gaps by path.
 

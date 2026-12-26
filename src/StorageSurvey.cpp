@@ -367,13 +367,35 @@ comparison compare(const snapshot &previous, const snapshot &current, const arch
         else
             growth[QFileInfo(item.path).path()] += item.allocated;
     }
+    QHash<QString, qint64> removed;
     for (const auto *old : std::as_const(before)) {
         if (job.stopped())
             return {};
         if (current_gaps.covers(old->path))
             ++result.unchecked;
-        else
-            growth[QFileInfo(old->path).path()] -= old->allocated;
+        else if (!growth.isEmpty())
+            removed[QFileInfo(old->path).path()] += old->allocated;
+    }
+    if (!removed.isEmpty()) {
+        // An atomic save replaces the file ID. Offset the previous allocation
+        // in the same directory even when it moved and its old name was reused.
+        QHash<QByteArray, QString> previous_names;
+        for (const auto &folder : previous.folders) {
+            if (job.stopped())
+                return {};
+            if (!folder.directory_id.isEmpty() && removed.contains(folder.name))
+                previous_names.insert(folder.directory_id, folder.name);
+        }
+        for (const auto &folder : current.folders) {
+            if (job.stopped())
+                return {};
+            const auto prior = previous_names.constFind(folder.directory_id);
+            if (prior != previous_names.cend())
+                growth[folder.name] -= removed.take(*prior);
+        }
+        // Root-level files and older measurements without directory IDs use paths.
+        for (auto it = removed.cbegin(); it != removed.cend(); ++it)
+            growth[it.key()] -= it.value();
     }
     const auto larger_increase = [](const auto &a, const auto &b) {
         return a.second == b.second ? a.first < b.first : a.second > b.second;
@@ -520,7 +542,7 @@ snapshot baseline(sqlite3 *db, const snapshot &current, const archive::control &
                 result.files.size() < maximum_paths);
         result.files.append(std::move(item));
     }
-    if (result.skipped_count || current.skipped_count) {
+    if (result.skipped_count || current.skipped_count || current.folders.size() > 1) {
         SqliteStatement schema(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='folders'");
         if (schema.next()) {
             SqliteStatement folders(db, "SELECT identity,path FROM folders WHERE measurement=?");

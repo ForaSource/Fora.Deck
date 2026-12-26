@@ -8,6 +8,7 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QTabBar>
 #include <QTabWidget>
@@ -18,6 +19,7 @@
 
 #include "DesktopService.h"
 #include "MainWindow.h"
+#include "storage_view.h"
 #include "StorageSurvey.h"
 
 namespace {
@@ -38,6 +40,83 @@ class StorageViewTest final : public QObject {
 
 private slots:
     void initTestCase() { qApp->setStyle("Fusion"); }
+
+    void refresh_validates_the_measured_folder_and_drive() {
+        QTemporaryDir directory(QDir::current().filePath("storage-refresh-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("chosen");
+        const auto profile = directory.filePath("profile");
+        QVERIFY(QDir().mkpath(profile));
+        QVERIFY(QDir().mkpath(root + "/original"));
+        QVERIFY(write_file(root + "/original/setup.msi", 512 * 1024));
+        DesktopService service(nullptr, profile, profile + "/library.sqlite");
+        QTRY_VERIFY(service.is_ready());
+        QMainWindow window;
+        window.setCentralWidget(storage_view(service, &window));
+        window.resize(1152, 840);
+        window.show();
+        auto *drives = window.findChild<QComboBox *>("storage_volumes");
+        auto *usage = window.findChild<QProgressBar *>("storage_usage");
+        auto *scope = window.findChild<QLineEdit *>("storage_folder");
+        auto *start = window.findChild<QPushButton *>("measure_storage");
+        auto *refresh = window.findChild<QPushButton *>("storage_refresh");
+        auto *cleanup = window.findChild<QPushButton *>("storage_cleanup");
+        auto *tabs = window.findChild<QTabWidget *>("storage_results");
+        auto *folders = window.findChild<QTreeWidget *>("storage_folders");
+        QVERIFY(drives && usage && scope && start && refresh && cleanup && tabs && folders);
+        QTRY_VERIFY(drives->count() > 0 && drives->isEnabled());
+        scope->setText(root);
+        start->click();
+        QTRY_VERIFY(tabs->isVisible() && start->isEnabled());
+        QVERIFY(cleanup->isVisible() && cleanup->isEnabled());
+        QCOMPARE(folders->topLevelItemCount(), 1);
+        QVERIFY(folders->topLevelItem(0)->childCount() > 0);
+        QCOMPARE(folders->topLevelItem(0)->child(0)->text(0), QString("original"));
+
+        QVERIFY(QDir().rename(root, directory.filePath("moved")));
+        QVERIFY(QDir().mkpath(root + "/replacement"));
+        QVERIFY(write_file(root + "/replacement/other.msi", 4096));
+        refresh->click();
+        QTRY_VERIFY(refresh->isEnabled());
+        QVERIFY(!tabs->isVisible() && !cleanup->isVisible());
+        QCOMPARE(folders->topLevelItemCount(), 0);
+
+        // Simulate a volume connected after the latest drive inventory.
+        const auto device = archive::inspect_folder(root).volume;
+        const auto index = drives->findData(device);
+        QVERIFY(index >= 0);
+        drives->setItemData(index, QStringLiteral("previous-device"));
+        start->click();
+        QTRY_VERIFY(tabs->isVisible() && start->isEnabled());
+        QCOMPARE(drives->currentData().toString(), device);
+        QVERIFY(usage->isVisible() && !usage->accessibleDescription().isEmpty());
+        QVERIFY(cleanup->isVisible() && cleanup->isEnabled());
+        QCOMPARE(folders->topLevelItemCount(), 1);
+        QVERIFY(folders->topLevelItem(0)->childCount() > 0);
+        QCOMPARE(folders->topLevelItem(0)->child(0)->text(0), QString("replacement"));
+
+        const auto moved = directory.filePath("removed");
+        QVERIFY(QDir().rename(root, moved));
+        start->click();
+        QTRY_VERIFY(start->isEnabled());
+        QVERIFY(!tabs->isVisible() && !cleanup->isVisible());
+        QCOMPARE(folders->topLevelItemCount(), 0);
+        QVERIFY(QDir().rename(moved, root));
+        start->click();
+        QTRY_VERIFY(tabs->isVisible() && start->isEnabled());
+        QVERIFY(cleanup->isVisible() && cleanup->isEnabled());
+#ifndef Q_OS_WIN
+        const auto permissions = QFile::permissions(root);
+        QVERIFY(QFile::setPermissions(root, QFile::WriteOwner | QFile::ExeOwner));
+        const auto restore = qScopeGuard([&] { QFile::setPermissions(root, permissions); });
+        if (!QFileInfo(root).isReadable()) {
+            refresh->click();
+            QTRY_VERIFY(refresh->isEnabled());
+            QVERIFY(!tabs->isVisible() && !cleanup->isVisible());
+            QCOMPARE(folders->topLevelItemCount(), 0);
+        }
+#endif
+    }
 
     void storage_is_independent_and_requires_explicit_consent() {
         QTemporaryDir directory(QDir::current().filePath("storage-view-XXXXXX"));

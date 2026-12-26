@@ -40,9 +40,24 @@ QString when(const QDateTime &date) {
     return QLocale{}.toString(date.toLocalTime(), QLocale::ShortFormat);
 }
 
+bool can_revisit(const archive::folder &root, qint64 created) {
+    if (!current_scope(root, created))
+        return false;
+#ifdef Q_OS_WIN
+    // Attribute access alone does not grant permission to list a directory.
+    std::error_code error;
+    std::filesystem::directory_iterator probe(filesystem_path(root.path), error);
+    return !error;
+#else
+    const QFileInfo info(root.path);
+    return info.isReadable() && info.isExecutable();
+#endif
+}
+
 struct inventory {
     QVector<volume> drives;
     summary last;
+    bool same_folder = true;
 };
 
 struct selection {
@@ -131,6 +146,12 @@ class StorageView final : public QWidget {
         actions();
     }
 
+    void discard_unavailable() {
+        reset();
+        status->setText(QCoreApplication::translate(
+            "Fora.Deck", "The selected folder or drive changed or is unavailable. Choose it again."));
+    }
+
     void show_capacity() {
         const int row = drives->currentIndex();
         bar->setVisible(row >= 0);
@@ -179,13 +200,17 @@ class StorageView final : public QWidget {
             if (current.result.ready() && drives->findData(prior) < 0) {
                 reset();
                 status->setText(tr("The measured drive is unavailable. Reconnect it and measure again."));
-            } else if (!current.result.ready())
+            } else if (current.result.ready() && !result.same_folder)
+                discard_unavailable();
+            else if (!current.result.ready())
                 reset();
             actions();
         });
-        watcher->setFuture(QtConcurrent::run([path = service.settings.fileName()] {
-            return inventory{volumes(), latest(QSettings(path, QSettings::IniFormat))};
-        }));
+        watcher->setFuture(QtConcurrent::run(
+            [path = service.settings.fileName(), root = current.result.root, created = current.result.root_created] {
+                return inventory{volumes(), latest(QSettings(path, QSettings::IniFormat)),
+                                 !root.valid() || can_revisit(root, created)};
+            }));
     }
 
     QString group(const QString &name) const {
@@ -284,6 +309,13 @@ class StorageView final : public QWidget {
             choices[drive].free = result.free;
             choices[drive].available = result.available;
             show_capacity();
+        } else {
+            // A folder can be on a drive connected after this page was opened.
+            // Never pair its survey with the capacity of the previous drive.
+            drives->setCurrentIndex(-1);
+            bar->hide();
+            capacity->clear();
+            load_drives();
         }
         status->setText(tr("Measured %1 · File count %2 · %3")
                             .arg(bytes(result.allocated))
@@ -395,7 +427,10 @@ class StorageView final : public QWidget {
                 return;
             if (!choice.root.valid() ||
                 (!selected_volume.isEmpty() && (!choice.entire_volume || choice.root.volume != selected_volume))) {
-                service.notify(tr("Choose an available local folder."));
+                if (current.result.ready())
+                    discard_unavailable();
+                else
+                    service.notify(tr("Choose an available local folder."));
                 return;
             }
             if (choice.entire_volume &&
