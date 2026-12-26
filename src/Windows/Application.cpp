@@ -3,6 +3,7 @@
 #include <winver.h>
 
 #include <algorithm>
+#include <appmodel.h>
 #include <cstddef>
 #include <cstring>
 #include <cwchar>
@@ -151,11 +152,14 @@ std::uint32_t Application::launch(const std::wstring &arguments, const std::file
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
+#include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QRegularExpression>
 #include <QSet>
 #include <QSettings>
+#include <QVersionNumber>
+#include <QXmlStreamReader>
 #include <shlobj.h>
 #include <shobjidl.h>
 
@@ -404,6 +408,207 @@ app_record read_windows_application(const QString &path, const bool allow_missin
 
 app_record Application::resolve_application(const QString &path) {
     return read_windows_application(path, false);
+}
+
+namespace {
+// A package can contain several apps and helpers, sometimes with the same filename.
+// Only ask Windows about the saved family, never enumerate the protected WindowsApps directory.
+QString package_family(const QString &root) {
+    const auto full_name = QFileInfo(root).fileName().toStdWString();
+    UINT32 length = 0;
+    if (PackageFamilyNameFromFullName(full_name.c_str(), &length, nullptr) != ERROR_INSUFFICIENT_BUFFER || !length)
+        return {};
+    std::vector<wchar_t> family(length);
+    if (PackageFamilyNameFromFullName(full_name.c_str(), &length, family.data()) != ERROR_SUCCESS)
+        return {};
+    return QString::fromWCharArray(family.data());
+}
+
+std::optional<QStringList> registered_package_roots(const QString &family_name) {
+    const auto family = family_name.toStdWString();
+    UINT32 count = 0, length = 0;
+    const auto status = GetPackagesByPackageFamily(family.c_str(), &count, nullptr, &length, nullptr);
+    if (status == ERROR_SUCCESS && !count)
+        return QStringList{};
+    if (status != ERROR_INSUFFICIENT_BUFFER || !count || !length)
+        return std::nullopt;
+    std::vector<PWSTR> names(count);
+    std::vector<wchar_t> buffer(length);
+    if (GetPackagesByPackageFamily(family.c_str(), &count, names.data(), &length, buffer.data()) != ERROR_SUCCESS)
+        return std::nullopt;
+    QStringList roots;
+    for (UINT32 i = 0; i < count; ++i) {
+        const auto name = QString::fromWCharArray(names[i]);
+        // Resource packs and bundles are not alternative installations of the executable.
+        if (!name.contains("__"))
+            continue;
+        UINT32 size = 0;
+        if (GetPackagePathByFullName(names[i], &size, nullptr) != ERROR_INSUFFICIENT_BUFFER || !size)
+            return {};
+        std::vector<wchar_t> path(size);
+        if (GetPackagePathByFullName(names[i], &size, path.data()) != ERROR_SUCCESS)
+            return {};
+        roots.append(QDir::fromNativeSeparators(QString::fromWCharArray(path.data())));
+    }
+    return roots;
+}
+
+QString package_executable(const QString &root, const QString &relative) {
+    const auto exact = QDir(root).filePath(relative);
+    const QFileInfo previous(relative);
+    const auto product = QFileInfo(root).fileName().section('_', 0, 0).section('.', -1);
+    if (previous.completeBaseName().compare(product, Qt::CaseInsensitive) != 0)
+        return exact;
+
+    // An update can leave a forwarding EXE under the product's old name. Prefer the actual
+    // window owner only if the manifest, original directory and binary description all agree.
+    QFile manifest(QDir(root).filePath("AppxManifest.xml"));
+    if (!manifest.open(QIODevice::ReadOnly) || manifest.size() > 4 * 1024 * 1024)
+        return exact;
+    QXmlStreamReader xml(&manifest);
+    QString main;
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (xml.isStartElement() && xml.name() == u"Application" && xml.attributes().value("Id") == u"App")
+            main = QDir::fromNativeSeparators(xml.attributes().value("Executable").toString());
+    }
+    const QFileInfo entry(main);
+    if (xml.hasError() || main.isEmpty() || !entry.isRelative() || !main.endsWith(".exe", Qt::CaseInsensitive) ||
+        main.compare(relative, Qt::CaseInsensitive) == 0 ||
+        entry.path().compare(previous.path(), Qt::CaseInsensitive) != 0)
+        return exact;
+    const auto candidate = QDir(root).filePath(main);
+    try {
+        if (Application::resolve_application(candidate).name.compare(product, Qt::CaseInsensitive) == 0)
+            return candidate;
+    } catch (const std::exception &) {
+        // A missing or unreadable entry does not prove a rename.
+    }
+    return exact;
+}
+
+struct versioned_executable {
+    QString key;
+    QString root;
+    QString path;
+    QVersionNumber version;
+};
+
+std::optional<versioned_executable> versioned_path(const QString &path) {
+    static const QRegularExpression version(R"(/(?:app-|v)?([0-9]{1,9}(?:\.[0-9]{1,9}){2,3})/)",
+                                            QRegularExpression::CaseInsensitiveOption);
+    const auto match = version.match(path);
+    if (!match.hasMatch())
+        return {};
+    const auto start = match.capturedStart(1);
+    const auto end = match.capturedEnd(1);
+    return versioned_executable{path.left(start).toCaseFolded() + QChar::Null + path.mid(end).toCaseFolded(),
+                                path.left(end), path, QVersionNumber::fromString(match.captured(1))};
+}
+}
+
+QVector<path_relocation> Application::windows_updates(const QVector<app_record> &applications,
+                                                      const QVector<app_record> &discovered, QSet<qint64> &pending,
+                                                      const package_lookup &lookup) {
+    QHash<QString, QVector<versioned_executable>> versions;
+    QHash<QString, QStringList> sources;
+    for (const auto &record : discovered) {
+        if (target_kind(record) != "executable" || !record.available ||
+            !record.path.endsWith(".exe", Qt::CaseInsensitive))
+            continue;
+        if (const auto candidate = versioned_path(QDir::cleanPath(QDir::fromNativeSeparators(record.path))))
+            versions[candidate->key].append(*candidate);
+        if (!record.discovery_source.isEmpty() || !record.discovery_sources.isEmpty()) {
+            auto &paths = sources[normalized_path(record.path)];
+            paths.append(record.discovery_sources);
+            if (!record.discovery_source.isEmpty())
+                paths.append(record.discovery_source);
+        }
+    }
+    QHash<QString, std::optional<QStringList>> packages;
+    QVector<path_relocation> changes;
+    for (const auto &app : applications) {
+        if (app.running || app.volume_unavailable || target_kind(app) != "executable" ||
+            !app.path.endsWith(".exe", Qt::CaseInsensitive))
+            continue;
+        const auto path = QDir::cleanPath(QDir::fromNativeSeparators(app.path));
+        const auto package = path.indexOf("/WindowsApps/", 0, Qt::CaseInsensitive);
+        if ((package < 0 && (app.available || versions.isEmpty())) || path.size() < 4 || path.mid(1, 2) != ":/" ||
+            GetDriveTypeW(QDir::toNativeSeparators(path.left(3)).toStdWString().c_str()) != DRIVE_FIXED)
+            continue;
+        const auto native_path = QDir::toNativeSeparators(path).toStdWString();
+        if (GetFileAttributesW(native_path.c_str()) != INVALID_FILE_ATTRIBUTES)
+            continue;
+        const auto error = GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) {
+            pending.insert(app.id);
+            continue;
+        }
+        QString old_root, new_root, replacement;
+        if (package >= 0) {
+            const auto end = path.indexOf('/', package + QStringLiteral("/WindowsApps/").size());
+            if (end < 0)
+                continue;
+            old_root = path.left(end);
+            const auto family = package_family(old_root);
+            if (family.isEmpty())
+                continue;
+            auto cached = packages.find(family);
+            if (cached == packages.end())
+                cached = packages.insert(family, lookup ? lookup(family) : registered_package_roots(family));
+            const auto &roots = cached.value();
+            if (roots && roots->isEmpty())
+                continue;
+            // An inaccessible or ambiguous registration is not evidence of an uninstall.
+            pending.insert(app.id);
+            if (!roots || roots->size() != 1)
+                continue;
+            new_root = roots->front();
+            if (normalized_path(new_root) == normalized_path(old_root) ||
+                normalized_path(QFileInfo(new_root).absolutePath()) !=
+                    normalized_path(QFileInfo(old_root).absolutePath()) ||
+                package_family(new_root).compare(family, Qt::CaseInsensitive) != 0)
+                continue;
+            const auto relative = path.mid(end + 1);
+            if (relative.contains(':') || !QDir::isRelativePath(relative))
+                continue;
+            replacement = package_executable(new_root, relative);
+        } else {
+            const auto old = versioned_path(path);
+            if (!old)
+                continue;
+            old_root = old->root;
+            for (const auto &candidate : versions.value(old->key)) {
+                if (candidate.version <= old->version)
+                    continue;
+                pending.insert(app.id);
+                if (!replacement.isEmpty() && normalized_path(replacement) != normalized_path(candidate.path)) {
+                    replacement.clear();
+                    break;
+                }
+                replacement = candidate.path;
+                new_root = candidate.root;
+            }
+        }
+        if (replacement.isEmpty() || !regular_update_target(replacement))
+            continue;
+        const auto directory = replace_path_root(app.working_directory, old_root, new_root);
+        if (!directory.isEmpty() && !QFileInfo(directory).isDir())
+            continue;
+        changes.append({app.id,
+                        app.name,
+                        app.path,
+                        replacement,
+                        app.working_directory,
+                        directory,
+                        {},
+                        false,
+                        app.configuration_id,
+                        old_root,
+                        new_root,
+                        sources.value(normalized_path(replacement))});
+    }
+    return changes;
 }
 
 discovery_inventory Application::discover(const bool registry, const bool start_menu, const std::atomic_bool &cancelled,

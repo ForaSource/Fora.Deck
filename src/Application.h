@@ -62,6 +62,10 @@ public:
     static app_record with_launch_profile(const app_record &record, const QString &profile);
     static app_record with_arguments(const app_record &record, const QStringList &arguments);
 #ifdef Q_OS_WIN
+    using package_lookup = std::function<std::optional<QStringList>(const QString &family)>;
+    static QVector<path_relocation> windows_updates(const QVector<app_record> &applications,
+                                                    const QVector<app_record> &discovered, QSet<qint64> &pending,
+                                                    const package_lookup &lookup = {});
     static bool windows_aumid_available(const QString &aumid);
     static QStringList windows_steam_roots();
     static bool is_windows_launch_file(const QFileInfo &info);

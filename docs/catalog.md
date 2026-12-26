@@ -56,7 +56,8 @@ Confirmed uninstall removal supports undo and does not prevent a later reinstall
 During startup and manual scans it removes unavailable catalog entries whose icon is missing, including stale Windows app entries.
 Running applications and entries on unavailable or changed volumes are kept, including Steam games on disconnected
 drives. Cleanup rechecks the volume before removing an entry. The removal supports undo and allows later rediscovery.
-Availability refreshes only update statuses. For moved targets, use [path recovery](profile.md#moved-applications).
+On Windows, Fora.Deck also checks for [application updates that changed the executable path](profile.md#moved-applications)
+before cleanup. A recognized update keeps the existing card and its workspace links.
 
 ## Duplicates and scan reports
 

@@ -32,7 +32,7 @@ void Manager::initialize(const quint64 id) {
         store->consolidate_duplicate_applications();
         emit schema_changed(store->schema_version());
         emit first_run_loaded(store->is_first_run());
-        refresh();
+        refresh(true);
         monitor = new QTimer(this);
         monitor->setInterval(UsageHistory::interval_ms);
         connect(monitor, &QTimer::timeout, this, [this] { poll(); });
@@ -73,8 +73,38 @@ void Manager::restore(const quint64 id, const QString &path) {
     }
 }
 
-void Manager::refresh() {
+bool Manager::recover_package_updates() {
+#ifdef Q_OS_WIN
+    QSet<qint64> pending;
+    auto changes = Application::windows_updates(catalog.applications, {}, pending);
+    changes.removeIf([&](const path_relocation &change) {
+        const auto record =
+            std::ranges::find(std::as_const(catalog.applications), change.application_id, &app_record::id);
+        return record == catalog.applications.cend() || last_running.contains(normalized_path(change.old_path)) ||
+               Application::volume_unavailable(*record, known_volume_roots, verified_locations);
+    });
+    if (changes.isEmpty())
+        return false;
+    try {
+        store->apply_relocation(changes);
+    } catch (const std::exception &error) {
+        // A concurrent update must not prevent the rest of the library from opening.
+        emit result({next_request_id(), "recover_paths", operation_state::error,
+                     exception_error("recover_paths", error, operation_error_source::filesystem)});
+        return false;
+    }
     catalog = store->read();
+    emit notification(QCoreApplication::translate("Fora.Deck", "Application paths recovered: %1.").arg(changes.size()));
+    return true;
+#else
+    return false;
+#endif
+}
+
+void Manager::refresh(const bool check_updates) {
+    catalog = store->read();
+    if (check_updates)
+        recover_package_updates();
     for (auto &record : catalog.applications) {
         record.running = last_running.contains(normalized_path(Application::process_path(record)));
     }
@@ -138,6 +168,10 @@ void Manager::poll(const bool force) {
     Heartbeat::process_snapshot processes;
     try {
         if (check_availability) {
+            // Explicit polls also run inside cancellable scans and client requests. Only the timer
+            // independently follows Windows package registrations while the library stays open.
+            if (!force && store && recover_package_updates())
+                emit loaded(catalog);
             // Share volume probes within this pass; removal checks read the current volume independently.
             QHash<QString, QStorageInfo> poll_volumes;
             for (auto &record : catalog.applications) {
@@ -812,6 +846,15 @@ void Manager::review_inventory(const discovery_inventory &inventory,
     QSet<QString> found;
     QSet<QString> saved_configurations;
     QSet<QString> offered_targets;
+    QSet<qint64> pending;
+    QVector<path_relocation> updates;
+#ifdef Q_OS_WIN
+    if (!cancelled->additions_only && monitor_state == operation_state::ready)
+        updates = Application::windows_updates(catalog.applications, inventory.records, pending);
+#endif
+    QSet<QString> updated_paths;
+    for (const auto &change : std::as_const(updates))
+        updated_paths.insert(normalized_path(change.new_path));
     for (const auto &record : std::as_const(catalog.applications)) {
         saved_configurations.insert(Application::launch_key(record));
         offered_targets.insert(Application::target_key(record));
@@ -823,6 +866,8 @@ void Manager::review_inventory(const discovery_inventory &inventory,
         const auto configuration = Application::launch_key(record);
         const auto target = Application::target_key(record);
         found.insert(configuration);
+        if (Application::target_kind(record) == "executable" && updated_paths.contains(normalized_path(record.path)))
+            continue;
         // Keep exact matches for discovery metadata updates, even when the user has several variants.
         if (saved_configurations.contains(configuration) || !offered_targets.contains(target)) {
             records.append(record);
@@ -840,7 +885,7 @@ void Manager::review_inventory(const discovery_inventory &inventory,
         if (cancelled->additions_only)
             break;
         check_cancel();
-        if (monitor_state != operation_state::ready || record.running ||
+        if (monitor_state != operation_state::ready || record.running || pending.contains(record.id) ||
             found.contains(Application::launch_key(record)) ||
             Application::discovery_incomplete_for(record, inventory.incomplete_sources))
             continue;
@@ -855,7 +900,7 @@ void Manager::review_inventory(const discovery_inventory &inventory,
     }
     check_cancel();
     defer_result = true;
-    emit inventory_ready(request_id, records, removed, cleanup, issues);
+    emit inventory_ready(request_id, records, removed, cleanup, issues, updates);
 }
 
 discovery_changes Manager::prepare_discovery_changes(const inventory_choices &inventory,
@@ -874,13 +919,38 @@ discovery_changes Manager::prepare_discovery_changes(const inventory_choices &in
     QHash<qint64, const app_record *> current;
     for (const auto &record : std::as_const(catalog.applications))
         current.insert(record.id, &record);
+    QSet<qint64> pending;
+#ifdef Q_OS_WIN
+    // A package can finish installing while the user is reviewing other applications.
+    QHash<qint64, QString> registered;
+    if (!inventory.updates.isEmpty() || !inventory.confirmed_removals.isEmpty() ||
+        !inventory.cleanup_candidates.isEmpty())
+        for (const auto &update : Application::windows_updates(catalog.applications, {}, pending))
+            registered.insert(update.application_id, update.new_path);
+#endif
+    for (const auto &change : inventory.updates) {
+        const auto *record = current.value(change.application_id);
+        if (!record || record->running || record->available || record->path != change.old_path ||
+            record->configuration_id != change.expected_configuration_id ||
+            record->working_directory != change.old_directory || !regular_update_target(change.new_path) ||
+            (!change.new_directory.isEmpty() && !QFileInfo(change.new_directory).isDir()) ||
+            Application::volume_unavailable(*record, known_volume_roots, verified_locations))
+            continue;
+#ifdef Q_OS_WIN
+        if (change.old_path.contains("/WindowsApps/", Qt::CaseInsensitive) &&
+            registered.value(change.application_id) != change.new_path)
+            continue;
+#endif
+        changes.updates.append(change);
+    }
     const auto recheck = [&](const QVector<app_record> &candidates, const bool automatic) {
         for (const auto &before : candidates) {
             if (control.phase.load() == discovery_phase::cancelling)
                 throw DiscoveryCancelled();
             const auto *record = current.value(before.id);
             const auto key = Application::launch_key(before);
-            if (!record || record->running || found.contains(key) || Application::launch_key(*record) != key ||
+            if (!record || record->running || pending.contains(before.id) || found.contains(key) ||
+                Application::launch_key(*record) != key ||
                 record->installation_directory != before.installation_directory ||
                 record->executable_path != before.executable_path ||
                 record->discovery_source != before.discovery_source)
@@ -925,17 +995,19 @@ void Manager::apply_catalog_preview(const QVector<app_record> &applications, QVe
         emit this->discovery_report_ready(discovery_details(message, issues));
         throw;
     }
-    const auto message = discovery_summary(
-        count.added, issues,
-        inventory ? QCoreApplication::translate("Fora.Deck", "Scan complete. Removed: %1.").arg(count.removed)
-                  : QCoreApplication::translate("Fora.Deck", "Import complete. Updated: %1.").arg(count.updated));
+    auto status = inventory
+                      ? QCoreApplication::translate("Fora.Deck", "Scan complete. Removed: %1.").arg(count.removed)
+                      : QCoreApplication::translate("Fora.Deck", "Import complete. Updated: %1.").arg(count.updated);
+    if (inventory && count.updated)
+        status += " " + QCoreApplication::translate("Fora.Deck", "Application paths recovered: %1.").arg(count.updated);
+    const auto message = discovery_summary(count.added, issues, status);
     emit this->discovery_report_ready(discovery_details(message, issues));
     if (count.removed) {
         emit discovery_dismissed({});
         emit undo_changed(store->can_undo_removal());
     }
     if (inventory) {
-        if (!quiet || count.added || count.removed)
+        if (!quiet || count.added || count.removed || count.updated)
             emit notification(message);
     } else if (!quiet) {
         emit notification(

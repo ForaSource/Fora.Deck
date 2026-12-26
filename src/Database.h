@@ -13,6 +13,7 @@
 struct discovery_changes {
     QVector<app_record> discovered;
     QVector<qint64> removals;
+    QVector<path_relocation> updates{};
 };
 
 struct catalog_write_check {
@@ -32,9 +33,12 @@ private:
     void write_metadata(qint64 id, const app_record &record);
     void write_launch_location(qint64 configuration_id, const QString &directory, const QString &icon,
                                const QString &executable);
+    void merge_launch_location(qint64 configuration_id, const app_record &record);
     void update_filter_tags(const QString &old_name, const QString &new_name);
     void write_source(qint64 configuration_id, const app_record &record);
     void write_discovery_locations(const QVector<app_record> &records, const discovery_control *control);
+    void write_relocations(const QVector<path_relocation> &changes,
+                           const std::function<bool(const path_relocation &)> &transferred);
     bool merge_duplicate_application(app_record &survivor, const app_record &duplicate, QSet<qint64> &shortcuts);
     void consolidate_duplicate_applications(catalog_snapshot snapshot);
     void consolidate_discovered_application(qint64 configuration_id, const app_record &record);

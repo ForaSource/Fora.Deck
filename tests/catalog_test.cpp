@@ -76,6 +76,238 @@ private slots:
         QVERIFY(saved.back().arguments.isEmpty());
     }
 
+#ifdef Q_OS_WIN
+    void package_update_uses_registration_and_preserves_relative_executables() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto packages = directory.filePath("WindowsApps/");
+        const auto old_root = packages + "Example.Editor_1.0.0.0_x64__8wekyb3d8bbwe";
+        const auto new_root = packages + "Example.Editor_2.0.0.0_x64__8wekyb3d8bbwe";
+        const auto other = packages + "Example.Editor_2.0.0.0_x64__2p2nqsd0c76g0";
+        for (const auto &root : {new_root, other}) {
+            QVERIFY(QDir().mkpath(root + "/app/resources"));
+            QVERIFY(write_file(root + "/app/Editor.exe", "GUI"));
+            QVERIFY(write_file(root + "/app/resources/Editor.exe", "CLI"));
+        }
+        app_record gui;
+        gui.id = 1;
+        gui.name = "Work";
+        gui.path = old_root + "/app/Editor.exe";
+        gui.working_directory = old_root + "/app";
+        gui.available = false;
+        auto cli = gui;
+        cli.id = 2;
+        cli.path = old_root + "/app/resources/Editor.exe";
+        cli.working_directory.clear();
+        QSet<qint64> pending;
+        QString family;
+        const auto resolve = [&](const std::optional<QStringList> &roots) {
+            pending.clear();
+            return Application::windows_updates({gui, cli}, {}, pending, [&](const QString &key) {
+                family = key;
+                return roots;
+            });
+        };
+        const auto updates = resolve(QStringList{new_root});
+        QCOMPARE(family, QString("Example.Editor_8wekyb3d8bbwe"));
+        QCOMPARE(updates.size(), 2);
+        QCOMPARE(updates.front().new_path, new_root + "/app/Editor.exe");
+        QCOMPARE(updates.front().new_directory, new_root + "/app");
+        QCOMPARE(updates.back().new_path, new_root + "/app/resources/Editor.exe");
+        QVERIFY(updates.back().new_directory.isEmpty());
+        QVERIFY(resolve(QStringList{other}).isEmpty());
+        QVERIFY(resolve(QStringList{old_root, new_root}).isEmpty());
+        QCOMPARE(pending.size(), 2);
+        QVERIFY(resolve(std::nullopt).isEmpty());
+        QCOMPARE(pending.size(), 2);
+        QVERIFY(resolve(QStringList{}).isEmpty());
+        QVERIFY(pending.isEmpty());
+        QVERIFY(QFile::remove(new_root + "/app/Editor.exe"));
+        const auto remaining = resolve(QStringList{new_root});
+        QCOMPARE(remaining.size(), 1);
+        QCOMPARE(remaining.front().application_id, cli.id);
+        QVERIFY(pending.contains(gui.id));
+    }
+
+    void scan_recovers_updated_executable_without_offering_a_second_card() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto old_root = directory.filePath("Editor/app-1.9.0");
+        const auto new_root = directory.filePath("Editor/app-1.10.0");
+        QVERIFY(QDir().mkpath(old_root + "/bin"));
+        QVERIFY(QDir().mkpath(new_root + "/bin"));
+        app_record saved;
+        saved.name = "My editor";
+        saved.path = old_root + "/bin/Editor.exe";
+        saved.icon_path = directory.filePath("custom.png");
+        saved.installation_directory = old_root;
+        saved.executable_path = saved.path;
+        saved.discovery_source = directory.filePath("Editor.lnk");
+        saved.working_directory = old_root;
+        saved.arguments = "--project personal";
+        saved.favorite = true;
+        saved.tags = {"Work"};
+        saved.aliases = {"Edit"};
+        QVERIFY(write_file(saved.path, "old"));
+        Manager manager;
+        manager.store = std::make_unique<Database>(directory.filePath("profile.db"));
+        const auto id = manager.store->save_application(saved);
+        manager.store->record_launch(id);
+        workspace_item item;
+        item.application_id = id;
+        manager.store->save_workspace({0, "Desk", {item}});
+        manager.store->save_scenario({0, "Start", {{id, 0, true, {}}}});
+        manager.store->save_target_shortcut(false, id, "Ctrl+Alt+E");
+        manager.refresh();
+        const auto old_configuration = manager.catalog.applications.front().configuration_id;
+        QVERIFY(QFile::remove(saved.path));
+        app_record update;
+        update.name = "Editor";
+        update.path = new_root + "/bin/Editor.exe";
+        update.discovery_source = directory.filePath("New Editor.lnk");
+        update.arguments = "--default";
+        QVERIFY(write_file(update.path, "new"));
+
+        const auto control = std::make_shared<discovery_control>();
+        QSignalSpy previews(&manager, &Manager::inventory_ready);
+        manager.review_inventory({{update}, {}, {}}, control, true);
+        QCOMPARE(previews.size(), 1);
+        const auto preview = previews.takeFirst();
+        QVERIFY(preview.at(1).value<QVector<app_record>>().isEmpty());
+        QVERIFY(preview.at(2).value<QVector<app_record>>().isEmpty());
+        QVERIFY(preview.at(3).value<QVector<app_record>>().isEmpty());
+        QCOMPARE(manager.store->read().applications.front().path, saved.path);
+        inventory_choices choices;
+        choices.updates = preview.at(5).value<QVector<path_relocation>>();
+        QCOMPARE(choices.updates.size(), 1);
+        manager.apply_catalog_preview({}, {}, control, import_conflict_policy::skip, {}, true, choices);
+        const auto snapshot = manager.store->read();
+        QCOMPARE(snapshot.applications.size(), 1);
+        const auto &app = snapshot.applications.front();
+        QCOMPARE(app.id, id);
+        QVERIFY(app.configuration_id != old_configuration);
+        QCOMPARE(app.path, update.path);
+        QCOMPARE(app.name, saved.name);
+        QCOMPARE(app.arguments, saved.arguments);
+        QCOMPARE(app.working_directory, new_root);
+        QCOMPARE(app.aliases, saved.aliases);
+        QCOMPARE(app.tags, saved.tags);
+        QVERIFY(app.discovery_sources.contains(saved.discovery_source));
+        QVERIFY(app.discovery_sources.contains(update.discovery_source));
+        QCOMPARE(app.installation_directory, new_root);
+        QCOMPARE(app.executable_path, update.path);
+        QCOMPARE(app.icon_path, saved.icon_path);
+        QCOMPARE(app.launch_count, 1);
+        QVERIFY(app.available && app.favorite);
+        QCOMPARE(snapshot.workspaces.front().items.front().application_id, id);
+        QCOMPARE(snapshot.scenarios.front().steps.front().application_id, id);
+        QCOMPARE(snapshot.target_shortcuts.front().target_id, id);
+        app_record launched;
+        manager.launch_record(id, Application::launch_mode::launch, {launch_origin::workspace, 0, app.configuration_id},
+                              {}, [&](const auto &record, auto) {
+                                  launched = record;
+                                  return 42;
+                              });
+        QCOMPARE(launched.path, update.path);
+        QCOMPARE(launched.arguments, saved.arguments);
+    }
+
+    void recovery_needs_one_matching_newer_executable() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        app_record saved;
+        saved.id = 7;
+        saved.name = "Editor";
+        saved.path = directory.filePath("Editor/app-1.0.0/bin/Editor.exe");
+        saved.working_directory = directory.path();
+        saved.available = false;
+        const auto candidate = [&](const QString &relative) {
+            auto record = saved;
+            record.id = 0;
+            record.path = directory.filePath(relative);
+            record.available = true;
+            return record;
+        };
+        const auto first = candidate("Editor/app-1.1.0/bin/Editor.exe");
+        const auto second = candidate("Editor/app-1.2.0/bin/Editor.exe");
+        const QVector<app_record> unrelated{
+            candidate("Other/app-1.1.0/bin/Editor.exe"), candidate("Editor/app-1.1.0/resources/Editor.exe"),
+            candidate("Editor/app-1.1.0/bin/Other.exe"), candidate("Editor/app-0.9.9/bin/Editor.exe")};
+        for (const auto &record : unrelated + QVector<app_record>{first, second}) {
+            QVERIFY(QDir().mkpath(QFileInfo(record.path).absolutePath()));
+            QVERIFY(write_file(record.path, "fixture"));
+        }
+        QSet<qint64> pending;
+        QVERIFY(Application::windows_updates({saved}, unrelated, pending).isEmpty());
+        QVERIFY(pending.isEmpty());
+        QVERIFY(Application::windows_updates({saved}, {first, second}, pending).isEmpty());
+        QVERIFY(pending.contains(saved.id));
+        auto variant = first;
+        variant.arguments = "--other";
+        const auto updates = Application::windows_updates({saved}, {first, variant}, pending);
+        QCOMPARE(updates.size(), 1);
+        QCOMPARE(updates.front().new_path, first.path);
+        QCOMPARE(updates.front().new_directory, saved.working_directory);
+        saved.volume_unavailable = true;
+        QVERIFY(Application::windows_updates({saved}, {first}, pending).isEmpty());
+        saved.volume_unavailable = false;
+        saved.running = true;
+        QVERIFY(Application::windows_updates({saved}, {first}, pending).isEmpty());
+        saved.running = false;
+        saved.available = true;
+        QVERIFY(Application::windows_updates({saved}, {first}, pending).isEmpty());
+    }
+
+    void scan_rechecks_updates_and_rolls_back_on_cancellation() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        Manager manager;
+        manager.store = std::make_unique<Database>(directory.filePath("profile.db"));
+        app_record saved;
+        saved.name = "Editor";
+        saved.path = directory.filePath("Editor/1.0.0/Editor.exe");
+        QVERIFY(QDir().mkpath(QFileInfo(saved.path).absolutePath()));
+        const auto id = manager.store->save_application(saved);
+        manager.refresh();
+        auto updated = saved;
+        updated.path = directory.filePath("Editor/2.0.0/Editor.exe");
+        QVERIFY(QDir().mkpath(QFileInfo(updated.path).absolutePath()));
+        QVERIFY(write_file(updated.path, "new"));
+        QSignalSpy previews(&manager, &Manager::inventory_ready);
+        const auto client = std::make_shared<discovery_control>();
+        client->additions_only = true;
+        manager.review_inventory({{updated}, {}, {}}, client, true);
+        QVERIFY(previews.takeFirst().at(5).value<QVector<path_relocation>>().isEmpty());
+        manager.review_inventory({{updated}, {}, {}}, std::make_shared<discovery_control>(), true);
+        inventory_choices choices;
+        choices.updates = previews.takeFirst().at(5).value<QVector<path_relocation>>();
+        QCOMPARE(choices.updates.size(), 1);
+        const auto cancelled = std::make_shared<discovery_control>();
+        const auto cancel = [&](qsizetype, qsizetype) { cancelled->phase.store(discovery_phase::cancelling); };
+        QVERIFY_THROWS_EXCEPTION(DiscoveryCancelled,
+                                 manager.apply_catalog_preview({steam_card("Other", "42")}, {}, cancelled,
+                                                               import_conflict_policy::skip, cancel, true, choices));
+        const auto unchanged = [&] {
+            const auto records = manager.store->read().applications;
+            QCOMPARE(records.size(), 1);
+            QCOMPARE(records.front().id, id);
+            QCOMPARE(records.front().path, saved.path);
+        };
+        unchanged();
+        const auto apply = [&] {
+            manager.apply_catalog_preview({}, {}, std::make_shared<discovery_control>(), import_conflict_policy::skip,
+                                          {}, true, choices);
+        };
+        QVERIFY(write_file(saved.path, "original reappeared"));
+        apply();
+        unchanged();
+        QVERIFY(QFile::remove(saved.path));
+        QVERIFY(QFile::remove(updated.path));
+        apply();
+        unchanged();
+    }
+#endif
+
     void missing_steam_games_sharing_a_parent_use_their_own_volume_identity() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());

@@ -147,6 +147,10 @@ Use a disposable profile or copy. Catalog JSON format 1 contains applications an
 2. In a multi-entry JSON file, make the second `favorite` a string or its path relative. The error should identify the entry/field and import nothing, including the first entry. Also check invalid tags, NUL, empty names, invalid root JSON, unsupported version and wrong `applications` type.
 3. Scan twice and inspect added/duplicate/skipped/error counts. Open and copy details from the library and settings; reasons should identify sources and full paths.
 4. Cancel discovery and, separately, candidate saving before commit. Compare data with the original: no partial additions should remain. Retry immediately. Cancellation is unavailable during commit; a late request must not be reported as a rollback.
+5. On Windows, save an application from a versioned package in a workspace in a temporary profile.
+   After an update removes the old EXE, reopen the library. Verify that the original card points to the
+   installed version, the workspace can use it and capturing its window finds the existing card. Check a
+   separate helper in the same package as well. A repeat scan should offer neither a duplicate nor removal.
 
 ## Search and files
 

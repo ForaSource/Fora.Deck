@@ -433,6 +433,19 @@ void Database::write_launch_location(const qint64 configuration_id, const QStrin
     update.next();
 }
 
+void Database::merge_launch_location(const qint64 configuration_id, const app_record &record) {
+    foradeck::SqliteStatement location(get_connection(), R"(
+        UPDATE launch_configuration SET installation_directory=coalesce(nullif(installation_directory,''),?),
+                                        executable_path=coalesce(nullif(executable_path,''),?),
+                                        icon_path=coalesce(nullif(icon_path,''),?) WHERE id=?;
+    )");
+    location.bind(1, record.installation_directory);
+    location.bind(2, record.executable_path);
+    location.bind(3, record.icon_path);
+    location.bind(4, configuration_id);
+    location.next();
+}
+
 void Database::write_source(const qint64 configuration_id, const app_record &record) {
     auto sources = record.discovery_sources;
     if (!record.discovery_source.isEmpty())
@@ -1061,16 +1074,7 @@ bool Database::merge_duplicate_application(app_record &survivor, const app_recor
         sources.bind(1, combined.configuration_id);
         sources.bind(2, duplicate.configuration_id);
         sources.next();
-        foradeck::SqliteStatement location(connection, R"(
-            UPDATE launch_configuration SET installation_directory=coalesce(nullif(installation_directory,''),?),
-                                            executable_path=coalesce(nullif(executable_path,''),?),
-                                            icon_path=coalesce(nullif(icon_path,''),?) WHERE id=?;
-        )");
-        location.bind(1, duplicate.installation_directory);
-        location.bind(2, duplicate.executable_path);
-        location.bind(3, duplicate.icon_path);
-        location.bind(4, combined.configuration_id);
-        location.next();
+        merge_launch_location(combined.configuration_id, duplicate);
     }
     for (const auto *statement : {"UPDATE desktop_scenario_step SET application_id=? WHERE application_id=?;",
                                   "UPDATE workspace_item SET application_id=? WHERE application_id=?;",
@@ -1204,6 +1208,10 @@ catalog_import_result Database::import_records(const QVector<app_record> &record
     catalog_import_result result;
     removal_snapshot removed;
     if (changes) {
+        if (!changes->updates.isEmpty()) {
+            write_relocations(changes->updates, {});
+            result.updated = changes->updates.size();
+        }
         if (!changes->removals.isEmpty()) {
             removed = delete_applications(changes->removals);
             result.removed = removed.catalog.applications.size();
@@ -1307,23 +1315,12 @@ Database::preview_relocation(const QString &old_root, const QString &new_root,
                 .toStdString());
     const auto old_prefix = QDir::cleanPath(QDir::fromNativeSeparators(old_root));
     const auto new_prefix = QDir::cleanPath(QDir::fromNativeSeparators(new_root));
-    const auto replace_root = [&](const QString &path) -> QString {
-        if (path.isEmpty())
-            return {};
-        const auto clean = QDir::cleanPath(QDir::fromNativeSeparators(path));
-        if (clean.compare(old_prefix, path_case_sensitivity) == 0)
-            return new_prefix;
-        const auto prefix = old_prefix.endsWith('/') ? old_prefix : old_prefix + '/';
-        if (!clean.startsWith(prefix, path_case_sensitivity))
-            return path;
-        return QDir(new_prefix).filePath(clean.mid(prefix.size()));
-    };
     QVector<path_relocation> result;
     const auto snapshot = read();
     for (const auto &record : snapshot.applications) {
         if (!Application::file_target(record) || (record.available && !transferred))
             continue;
-        const auto replacement = replace_root(record.path);
+        const auto replacement = replace_path_root(record.path, old_prefix, new_prefix);
         if (replacement == record.path)
             continue;
         path_relocation change{record.id,
@@ -1331,7 +1328,7 @@ Database::preview_relocation(const QString &old_root, const QString &new_root,
                                record.path,
                                replacement,
                                record.working_directory,
-                               replace_root(record.working_directory),
+                               replace_path_root(record.working_directory, old_prefix, new_prefix),
                                {}};
         if (transferred && !transferred(change))
             continue;
@@ -1360,18 +1357,28 @@ void Database::apply_relocation(const QVector<path_relocation> &changes,
         throw std::invalid_argument(
             QCoreApplication::translate("Fora.Deck", "No paths selected for recovery.").toStdString());
     Transaction transaction(get_connection());
+    write_relocations(changes, transferred);
+    transaction.commit();
+}
+
+void Database::write_relocations(const QVector<path_relocation> &changes,
+                                 const std::function<bool(const path_relocation &)> &transferred) {
     const auto current = read();
     QSet<qint64> seen;
     for (const auto &change : changes) {
         const auto record = std::find_if(current.applications.cbegin(), current.applications.cend(),
                                          [&](const app_record &item) { return item.id == change.application_id; });
         if (record == current.applications.cend() || record->path != change.old_path ||
+            (change.expected_configuration_id &&
+             (record->configuration_id != change.expected_configuration_id || record->available)) ||
             record->working_directory != change.old_directory || seen.contains(change.application_id))
             throw std::invalid_argument(
                 QCoreApplication::translate("Fora.Deck", "The library changed. Preview path recovery again.")
                     .toStdString());
         seen.insert(change.application_id);
-        if (!change.issue.isEmpty() || !QFileInfo(change.new_path).isFile() || (transferred && !transferred(change)))
+        const bool available = change.expected_configuration_id ? regular_update_target(change.new_path)
+                                                                : QFileInfo(change.new_path).isFile();
+        if (!change.issue.isEmpty() || !available || (transferred && !transferred(change)))
             throw std::invalid_argument(
                 QCoreApplication::translate("Fora.Deck", "A replacement application file is unavailable.")
                     .toStdString());
@@ -1382,6 +1389,17 @@ void Database::apply_relocation(const QVector<path_relocation> &changes,
         auto updated = *record;
         updated.path = change.new_path;
         updated.working_directory = change.new_directory;
+        if (change.expected_configuration_id) {
+            const auto relocate = [&](const QString &path) {
+                return normalized_path(path) == normalized_path(change.old_path)
+                           ? change.new_path
+                           : replace_path_root(path, change.old_root, change.new_root);
+            };
+            updated.installation_directory = relocate(record->installation_directory);
+            updated.icon_path = relocate(record->icon_path);
+            updated.executable_path = relocate(record->executable_path);
+            updated.discovery_sources.append(change.new_sources);
+        }
         validate_application(updated);
         if (!updated.working_directory.isEmpty() && !QFileInfo(updated.working_directory).isDir())
             throw std::invalid_argument(
@@ -1390,12 +1408,9 @@ void Database::apply_relocation(const QVector<path_relocation> &changes,
         const auto configuration_id = foradeck::ensure_launch_configuration(
             get_connection(), filesystem_path(updated.path), updated.arguments.toStdString(),
             filesystem_path(updated.working_directory));
-        foradeck::SqliteStatement sources(get_connection(),
-                                          "INSERT OR IGNORE INTO discovery_source(configuration_id,kind,source_key) "
-                                          "SELECT ?,kind,source_key FROM discovery_source WHERE configuration_id=?;");
-        sources.bind(1, configuration_id);
-        sources.bind(2, record->configuration_id);
-        sources.next();
+        write_source(configuration_id, updated);
+        if (change.expected_configuration_id)
+            merge_launch_location(configuration_id, updated);
         foradeck::SqliteStatement update(get_connection(), "UPDATE applications SET configuration_id=? WHERE id=?;");
         update.bind(1, configuration_id);
         update.bind(2, change.application_id);
@@ -1407,5 +1422,4 @@ void Database::apply_relocation(const QVector<path_relocation> &changes,
         throw std::invalid_argument(
             QCoreApplication::translate("Fora.Deck", "A transferred file changed. Check the transfer again.")
                 .toStdString());
-    transaction.commit();
 }

@@ -100,12 +100,6 @@ struct discovery_inventory {
     QSet<discovery_source_kind> incomplete_sources;
 };
 
-struct inventory_choices {
-    QVector<app_record> records;
-    QVector<app_record> confirmed_removals;
-    QVector<app_record> cleanup_candidates;
-};
-
 struct catalog_import_result {
     qsizetype added = 0;
     qsizetype duplicates = 0;
@@ -186,6 +180,18 @@ struct path_relocation {
     QString new_directory;
     QString issue;
     bool uses_existing_configuration = false;
+    // An automatic update must still refer to the launch configuration seen during discovery.
+    qint64 expected_configuration_id = 0;
+    QString old_root{};
+    QString new_root{};
+    QStringList new_sources{};
+};
+
+struct inventory_choices {
+    QVector<app_record> records;
+    QVector<app_record> confirmed_removals;
+    QVector<app_record> cleanup_candidates;
+    QVector<path_relocation> updates{};
 };
 
 Q_DECLARE_METATYPE(app_record)

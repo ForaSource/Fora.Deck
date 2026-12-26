@@ -98,6 +98,21 @@ The schema number is independent of the product version; see **Settings → Prof
 
 ## Moved applications
 
+On Windows, when an update removes a saved EXE, Fora.Deck can repair the existing card automatically.
+Workspaces, launch scenarios and keyboard shortcuts keep using that card. Its name, arguments, tags,
+favorites and history stay intact. A working directory inside the old version follows the update.
+
+- For apps installed under `WindowsApps`, Fora.Deck checks the [packages registered for the current user](https://learn.microsoft.com/en-us/windows/win32/api/appmodel/nf-appmodel-getpackagesbypackagefamily)
+  when the library opens, during background availability checks and on **Refresh availability**.
+  It looks for the same executable within a single replacement package of the same family. A renamed
+  main executable must also match the package manifest, product name and original subfolder.
+- For other EXEs, **Find installed applications** and startup scans can recognize a single newer
+  version under the same installation folder, such as `Editor/app-1.9.0/bin/Editor.exe` moving to
+  `Editor/app-1.10.0/bin/Editor.exe`. The change is saved with the rest of the scan.
+
+If several replacements match, Fora.Deck leaves the old card in place for review. After a launch
+path changes, review any [Run at login](automation.md#run-at-login) approval for that workspace.
+
 Use **Locate application…** in an unavailable application's details to select its replacement.
 For a directory move, use **Settings → Profile → Recover moved folder…** to preview candidate replacements and apply selected valid entries together.
 Fora.Deck keeps tags, favorites, history, arguments and links to the application. If recovery produces duplicate cards,

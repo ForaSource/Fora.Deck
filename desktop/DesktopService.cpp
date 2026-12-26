@@ -318,7 +318,8 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
             });
     connect(worker, &Manager::inventory_ready, this,
             [this](const quint64 id, const QVector<app_record> &records, const QVector<app_record> &removed,
-                   const QVector<app_record> &cleanup, const QVector<discovery_issue> &issues) {
+                   const QVector<app_record> &cleanup, const QVector<discovery_issue> &issues,
+                   const QVector<path_relocation> &updates) {
                 if (id != discovery_request_id || !is_discovering())
                     return;
                 if (discovery_cancelled->requested.load()) {
@@ -334,7 +335,7 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
                     pending_inventory = inventory_choices{};
                 } else {
                     missing_records = removed;
-                    pending_inventory = inventory_choices{records, {}, cleanup};
+                    pending_inventory = inventory_choices{records, {}, cleanup, updates};
                 }
                 present_catalog_preview(records, issues);
             });
@@ -567,7 +568,7 @@ void DesktopService::complete_first_run() {
 void DesktopService::refresh_availability() {
     if (!is_ready() || profile_busy() || restart_required())
         return;
-    enqueue("availability_refresh", [](Manager &manager) { manager.poll(true); }, operation_error_source::platform);
+    enqueue("availability_refresh", [](Manager &manager) { manager.refresh(true); }, operation_error_source::platform);
 }
 
 void DesktopService::retry_library() {
@@ -1424,9 +1425,7 @@ void DesktopService::present_catalog_preview(QVector<app_record> records, QVecto
         QSet<QString> known;
         for (const auto &record : snapshot.applications)
             known.insert(Application::launch_key(record));
-        records.removeIf([&](const app_record &record) {
-            if (known.contains(Application::launch_key(record)))
-                return true;
+        const auto excluded_by_user = [&](const app_record &record) {
             const auto key = launch_configuration_key(record.path, record.arguments, record.working_directory);
             auto excluded = exclusions.contains(key) || dismissed.contains(Application::target_key(record));
 #ifdef Q_OS_WIN
@@ -1436,9 +1435,24 @@ void DesktopService::present_catalog_preview(QVector<app_record> records, QVecto
 #endif
             if (!excluded)
                 return false;
-            issues.append({record.discovery_source, QCoreApplication::translate("Fora.Deck", "Excluded by the user."),
+            issues.append({record.discovery_source.isEmpty() ? record.path : record.discovery_source,
+                           QCoreApplication::translate("Fora.Deck", "Excluded by the user."),
                            discovery_issue_kind::skipped});
             return true;
+        };
+        if (pending_inventory) {
+            pending_inventory->updates.removeIf([&](const path_relocation &change) {
+                const auto *saved = model.find(change.application_id);
+                if (!saved || saved->configuration_id != change.expected_configuration_id)
+                    return true;
+                auto updated = *saved;
+                updated.path = change.new_path;
+                updated.working_directory = change.new_directory;
+                return excluded_by_user(updated);
+            });
+        }
+        records.removeIf([&](const app_record &record) {
+            return known.contains(Application::launch_key(record)) || excluded_by_user(record);
         });
     }
     preview_records = std::move(records);
@@ -1558,6 +1572,7 @@ void DesktopService::apply_catalog_preview(const QVector<int> &rows, const bool 
     if (pending_inventory && is_scenario_active()) {
         pending_inventory->confirmed_removals.clear();
         pending_inventory->cleanup_candidates.clear();
+        pending_inventory->updates.clear();
     }
     const auto report_progress = [this, request_id = discovery_request_id,
                                   last_percent = -1](const qsizetype processed, const qsizetype total) mutable {

@@ -55,7 +55,7 @@ public:
 
     void initialize(quint64 id);
     void restore(quint64 id, const QString &path);
-    void refresh();
+    void refresh(bool check_updates = false);
     void poll(bool force = false);
     void set_process_monitoring(bool memory, bool cpu);
     void terminate_application(qint64 id);
@@ -64,7 +64,8 @@ signals:
     void loaded(const catalog_snapshot &catalog);
     void preview_ready(quint64 request_id, const QVector<app_record> &records, const QVector<discovery_issue> &issues);
     void inventory_ready(quint64 request_id, const QVector<app_record> &records, const QVector<app_record> &removed,
-                         const QVector<app_record> &cleanup, const QVector<discovery_issue> &issues);
+                         const QVector<app_record> &cleanup, const QVector<discovery_issue> &issues,
+                         const QVector<path_relocation> &updates);
     void undo_changed(bool available);
     void volumes_observed(const QStringList &roots);
     void locations_observed(const QVariantMap &locations);
@@ -89,6 +90,7 @@ signals:
     void discovery_dismissed(const QStringList &targets);
 
 private:
+    bool recover_package_updates();
     bool cleanup_candidate(const app_record &record) const;
     discovery_changes prepare_discovery_changes(const inventory_choices &inventory, const discovery_control &control);
 
