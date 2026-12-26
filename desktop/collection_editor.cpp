@@ -11,6 +11,7 @@
 #include <QTreeWidget>
 
 #include "ContentModels.h"
+#include "ContentWorker.h"
 #include "DesktopService.h"
 #include "NotificationBanner.h"
 #include "organizer_view.h"
@@ -40,6 +41,7 @@ protected:
 class CollectionEditor final : public QDialog {
     Q_DECLARE_TR_FUNCTIONS(CollectionEditor)
     DesktopService &service;
+    const saved_filter original;
     saved_filter record;
     QLineEdit *title = new QLineEdit;
     QLineEdit *query = new QLineEdit;
@@ -64,13 +66,19 @@ class CollectionEditor final : public QDialog {
         ++*revision;
         preview->clear();
         delay.start();
-        model_status->setVisible(pictures->isChecked());
-        if (pictures->isChecked()) {
-            const bool available = service.files->content_available() &&
+        const auto target = file_source(*source);
+        const bool visual = target == file_search_target::photos || target == file_search_target::everywhere ||
+                            target == file_search_target::content;
+        model_status->setVisible(pictures->isChecked() && visual);
+        if (pictures->isChecked() && visual) {
+            const bool available = service.files->content_available() && ContentWorker::available() &&
                                    service.files->analysis_scope().features.photos &&
                                    service.files->models()->installed();
-            model_status->setText(available ? tr("Search uses the installed visual model where available.")
-                                            : tr("Using names, tags and indexed text. No visual model is required."));
+            model_status->setText(
+                available ? tr("Search uses the installed visual model where available.")
+                : target == file_search_target::everywhere
+                    ? tr("Using names, tags and indexed text. No visual model is required.")
+                    : tr("Choose Everywhere to search names, tags and indexed text without a visual model."));
         }
         status->setText(tr("Checking the current index…"));
     }
@@ -198,7 +206,7 @@ class CollectionEditor final : public QDialog {
             title->setFocus();
             return;
         }
-        saving = service.save_filter(record);
+        saving = original.id ? service.update_collection(original, record) : service.save_filter(record);
         if (saving)
             setEnabled(false);
     }
@@ -213,7 +221,8 @@ class CollectionEditor final : public QDialog {
             return;
         }
         const auto &filters = service.catalog().filters;
-        const auto item = std::ranges::find(filters, record.name, &saved_filter::name);
+        const auto item = original.id ? std::ranges::find(filters, original.id, &saved_filter::id)
+                                      : std::ranges::find(filters, record.name, &saved_filter::name);
         if (item != filters.cend() && item->collection && !item->collection->paused && service.files->is_enabled())
             service.apply_filter(*item);
         accept();
@@ -227,7 +236,7 @@ protected:
 
 public:
     CollectionEditor(DesktopService &owner, QWidget *parent, saved_filter initial)
-        : QDialog(parent->window()), service(owner), record(std::move(initial)),
+        : QDialog(parent->window()), service(owner), original(initial), record(std::move(initial)),
           notice(new NotificationBanner(owner.settings)) {
         setObjectName("collection_editor");
         setAttribute(Qt::WA_DeleteOnClose);
@@ -254,7 +263,8 @@ public:
             record.tag.clear();
         }
         query->setObjectName("collection_query");
-        query->setMaxLength(static_cast<int>(catalog_limits::text_length));
+        // Keep appended sidebar tags intact even when the original phrase is at the storage limit.
+        query->setMaxLength(static_cast<int>(qMax(catalog_limits::text_length, record.query.size())));
         query->setText(record.query);
         query->setAccessibleName(tr("Search phrase, date and tags"));
         query->setPlaceholderText(tr("Search phrase, date and tags"));
@@ -286,7 +296,7 @@ public:
         auto *browse = button(tr("Subfolder…"), "quiet", "folder");
         locations->addWidget(browse);
         formats->setObjectName("collection_formats");
-        formats->setMaxLength(2048);
+        formats->setMaxLength(static_cast<int>(catalog_limits::text_length));
         formats->setPlaceholderText(tr("PDF, DOCX"));
         formats->setAccessibleName(tr("File extensions"));
         auto extensions = rule.extensions.values();
@@ -304,7 +314,9 @@ public:
         flags->addWidget(favorites);
         flags->addWidget(paused);
         body->addLayout(flags);
+        model_status->setObjectName("collection_model_status");
         body->addWidget(model_status);
+        status->setObjectName("collection_preview_status");
         body->addWidget(status);
         preview->setObjectName("collection_preview");
         preview->setAccessibleName(tr("Preview"));
@@ -360,6 +372,7 @@ public:
         connect(owner.files, &FileManager::index_refreshed, this, &CollectionEditor::queue_preview);
         connect(owner.files, &FileManager::configuration_changed, this, &CollectionEditor::queue_preview);
         connect(owner.files, &FileManager::content_index_changed, this, &CollectionEditor::queue_preview);
+        connect(owner.files, &FileManager::metadata_changed, this, &CollectionEditor::queue_preview);
         queue_preview();
         title->setFocus();
         title->selectAll();

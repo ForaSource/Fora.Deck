@@ -392,8 +392,12 @@ QWidget *file_search_switch(DesktopService &service, QWidget *parent, SearchResu
     target->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Search files by"));
     populate_file_sources(target);
     row->addWidget(target);
-    QObject::connect(target, &QComboBox::currentIndexChanged, segments,
-                     [target, &service] { service.set_file_target(file_source(*target)); });
+    QObject::connect(target, &QComboBox::currentIndexChanged, segments, [target, &service, quick] {
+        if (quick)
+            quick->set_quick_target(file_source(*target));
+        else
+            service.set_file_target(file_source(*target));
+    });
     const auto refresh = [=, &service] {
         const bool enabled = service.files->is_enabled();
         setup->setVisible(!enabled);
@@ -403,28 +407,32 @@ QWidget *file_search_switch(DesktopService &service, QWidget *parent, SearchResu
         if (segments->isHidden() == enabled)
             segments->setVisible(enabled);
         const bool combined = quick && quick->mixed_search();
+        const bool files_only = quick ? quick->files_only() : service.searching_files();
         if (all)
             all->setChecked(combined);
-        applications->setChecked(!combined && !service.searching_files());
-        files->setChecked(!combined && service.searching_files());
-        segments->select(combined ? all : service.searching_files() ? files : applications);
+        applications->setChecked(!combined && !files_only);
+        files->setChecked(files_only);
+        segments->select(combined ? all : files_only ? files : applications);
         const QSignalBlocker blocker(target);
-        target->setVisible(!combined && service.searching_files());
-        select_file_source(*target, service.file_target());
+        target->setVisible(files_only);
+        select_file_source(*target, quick ? quick->file_target() : service.file_target());
     };
     if (quick) {
         QObject::connect(quick, &SearchResults::mode_changed, segments, refresh);
-        QObject::connect(all, &QPushButton::clicked, quick, [quick] { quick->set_mixed_search(true); });
+        QObject::connect(all, &QPushButton::clicked, quick,
+                         [quick] { quick->set_quick_mode(SearchResults::quick_mode::all); });
     }
     QObject::connect(applications, &QPushButton::clicked, segments, [&service, quick] {
-        service.set_searching_files(false);
         if (quick)
-            quick->set_mixed_search(false);
+            quick->set_quick_mode(SearchResults::quick_mode::applications);
+        else
+            service.set_searching_files(false);
     });
     QObject::connect(files, &QPushButton::clicked, segments, [&service, quick] {
-        service.set_searching_files(true);
         if (quick)
-            quick->set_mixed_search(false);
+            quick->set_quick_mode(SearchResults::quick_mode::files);
+        else
+            service.set_searching_files(true);
     });
     QObject::connect(service.files, &FileManager::configuration_changed, segments, refresh);
     QObject::connect(&service, &DesktopService::file_target_changed, segments, refresh);

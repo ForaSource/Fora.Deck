@@ -8045,6 +8045,10 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <source>Enable OCR for this folder…</source>
         <translation>Включить OCR для этой папки…</translation>
     </message>
+    <message>
+        <source>This smart folder changed. Reopen it in Organizer.</source>
+        <translation>Умная папка изменилась. Откройте её заново в органайзере.</translation>
+    </message>
 </context>
 <context>
     <name>MarketDescriptions</name>
@@ -9725,6 +9729,10 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
     <message>
         <source>Excluded files</source>
         <translation>Исключённые файлы</translation>
+    </message>
+    <message>
+        <source>Choose Everywhere to search names, tags and indexed text without a visual model.</source>
+        <translation>Выберите «Везде», чтобы искать по именам, тегам и доступному тексту без визуальной модели.</translation>
     </message>
 </context>
 <context>

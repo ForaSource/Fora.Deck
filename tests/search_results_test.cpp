@@ -1,5 +1,6 @@
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
@@ -24,12 +25,14 @@
 #include <QScrollBar>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QToolButton>
 #include <QTranslator>
 #include <QtTest>
 
 #include "appearance.h"
 #include "attachments.h"
 #include "ContentDocuments.h"
+#include "ContentOcr.h"
 #include "ContentVideo.h"
 #include "DesktopService.h"
 #include "MainWindow.h"
@@ -449,6 +452,197 @@ private slots:
         fixture.service->files->update_metadata(report, {}, false);
         QTRY_VERIFY(list->isColumnHidden(1));
         QCOMPARE(list->selected_file_entry().path, report);
+    }
+
+    void quick_search_does_not_replace_an_open_smart_folder_on_escape() {
+        SearchFixture fixture;
+        auto &service = *fixture.service;
+        QTRY_VERIFY(service.is_ready());
+        // Opening the library twice should exercise the switch, without the first-run tour taking focus.
+        service.complete_first_run();
+        QTRY_VERIFY(!service.is_first_run() && !service.saving_catalog());
+        const auto folder = fixture.root + "/chosen";
+        const auto outside = fixture.root + "/order-outside.txt";
+        const auto excluded = folder + "/order-private.txt";
+        QVERIFY(QDir().mkpath(folder));
+        for (const auto &path : {folder + "/order-a.txt", folder + "/order-b.txt", excluded, outside}) {
+            QVERIFY(write_file(path, "order"));
+            service.files->update_metadata(path, {"work"}, true);
+        }
+        service.files->configure(file_search_mode::selected, {fixture.root});
+        file_collection rule;
+        rule.target = file_search_target::names;
+        rule.folder = normalized_path(folder);
+        rule.excluded.insert(normalized_path(excluded));
+        service.save_filter({0, "Orders", "order #work", "favorites", {}, 0, Qt::AscendingOrder, rule});
+        QTRY_COMPARE(service.catalog().filters.size(), 1);
+        const auto saved = service.catalog().filters.first();
+        service.apply_filter(saved);
+        auto *list = fixture.window->findChild<SearchResults *>("file_list");
+        auto *input = fixture.window->findChild<QLineEdit *>("search_input");
+        QVERIFY(list && input);
+        QTRY_COMPARE(list->result_count(), 2);
+        QTRY_VERIFY(!service.files->indexing_names() && list->findChildren<QFutureWatcherBase *>().isEmpty());
+        list->setCurrentIndex(list->model()->index(1, 0));
+        const auto chosen = service.selected_file();
+        QVERIFY(!chosen.isEmpty());
+        QSignalSpy changes(&service, &DesktopService::collection_changed);
+        QSignalSpy selection(&service, &DesktopService::file_selection_changed);
+        auto *overlay = fixture.show_overlay();
+        QVERIFY(overlay);
+        auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
+        auto *quick = overlay->findChild<SearchResults *>();
+        auto *source = overlay->findChild<QComboBox *>("file_search_target");
+        auto *applications = overlay->findChild<QPushButton *>("search_applications");
+        auto *files = overlay->findChild<QPushButton *>("search_files");
+        auto *all = overlay->findChild<QPushButton *>("search_all");
+        auto *open = overlay->findChild<QToolButton *>("open_library");
+        QVERIFY(query && quick && source && applications && files && all && open);
+        QCOMPARE(source->currentData().toString(), "names");
+        query->setText("order");
+        QTRY_COMPARE(quick->result_count(), 4);
+        applications->click();
+        QCOMPARE(quick->result_count(), 0);
+        QVERIFY(applications->isChecked() && !source->isVisible());
+        files->click();
+        QTRY_COMPARE(quick->result_count(), 4);
+        source->setCurrentIndex(source->findData("ocr"));
+        QTRY_COMPARE(quick->model()->index(0, 0).data().toString(),
+                     service.empty_search_hint(file_search_target::ocr, query->text()));
+        QCOMPARE(quick->result_count(), 0);
+        source->setCurrentIndex(source->findData("everywhere"));
+        QTRY_COMPARE(quick->result_count(), 4);
+        all->click();
+        QVERIFY(quick->mixed_search());
+        QTest::keyClick(query, Qt::Key_Escape);
+        QTRY_VERIFY(!overlay->isVisible());
+        QTRY_VERIFY(quick->findChildren<QFutureWatcherBase *>().isEmpty());
+        QVERIFY(changes.isEmpty() && selection.isEmpty());
+        QCOMPARE(service.active_collection(), saved.id);
+        QCOMPARE(service.collection_options(), rule);
+        QCOMPARE(service.selected_file(), chosen);
+        QCOMPARE(service.file_target(), file_search_target::names);
+        QCOMPARE(service.section(), "favorites");
+        QCOMPARE(input->text(), saved.query);
+        QCOMPARE(list->result_count(), 2);
+
+        QCOMPARE(fixture.show_overlay(), overlay);
+        QVERIFY(files->isChecked() && query->text().isEmpty());
+        QCOMPARE(source->currentData().toString(), "names");
+        source->setCurrentIndex(source->findData("everywhere"));
+        query->setText("outside");
+        QTRY_COMPARE(quick->result_count(), 1);
+        open->click();
+        QTRY_VERIFY(!overlay->isVisible());
+        QCOMPARE(service.active_collection(), 0);
+        QCOMPARE(service.section(), "library");
+        QCOMPARE(service.file_target(), file_search_target::everywhere);
+        QCOMPARE(input->text(), "outside");
+        QTRY_COMPARE(normalized_path(service.selected_file()), normalized_path(outside));
+
+        service.apply_filter(saved);
+        QTRY_COMPARE(list->result_count(), 2);
+        QCOMPARE(fixture.show_overlay(), overlay);
+        applications->click();
+        query->setText("application");
+        open->click();
+        QTRY_VERIFY(!overlay->isVisible());
+        QVERIFY(!service.searching_files() && !service.active_collection());
+        QCOMPARE(input->text(), "application");
+    }
+
+    void quick_setup_revokes_old_root_without_replacing_the_folder_query() {
+        SearchFixture fixture;
+        auto &service = *fixture.service;
+        QTRY_VERIFY(service.is_ready());
+        QTemporaryDir replacement(QDir::current().filePath("new-root-XXXXXX"));
+        QVERIFY(replacement.isValid());
+        QVERIFY(write_file(fixture.root + "/before.txt", "first"));
+        const auto after = replacement.filePath("after.txt");
+        QVERIFY(write_file(after, "second"));
+        service.setup_file_search(fixture.window.get());
+        QPointer<QDialog> initial = fixture.window->findChild<QDialog *>("file_search_setup");
+        QVERIFY(initial);
+        auto *location = initial->findChild<QLineEdit *>("setup_folder");
+        auto *connect = initial->findChild<QPushButton *>("setup_connect");
+        QVERIFY(location && connect);
+        location->setText(fixture.root);
+        connect->click();
+        QTRY_VERIFY(!initial);
+        file_collection rule;
+        rule.folder = normalized_path(fixture.root);
+        rule.target = file_search_target::names;
+        service.save_filter({0, "Originals", "before", "library", {}, 0, Qt::AscendingOrder, rule});
+        QTRY_COMPARE(service.catalog().filters.size(), 1);
+        const auto saved = service.catalog().filters.first();
+        service.apply_filter(saved);
+        auto *input = fixture.window->findChild<QLineEdit *>("search_input");
+        auto *list = fixture.window->findChild<SearchResults *>("file_list");
+        QVERIFY(input && list);
+        QTRY_COMPARE(list->result_count(), 1);
+        QTRY_VERIFY(!service.files->indexing_names());
+        auto *overlay = fixture.show_overlay();
+        QVERIFY(overlay);
+        auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
+        auto *quick = overlay->findChild<SearchResults *>();
+        auto *source = overlay->findChild<QComboBox *>("file_search_target");
+        auto *setup = overlay->findChild<QPushButton *>("setup_empty_search");
+        QVERIFY(query && quick && source && setup);
+        source->setCurrentIndex(source->findData("ocr"));
+        query->setText("after");
+        QTRY_VERIFY(setup->isVisible());
+        const bool offered = service.can_offer_ocr(file_search_target::ocr);
+        QCOMPARE(offered, content_ocr::available());
+        if (offered) {
+            QTest::mouseClick(setup, Qt::LeftButton);
+            QPointer<QDialog> consent = overlay->findChild<QDialog *>("file_search_setup");
+            QTRY_VERIFY(consent && consent->isActiveWindow());
+            auto *recognize = consent->findChild<QCheckBox *>("setup_ocr");
+            auto *enable = consent->findChild<QPushButton *>("setup_connect");
+            QVERIFY(recognize && recognize->isChecked() && enable && enable->isEnabled());
+            enable->click();
+            QTRY_VERIFY(!consent);
+            QVERIFY(service.files->content_available() && service.files->analysis_scope().features.ocr);
+            QCOMPARE(service.active_collection(), saved.id);
+            QCOMPARE(service.file_target(), file_search_target::names);
+            QCOMPARE(source->currentData().toString(), "ocr");
+            QCOMPARE(query->text(), "after");
+            QTRY_COMPARE(list->result_count(), 1);
+            QTRY_VERIFY(setup->isVisible());
+        }
+        QTest::mouseClick(setup, Qt::LeftButton);
+        QPointer<QDialog> dialog = overlay->findChild<QDialog *>("file_search_setup");
+        QTRY_VERIFY(dialog && dialog->isActiveWindow());
+        auto *folder = dialog->findChild<QLineEdit *>("setup_folder");
+        auto *ocr = dialog->findChild<QCheckBox *>("setup_ocr");
+        auto *replace = dialog->findChild<QCheckBox *>("setup_replace");
+        auto *apply = dialog->findChild<QPushButton *>("setup_connect");
+        QVERIFY(folder && ocr && replace && apply);
+        QCOMPARE(ocr->isChecked(), offered);
+        folder->setText(replacement.path());
+        QVERIFY(!ocr->isChecked() && !apply->isEnabled());
+        replace->click();
+        QVERIFY(apply->isEnabled());
+        apply->click();
+        QTRY_VERIFY(!dialog);
+        QVERIFY(overlay->isVisible());
+        QCOMPARE(service.active_collection(), saved.id);
+        QCOMPARE(service.file_target(), file_search_target::names);
+        QCOMPARE(input->text(), saved.query);
+        QCOMPARE(source->currentData().toString(), "ocr");
+        QCOMPARE(query->text(), "after");
+        QVERIFY(!service.files->content_available());
+        QTRY_VERIFY(!service.files->indexing_names() && service.selected_file().isEmpty());
+        QCOMPARE(list->result_count(), 0);
+        source->setCurrentIndex(source->findData("names"));
+        QTRY_COMPARE(normalized_path(quick->selected_file_entry().path), normalized_path(after));
+        query->setText("before");
+        QTRY_COMPARE(quick->result_count(), 0);
+        QTest::keyClick(query, Qt::Key_Escape);
+        QTRY_VERIFY(!overlay->isVisible());
+        QCOMPARE(service.collection_options(), rule);
+        QCOMPARE(input->text(), saved.query);
+        QCOMPARE(list->result_count(), 0);
     }
 
     void combined_search_preserves_keyboard_target() {

@@ -556,28 +556,18 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
             rendered_file_query == current_file_query() && file_matches.isEmpty())
             update_entries(false);
     });
-    const auto invalidate_content = [this] {
-        reset_sample(true);
-        rendered_file_query.reset();
-        if (action_menu)
-            action_menu->close();
-        // A source-only rule can show filenames without an excerpt. Clear those too on revocation.
-        if (!file_matches.isEmpty()) {
-            file_matches.clear();
-            if (files_enabled && !special)
-                replace_entries({});
-        }
-    };
-    connect(service.files, &FileManager::configuration_changed, this, invalidate_content);
+    connect(service.files, &FileManager::configuration_changed, this, &SearchResults::invalidate_content);
     connect(service.files, &FileManager::configuration_changed, this, &SearchResults::configure_files);
     connect(&service, &DesktopService::collection_changed, this, [this] {
+        if (local_choice)
+            configure_files();
         if (!this->file_workspace)
             return;
         rendered_file_query.reset();
         file_matches.clear();
         update_query();
     });
-    connect(&service, &DesktopService::file_target_changed, this, [this, invalidate_content] {
+    connect(&service, &DesktopService::file_target_changed, this, [this] {
         invalidate_content();
         if (this->compact) {
             const auto before = mixed;
@@ -617,13 +607,36 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
         update_query();
 }
 
+void SearchResults::invalidate_content() {
+    reset_sample(true);
+    rendered_file_query.reset();
+    if (action_menu)
+        action_menu->close();
+    // A source-only rule can show filenames without an excerpt. Clear those too on revocation.
+    if (!file_matches.isEmpty()) {
+        file_matches.clear();
+        if (files_enabled && !special)
+            replace_entries({});
+    }
+}
+
+file_search_target SearchResults::file_target() const {
+    return local_choice ? local_choice->target : service.file_target();
+}
+
 void SearchResults::configure_files() {
-    const bool combined =
-        compact && service.files->is_enabled() &&
-        mixed_override.value_or(!service.searching_files() || service.file_target() == file_search_target::everywhere);
+    const bool reset = local_choice && (!search_active || !service.files->is_enabled() ||
+                                        service.active_collection() != local_choice->folder);
+    if (reset)
+        local_choice.reset();
+    const bool combined = compact && service.files->is_enabled() &&
+                          (local_choice ? local_choice->mode == quick_mode::all
+                                        : mixed_override.value_or(!service.searching_files() ||
+                                                                  file_target() == file_search_target::everywhere));
     const bool enabled =
-        compact ? combined || service.searching_files() : file_workspace && service.file_search_active();
-    if (compact && files_enabled == enabled && mixed == combined)
+        compact ? combined || (local_choice ? local_choice->mode == quick_mode::files : service.searching_files())
+                : file_workspace && service.file_search_active();
+    if (compact && !reset && files_enabled == enabled && mixed == combined)
         return;
     mixed = combined;
     files_enabled = enabled;
@@ -635,12 +648,44 @@ void SearchResults::configure_files() {
     update_query();
 }
 
-void SearchResults::set_mixed_search(bool enabled) {
+void SearchResults::set_quick_mode(quick_mode mode) {
     if (!compact)
         return;
-    mixed_override = enabled;
+    // The main window owns the active smart folder. Quick search can explore other sources without closing it.
+    if (const auto folder = service.active_collection())
+        local_choice = quick_choice{folder, mode, file_target()};
+    else {
+        mixed_override = mode == quick_mode::all;
+        if (!*mixed_override)
+            service.set_searching_files(mode == quick_mode::files);
+    }
     configure_files();
     input.setFocus(Qt::ShortcutFocusReason);
+}
+
+void SearchResults::set_quick_target(file_search_target target) {
+    if (!compact || !service.active_collection()) {
+        service.set_file_target(target);
+        return;
+    }
+    if (file_target() == target)
+        return;
+    local_choice = quick_choice{service.active_collection(), quick_mode::files, target};
+    invalidate_content();
+    emit mode_changed();
+    update_query();
+}
+
+void SearchResults::apply_quick_mode() {
+    if (!compact || !service.active_collection())
+        return;
+    const auto files = files_enabled;
+    const auto target = mixed ? file_search_target::everywhere : file_target();
+    // Cancel overlay work before handing the query to the library's shared file worker.
+    set_search_active(false);
+    service.set_searching_files(files);
+    if (files)
+        service.set_file_target(target);
 }
 
 bool SearchResults::showing_recent() const {
@@ -956,6 +1001,10 @@ void SearchResults::set_search_active(const bool active) {
     if (search_active == active)
         return;
     search_active = active;
+    if (!active && local_choice) {
+        configure_files();
+        return;
+    }
     update_query();
 }
 
@@ -1088,7 +1137,7 @@ SearchResults::file_query SearchResults::current_file_query() const {
             limit,
             showing_recent() ? file_search_target::recent
             : mixed          ? file_search_target::everywhere
-                             : service.file_target(),
+                             : file_target(),
             sample,
             compact ? file_collection{} : service.collection_options()};
 }

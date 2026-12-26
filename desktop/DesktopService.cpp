@@ -14,6 +14,7 @@
 #include <QStorageInfo>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QUrl>
+#include <tuple>
 
 #include "ApplicationPaths.h"
 #include "attachments.h"
@@ -30,6 +31,44 @@
 #include "ProfileSchema.h"
 #include "ProfileSettings.h"
 #include "workspace_automation.h"
+
+namespace {
+bool same_filter(const saved_filter &left, const saved_filter &right) {
+    return std::tie(left.id, left.name, left.query, left.section, left.tag, left.sort_mode, left.sort_order,
+                    left.collection) == std::tie(right.id, right.name, right.query, right.section, right.tag,
+                                                 right.sort_mode, right.sort_order, right.collection);
+}
+
+bool current_collection(const catalog_snapshot &catalog, const saved_filter &expected) {
+    const auto item = std::ranges::find(catalog.filters, expected.id, &saved_filter::id);
+    return expected.collection && item != catalog.filters.cend() && same_filter(*item, expected);
+}
+
+QString stale_collection() {
+    return QCoreApplication::translate("Fora.Deck", "This smart folder changed. Reopen it in Organizer.");
+}
+
+catalog_write_check check_collection(const saved_filter &original) {
+    // Validate the editor's snapshot in the same transaction as the write, including queued changes.
+    catalog_write_check check;
+    check.validate = [original](const catalog_snapshot &current) {
+        if (!current_collection(current, original))
+            throw std::invalid_argument(stale_collection().toStdString());
+    };
+    return check;
+}
+
+void change_collection(Manager &manager, qint64 id, auto change) {
+    const auto &filters = manager.catalog.filters;
+    const auto found = std::ranges::find(filters, id, &saved_filter::id);
+    if (found == filters.cend() || !found->collection)
+        throw std::invalid_argument(stale_collection().toStdString());
+    auto updated = *found;
+    change(*updated.collection);
+    if (updated.collection != found->collection)
+        manager.save_filter(updated, check_collection(*found));
+}
+}
 
 DesktopService::DesktopService(QObject *const parent, const QString &profile_path, const QString &database_path,
                                std::unique_ptr<WorkspaceCoordinator> coordinator)
@@ -351,10 +390,16 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
         if (active_folder) {
             const auto item = std::ranges::find(value.filters, active_collection(), &saved_filter::id);
             if (item == value.filters.cend() || !item->collection || item->collection->paused ||
-                item->query != active_folder->query || item->tag != active_folder->tag ||
-                item->section != active_folder->section || item->collection->target != search_target) {
-                leave_collection();
-            } else if (item->collection != active_folder->collection || item->name != active_folder->name) {
+                !file_collection::valid_query(item->query)) {
+                // Removing or pausing a live rule must not run its old query over every connected folder.
+                active_folder.reset();
+                navigate("organizer");
+                filter.set_query({});
+                emit collection_changed();
+            } else if (item->query != active_folder->query || item->tag != active_folder->tag ||
+                       item->section != active_folder->section || item->collection->target != search_target) {
+                apply_filter(*item);
+            } else if (!same_filter(*item, *active_folder)) {
                 active_folder = *item;
                 emit collection_changed();
             }
@@ -907,7 +952,25 @@ quint64 DesktopService::update_metadata(const QVector<qint64> &ids, const QStrin
 }
 
 quint64 DesktopService::save_filter(saved_filter record) {
+    if (record.id) {
+        const auto found = std::ranges::find(snapshot.filters, record.id, &saved_filter::id);
+        if (found != snapshot.filters.cend() && found->collection)
+            return update_collection(*found, std::move(record));
+    }
     return enqueue("filter", [record = std::move(record)](Manager &worker) { worker.save_filter(record); });
+}
+
+quint64 DesktopService::update_collection(const saved_filter &original, saved_filter edited) {
+    return enqueue("filter", [original, edited = std::move(edited)](Manager &manager) {
+        if (edited.id != original.id || !edited.collection)
+            throw std::invalid_argument(stale_collection().toStdString());
+        manager.save_filter(edited, check_collection(original));
+    });
+}
+
+void DesktopService::remove_collection(const saved_filter &original) {
+    enqueue("remove_filter",
+            [original](Manager &manager) { manager.remove_filter(original.id, check_collection(original)); });
 }
 
 void DesktopService::remove_filter(const qint64 id) {
@@ -924,15 +987,18 @@ void DesktopService::leave_collection() {
 void DesktopService::exclude_collection_file(const QString &path) {
     if (!active_folder || !active_folder->collection->accepts(path) || !QFileInfo(path).isAbsolute())
         return;
-    // Merge consecutive exclusions with the worker's latest revision, even when both were queued in one frame.
     enqueue("filter", [id = active_collection(), key = normalized_path(path)](Manager &manager) {
-        const auto &filters = manager.catalog.filters;
-        const auto found = std::ranges::find(filters, id, &saved_filter::id);
-        if (found == filters.cend() || !found->collection || !found->collection->accepts(key))
-            return;
-        auto updated = *found;
-        updated.collection->excluded.insert(key);
-        manager.save_filter(updated);
+        change_collection(manager, id, [&](file_collection &rule) {
+            if (rule.accepts(key))
+                rule.excluded.insert(key);
+        });
+    });
+}
+
+void DesktopService::set_collection_paused(qint64 id, bool paused) {
+    // Pause only the latest rule. A preceding exclusion may still be queued on the catalog worker.
+    enqueue("filter", [id, paused](Manager &manager) {
+        change_collection(manager, id, [paused](file_collection &rule) { rule.paused = paused; });
     });
 }
 
@@ -947,11 +1013,24 @@ void DesktopService::apply_filter(const saved_filter &record) {
                                              : QCoreApplication::translate("Fora.Deck", "Connect a folder first."));
             return;
         }
-        set_searching_files(true);
-        set_file_target(record.collection->target);
-        navigate(record.section, record.tag);
+        if (!current_collection(snapshot, record)) {
+            notify(stale_collection());
+            return;
+        }
+        // Navigation, source and query each start searches. Publish all restrictions before the first signal.
+        const bool changed_target = search_target != record.collection->target;
+        files_selected = true;
+        search_target = record.collection->target;
+        current_section = record.section;
+        current_tags = record.tag.isEmpty() ? QStringList{} : QStringList{record.tag};
+        selected_file_path.clear();
+        selected_match_detail.clear();
         active_folder = record;
+        filter.set_tag_section(current_section, current_tags);
         filter.set_query(record.query);
+        if (changed_target)
+            emit file_target_changed();
+        emit navigation_changed();
         emit collection_changed();
         return;
     }

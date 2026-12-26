@@ -17,6 +17,7 @@
 #include "NotificationBanner.h"
 #include "PathHelpers.h"
 #include "ProfileSettings.h"
+#include "SearchOverlay.h"
 #include "UiHelpers.h"
 
 namespace {
@@ -173,6 +174,7 @@ void DesktopService::setup_file_search(QWidget *parent, const bool request_ocr) 
         existing->activateWindow();
         return;
     }
+    const bool quick = qobject_cast<SearchOverlay *>(parent->window()) != nullptr;
     auto *dialog = new QDialog(parent->window());
     dialog->setObjectName("file_search_setup");
     // This dialog authorizes local content access. Themes cannot alter its scope or confirmation.
@@ -362,6 +364,9 @@ void DesktopService::setup_file_search(QWidget *parent, const bool request_ocr) 
         const bool keep_ocr = request_ocr && editing() && ocr->isChecked() && file_target() == file_search_target::ocr;
         dialog->accept();
         apply_file_settings();
+        // Permissions are shared, but a quick search must not replace the open smart folder's source.
+        if (quick && active_collection())
+            return;
         // With names only, the empty state still explains how to find image text.
         set_file_target(keep_ocr ? file_search_target::ocr : file_search_target::everywhere);
         set_searching_files(true);

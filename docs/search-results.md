@@ -25,6 +25,13 @@ an application immediately, while filenames and content matches are still arrivi
 **Applications** for the full application ranking or **Files** for an explicit source. A calculation,
 a directory path and an `@` workspace query still use their own result lists.
 
+With a [smart folder](organizer.md) open, quick search can look across connected locations.
+Changing its source or switching to **Applications** leaves the smart folder in place.
+Press **Esc** to return to the same selection and filters. The next quick search starts with
+the previous library settings. Choose **Open Fora.Deck** to leave the smart folder and run
+the quick query in the library. Changes you confirm in **Connect a folder** apply to both windows,
+so disconnecting a location removes its matches from the open folder as well.
+
 With an empty quick search, **All** includes the most recently used available application and recent
 files. **Files** shows just the files. Hidden recent folders stay searchable when you type a query.
 **Clear recent** clears the list in this profile. It leaves files, the index and launch counts intact.

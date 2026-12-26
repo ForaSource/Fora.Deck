@@ -78,6 +78,7 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
         emit open_monitor();
     });
     open_button->setIcon(appearance::icon("external"));
+    open_button->setObjectName("open_library");
     open_button->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Open Fora.Deck"));
     open_button->setToolTip(open_button->accessibleName());
     open_button->setCursor(Qt::PointingHandCursor);
@@ -110,6 +111,7 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
     });
     connect(open_button, &QToolButton::clicked, this, [this] {
         const auto query = input->text();
+        results->apply_quick_mode();
         hide();
         emit open_library(query);
     });

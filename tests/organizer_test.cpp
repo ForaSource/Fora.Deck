@@ -11,6 +11,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QSignalSpy>
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTest>
@@ -23,6 +24,7 @@
 #include "DocumentReview.h"
 #include "MainWindow.h"
 #include "PathHelpers.h"
+#include "PluginCatalog.h"
 #include "SearchResults.h"
 #include "StorageSurvey.h"
 
@@ -424,6 +426,248 @@ private slots:
         service.apply_filter(invalid);
         QCOMPARE(service.filter.text().trimmed(), "2026*");
         QCOMPARE(service.collection_options(), rule);
+    }
+
+    void queued_exclusions_survive_pause_and_a_stale_editor() {
+        fixture profile;
+        const auto first = profile.root + "/order-452-a.txt";
+        const auto second = profile.root + "/order-452-b.txt";
+        QVERIFY(write_file(first, "one"));
+        QVERIFY(write_file(second, "two"));
+        profile.open();
+        auto &service = *profile.service;
+        QTRY_VERIFY(service.is_ready() && service.files->is_enabled());
+        service.save_filter({0, "Orders", "452", "library", {}, 0, Qt::AscendingOrder, file_collection{}});
+        QTRY_COMPARE(service.catalog().filters.size(), 1);
+        const auto current = [&] { return service.catalog().filters.front(); };
+        service.apply_filter(current());
+        auto *results = profile.window->findChild<SearchResults *>("file_list");
+        QVERIFY(results);
+        QTRY_COMPARE(results->result_count(), 2);
+
+        // A busy catalog worker may not publish the exclusion until after the next UI action.
+        service.exclude_collection_file(first);
+        service.navigate("organizer");
+        auto *pause = profile.window->findChild<QPushButton *>("pause_collection");
+        auto *open = profile.window->findChild<QPushButton *>("open_collection");
+        auto *edit = profile.window->findChild<QPushButton *>("edit_collection");
+        QVERIFY(pause && open && edit && pause->isEnabled());
+        pause->click();
+        QTRY_VERIFY(current().collection->paused);
+        QVERIFY(current().collection->excluded.contains(normalized_path(first)));
+        pause->click();
+        QTRY_VERIFY(open->isEnabled());
+        open->click();
+        QTRY_COMPARE(results->result_count(), 1);
+        QCOMPARE(normalized_path(service.selected_file()), normalized_path(second));
+
+        const auto before = current();
+        service.exclude_collection_file(second);
+        service.navigate("organizer");
+        edit->click();
+        QPointer<QDialog> dialog = profile.window->findChild<QDialog *>("collection_editor");
+        QVERIFY(dialog && dialog->isVisible());
+        auto *title = dialog->findChild<QLineEdit *>("collection_name");
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(title && buttons);
+        QTRY_COMPARE(current().collection->excluded.size(), 2);
+        QTRY_VERIFY(!service.saving_catalog());
+        title->setText("Stale name");
+        QSignalSpy writes(&service, &DesktopService::catalog_write_finished);
+        buttons->button(QDialogButtonBox::Save)->click();
+        QTRY_COMPARE(writes.size(), 1);
+        QVERIFY(!writes.last().first().toBool());
+        QVERIFY(dialog && dialog->isEnabled() && dialog->isVisible());
+        dialog->reject();
+        QTRY_VERIFY(!dialog);
+        service.remove_collection(before);
+        QTRY_COMPARE(writes.size(), 2);
+        QVERIFY(!writes.last().first().toBool());
+        profile.open();
+        QTRY_VERIFY(profile.service->is_ready());
+        QCOMPARE(profile.service->catalog().filters.size(), 1);
+        const auto saved = profile.service->catalog().filters.first();
+        QCOMPARE(saved.name, before.name);
+        QVERIFY(saved.collection && !saved.collection->paused);
+        QCOMPARE(saved.collection->excluded, (QSet<QString>{normalized_path(first), normalized_path(second)}));
+    }
+
+    void editing_an_open_filter_keeps_the_live_rule_and_current_permissions() {
+        fixture profile;
+        const auto folder = profile.root + "/incoming";
+        const auto outside = profile.root + "/outside";
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(QDir().mkpath(outside));
+        const auto included = folder + "/order-452.txt";
+        const auto excluded = folder + "/order-452-secret.txt";
+        const auto changed = folder + "/order-453.txt";
+        const auto other = outside + "/order-452.txt";
+        for (const auto &path : {included, excluded, changed, other})
+            QVERIFY(write_file(path, "order"));
+        profile.open();
+        auto &service = *profile.service;
+        QTRY_VERIFY(service.is_ready() && service.files->is_enabled());
+        file_collection rule;
+        rule.target = file_search_target::names;
+        rule.folder = normalized_path(folder);
+        rule.excluded.insert(normalized_path(excluded));
+        service.save_filter({0, "Orders", "452", "library", {}, 0, Qt::AscendingOrder, rule});
+        QTRY_COMPARE(service.catalog().filters.size(), 1);
+        const auto before = service.catalog().filters.first();
+        service.apply_filter(before);
+        auto *title = profile.window->findChild<QLabel *>("active_collection");
+        auto *results = profile.window->findChild<SearchResults *>("file_list");
+        QVERIFY(title && results);
+        QTRY_COMPARE(results->result_count(), 1);
+        QCOMPARE(normalized_path(service.selected_file()), normalized_path(included));
+
+        // The existing saved-filter API can update a smart folder without knowing its local paths.
+        QWidget owner;
+        PluginCatalog catalog(service, &owner);
+        const auto active = std::make_shared<std::atomic_bool>(true);
+        QJsonObject reply;
+        const QJsonObject patch{{"name", "New orders"}, {"query", "453"}};
+        catalog.call("catalog.savedFilters.proposeUpdate", {{"target", QString::number(before.id)}, {"patch", patch}},
+                     {"catalog.savedFilters.read", "catalog.savedFilters.readSensitive", "catalog.savedFilters.edit"},
+                     active, [&](const QJsonObject &value) { reply = value; });
+        QTRY_VERIFY(owner.findChild<QDialogButtonBox *>());
+        owner.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        QTRY_COMPARE(reply.value("result").toObject().value("status").toString(), "applied");
+        QCOMPARE(service.active_collection(), before.id);
+        QCOMPARE(service.filter.text(), "453");
+        QCOMPARE(title->text(), "New orders");
+        QCOMPARE(service.collection_options(), rule);
+        QTRY_COMPARE(normalized_path(service.selected_file()), normalized_path(changed));
+        QCOMPARE(results->result_count(), 1);
+        service.apply_filter(before);
+        QCOMPARE(service.filter.text(), "453");
+
+        auto current = service.catalog().filters.first();
+        current.query = "452";
+        current.collection->target = file_search_target::everywhere;
+        service.save_filter(current);
+        QTRY_COMPARE(service.file_target(), file_search_target::everywhere);
+        QTRY_COMPARE(normalized_path(service.selected_file()), normalized_path(included));
+        QCOMPARE(results->result_count(), 1);
+        service.files->configure(file_search_mode::selected, {outside});
+        QTRY_VERIFY(!service.files->indexing_names() && !results->result_count());
+        QVERIFY(service.selected_file().isEmpty());
+        QCOMPARE(service.active_collection(), before.id);
+        service.files->configure(file_search_mode::selected, {profile.root}, {folder});
+        QTRY_VERIFY(!service.files->indexing_names() && !results->result_count());
+        service.files->configure(file_search_mode::selected, {profile.root});
+        QTRY_COMPARE(normalized_path(service.selected_file()), normalized_path(included));
+        QCOMPARE(results->result_count(), 1);
+        service.set_collection_paused(before.id, true);
+        QTRY_COMPARE(service.section(), "organizer");
+        QCOMPARE(service.active_collection(), 0);
+        QVERIFY(service.filter.text().isEmpty() && service.selected_file().isEmpty());
+        service.set_collection_paused(before.id, false);
+        QTRY_VERIFY(!service.catalog().filters.first().collection->paused);
+        service.apply_filter(current);
+        QTRY_COMPARE(normalized_path(service.selected_file()), normalized_path(included));
+        service.remove_collection(current);
+        QTRY_VERIFY(service.catalog().filters.isEmpty());
+        QCOMPARE(service.active_collection(), 0);
+        QCOMPARE(service.section(), "organizer");
+        QVERIFY(service.filter.text().isEmpty() && service.selected_file().isEmpty());
+    }
+
+    void albums_without_a_model_and_saved_sidebar_conditions() {
+        fixture profile;
+        const auto included = profile.root + "/airplane-452.png";
+        const auto excluded = profile.root + "/airplane-452.jpg";
+        const auto other = profile.root + "/airplane-452.txt";
+        for (const auto &path : {included, excluded, other})
+            QVERIFY(write_file(path, "test"));
+        profile.open();
+        auto &service = *profile.service;
+        auto *window = profile.window.get();
+        QTRY_VERIFY(service.is_ready() && service.files->is_enabled());
+        QVERIFY(!service.files->content_available());
+        service.files->update_metadata(included, {"flight", "work"}, true);
+        service.files->update_metadata(excluded, {"flight"}, true);
+        service.files->update_metadata(other, {"flight", "work"}, false);
+        service.navigate("organizer");
+        auto *album = window->findChild<QPushButton *>("new_album");
+        QVERIFY(album);
+        album->click();
+        QPointer<QDialog> dialog = window->findChild<QDialog *>("collection_editor");
+        QVERIFY(dialog);
+        auto *phrase = dialog->findChild<QLineEdit *>("collection_query");
+        auto *source = dialog->findChild<QComboBox *>("collection_source");
+        auto *status = dialog->findChild<QLabel *>("collection_model_status");
+        auto *count = dialog->findChild<QLabel *>("collection_preview_status");
+        auto *preview = dialog->findChild<QTreeWidget *>("collection_preview");
+        auto *title = dialog->findChild<QLineEdit *>("collection_name");
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(phrase && source && status && count && preview && title && buttons);
+        QCOMPARE(source->currentData().toString(), "everywhere");
+        title->setText("Planes");
+        phrase->setText("airplane #flight");
+        QTRY_COMPARE(preview->topLevelItemCount(), 2);
+        const auto fallback = status->text();
+        source->setCurrentIndex(source->findData("photos"));
+        const auto checking = count->text();
+        QTRY_VERIFY(count->text() != checking);
+        QCOMPARE(source->currentData().toString(), "photos");
+        QVERIFY(status->isVisible() && status->text() != fallback);
+        QCOMPARE(preview->topLevelItemCount(), 0);
+        source->setCurrentIndex(source->findData("everywhere"));
+        QTRY_COMPARE(preview->topLevelItemCount(), 2);
+        QCOMPARE(status->text(), fallback);
+        for (int row = 0; row < preview->topLevelItemCount(); ++row) {
+            auto *item = preview->topLevelItem(row);
+            if (item->data(0, Qt::UserRole).toString() == normalized_path(excluded))
+                item->setCheckState(0, Qt::Unchecked);
+        }
+        buttons->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY(!dialog);
+        QCOMPARE(service.catalog().filters.size(), 1);
+        const auto planes = service.catalog().filters.first();
+        QVERIFY(planes.collection && planes.collection->pictures);
+        QVERIFY(planes.collection->excluded.contains(normalized_path(excluded)));
+        QTRY_COMPARE(normalized_path(service.selected_file()), normalized_path(included));
+
+        service.clear_filters();
+        service.set_file_target(file_search_target::names);
+        service.navigate_tags("favorites", {"work", "flight"});
+        auto *input = window->findChild<QLineEdit *>("search_input");
+        auto *save = window->findChild<QPushButton *>("save_search");
+        auto *results = window->findChild<SearchResults *>("file_list");
+        QVERIFY(input && save && results);
+        input->setText("452");
+        save->click();
+        dialog = window->findChild<QDialog *>("collection_editor");
+        QVERIFY(dialog);
+        source = dialog->findChild<QComboBox *>("collection_source");
+        preview = dialog->findChild<QTreeWidget *>("collection_preview");
+        buttons = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(source && preview && buttons);
+        QCOMPARE(source->currentData().toString(), "names");
+        QTRY_COMPARE(preview->topLevelItemCount(), 1);
+        QCOMPARE(preview->topLevelItem(0)->data(0, Qt::UserRole).toString(), normalized_path(included));
+        buttons->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY(!dialog);
+        QCOMPARE(service.catalog().filters.size(), 2);
+        const auto &rules = service.catalog().filters;
+        const auto saved = rules.first().id == planes.id ? rules.last() : rules.first();
+        QCOMPARE(saved.query, "452 #flight #work");
+        QCOMPARE(saved.section, "favorites");
+        QVERIFY(saved.collection && saved.collection->target == file_search_target::names);
+        QTRY_COMPARE(normalized_path(service.selected_file()), normalized_path(included));
+        QCOMPARE(results->result_count(), 1);
+
+        profile.open();
+        QTRY_VERIFY(profile.service->is_ready());
+        QCOMPARE(profile.service->catalog().filters.size(), 2);
+        profile.service->apply_filter(planes);
+        QTRY_COMPARE(normalized_path(profile.service->selected_file()), normalized_path(included));
+        QCOMPARE(profile.service->collection_options(), *planes.collection);
+        profile.service->apply_filter(saved);
+        QTRY_COMPARE(normalized_path(profile.service->selected_file()), normalized_path(included));
+        QCOMPARE(profile.service->filter.text(), saved.query);
+        QCOMPARE(profile.service->section(), "favorites");
     }
 
     void overlapping_searches_and_live_changes() {

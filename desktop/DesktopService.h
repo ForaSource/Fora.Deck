@@ -172,6 +172,9 @@ public:
     }
     void leave_collection();
     void exclude_collection_file(const QString &path);
+    void set_collection_paused(qint64 id, bool paused);
+    quint64 update_collection(const saved_filter &original, saved_filter edited);
+    void remove_collection(const saved_filter &original);
     void set_file_target(file_search_target target);
     operation_state library_state() const { return library_status; }
     const operation_error &last_error() const { return last_failure; }

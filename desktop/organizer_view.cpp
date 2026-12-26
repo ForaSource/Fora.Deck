@@ -194,16 +194,14 @@ public:
                 edit_collection(service, this, *record);
         });
         connect(pause, &QPushButton::clicked, this, [this] {
-            if (auto record = selection()) {
-                record->collection->paused = !record->collection->paused;
-                service.save_filter(*record);
-            }
+            if (const auto record = selection())
+                service.set_collection_paused(record->id, !record->collection->paused);
         });
         connect(remove, &QPushButton::clicked, this, [this] {
             if (const auto record = selection();
                 record && confirm(this, tr("Remove smart folder"),
                                   tr("Remove “%1”? The files will stay in place.").arg(record->name)))
-                service.remove_filter(record->id);
+                service.remove_collection(*record);
         });
         connect(&owner, &DesktopService::catalog_changed, this, &OrganizerView::refresh);
         connect(&owner, &DesktopService::profile_state_changed, this, &OrganizerView::update_actions);

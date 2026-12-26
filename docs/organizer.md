@@ -5,7 +5,8 @@
 ## Save a smart folder
 
 In **Files**, try `452`, select a source and choose **Save search**. Name the folder **Order 452**.
-You can also start with **Organizer → New smart folder**.
+The editor keeps the source, sidebar tags and **Favorites only** selection. You can also start
+with **Organizer → New smart folder**.
 
 1. Combine words, [dates](file-search.md#combine-a-date-and-a-file-type), tags and file extensions.
    Enter extensions such as `pdf, docx` in the formats field. Choose a search location or a subfolder
@@ -15,13 +16,19 @@ You can also start with **Organizer → New smart folder**.
    To undo an exclusion, select the path under **Excluded files** and choose **Include again**.
 3. Save the rule. **Open** runs it against the current index. The same original can appear in several
    smart folders. Newly indexed matches appear automatically in an open folder.
-4. **Edit**, **Pause** or **Resume** the rule in **Organizer**. **Remove** forgets the rule and its exclusions.
-   The original files stay in place. Pausing a rule leaves [folder indexing](usage.md#smart-search) running.
+4. **Edit**, **Pause** or **Resume** the rule in **Organizer**. Pausing keeps the exclusions and leaves
+   [folder indexing](usage.md#smart-search) running. **Remove** forgets the rule and its exclusions.
+   The original files stay in place.
+
+An open folder follows changes to its saved filter. Pausing or removing it returns you to **Organizer**.
+If the rule changes while you edit it, reopen it to review the latest conditions before saving.
+Disconnecting a search location hides its matches. Reconnecting it keeps the rule's exclusions.
 
 When Downloads is connected, **Sort downloads** suggests a folder for PDF, DOCX and ODT documents.
 Review and edit the conditions before saving. For **Photo album**, try a subject such as `airplane`.
-Without a visual model the search can use names, tags and available recognized text. With visual search
-configured, check each suggested picture. To compare photographs with existing albums on disk, see
+The default **Everywhere** source can use names, tags and available recognized text without a visual model.
+Choose **Photos** to search only by visual similarity to your description. This needs the optional model.
+Check each suggested picture. To compare photographs with existing albums on disk, see
 [Existing photo albums](archives.md#existing-photo-albums).
 
 ## Check a document list

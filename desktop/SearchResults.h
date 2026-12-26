@@ -199,6 +199,10 @@ inline QVector<search_entry> directory_entries(
 
 class SearchResults : public QTreeView {
     Q_OBJECT
+public:
+    enum class quick_mode { all, applications, files };
+
+private:
     DesktopService &service;
     QLineEdit &input;
     bool compact;
@@ -212,6 +216,12 @@ class SearchResults : public QTreeView {
     bool special = false;
     bool files_enabled = false;
     std::optional<bool> mixed_override;
+    struct quick_choice {
+        qint64 folder;
+        quick_mode mode;
+        file_search_target target;
+    };
+    std::optional<quick_choice> local_choice;
     bool mixed = false;
     bool search_active = true;
     int sort_mode = 0;
@@ -234,6 +244,7 @@ class SearchResults : public QTreeView {
     QVector<search_entry> application_entries;
     QVector<file_match> file_matches;
     file_query current_file_query() const;
+    void invalidate_content();
     void configure_files();
     void update_files();
     void update_entries(bool refine_files = true);
@@ -260,8 +271,12 @@ public:
     ~SearchResults() override;
     bool handles_query() const { return special; }
     bool mixed_search() const { return mixed; }
+    bool files_only() const { return files_enabled && !mixed; }
+    file_search_target file_target() const;
     bool showing_recent() const;
-    void set_mixed_search(bool enabled);
+    void set_quick_mode(quick_mode mode);
+    void set_quick_target(file_search_target target);
+    void apply_quick_mode();
     void set_search_active(bool active);
     void activate_current();
     void show_actions();
