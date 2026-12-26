@@ -8,6 +8,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTableView>
 #include <QTemporaryDir>
@@ -647,6 +648,108 @@ private slots:
         QVERIFY(QFileInfo::exists(relocated + "/file.msi"));
     }
 
+#ifdef Q_OS_LINUX
+    void only_a_user_media_mount_can_host_an_archive_under_run() {
+        const auto mount = QStringLiteral("/run/media/alex/Photos 2026");
+        const auto folder = mount + "/Family";
+        QVERIFY(detail::user_media_root("alex", mount, mount, {}));
+        QVERIFY(detail::user_media_root("alex", mount, folder, "/"));
+        QVERIFY(!detail::user_media_root("alex", mount, folder, "/etc"));
+        QVERIFY(!detail::user_media_root("other", mount, folder, {}));
+        QVERIFY(!detail::user_media_root("alex", mount, mount + "-other", {}));
+        QVERIFY(!detail::user_media_root("alex", mount, folder + "/../../other", {}));
+        for (const auto &invalid : {"/", "/run", "/run/user/1000", "/run/media", "/run/media/alex",
+                                    "/run/media/alex/.hidden", "/run/media/alex/outer/inner", "/run/media/alex/.."})
+            QVERIFY(!detail::user_media_root("alex", invalid, QString::fromLatin1(invalid) + "/archive", {}));
+    }
+
+    void inaccessible_ancestors_stop_a_previous_selection() {
+        fixture test;
+        const auto middle = test.root + "/sub";
+        const auto parent = middle + "/nested";
+        const auto installer = parent + "/driver.msi";
+        QVERIFY(write_file(installer));
+        const auto snapshot = test.measure();
+        const auto list = inspect(snapshot, test.rules);
+        const auto plan = prepare(list, {0}, test.rules);
+        QVERIFY(plan.ready());
+        for (const auto &directory : {test.root, middle, parent}) {
+            const auto permissions = QFile::permissions(directory);
+            QVERIFY(QFile::setPermissions(directory, QFile::WriteOwner | QFile::ExeOwner));
+            const auto reset = qScopeGuard([&] { QFile::setPermissions(directory, permissions); });
+            if (QFileInfo(directory).isReadable())
+                QSKIP("This account bypasses directory read restrictions");
+            QVERIFY(QFileInfo(installer).isReadable());
+            QVERIFY(QFileInfo(parent).isWritable());
+            QVERIFY(test.measure().files.isEmpty());
+            QVERIFY(inspect(snapshot, test.rules).files.isEmpty());
+            QVERIFY(!prepare(list, {0}, test.rules).ready());
+            int calls = 0;
+            const auto result = detail::dispatch(plan, test.rules, {}, [&](const item &) {
+                ++calls;
+                return false;
+            });
+            QCOMPARE(calls, 0);
+            QVERIFY(result.moved.isEmpty());
+            QVERIFY(result.error != issue::none);
+            QVERIFY(QFileInfo::exists(installer));
+        }
+        QVERIFY(prepare(list, {0}, test.rules).ready());
+        // Access can be revoked after the whole batch has passed preflight.
+        const auto permissions = QFile::permissions(middle);
+        const auto reset = qScopeGuard([&] { QFile::setPermissions(middle, permissions); });
+        bool revoked = false;
+        const archive::control revoke{{}, [&](const QString &, qint64) {
+                                          revoked = QFile::setPermissions(middle, QFile::WriteOwner | QFile::ExeOwner);
+                                      }};
+        int calls = 0;
+        const auto result = detail::dispatch(plan, test.rules, revoke, [&](const item &) {
+            ++calls;
+            return false;
+        });
+        QVERIFY(revoked);
+        QCOMPARE(calls, 0);
+        QVERIFY(result.moved.isEmpty());
+        QVERIFY(result.error != issue::none);
+        QVERIFY(QFileInfo::exists(installer));
+    }
+#endif
+
+    void rejected_review_discards_the_selection() {
+        fixture test;
+        QVERIFY(write_file(test.installer));
+        const auto profile = test.directory.filePath("profile");
+        QVERIFY(QDir().mkpath(profile));
+        DesktopService service(nullptr, profile, profile + "/library.db");
+        QTRY_VERIFY(service.is_ready());
+        QMainWindow window;
+        window.show();
+        show_storage_cleanup(service, test.measure(), &window);
+        auto *dialog = window.findChild<QDialog *>("storage_cleanup_review");
+        QVERIFY(dialog);
+        auto *table = dialog->findChild<QTableView *>("cleanup_files");
+        auto *approve = dialog->findChild<QPushButton *>("cleanup_review_selection");
+        auto *summary = dialog->findChild<QLabel *>("cleanup_summary");
+        QVERIFY(table && approve && summary);
+        auto *model = table->model();
+        QTRY_COMPARE(model->rowCount(), 1);
+        const auto first = model->index(0, 0);
+        table->setCurrentIndex(first);
+        const auto unchecked = summary->text();
+        QVERIFY(model->setData(first, Qt::Checked, Qt::CheckStateRole));
+        QVERIFY(approve->isEnabled());
+        QVERIFY(unchecked != summary->text());
+        QVERIFY(write_file(test.installer, "different contents"));
+        approve->click();
+        QTRY_VERIFY(table->isEnabled());
+        QVERIFY(!dialog->findChild<QDialog *>("storage_cleanup_confirmation"));
+        QVERIFY(!approve->isEnabled());
+        QCOMPARE(first.data(Qt::CheckStateRole).toInt(), int(Qt::Unchecked));
+        QCOMPARE(summary->text(), unchecked);
+        QVERIFY(QFileInfo::exists(test.installer));
+        dialog->reject();
+    }
+
     void review_dialog_data() {
         QTest::addColumn<QString>("theme");
         QTest::newRow("light") << "light";
@@ -766,6 +869,8 @@ private slots:
         service.files->update_metadata(test.installer, {}, true);
         QTRY_VERIFY(!prompt);
         QVERIFY(!approve->isEnabled());
+        QCOMPARE(model->index(0, 0).data(Qt::CheckStateRole).toInt(), int(Qt::Unchecked));
+        QVERIFY(summary->text().isEmpty());
         dialog->reject();
     }
 };

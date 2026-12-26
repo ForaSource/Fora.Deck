@@ -96,6 +96,10 @@ selection prepare(const review &list, const QSet<int> &rows, const protections &
 outcome move_to_trash(const selection &confirmed, const protections &current, const archive::control &job = {});
 
 namespace detail {
+#ifdef Q_OS_LINUX
+bool user_media_root(const QString &account, const QString &mount, const QString &reference,
+                     const QByteArray &subvolume);
+#endif
 // The tests substitute a disposable destination and never access the user's Trash.
 using recycle = std::function<bool(const item &)>;
 #ifndef Q_OS_WIN

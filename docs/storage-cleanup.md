@@ -41,7 +41,8 @@ Check these paths after a rename, especially when another folder has taken the o
 The review omits files under directories that changed during enumeration or could only be
 read in part. This also applies when the skipped-path list has reached its display limit.
 When the measurement reaches the entry or path-size limit, measure a smaller folder before
-reviewing files.
+reviewing files. Every directory from the measured root to the file's parent must still allow
+listing its contents when you review the selection and immediately before the move.
 
 ## Check a copy
 
@@ -53,11 +54,17 @@ It checks whether the drives are physically separate and repeats the checks befo
 selected file. An uncertain drive relationship, a second partition on the same drive or a hard
 link cannot establish an independent copy. The archive stays in place.
 
+On Linux, a reference archive can be on a local disk mounted at `/run/media/<user>/<volume>`
+for the current user. Fora.Deck checks the mount and block device. This exception allows
+reading the selected copy only. Files under `/run` are never cleanup candidates.
+
 ## Confirm the exact selection
 
 1. Check only the files you have reviewed. A file without a verified copy can be the sole copy.
 2. Choose **Review selected files**. The app rechecks the selection and shows each full path,
-   reason, space on disk and the total size. Cancel to leave the files in place.
+   reason, space on disk and the total size. If this check fails, the app clears all checkboxes
+   and previous copy confirmations, including those hidden by a filter. Check the files again
+   before selecting them. Cancel to leave the files in place.
 3. Choose **Move to Trash** to confirm this selection. The app repeats the checks before moving
    files. The app resolves protected paths again for each item in case a link now points to
    the selected file. A changed file, link, drive, location or protection setting can stop the operation.

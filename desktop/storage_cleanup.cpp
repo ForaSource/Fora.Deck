@@ -198,6 +198,16 @@ public:
         row.archived = std::move(proof);
         emit dataChanged(this->index(index.row(), 0), this->index(index.row(), columnCount() - 1));
     }
+    void discard_checks() {
+        // A failed batch check does not tell us which earlier proofs still hold.
+        // Include hidden rows, so changing the category cannot bring a proof back.
+        selected.clear();
+        allocated = 0;
+        for (auto &row : list.files)
+            row.archived = {};
+        if (rowCount())
+            emit dataChanged(index(0, 0), index(rowCount() - 1, columnCount() - 1));
+    }
 };
 
 class StorageCleanupDialog final : public QDialog {
@@ -284,6 +294,9 @@ class StorageCleanupDialog final : public QDialog {
 
     void invalidate() {
         invalid = true;
+        model.discard_checks();
+        detail->clear();
+        summary->clear();
         if (stop)
             stop->store(true);
         if (auto *prompt = findChild<QDialog *>("storage_cleanup_confirmation"))
@@ -392,6 +405,7 @@ class StorageCleanupDialog final : public QDialog {
 
     void completed(const storage_cleanup::outcome &result, const storage_cleanup::selection &chosen) {
         finished = true;
+        model.discard_checks();
         const auto size = [](qint64 bytes) { return QLocale().formattedDataSize(bytes); };
         const auto measured = [&](std::optional<qint64> bytes) { return bytes ? size(*bytes) : QStringLiteral("—"); };
         summary->setText(tr("Moved to Trash %1 of %2 · Selected size %3 · Moved size %4")
@@ -429,6 +443,7 @@ class StorageCleanupDialog final : public QDialog {
                 if (invalid || rows != model.selected)
                     return;
                 if (!chosen.ready()) {
+                    model.discard_checks();
                     notice->show_message(explain(chosen.approved.error));
                     return;
                 }

@@ -16,10 +16,26 @@
 
 #include <shobjidl.h>
 #else
+#include <pwd.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
 namespace storage_cleanup {
+#ifdef Q_OS_LINUX
+bool detail::user_media_root(const QString &account, const QString &mount, const QString &reference,
+                             const QByteArray &subvolume) {
+    if (account.isEmpty() || account.contains('/') || account.startsWith('.') ||
+        (!subvolume.isEmpty() && subvolume != "/"))
+        return false;
+    const auto base = "/run/media/" + account + '/';
+    const auto label = mount.mid(base.size());
+    return mount.startsWith(base) && !label.isEmpty() && !label.startsWith('.') && !label.startsWith('~') &&
+           !label.contains('/') && reference == QDir::cleanPath(reference) &&
+           (reference == mount || reference.startsWith(mount + '/'));
+}
+#endif
+
 namespace {
 using archive::storage::inspect_space;
 
@@ -150,7 +166,37 @@ bool protected_path(const QSet<QString> &protected_entries, const QString &path)
     return false;
 }
 
-bool ordinary_name(const QString &root, const QString &path) {
+#ifdef Q_OS_LINUX
+bool mounted_archive(const QString &root, const QString &path) {
+    if (!root.startsWith("/run/media/"))
+        return false;
+    const QStorageInfo volume(root);
+    const QStorageInfo file(path);
+    if (!volume.isValid() || !volume.isReady() || !file.isValid() || !file.isReady() ||
+        volume.rootPath() != file.rootPath() || volume.device() != file.device() ||
+        !volume.device().startsWith("/dev/"))
+        return false;
+    struct passwd entry {};
+    struct passwd *account = nullptr;
+    char buffer[16384];
+    if (::getpwuid_r(::geteuid(), &entry, buffer, sizeof(buffer), &account) != 0 || !account ||
+        !detail::user_media_root(QFile::decodeName(account->pw_name), volume.rootPath(), root, volume.subvolume()))
+        return false;
+    // A name under /run/media alone does not establish a mounted drive. Check
+    // the actual block device, the selected directory and the file on it.
+    struct stat device {};
+    struct stat directory {};
+    struct stat peer {};
+    return ::stat(volume.device().constData(), &device) == 0 && S_ISBLK(device.st_mode) &&
+           ::lstat(QFile::encodeName(root).constData(), &directory) == 0 && S_ISDIR(directory.st_mode) &&
+           ::lstat(QFile::encodeName(path).constData(), &peer) == 0 && S_ISREG(peer.st_mode) &&
+           device.st_rdev == directory.st_dev && device.st_rdev == peer.st_dev;
+}
+#endif
+
+enum class purpose { cleanup, archive_read };
+
+bool ordinary_name(const QString &root, const QString &path, [[maybe_unused]] purpose use) {
     if (!QDir::isAbsolutePath(path) || path != QDir::cleanPath(QDir::fromNativeSeparators(path)) ||
         !inside(root, path) || !archive::storage::safe_relative(QDir(root).relativeFilePath(path)))
         return false;
@@ -170,10 +216,59 @@ bool ordinary_name(const QString &root, const QString &path) {
 #ifndef Q_OS_WIN
     static const QRegularExpression reserved(
         R"(^/(?:bin|dev|etc|lib(?:32|64)?|nix|opt|proc|run|sbin|snap|sys|usr|var)(?:/|$))");
-    if (reserved.match(path).hasMatch())
+    if (reserved.match(path).hasMatch()) {
+#ifdef Q_OS_LINUX
+        return use == purpose::archive_read && mounted_archive(root, path);
+#else
         return false;
 #endif
+    }
+#endif
     return true;
+}
+
+bool can_list(const QString &path) {
+#ifdef Q_OS_WIN
+    // QFileInfo does not check Windows ACLs by default.
+    const auto directory =
+        CreateFileW(QDir::toNativeSeparators(path).toStdWString().c_str(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (directory == INVALID_HANDLE_VALUE)
+        return false;
+    FILE_ATTRIBUTE_TAG_INFO attributes{};
+    const bool ordinary =
+        GetFileInformationByHandleEx(directory, FileAttributeTagInfo, &attributes, sizeof(attributes)) &&
+        (attributes.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+        !(attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+    CloseHandle(directory);
+    return ordinary;
+#else
+    const QFileInfo directory(path);
+    return directory.isDir() && !directory.isSymLink() && directory.isReadable() && directory.isExecutable();
+#endif
+}
+
+bool readable_ancestors(const QString &root, const QString &path, QSet<QString> *known = nullptr) {
+    // An exact filename can still be opened when an ancestor allows traversal
+    // but no longer permits enumerating the files that were measured.
+    if (!path.startsWith(root.endsWith('/') ? root : root + '/', path_case_sensitivity))
+        return false;
+    auto directory = root;
+    auto start = root.size() + (root.endsWith('/') ? 0 : 1);
+    for (;;) {
+        if (!known || !known->contains(directory)) {
+            if (!can_list(directory))
+                return false;
+            if (known && known->size() < 4096)
+                known->insert(directory);
+        }
+        const auto slash = path.indexOf('/', start);
+        if (slash < 0)
+            return true;
+        directory = path.left(slash);
+        start = slash + 1;
+    }
 }
 
 bool suitable_file(const QString &path) {
@@ -232,7 +327,8 @@ bool sensitive(const QString &path, const QString &suffix) {
 std::optional<reasons> classify(const archive::folder &root, const storage_survey::file &file, const protections &rules,
                                 const QSet<QString> &excluded, qint64 old_before) {
     if (!file.counted || file.links != 1 || !file.revision.valid() || file.revision.times.isEmpty() ||
-        file.allocated < 0 || !ordinary_name(root.path, file.path) || protected_path(excluded, file.path))
+        file.allocated < 0 || !ordinary_name(root.path, file.path, purpose::cleanup) ||
+        protected_path(excluded, file.path))
         return {};
     const QFileInfo info(file.path);
     const auto suffix = info.suffix().toLower();
@@ -274,7 +370,8 @@ issue validate_copy(const item &row, const review &list, const archive::control 
     const auto &source = row.file;
     if (!peer.verified())
         return row.why.needs_copy ? issue::needs_copy : issue::none;
-    if (!ordinary_name(reference.path, peer.path) || !archive::storage::separate(list.root, reference))
+    if (!ordinary_name(reference.path, peer.path, purpose::archive_read) ||
+        !archive::storage::separate(list.root, reference))
         return issue::outside_archive;
     const auto safe = [&]() {
         const auto checked = inspect_space(peer.path, false);
@@ -313,7 +410,7 @@ issue valid_item(const review &list, const item &row, const QSet<QString> &exclu
         return issue::cancelled;
     const auto why =
         classify(list.root, row.file, list.rules, excluded, list.measured.addDays(-unchanged_days).toMSecsSinceEpoch());
-    if (!why || *why != row.why ||
+    if (!why || *why != row.why || !readable_ancestors(list.root.path, row.file.path) ||
         row.opened_seconds != list.rules.opened_seconds.value(normalized_path(row.file.path)))
         return issue::unsafe;
     if (!current_file(row.file, list.root))
@@ -370,13 +467,15 @@ review inspect(const storage_survey::snapshot &measurement, const protections &r
         if (!file.counted || file.links != 1)
             ambiguous.insert(file.revision.identity);
     const auto cutoff = measurement.measured.addDays(-unchanged_days).toMSecsSinceEpoch();
+    QSet<QString> readable;
     for (const auto &file : measurement.files) {
         if (job.stopped()) {
             list.error = issue::cancelled;
             break;
         }
         const auto why = classify(list.root, file, rules, excluded, cutoff);
-        if (!why || ambiguous.contains(file.revision.identity)) {
+        if (!why || ambiguous.contains(file.revision.identity) ||
+            !readable_ancestors(list.root.path, file.path, &readable)) {
             ++list.skipped;
             continue;
         }
@@ -399,7 +498,7 @@ copy verify_copy(const review &list, int row, const QString &path, const protect
     checked.error = valid_group(list, current, job);
     if (checked.error != issue::none)
         return checked;
-    if (row < 0 || row >= list.files.size() || !ordinary_name(current.reference.path, path)) {
+    if (row < 0 || row >= list.files.size() || !ordinary_name(current.reference.path, path, purpose::archive_read)) {
         checked.error = issue::outside_archive;
         return checked;
     }
@@ -507,7 +606,7 @@ outcome detail::dispatch(const selection &confirmed, const protections &current,
             result.error = issue::cancelled;
             break;
         }
-        if (!current_file(row.file, list.root)) {
+        if (!current_file(row.file, list.root) || !readable_ancestors(list.root.path, row.file.path)) {
             result.error = issue::stale;
             break;
         }
