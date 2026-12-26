@@ -7,6 +7,7 @@
 #include <memory>
 #include <QScopeGuard>
 #include <stdexcept>
+#include <time.h>
 #include <utility>
 
 #include "Application.h"
@@ -648,7 +649,7 @@ QString exec_quote(QString value) {
 }
 
 Heartbeat::process_sample read_process_sample(const quint32 pid, const bool memory, const bool cpu,
-                                              QString *name = nullptr) {
+                                              QString *name = nullptr, quint32 *parent_pid = nullptr) {
     Heartbeat::process_sample sample;
     sample.pid = pid;
     QFile stat_file("/proc/" + QString::number(pid) + "/stat");
@@ -665,6 +666,8 @@ Heartbeat::process_sample read_process_sample(const quint32 pid, const bool memo
     const auto fields = stat.mid(end + 1).simplified().split(' ');
     if (fields.size() < 22)
         return sample;
+    if (parent_pid)
+        *parent_pid = fields[1].toUInt();
     bool valid = false;
     sample.start_time = fields[19].toULongLong(&valid);
     if (!valid)
@@ -769,12 +772,19 @@ Heartbeat::system_sample Heartbeat::sample_system(const bool memory, const bool 
         read_system_memory(result);
     if (cpu)
         read_system_cpu(result);
+    // Linux /proc/<pid>/stat publishes start time in ticks since boot, including sleep.
+    timespec boot{};
+    const auto ticks = sysconf(_SC_CLK_TCK);
+    if (ticks > 0 && clock_gettime(CLOCK_BOOTTIME, &boot) == 0)
+        result.birth_cutoff =
+            quint64(boot.tv_sec) * quint64(ticks) + quint64(boot.tv_nsec) * quint64(ticks) / 1000000000;
     for (const auto &entry : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Unsorted)) {
         const auto pid = entry.toUInt();
         if (!pid)
             continue;
         QString name;
-        const auto reading = read_process_sample(pid, memory, cpu, &name);
+        quint32 parent_pid = 0;
+        const auto reading = read_process_sample(pid, memory, cpu, &name, &parent_pid);
         if (!reading.start_time)
             continue;
         const auto path = QFileInfo(proc.filePath(entry + "/exe")).symLinkTarget();
@@ -784,7 +794,7 @@ Heartbeat::system_sample Heartbeat::sample_system(const bool memory, const bool 
             name = QFileInfo(path).fileName();
         }
         name.removeIf([](QChar ch) { return ch.category() == QChar::Other_Control; });
-        result.processes.append({reading, name.isEmpty() ? entry : name, path});
+        result.processes.append({reading, name.isEmpty() ? entry : name, path, parent_pid});
     }
     result.available = !result.processes.isEmpty();
     return result;

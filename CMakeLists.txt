@@ -159,6 +159,7 @@ add_library(foradeck_core STATIC
         src/Manager.h
 
         src/Heartbeat.h src/Heartbeat.cpp
+        src/ActivityHistory.h src/ActivityHistory.cpp
 
         src/Database.cpp
         src/Database.h

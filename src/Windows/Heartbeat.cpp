@@ -137,7 +137,7 @@ template <typename Visitor> bool visit_processes(Visitor visitor) {
         return false;
     do {
         if (entry.th32ProcessID)
-            visitor(entry.th32ProcessID, QString::fromWCharArray(entry.szExeFile));
+            visitor(entry.th32ProcessID, QString::fromWCharArray(entry.szExeFile), entry.th32ParentProcessID);
     } while (Process32NextW(snapshot.get(), &entry));
     return GetLastError() == ERROR_NO_MORE_FILES;
 }
@@ -229,7 +229,7 @@ Heartbeat::process_snapshot Heartbeat::sample_processes(const QVector<app_record
     if (names.isEmpty()) {
         return paths;
     }
-    const bool success = visit_processes([&](DWORD pid, const QString &name) {
+    const bool success = visit_processes([&](DWORD pid, const QString &name, DWORD) {
         if (!names.contains(name.toCaseFolded()))
             return;
         const unique_handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid),
@@ -272,15 +272,18 @@ Heartbeat::system_sample Heartbeat::sample_system(const bool memory, const bool 
         result.total_memory_bytes = static_cast<qint64>(status.ullTotalPhys);
         result.memory_bytes = static_cast<qint64>(status.ullTotalPhys - status.ullAvailPhys);
     }
-    result.available = visit_processes([&](DWORD pid, const QString &name) {
+    FILETIME before{};
+    GetSystemTimeAsFileTime(&before);
+    result.birth_cutoff = ticks(before);
+    result.available = visit_processes([&](DWORD pid, const QString &name, DWORD parent_pid) {
         const unique_handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid), &CloseHandle);
         if (!process) {
-            result.processes.append({{pid}, name, {}});
+            result.processes.append({{pid}, name, {}, parent_pid});
             return;
         }
         const auto path = process_path(process.get());
-        result.processes.append(
-            {read_sample(process.get(), pid, memory, cpu), path.isEmpty() ? name : QFileInfo(path).fileName(), path});
+        result.processes.append({read_sample(process.get(), pid, memory, cpu),
+                                 path.isEmpty() ? name : QFileInfo(path).fileName(), path, parent_pid});
     });
     if (!result.available)
         return {};

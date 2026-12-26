@@ -83,6 +83,55 @@ measurements. It excludes window titles, executable paths and command lines. The
 without AI or a key. With history off, whole-system sampling runs while viewing the page, during a short
 on-demand refresh or for a separately enabled monitoring event. The catalog has its own running detection.
 
+## Count observed starts
+
+The application card shows **Opens via Fora.Deck** and **Last opened via Fora.Deck**. A successful
+switch to an existing window can increase that counter. To see new instances, including starts from
+another launcher, choose **System activity → Observed starts**. Observations start **off** and work
+independently of the in-memory CPU and memory history.
+
+1. Review the list of applications with known executables. Search by name or path. Select an entry
+   and choose **Exclude application** to skip it. Excluding a program also clears its observed starts.
+   **Include application** allows future observations.
+2. Choose **Enable observations**. The first reading establishes which processes are already running.
+   The table counts new instances seen between consecutive readings. Two independent instances can
+   add two starts. Shortcuts to one executable share a count. Child processes of the same program
+   are skipped when the parent chain is available. The list shows up to 200 matches with the most
+   recently observed starts first.
+3. Check **Observation periods** for gaps. The page shows the first and latest reading and the latest
+   100 intervals in local time. Each interval includes its start, end and the preceding gap.
+   A restart, paused tracking, sleep, an unavailable process list or a clock jump starts a new interval.
+   An application already running at that point contributes no new start.
+4. **Pause** stops recording until **Resume**. **Turn off** also preserves the existing totals.
+   **Clear observations** removes the totals and intervals. It keeps exclusions and the current
+   on/off or paused setting. The separate library counter is unaffected.
+
+While observations are enabled, Fora.Deck checks visible process identities about every 2.5 seconds,
+even when the page is closed. This alone does not collect window titles, messages, command lines or
+CPU and memory readings. A short-lived process, an inaccessible executable or a start during a gap
+can be missed. The count cannot tell which launcher was used, which window was active or how long
+someone used the app. A zero count provides no basis for uninstalling an application.
+
+The local profile stores aggregate counts, the time of the latest observed start per executable,
+intervals, exclusions and the recording setting. The observation file uses profile-specific hashed
+identifiers. It contains no executable paths, names or process IDs. Observations and the local grant
+are excluded from profile backups. A new profile or library requires its own opt-in. The app writes
+checkpoints in the background on new starts and about once a minute during steady sampling. A crash
+can lose the most recent uncommitted observations.
+
+Only one instance can manage observations for the same profile and library at a time. If another
+instance is using them, close it and reopen the library. Fora.Deck records a pause or revocation in
+the local settings before replacing the observation summary. A failure to replace that summary
+cannot undo a successfully saved pause on restart.
+
+## Manage an installation
+
+Choose **Manage installation** on the application card to open Windows **Installed apps** or an
+available Linux software manager. Select the intended installation and review the system's prompts.
+Fora.Deck does not run an uninstaller or delete personal data. **Remove from library** only changes
+the catalog. On a Linux desktop without a supported graphical software manager, use your distribution's
+package manager.
+
 ## Developer verification
 
 Run `system_monitor_test`, `desktop_motion_test` and `launch_test` using [CTest](testing.md#existing-automated-checks).
