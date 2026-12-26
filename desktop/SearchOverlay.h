@@ -35,6 +35,7 @@ class SearchOverlay : public QWidget {
     int inset = 16;
     void update_surface();
     void update_height();
+    void refresh_attachments();
     void refresh_appearance();
     void position_on_screen();
     void focus_search();

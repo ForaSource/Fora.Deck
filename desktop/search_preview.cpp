@@ -6,11 +6,13 @@
 #include <QDrag>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QLineEdit>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPointer>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QtConcurrent/QtConcurrentRun>
@@ -45,6 +47,62 @@ bool image_file(const search_entry &entry) {
 bool pdf_file(const search_entry &entry) {
     return entry.extension == "pdf" && entry.text_position > 0 && !entry.excerpt.isEmpty();
 }
+
+class PreviewTitle final : public QLabel {
+    const QString title;
+    void resizeEvent(QResizeEvent *event) override {
+        QLabel::resizeEvent(event);
+        setText(fontMetrics().elidedText(title, Qt::ElideMiddle, contentsRect().width()));
+    }
+
+public:
+    explicit PreviewTitle(const QString &title) : QLabel(title), title(title) {
+        setTextFormat(Qt::PlainText);
+        setProperty("subheading", true);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        setToolTip(title);
+        setAccessibleName(title);
+    }
+};
+
+class PreviewActions final : public QScrollArea {
+    void follow_focus() {
+        auto *current = QApplication::focusWidget();
+        if (current && widget() && widget()->isAncestorOf(current))
+            ensureWidgetVisible(current, 0, 0);
+    }
+    void resizeEvent(QResizeEvent *event) override {
+        QScrollArea::resizeEvent(event);
+        // The toolbar may wrap after the viewport loses the scrollbar width.
+        QTimer::singleShot(0, this, &PreviewActions::follow_focus);
+    }
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (watched == window() && event->type() == QEvent::Resize)
+            updateGeometry();
+        return QScrollArea::eventFilter(watched, event);
+    }
+
+public:
+    explicit PreviewActions(QWidget *actions, QWidget *owner) : QScrollArea(owner) {
+        owner->installEventFilter(this);
+        setWidgetResizable(true);
+        setFrameShape(QFrame::NoFrame);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setWidget(actions);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        connect(qApp, &QApplication::focusChanged, this, &PreviewActions::follow_focus);
+    }
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int width) const override {
+        const int spacing = widget()->layout()->spacing();
+        const int row = qMax(1, minimumSizeHint().height() + spacing);
+        // Leave most of the dialog for the file and fit whole rows before enabling scrolling.
+        const int rows = qMax(1, (window()->height() * 2 / 5 + spacing) / row);
+        return qMin(widget()->heightForWidth(width), rows * row - spacing);
+    }
+    QSize minimumSizeHint() const override { return {0, widget()->minimumSizeHint().height()}; }
+    QSize sizeHint() const override { return widget()->sizeHint(); }
+};
 
 struct preview_data {
     content_documents::pdf_page page;
@@ -551,10 +609,16 @@ QDialog *search_preview::open(DesktopService &service, const search_entry &entry
     auto *layout = new QVBoxLayout(dialog);
     auto *contents = new QWidget;
     auto *body = new QVBoxLayout(contents);
-    auto *name = label(entry.title, "subheading");
+    auto *name = new PreviewTitle(entry.title);
     body->addWidget(name);
-    auto *path = label(QDir::toNativeSeparators(entry.path), "muted");
-    path->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    // An unbroken path must stay selectable without widening the image or quote beyond the viewport.
+    auto *path = new QLineEdit(QDir::toNativeSeparators(entry.path));
+    path->setObjectName("preview_path");
+    path->setReadOnly(true);
+    path->setFrame(false);
+    path->setToolTip(path->text());
+    path->setAccessibleName(path->text());
+    path->setCursorPosition(0);
     body->addWidget(path);
     if (!entry.location_label.isEmpty() && !pdf_file(entry))
         body->addWidget(label(entry.location_label));
@@ -575,7 +639,9 @@ QDialog *search_preview::open(DesktopService &service, const search_entry &entry
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     auto *footer = new QHBoxLayout;
-    footer->addWidget(actions, 1);
+    auto *commands = new PreviewActions(actions, dialog);
+    commands->setObjectName("preview_commands");
+    footer->addWidget(commands, 1);
     footer->addWidget(buttons, 0, Qt::AlignBottom);
     layout->addLayout(footer);
     QObject::connect(service.files, &FileManager::configuration_changed, dialog, &QDialog::reject);

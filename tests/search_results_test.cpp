@@ -24,6 +24,7 @@
 #include <QScrollBar>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QTranslator>
 #include <QtTest>
 
 #include "appearance.h"
@@ -32,6 +33,7 @@
 #include "ContentVideo.h"
 #include "DesktopService.h"
 #include "MainWindow.h"
+#include "NotificationBanner.h"
 #include "PluginPresentation.h"
 #include "search_preview.h"
 #include "SearchOverlay.h"
@@ -50,7 +52,7 @@ public:
     const QString root = directory.filePath("files");
     std::unique_ptr<DesktopService> service;
     std::unique_ptr<MainWindow> window;
-    SearchFixture() {
+    explicit SearchFixture(int scale = qEnvironmentVariableIntValue("FORADECK_TEST_SCALE")) {
         QDir().mkpath(root);
         QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
         settings.setValue("onboarding/completed", false);
@@ -58,9 +60,7 @@ public:
         settings.setValue("shortcuts/overlay", "");
         settings.setValue("appearance/animations", false);
         settings.setValue("appearance/theme", qEnvironmentVariable("FORADECK_TEST_THEME", "dark"));
-        settings.setValue("appearance/text_scale", qEnvironmentVariableIntValue("FORADECK_TEST_SCALE") > 0
-                                                       ? qEnvironmentVariableIntValue("FORADECK_TEST_SCALE")
-                                                       : 100);
+        settings.setValue("appearance/text_scale", scale > 0 ? scale : 100);
         settings.sync();
         service = std::make_unique<DesktopService>(nullptr, directory.path(), directory.filePath("library.sqlite"));
         window = std::make_unique<MainWindow>(*service);
@@ -295,6 +295,95 @@ private slots:
         QVERIFY(overlay->isVisible());
         QCOMPARE(query->text(), QString("LNK2019"));
         QCOMPARE(quick->selected_file_entry().path, chosen.path);
+    }
+
+    void compact_preview_keeps_selected_match_and_transfer_controls_reachable() {
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        const int scale = qEnvironmentVariableIntValue("FORADECK_TEST_SCALE");
+        SearchFixture fixture(scale > 0 ? scale : 200);
+        auto &service = *fixture.service;
+        QTRY_VERIFY(service.is_ready());
+        for (int i = 0; i < 11; ++i) {
+            const auto file = fixture.root + "/" + QString(82, 'M') + QString::number(i) + ".txt";
+            QVERIFY(write_file(file, QByteArray("Intro ").repeated(80) + " Orchid " + QByteArray::number(i)));
+        }
+        fixture.configure();
+        QTRY_COMPARE_WITH_TIMEOUT(service.files->analysis_progress().ready, 11, 15000);
+        auto *overlay = fixture.show_overlay();
+        QVERIFY(overlay);
+        auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
+        auto *list = overlay->findChild<SearchResults *>();
+        auto *notice = overlay->findChild<NotificationBanner *>();
+        QVERIFY(query && list && notice);
+        service.set_file_target(file_search_target::documents);
+        query->setText("Orchid");
+        QTRY_COMPARE(list->result_count(), 11);
+        for (int i = 0; i < 10; ++i)
+            QTest::keyClick(query, Qt::Key_Down);
+        QCOMPARE(list->currentIndex().row(), 10);
+        const auto chosen = list->selected_file_entry();
+        const auto row_visible = [list] {
+            // The delegate leaves a two-pixel gutter. QTreeView can scroll one pixel of it out of view.
+            const auto painted = list->visualRect(list->currentIndex()).adjusted(2, 2, -2, -2);
+            return painted.isValid() && list->viewport()->rect().contains(painted);
+        };
+        QTRY_VERIFY(row_visible());
+        QTest::keyClick(query, Qt::Key_C, Qt::ControlModifier);
+        QTRY_VERIFY(notice->isVisible() && notice->height() > 0);
+        QCOMPARE(QApplication::clipboard()->mimeData()->urls(), QList<QUrl>{QUrl::fromLocalFile(chosen.path)});
+        QTRY_VERIFY(row_visible());
+        QTest::keyClick(query, Qt::Key_F3);
+        auto *dialog = overlay->findChild<QDialog *>("file_preview_dialog");
+        QVERIFY(dialog);
+        auto *area = dialog->findChild<QScrollArea *>("preview_scroll");
+        auto *commands = dialog->findChild<QScrollArea *>("preview_commands");
+        auto *path = dialog->findChild<QLineEdit *>("preview_path");
+        auto *dialog_notice = dialog->findChild<NotificationBanner *>();
+        auto *copy = dialog->findChild<QPushButton *>("copy_file");
+        auto *excerpt = dialog->findChild<QPushButton *>("copy_excerpt");
+        auto *source = dialog->findChild<QPushButton *>("copy_with_source");
+        auto *attach = dialog->findChild<QPushButton *>("add_attachment");
+        auto *folder = dialog->findChild<QPushButton *>("show_in_folder");
+        QVERIFY(area && commands && path && dialog_notice && copy && excerpt && source && attach && folder);
+        QVERIFY(path->isReadOnly());
+        QCOMPARE(path->text(), QDir::toNativeSeparators(chosen.path));
+        const auto button_visible = [commands](QPushButton *button) {
+            auto *viewport = commands->viewport();
+            return viewport->rect().contains(QRect(button->mapTo(viewport, QPoint()), button->size()));
+        };
+        folder->setFocus();
+        QTRY_VERIFY(folder->hasFocus());
+        dialog->resize(dialog->minimumSize());
+        QTRY_COMPARE(area->horizontalScrollBar()->maximum(), 0);
+        QTRY_VERIFY(commands->verticalScrollBar()->maximum() > 0);
+        QTRY_VERIFY(button_visible(folder));
+        copy->setFocus();
+        QTRY_VERIFY(button_visible(copy));
+        QTest::keyClick(copy, Qt::Key_Space);
+        QTRY_VERIFY(dialog_notice->isVisible() && dialog_notice->height() > 0);
+        QTRY_VERIFY(button_visible(copy));
+        QTest::keyClick(copy, Qt::Key_Tab);
+        QTRY_VERIFY(excerpt->hasFocus() && button_visible(excerpt));
+        QTest::keyClick(excerpt, Qt::Key_Tab);
+        QTRY_VERIFY(source->hasFocus() && button_visible(source));
+        QTest::keyClick(source, Qt::Key_Space);
+        QVERIFY(QApplication::clipboard()->text().contains(path->text()));
+        QTest::keyClick(source, Qt::Key_Tab);
+        QTRY_VERIFY(attach->hasFocus() && button_visible(attach));
+        QTest::keyClick(attach, Qt::Key_Space);
+        QCOMPARE(service.attachments->size(), 1);
+        QTest::keyClick(attach, Qt::Key_F3);
+        QTRY_VERIFY(!overlay->findChild<QDialog *>("file_preview_dialog"));
+        QCOMPARE(overlay->focusWidget(), query);
+        QCOMPARE(query->text(), QString("Orchid"));
+        QCOMPARE(list->selected_file_entry().path, chosen.path);
+        QTRY_VERIFY(row_visible());
+        notice->dismiss();
+        QTRY_VERIFY(overlay->findChild<QWidget *>("quick_sources")->isVisible());
     }
 
     void global_empty_state_reports_disabled_search_with_ocr_still_selected() {

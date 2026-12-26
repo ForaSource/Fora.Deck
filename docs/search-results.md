@@ -29,8 +29,14 @@ files. **Files** shows just the files. Hidden recent folders stay searchable whe
 The first line of a text match highlights the words in context and shows the line, paragraph, PDF
 page or speech time. The second line identifies the file and folder. Select a row to inspect the image
 or a longer, selectable quote in the library. Press **F3** to open a larger preview from either search
-field. Copy and attachment controls stay visible as you scroll through a large preview.
-**Esc** or **F3** returns to the query and selected row.
+field. The full path stays selectable even if the filename is shortened to fit. The transfer controls
+stay below the preview as you scroll through the file. If the controls need more room, scroll within
+their panel or use **Tab** and **Shift+Tab** to move between actions. Press **Space** to use the
+focused button. **Esc** or **F3** returns to the query and selected row.
+
+On small screens at large text sizes, quick search shortens **Preview**, **Copy excerpt** and
+**Add to attachments** to **F3**, **Text** and **Attach** or shows their icons. Hover for the full
+action name. If a notification replaces the source controls, dismiss it to bring them back.
 
 * For a PDF with indexed text, use the arrows or **Ctrl+Page Up** and **Ctrl+Page Down** to step through
   occurrences. **Zoom to match** centers the selected passage. **Fit page** shows the full page.

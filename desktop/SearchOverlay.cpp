@@ -83,20 +83,17 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
     open_button->setCursor(Qt::PointingHandCursor);
     row->addWidget(open_button);
     layout->addLayout(row);
-    auto *mode = new ui_helpers::AdaptiveToolbar;
-    mode->addWidget(file_search_switch(service, contents, results), 1);
+    auto *mode = new QHBoxLayout;
+    auto *sources = file_search_switch(service, contents, results);
+    sources->setObjectName("quick_sources");
+    mode->addWidget(sources, 1);
     auto *attachments = ui_helpers::button({}, "quiet", "copy");
     attachments->setObjectName("open_attachments");
-    const auto refresh_set = [this, attachments] {
-        attachments->setText(
-            QCoreApplication::translate("Fora.Deck", "Attachments · %1").arg(this->service.attachments->size()));
-        attachments->setEnabled(!this->service.profile_busy() && !this->service.restart_required());
-    };
-    connect(service.attachments, &AttachmentSet::changed, attachments, refresh_set);
-    connect(&service, &DesktopService::profile_state_changed, attachments, refresh_set);
+    connect(service.attachments, &AttachmentSet::changed, this, &SearchOverlay::refresh_attachments);
+    connect(&service, &DesktopService::profile_state_changed, this, &SearchOverlay::refresh_attachments);
     connect(attachments, &QPushButton::clicked, this, [this] { this->service.attachments->show(this); });
-    refresh_set();
-    mode->addWidget(attachments);
+    // Let the attachment counter share a wrapped row with the source selector.
+    sources->layout()->addWidget(attachments);
     layout->addLayout(mode);
     layout->addWidget(results);
     layout->addWidget(results->action_bar(contents));
@@ -169,7 +166,20 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
     hide();
 }
 
+void SearchOverlay::refresh_attachments() {
+    auto *attachments = contents->findChild<QPushButton *>("open_attachments");
+    const auto size = service.attachments->size();
+    const auto caption = QCoreApplication::translate("Fora.Deck", "Attachments · %1").arg(size);
+    attachments->setAccessibleName(caption);
+    attachments->setToolTip(caption);
+    attachments->setText(screen()->availableGeometry().width() < appearance::scaled(service.settings, 380)
+                             ? QString::number(size)
+                             : caption);
+    attachments->setEnabled(!service.profile_busy() && !service.restart_required());
+}
+
 void SearchOverlay::refresh_appearance() {
+    refresh_attachments();
     setWindowIcon(QGuiApplication::windowIcon());
     notice->refresh_appearance();
     const auto shortcut =
@@ -188,8 +198,29 @@ void SearchOverlay::refresh_appearance() {
     shortcut_hint->setText(hints.join("    "));
     input->findChild<QAction *>("overlay_search_icon")->setIcon(appearance::icon("search"));
     open_button->setIcon(appearance::icon("library"));
-    inset = appearance::scaled(service.settings, 16);
-    header_height = appearance::scaled(service.settings, 52);
+    const auto available = screen()->availableGeometry();
+    // A tall header and several wrapped action rows can otherwise leave no space for a single match.
+    const bool compact = available.height() < appearance::scaled(service.settings, 400) &&
+                         available.width() < appearance::scaled(service.settings, 640);
+    inset = compact ? 12 : appearance::scaled(service.settings, 16);
+    header_height = appearance::scaled(service.settings, compact ? 40 : 52);
+    shortcut_hint->setMaximumHeight(compact ? 0 : QWIDGETSIZE_MAX);
+    const auto *bar = contents->findChild<QWidget *>("result_actions", Qt::FindDirectChildrenOnly);
+    const auto compact_action = [this, compact, bar](const char *name, const char *icon, const QString &caption = {}) {
+        auto *button = bar->findChild<QPushButton *>(name, Qt::FindDirectChildrenOnly);
+        if (button->accessibleName().isEmpty())
+            button->setAccessibleName(button->text());
+        button->setToolTip(button->accessibleName());
+        button->setText(compact ? caption : button->accessibleName());
+        button->setIcon(compact && icon ? appearance::icon(icon) : QIcon{});
+        const auto size = appearance::scaled(service.settings, 20);
+        button->setIconSize(QSize(size, size));
+    };
+    const bool labels = available.width() >= appearance::scaled(service.settings, 380);
+    compact_action("preview_file", nullptr, "F3");
+    compact_action("copy_excerpt", "copy", labels ? QCoreApplication::translate("Fora.Deck", "Text") : QString{});
+    compact_action("add_attachment", "add", labels ? QCoreApplication::translate("Fora.Deck", "Attach") : QString{});
+    compact_action("clear_recent", nullptr, QCoreApplication::translate("Fora.Deck", "Clear"));
     input->setFixedHeight(header_height);
     open_button->setFixedSize(appearance::scaled(service.settings, 40), appearance::scaled(service.settings, 40));
     open_button->setIconSize(QSize(appearance::scaled(service.settings, 20), appearance::scaled(service.settings, 20)));
@@ -220,10 +251,30 @@ void SearchOverlay::refresh_appearance() {
 
 void SearchOverlay::update_height() {
     // Resolve stylesheet constraints before measuring, including on the first show.
+    const int old_height = results->height();
+    const auto current = results->currentIndex();
+    const bool follow_selection = current.isValid() && results->isVisible() &&
+                                  results->viewport()->rect().intersects(results->visualRect(current));
     contents->ensurePolished();
     contents->layout()->activate();
     const auto available = screen()->availableGeometry();
     const auto content_width = qMax(1, width() - inset * 2);
+    auto *sources = contents->findChild<QWidget *>("quick_sources", Qt::FindDirectChildrenOnly);
+    // Give the banner the source row only when a full match would no longer fit.
+    // Always count that row while measuring, even after hiding it, to avoid a layout loop.
+    bool compressed = false;
+    if (!notice->isHidden() && !results->isHidden()) {
+        const auto *bar = contents->findChild<QWidget *>("result_actions", Qt::FindDirectChildrenOnly);
+        const int action_height = bar->isHidden() ? 0 : bar->heightForWidth(content_width);
+        const int hint_height = qMin(shortcut_hint->maximumHeight(), shortcut_hint->heightForWidth(content_width));
+        const int controls = header_height + sources->heightForWidth(content_width) + notice->sizeHint().height() +
+                             action_height + hint_height + 5 * contents->layout()->spacing();
+        compressed = available.height() < inset * 2 + controls + appearance::scaled(service.settings, 60);
+    }
+    if (sources->isHidden() != compressed) {
+        sources->setVisible(!compressed);
+        contents->layout()->activate();
+    }
     const auto natural_height = [&] {
         const auto *layout = contents->layout();
         return layout->hasHeightForWidth() ? layout->totalHeightForWidth(content_width) : layout->sizeHint().height();
@@ -247,6 +298,9 @@ void SearchOverlay::update_height() {
         bounds.moveTop(qMax(available.top(), available.bottom() - bounds.height() + 1));
     setGeometry(bounds);
     contents->setGeometry(inset, inset, content_width, content_height);
+    // Keep an on-screen selection visible when a copy notification shrinks the result list.
+    if (follow_selection && results->height() < old_height)
+        results->scrollTo(current);
     height_animation->stop();
     if (animate) {
         height_animation->setStartValue(surface_height);
@@ -329,7 +383,10 @@ void SearchOverlay::position_on_screen() {
     if (!target_screen)
         target_screen = QGuiApplication::primaryScreen();
     const auto available = target_screen->availableGeometry();
-    setScreen(target_screen);
+    if (screen() != target_screen) {
+        setScreen(target_screen);
+        refresh_appearance();
+    }
     resize(qMax(1, qMin(appearance::scaled(service.settings, 680), available.width() - 24)), height());
     update_height();
     move(available.center().x() - width() / 2,

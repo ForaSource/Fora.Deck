@@ -8033,6 +8033,14 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <source>File search changed in another window. Review the updated search settings and save again.</source>
         <translation>Поиск файлов изменён в другом окне. Проверьте обновлённые настройки поиска и сохраните их ещё раз.</translation>
     </message>
+    <message>
+        <source>Text</source>
+        <translation>Текст</translation>
+    </message>
+    <message>
+        <source>Attach</source>
+        <translation>Вложить</translation>
+    </message>
 </context>
 <context>
     <name>MarketDescriptions</name>
