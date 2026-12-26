@@ -137,13 +137,20 @@ QString report_text(const archive::report &report) {
                            .arg(report.count(status::similar) + report.count(status::edition))
                            .arg(report.count(status::missing))
                            .arg(report.count(status::conflict));
+        const auto review =
+            std::find_if(report.entries.cbegin(), report.entries.cend(),
+                         [](const archive::entry &item) { return item.review_album && item.can_copy(); });
+        if (review != report.entries.cend())
+            message += '\n' + review->reason;
     } else {
         if (!report.description.isEmpty())
             message += " · " + report.description;
-        if (report.operation != task::backup)
+        if (report.operation != task::backup) {
+            const auto pending = report.operation == task::resume ? report.count(status::planned) : 0;
             message += QCoreApplication::translate("Fora.Deck", " · Missing: %1 · Changed or unreadable: %2")
-                           .arg(report.count(status::incomplete))
+                           .arg(report.count(status::incomplete) + pending)
                            .arg(report.count(status::damaged));
+        }
         if (report.operation == task::verify || report.operation == task::resume)
             message += QCoreApplication::translate("Fora.Deck", " · Verified: %1").arg(report.count(status::verified));
         if (!report.transferred && archive::needs_target(report.operation))
@@ -284,7 +291,8 @@ public:
         if (checked && result.ready())
             for (int i = 0; i < rowCount(); ++i)
                 if (const auto &item = result.entries.at(i);
-                    (item.state == status::missing || item.state == status::planned) && item.can_copy())
+                    (item.state == status::missing || item.state == status::planned) && item.can_copy() &&
+                    !item.review_album)
                     selected.insert(i);
         if (update && rowCount())
             emit dataChanged(index(0, 0), index(rowCount() - 1, 0), {Qt::CheckStateRole});
@@ -813,9 +821,11 @@ void ArchiveView::begin_check() {
             return archive::plan_restore(first, resolve(b), job);
         case task::resume:
             return archive::plan_resume(first, resolve(b), job);
-        case task::compare:
-            return archive::compare(first, album.valid() && b == album.path ? album : resolve(b), similarities, job,
-                                    history);
+        case task::compare: {
+            const bool selected_album = album.valid() && b == album.path && original.valid() && a == original.path;
+            return archive::compare(first, selected_album ? album : resolve(b), similarities, job, history,
+                                    selected_album);
+        }
         }
         return archive::report{};
     });

@@ -115,6 +115,7 @@ struct entry {
     QDateTime changed_since;
     bool new_since_check = false;
     bool edited_since_check = false;
+    bool review_album = false;
 
     bool can_copy() const;
 };
@@ -154,7 +155,7 @@ struct report {
 bool same_content(const QString &first, const QString &second, const control &job = {});
 QImage preview(const entry &item, bool other, int maximum_side);
 report compare(const folder &source, const folder &target, bool similar_pictures = true, const control &job = {},
-               const check_summary &history = {});
+               const check_summary &history = {}, bool selected_album = false);
 void remember_check(QSettings &settings, const report &result);
 report duplicates(const folder &source, const control &job = {});
 // Ordinary files plus a portable description. Verification and restore never need the original profile.

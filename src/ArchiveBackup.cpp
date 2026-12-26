@@ -203,7 +203,6 @@ report inspect_backup(task kind, const folder &backup, const folder &other, cons
                 item.path = QDir(other.path).filePath(item.relative);
                 if (matches(item, other, job)) {
                     item.state = status::planned;
-                    item.reason.clear();
                     continue;
                 }
                 item.reason =

@@ -8053,6 +8053,10 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <source>This smart folder changed. Reopen it in Organizer.</source>
         <translation>Умная папка изменилась. Откройте её заново в органайзере.</translation>
     </message>
+    <message>
+        <source>Several new folders use the year %1. Review the paths and select the files yourself.</source>
+        <translation>Несколько новых папок относятся к %1 году. Проверьте пути и отметьте файлы вручную.</translation>
+    </message>
 </context>
 <context>
     <name>MarketDescriptions</name>

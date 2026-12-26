@@ -97,7 +97,10 @@ If a new year folder at any depth would duplicate an existing year elsewhere in 
 holds back its photos and videos until you select a more specific pair of folders.
 Ambiguous folders are skipped. The review examines up to 2,000 source media files and 500 candidate folders.
 **Confirm and use album** changes the paths for this comparison only. Recheck the folders before copying.
-No new album, metadata edit, move or deletion occurs during selection.
+If the proposed paths would create separate folders for the same year, the app leaves those files unchecked.
+Review the paths and select the files for the intended folder manually. Different events within one year folder
+can still be selected together. Ordinary backups and transfers preserve the chosen directory layout.
+Selecting an album leaves the files, folders and metadata unchanged.
 
 ## Make a portable backup or transfer
 
@@ -116,7 +119,9 @@ relationships are outside this format. Case-insensitive path collisions and desc
 
 If interrupted, select **Resume a backup** with the original source and the incomplete backup. The app checks
 existing data and offers missing files only when their original bytes still match the description. Changed or
-unreadable destination files are left untouched. If no valid description was written, start with an empty folder.
+unreadable destination files are left untouched. The missing count includes files ready to resume. If you skip
+any of them, they remain listed as incomplete. Resume again to finish the backup. If no valid description was
+written, start with an empty folder.
 
 ## Verify and restore without the original computer
 

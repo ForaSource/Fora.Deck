@@ -640,6 +640,41 @@ private slots:
         QCOMPARE(read(tree.target + "/Files/a"), QByteArray("foreign"));
     }
 
+    void resume_distinguishes_skipped_files_from_exclusions_in_the_manifest() {
+        folders tree;
+        QVERIFY(write(tree.source + "/a", "first"));
+        QVERIFY(write(tree.source + "/b", "second"));
+        QVERIFY(write(tree.source + "/c", "third"));
+        QVERIFY(write(tree.source + "/private", "excluded from backup"));
+        const auto source = inspect_folder(tree.source);
+        const auto backup = inspect_folder(tree.target);
+        const auto selected = copy_selected(plan_backup(source, backup), {0, 1, 2});
+        QCOMPARE(selected.count(status::copied), 3);
+        QCOMPARE(selected.count(status::excluded), 1);
+        const auto manifest = read(tree.target + "/Fora.Deck.json");
+        QVERIFY(!manifest.isEmpty());
+        QVERIFY(QFile::rename(tree.target + "/Files/b", tree.root.filePath("b")));
+        QVERIFY(QFile::rename(tree.target + "/Files/c", tree.root.filePath("c")));
+        const auto pending = plan_resume(source, backup);
+        QCOMPARE(pending.count(status::verified), 1);
+        QCOMPARE(pending.count(status::planned), 2);
+        const auto resumed = copy_selected(pending, {1});
+        QVERIFY(resumed.ready() && resumed.partial && resumed.selection);
+        QCOMPARE(resumed.count(status::verified), 1);
+        QCOMPARE(resumed.count(status::copied), 1);
+        QCOMPARE(resumed.count(status::excluded), 0);
+        QCOMPARE(resumed.count(status::incomplete), 1);
+        QCOMPARE(resumed.entries.at(2).path, tree.target + "/Files/c");
+        QVERIFY(!resumed.entries.at(2).reason.isEmpty());
+        QCOMPARE(verify_backup(backup).count(status::incomplete), 1);
+        const auto completed = copy_selected(plan_resume(source, backup), {2});
+        QVERIFY(completed.ready() && !completed.partial && completed.selection);
+        QCOMPARE(completed.count(status::copied), 1);
+        QCOMPARE(verify_backup(backup).count(status::verified), 3);
+        QCOMPARE(read(tree.target + "/Fora.Deck.json"), manifest);
+        QVERIFY(!QFileInfo::exists(tree.target + "/Files/private"));
+    }
+
     void manifests_are_untrusted_and_checked_before_restoring() {
         folders tree;
         QVERIFY(write(tree.source + "/a", "source"));

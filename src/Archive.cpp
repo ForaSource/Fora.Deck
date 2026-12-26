@@ -4,9 +4,11 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QImage>
+#include <QMap>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStorageInfo>
+#include <utility>
 
 #include "Archive.h"
 #include "ArchiveStorage.h"
@@ -86,6 +88,49 @@ public:
             else
                 item.destination.clear();
             return;
+        }
+    }
+
+    // Two proposed branches can collide before either exists in the chosen album.
+    // Keep every branch available for explicit selection, without choosing one by scan order.
+    void review_new_folders(QVector<entry> &entries) const {
+        struct proposals {
+            QString first;
+            bool multiple = false;
+            QVector<int> rows;
+        };
+        QMap<QString, proposals> pending;
+        for (int row = 0; row < entries.size(); ++row) {
+            const auto &item = entries.at(row);
+            if (item.state != status::missing || !photo_albums::media_file(item.relative))
+                continue;
+            qsizetype start = 0;
+            for (auto end = item.relative.indexOf('/'); end >= 0; end = item.relative.indexOf('/', start)) {
+                const auto part = item.relative.mid(start, end - start);
+                start = end + 1;
+                if (!year(part) || locations.contains(part))
+                    continue;
+                auto &group = pending[part];
+                const auto branch = normalized_path(item.relative.left(end));
+                if (group.rows.isEmpty())
+                    group.first = branch;
+                else if (group.first != branch)
+                    group.multiple = true;
+                group.rows.append(row);
+            }
+        }
+        for (auto group = pending.cbegin(); group != pending.cend(); ++group) {
+            if (!group->multiple)
+                continue;
+            const auto reason =
+                QCoreApplication::translate(
+                    "Fora.Deck", "Several new folders use the year %1. Review the paths and select the files yourself.")
+                    .arg(group.key());
+            for (int row : group->rows) {
+                auto &item = entries[row];
+                item.review_album = true;
+                item.reason = reason;
+            }
         }
     }
 };
@@ -347,7 +392,7 @@ void storage::finish(report &result, const control &job) {
 }
 
 report compare(const folder &source, const folder &target, bool similar_pictures, const control &job,
-               const check_summary &history) {
+               const check_summary &history, bool selected_album) {
     report result;
     result.source = source;
     result.target = target;
@@ -431,6 +476,8 @@ report compare(const folder &source, const folder &target, bool similar_pictures
                 set_match(item, *edition, status::edition);
         years.protect(item);
     }
+    if (selected_album && !job.stopped())
+        years.review_new_folders(result.entries);
     storage::finish(result, job);
     return result;
 }
@@ -495,18 +542,25 @@ report copy_selected(report plan, const QSet<int> &rows, const control &job) {
         return plan;
     plan.transferred = true;
     for (int i = 0; i < plan.entries.size() && !job.stopped(); ++i) {
+        auto &item = plan.entries[i];
         if (!rows.contains(i)) {
-            if (plan.operation != task::compare && plan.entries.at(i).state == status::planned)
-                plan.entries[i].state = status::excluded;
+            if (item.state == status::planned && plan.operation == task::resume) {
+                // Skipping a file cannot remove it from an existing backup description.
+                item.state = status::incomplete;
+                item.path = std::exchange(item.destination, {});
+                item.original = {{}, {}, item.original.size};
+                plan.partial = true;
+            } else if (item.state == status::planned)
+                item.state = status::excluded;
             continue;
         }
-        auto &item = plan.entries[i];
         progress(job, item);
         const auto relative =
             plan.operation == task::backup || plan.operation == task::resume ? "Files/" + item.relative : item.relative;
         if (storage::copy_file(plan.source, plan.target, item, relative, job)) {
             item.state = status::copied;
             item.reason.clear();
+            item.review_album = false;
         } else {
             item.state = status::failed;
             plan.partial = true;

@@ -296,6 +296,132 @@ private slots:
         QVERIFY(!QFileInfo::exists(output + "/private"));
     }
 
+    void resume_keeps_skipped_files_in_the_missing_count() {
+        QTemporaryDir directory(QDir::current().filePath("archive-resume-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto source = directory.filePath("Originals");
+        const auto target = directory.filePath("Backup");
+        QVERIFY(QDir().mkdir(source));
+        QVERIFY(QDir().mkdir(target));
+        QVERIFY(write_file(source + "/one", "one"));
+        QVERIFY(write_file(source + "/two", "two"));
+        const auto backup = archive::inspect_folder(target);
+        const auto plan = archive::plan_backup(archive::inspect_folder(source), backup);
+        QCOMPARE(archive::copy_selected(plan, {0, 1}).count(archive::status::copied), 2);
+        QVERIFY(QFile::rename(target + "/Files/one", directory.filePath("one")));
+        QVERIFY(QFile::rename(target + "/Files/two", directory.filePath("two")));
+
+        DesktopService service(nullptr, directory.path(), directory.filePath("fresh.db"));
+        QTRY_VERIFY(service.is_ready());
+        apply_test_theme(service);
+        QMainWindow window;
+        auto *page = archive_view(service, &window);
+        window.setCentralWidget(page);
+        window.resize(980, 720);
+        window.show();
+        auto *mode = page->findChild<QComboBox *>("archive_mode");
+        auto *consent = page->findChild<QCheckBox *>("archive_consent");
+        auto *check = page->findChild<QPushButton *>("archive_check");
+        auto *copy = page->findChild<QPushButton *>("archive_copy");
+        auto *table = page->findChild<QTableView *>("archive_results");
+        auto *summary = page->findChild<QLabel *>("archive_summary");
+        auto *target_field = page->findChild<QLineEdit *>("archive_target");
+        auto *source_field = page->findChild<QComboBox *>("archive_source");
+        QVERIFY(mode && consent && check && copy && table && summary && target_field && source_field);
+        mode->setCurrentIndex(mode->findData(int(archive::task::resume)));
+        source_field->setEditText(source);
+        target_field->setText(target);
+        consent->click();
+        check->click();
+        QTRY_COMPARE(table->model()->rowCount(), 2);
+        const auto missing = QCoreApplication::translate("Fora.Deck", " · Missing: %1 · Changed or unreadable: %2");
+        QVERIFY2(summary->text().contains(missing.arg(2).arg(0)), qPrintable(summary->text()));
+        QVERIFY(table->model()->setData(table->model()->index(1, 0), Qt::Unchecked, Qt::CheckStateRole));
+        copy->click();
+        auto *dialog = page->findChild<QDialog *>("confirm_archive_copy");
+        QVERIFY(dialog && dialog->isVisible());
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(buttons);
+        buttons->accepted();
+        QTRY_VERIFY(check->isEnabled());
+        QVERIFY2(summary->text().contains(missing.arg(1).arg(0)), qPrintable(summary->text()));
+        QCOMPARE(table->model()->index(1, 0).data(Qt::UserRole).toInt(), int(archive::status::incomplete));
+        QCOMPARE(archive::verify_backup(backup).count(archive::status::incomplete), 1);
+        check->click();
+        QTRY_VERIFY(check->isEnabled());
+        QCOMPARE(table->model()->index(1, 0).data(Qt::CheckStateRole).toInt(), int(Qt::Checked));
+    }
+
+    void album_with_two_new_branches_for_one_year_requires_manual_selection() {
+        QTemporaryDir directory(QDir::current().filePath("archive-branches-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto source = directory.filePath("Family");
+        const auto target = directory.filePath("Archive");
+        const auto album = target + "/Family";
+        QVERIFY(QDir().mkpath(album));
+        QImage photo(32, 24, QImage::Format_RGB32);
+        photo.fill(Qt::green);
+        for (const auto *branch : {"/Dad/1994", "/Mom/1994", "/Mom/1998/Beach", "/Mom/1998/Trip"}) {
+            QVERIFY(QDir().mkpath(source + branch));
+            QVERIFY(photo.save(source + branch + "/one.png"));
+        }
+        DesktopService service(nullptr, directory.path(), directory.filePath("foradeck.db"));
+        QTRY_VERIFY(service.is_ready());
+        apply_test_theme(service);
+        archive::save_folders(service.settings, {source}, archive::inspect_folder(target), {});
+        QMainWindow window;
+        auto *page = archive_view(service, &window);
+        window.setCentralWidget(page);
+        window.resize(980, 720);
+        window.show();
+        auto *consent = page->findChild<QCheckBox *>("archive_consent");
+        auto *check = page->findChild<QPushButton *>("archive_check");
+        auto *copy = page->findChild<QPushButton *>("archive_copy");
+        auto *find = page->findChild<QPushButton *>("archive_find_albums");
+        auto *table = page->findChild<QTableView *>("archive_results");
+        QVERIFY(consent && check && copy && find && table);
+        consent->click();
+        check->click();
+        QTRY_VERIFY(find->isVisible());
+        QCOMPARE(table->model()->rowCount(), 4);
+        for (int row = 0; row < 4; ++row)
+            QCOMPARE(table->model()->index(row, 0).data(Qt::CheckStateRole).toInt(), int(Qt::Checked));
+        find->click();
+        QPointer<QDialog> dialog(page->findChild<QDialog *>("archive_photo_albums"));
+        QVERIFY(dialog);
+        auto *options = dialog->findChild<QTableWidget *>("album_options");
+        auto *apply = dialog->findChild<QPushButton *>("album_apply");
+        QVERIFY(options && apply);
+        QTRY_COMPARE(options->rowCount(), 1);
+        options->selectRow(0);
+        apply->click();
+        QTRY_VERIFY(!dialog);
+        QVERIFY(!consent->isChecked());
+        consent->click();
+        check->click();
+        QTRY_COMPARE(table->model()->rowCount(), 4);
+        for (int row = 0; row < 4; ++row) {
+            const auto path = QDir::fromNativeSeparators(table->model()->index(row, 1).data().toString());
+            const auto index = table->model()->index(row, 0);
+            QVERIFY(index.flags() & Qt::ItemIsUserCheckable);
+            const bool ambiguous = path.contains("/1994/");
+            QCOMPARE(index.data(Qt::CheckStateRole).toInt(), int(ambiguous ? Qt::Unchecked : Qt::Checked));
+            if (path.startsWith("Dad/"))
+                QVERIFY(table->model()->setData(index, Qt::Checked, Qt::CheckStateRole));
+        }
+        copy->click();
+        auto *confirmation = page->findChild<QDialog *>("confirm_archive_copy");
+        QVERIFY(confirmation && confirmation->isVisible());
+        auto *buttons = confirmation->findChild<QDialogButtonBox *>();
+        QVERIFY(buttons);
+        buttons->accepted();
+        QTRY_VERIFY(check->isEnabled());
+        QVERIFY(QFileInfo::exists(album + "/Dad/1994/one.png"));
+        QVERIFY(!QFileInfo::exists(album + "/Mom/1994"));
+        QVERIFY(QFileInfo::exists(album + "/Mom/1998/Beach/one.png"));
+        QVERIFY(QFileInfo::exists(album + "/Mom/1998/Trip/one.png"));
+    }
+
     void choose_existing_album_and_require_a_new_comparison() {
         QTemporaryDir directory(QDir::current().filePath("archive-album-XXXXXX"));
         QVERIFY(directory.isValid());
