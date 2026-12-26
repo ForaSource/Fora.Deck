@@ -140,6 +140,9 @@ add_library(foradeck_core STATIC
         src/Application.cpp
         src/Application.h
 
+        src/Archive.h src/Archive.cpp src/ArchiveStorage.h src/ArchiveStorage.cpp
+        src/ArchiveDrives.cpp src/ArchiveHistory.cpp src/ArchiveBackup.cpp
+        src/PhotoAlbums.h src/PhotoAlbums.cpp
         src/FileManager.h src/FileManager.cpp src/FileWatch.h src/FileWatch.cpp
         src/ContentModels.h src/ContentModels.cpp
         src/ContentIndex.h src/ContentIndex.cpp
