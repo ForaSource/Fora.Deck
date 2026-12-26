@@ -30,6 +30,7 @@
 #include "overview.h"
 #include "PluginManager.h"
 #include "ProfileView.h"
+#include "SearchResults.h"
 #include "SettingsView.h"
 #include "storage_view.h"
 #include "system_monitor.h"
@@ -339,12 +340,15 @@ MainWindow::MainWindow(DesktopService &service)
         else
             overlay->toggle();
     });
-    connect(overlay.get(), &SearchOverlay::open_library, this, [this](const QString &query) {
-        show_library();
-        this->service.navigate("library");
-        if (auto *search = findChild<QLineEdit *>("search_input"))
-            search->setText(query);
-    });
+    connect(overlay.get(), &SearchOverlay::open_library, this,
+            [this](const QString &query, const image_sample &sample) {
+                show_library();
+                this->service.navigate("library");
+                if (auto *view = findChild<SearchResults *>("file_list"); view && this->service.file_search_active())
+                    view->set_file_query(query, sample);
+                else if (auto *search = findChild<QLineEdit *>("search_input"))
+                    search->setText(query);
+            });
     connect(overlay.get(), &SearchOverlay::open_monitor, context.actions.value("system_monitor"), &QAction::trigger);
     connect(overlay.get(), &SearchOverlay::open_workspaces, this, [this] {
         show_library();

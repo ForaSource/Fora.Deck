@@ -111,10 +111,12 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
         }
     });
     connect(open_button, &QToolButton::clicked, this, [this] {
-        const auto query = input->text();
+        // Hiding the overlay clears its sample. Capture both the image and its previous text first.
+        const auto query = results->query_without_sample();
+        const auto sample = results->current_sample();
         results->apply_quick_mode();
         hide();
-        emit open_library(query);
+        emit open_library(query, sample);
     });
     connect(results, &SearchResults::height_changed, this, &SearchOverlay::update_height);
     connect(results, &SearchResults::dismissed, this, &QWidget::hide);

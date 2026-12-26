@@ -486,6 +486,144 @@ private slots:
         QCOMPARE(normalized_path(list->selected_file_entry().path), normalized_path(report));
     }
 
+    void sample_images_stay_out_of_smart_folders_and_text_searches() {
+        SearchFixture fixture;
+        auto &service = *fixture.service;
+        QTRY_VERIFY(service.is_ready());
+        service.complete_first_run();
+        QTRY_VERIFY(!service.is_first_run() && !service.saving_catalog());
+        const auto sample = fixture.root + "/sample.png";
+        const auto report = fixture.root + "/report.txt";
+        QImage image(32, 32, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(sample));
+        QVERIFY(write_file(report, "Report"));
+        content_settings options{true, {fixture.root}};
+        options.features.photos = true;
+        options.features.video = false;
+        service.files->configure(file_search_mode::selected, {fixture.root}, {}, options);
+        service.set_searching_files(true);
+        auto *input = fixture.window->findChild<QLineEdit *>("search_input");
+        auto *list = fixture.window->findChild<SearchResults *>("file_list");
+        auto *save = fixture.window->findChild<QPushButton *>("save_search");
+        QVERIFY(input && list && save);
+        auto *toggle = input->findChild<QAction *>("search_by_image");
+        QVERIFY(toggle && toggle->isVisible());
+        const auto choose = toggle->text();
+        const auto save_tip = save->toolTip();
+        file_collection rule;
+        rule.extensions.insert("txt");
+        for (const auto &name : {QStringLiteral("Reports"), QStringLiteral("Text"), QStringLiteral("By name")}) {
+            const auto query = name == "Reports" ? QStringLiteral("report") : QString{};
+            rule.target = name == "By name" ? file_search_target::names : file_search_target::everywhere;
+            service.save_filter({0, name, query, "library", {}, 0, Qt::AscendingOrder, rule});
+            QTRY_VERIFY(std::ranges::find(service.catalog().filters, name, &saved_filter::name) !=
+                        service.catalog().filters.cend());
+            const auto saved = *std::ranges::find(service.catalog().filters, name, &saved_filter::name);
+            service.set_file_target(file_search_target::everywhere);
+            input->setText("sample");
+            QTRY_COMPARE(service.selected_file(), FileManager::saved_path_identity(sample));
+            QTRY_VERIFY(save->isEnabled());
+            list->find_similar(sample);
+            QVERIFY(input->text().isEmpty() && toggle->text() != choose);
+            QVERIFY(!save->isEnabled() && save->toolTip() != save_tip);
+            save->click();
+            QVERIFY(!fixture.window->findChild<QDialog *>("collection_editor"));
+
+            // A format-only rule has no text to change, even when it also changes the source.
+            service.apply_filter(saved);
+            QCOMPARE(toggle->text(), choose);
+            QCOMPARE(input->text(), saved.query);
+            QTRY_COMPARE(service.selected_file(), FileManager::saved_path_identity(report));
+            QCOMPARE(service.active_collection(), saved.id);
+            QCOMPARE(list->result_count(), 1);
+            QVERIFY(save->isEnabled());
+            QCOMPARE(save->toolTip(), save_tip);
+        }
+
+        list->find_similar(sample);
+        QCOMPARE(service.active_collection(), 0);
+        auto *overlay = fixture.show_overlay();
+        QVERIFY(overlay);
+        auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
+        auto *open = overlay->findChild<QToolButton *>("open_library");
+        QVERIFY(query && open);
+        query->setText("report");
+        open->click();
+        QCOMPARE(input->text(), "report");
+        QCOMPARE(toggle->text(), choose);
+        QTRY_COMPARE(service.selected_file(), FileManager::saved_path_identity(report));
+        list->find_similar(sample);
+        toggle->trigger();
+        QCOMPARE(input->text(), "report");
+        QVERIFY(save->isEnabled());
+    }
+
+    void quick_search_hands_off_the_selected_image_without_granting_a_folder() {
+        SearchFixture fixture;
+        auto &service = *fixture.service;
+        QTRY_VERIFY(service.is_ready());
+        service.complete_first_run();
+        QTRY_VERIFY(!service.is_first_run() && !service.saving_catalog());
+        const auto report = fixture.root + "/report.txt";
+        const auto external = QFileInfo(fixture.root).dir().filePath("sample.png");
+        QImage image(32, 32, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(external));
+        QVERIFY(write_file(report, "Report"));
+        content_settings options{true, {fixture.root}};
+        options.features.photos = true;
+        options.features.video = false;
+        service.files->configure(file_search_mode::selected, {fixture.root}, {}, options);
+        QVERIFY(!service.searching_files());
+        auto *overlay = fixture.show_overlay();
+        QVERIFY(overlay);
+        auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
+        auto *quick = overlay->findChild<SearchResults *>();
+        auto *open = overlay->findChild<QToolButton *>("open_library");
+        QVERIFY(query && quick && open && quick->mixed_search());
+        query->setText("report");
+        quick->find_similar(external, true);
+        const auto selected = quick->current_sample();
+        QVERIFY(selected.external && selected.path == FileManager::saved_path_identity(external));
+        QVERIFY(!service.files->analysis_scope().allows(selected.path));
+        open->click();
+        QVERIFY(service.file_search_active());
+        auto *input = fixture.window->findChild<QLineEdit *>("search_input");
+        auto *list = fixture.window->findChild<SearchResults *>("file_list");
+        auto *save = fixture.window->findChild<QPushButton *>("save_search");
+        QVERIFY(input && list && save);
+        QCOMPARE(list->current_sample(), selected);
+        QVERIFY(!quick->has_sample() && input->text().isEmpty() && !save->isEnabled());
+        QVERIFY(!service.files->analysis_scope().allows(selected.path));
+        auto *toggle = input->findChild<QAction *>("search_by_image");
+        QVERIFY(toggle && toggle->isVisible());
+        toggle->trigger();
+        QCOMPARE(input->text(), "report");
+        QTRY_COMPARE(service.selected_file(), FileManager::saved_path_identity(report));
+
+        // Handing off an empty search must also remove an old image in the library.
+        list->find_similar(external, true);
+        QVERIFY(list->has_sample());
+        QCOMPARE(fixture.show_overlay(), overlay);
+        QVERIFY(query->text().isEmpty() && !quick->has_sample());
+        open->click();
+        QVERIFY(!list->has_sample() && input->text().isEmpty() && save->isEnabled());
+        QTRY_COMPARE(service.selected_file(), FileManager::saved_path_identity(report));
+
+        // A handoff must not silently capture the latest version at the same path.
+        QCOMPARE(fixture.show_overlay(), overlay);
+        query->setText("report");
+        quick->find_similar(external, true);
+        QVERIFY(quick->has_sample());
+        QVERIFY(write_file(external, "new"));
+        QSignalSpy messages(&service, &DesktopService::message);
+        open->click();
+        QVERIFY(!list->has_sample() && !messages.isEmpty());
+        QCOMPARE(input->text(), "report");
+        QTRY_COMPARE(service.selected_file(), FileManager::saved_path_identity(report));
+    }
+
     void quick_search_does_not_replace_an_open_smart_folder_on_escape() {
         SearchFixture fixture;
         auto &service = *fixture.service;

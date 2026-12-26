@@ -283,6 +283,10 @@ public:
     void show_preview();
     QWidget *action_bar(QWidget *parent);
     search_entry selected_file_entry() const;
+    bool has_sample() const { return !sample.path.isEmpty(); }
+    image_sample current_sample() const { return sample; }
+    QString query_without_sample() const { return has_sample() ? previous_text : input.text(); }
+    void set_file_query(const QString &text, const image_sample &image);
     void find_similar(const QString &path, bool external = false);
     void toggle_favorite();
     int result_count() const;
@@ -290,6 +294,7 @@ public:
 
 signals:
     void mode_changed();
+    void sample_changed();
     void layout_changed();
     void sort_requested(int mode);
     void height_changed();

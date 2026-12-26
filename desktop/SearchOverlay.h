@@ -3,6 +3,8 @@
 
 #include <QWidget>
 
+#include "ContentIndex.h"
+
 class DesktopService;
 class QGraphicsOpacityEffect;
 class QLineEdit;
@@ -52,7 +54,7 @@ public:
     void show_search();
 
 signals:
-    void open_library(const QString &query);
+    void open_library(const QString &query, const image_sample &sample);
     void open_workspaces();
     void open_monitor();
 };

@@ -28,6 +28,10 @@ When Downloads is connected, **Sort downloads** suggests a folder for PDF, DOCX 
 Review and edit the conditions before saving. For **Photo album**, try a subject such as `airplane`.
 The default **Everywhere** source can use names, tags and available recognized text without a visual model.
 Choose **Photos** to search only by visual similarity to your description. This needs the optional model.
+Searching by sample image closes the current smart folder. Remove the sample or type a description to
+enable **Save search** again. Opening a smart folder clears the sample and runs its saved conditions.
+Opening the library from quick search carries the sample over without connecting its folder.
+If the file disappeared or its size or modification time changed, the library restores your text query.
 Check each suggested picture. To compare photographs with existing albums on disk, see
 [Existing photo albums](archives.md#existing-photo-albums).
 

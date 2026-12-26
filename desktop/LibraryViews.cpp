@@ -1429,7 +1429,6 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
     header->addWidget(refresh);
     auto *save_search = button(QCoreApplication::translate("Fora.Deck", "Save search"), "quiet", "folder");
     save_search->setObjectName("save_search");
-    save_search->setToolTip(QCoreApplication::translate("Fora.Deck", "Save this search as a smart folder"));
     header->addWidget(save_search);
     root->addLayout(header);
     auto *active_folder = new QWidget;
@@ -1583,11 +1582,18 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
         const bool enabled = !service->profile_busy() && !service->restart_required();
         cards->setEnabled(enabled);
         refresh->setEnabled(enabled);
-        save_search->setEnabled(enabled);
+        save_search->setEnabled(enabled && !view->has_sample());
+        const auto tip =
+            view->has_sample()
+                ? QCoreApplication::translate("Fora.Deck", "Remove the sample image to save a smart folder.")
+                : QCoreApplication::translate("Fora.Deck", "Save this search as a smart folder");
+        save_search->setToolTip(tip);
+        save_search->setAccessibleDescription(tip);
         open->setEnabled(enabled && view->currentIndex().flags().testFlag(Qt::ItemIsEnabled));
         actions->setEnabled(open->isEnabled());
     };
     QObject::connect(service, &DesktopService::profile_state_changed, widget, update_enabled);
+    QObject::connect(view, &SearchResults::sample_changed, widget, update_enabled);
     QObject::connect(view->selectionModel(), &QItemSelectionModel::currentChanged, widget, update_enabled);
     QObject::connect(view, &SearchResults::height_changed, widget, update_enabled);
     update_view();

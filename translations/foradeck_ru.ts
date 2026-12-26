@@ -8057,6 +8057,10 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <source>Several new folders use the year %1. Review the paths and select the files yourself.</source>
         <translation>Несколько новых папок относятся к %1 году. Проверьте пути и отметьте файлы вручную.</translation>
     </message>
+    <message>
+        <source>Remove the sample image to save a smart folder.</source>
+        <translation>Уберите образец, чтобы сохранить умную папку.</translation>
+    </message>
 </context>
 <context>
     <name>MarketDescriptions</name>

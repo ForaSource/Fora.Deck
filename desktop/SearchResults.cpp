@@ -484,10 +484,6 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
             if (!path.isEmpty())
                 find_similar(path, true);
         });
-        connect(&input, &QLineEdit::textEdited, this, [this] {
-            if (!sample.path.isEmpty())
-                reset_sample(false);
-        });
     }
     connect(&input, &QLineEdit::textChanged, this, [this] { update_query(true); });
     connect(this, &QTreeView::clicked, this, [this](const QModelIndex &index) {
@@ -625,7 +621,8 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
 }
 
 void SearchResults::invalidate_content() {
-    reset_sample(true);
+    // Applying a folder can switch sources before the navigation signal. Keep its query, even if blank.
+    reset_sample(!file_workspace || !service.active_collection());
     rendered_file_query.reset();
     if (action_menu)
         action_menu->close();
@@ -694,7 +691,8 @@ void SearchResults::set_quick_target(file_search_target target) {
 }
 
 void SearchResults::apply_quick_mode() {
-    if (!compact || !service.active_collection())
+    // An image chosen in the combined overlay needs the file workspace even if Applications was active.
+    if (!compact || (!service.active_collection() && !has_sample()))
         return;
     const auto files = files_enabled;
     const auto target = mixed ? file_search_target::everywhere : file_target();
@@ -715,13 +713,14 @@ SearchResults::~SearchResults() {
 }
 
 void SearchResults::reset_sample(bool restore) {
-    if (sample.path.isEmpty())
+    if (!has_sample())
         return;
     sample = {};
     sample_action->setIcon(appearance::icon("image"));
     sample_action->setText(QCoreApplication::translate("Fora.Deck", "Choose sample image"));
     const auto text = previous_text;
     previous_text.clear();
+    emit sample_changed();
     if (restore) {
         input.setText(text);
         update_query();
@@ -733,15 +732,36 @@ void SearchResults::find_similar(const QString &path, bool external) {
         return;
     const auto key = FileManager::saved_path_identity(path);
     const QFileInfo original(key);
-    if (!ContentWorker::supports_image(original.suffix().toLower()) || !original.isFile() ||
-        (!external && !service.files->analysis_scope().allows(key)))
+    if (!ContentWorker::supports_image(original.suffix().toLower()) || !original.isFile())
         return;
-    if (sample.path.isEmpty())
-        previous_text = input.text();
-    sample = {key, original.size(), original.lastModified().toMSecsSinceEpoch(), external};
-    sample_action->setIcon(service.model.file_icon(key, sample.modified, sample.size));
-    sample_action->setText(QCoreApplication::translate("Fora.Deck", "Remove sample image"));
-    input.clear();
+    set_file_query(query_without_sample(),
+                   {key, original.size(), original.lastModified().toMSecsSinceEpoch(), external});
+}
+
+void SearchResults::set_file_query(const QString &text, const image_sample &image) {
+    if (!image.path.isEmpty()) {
+        const auto area = service.files->analysis_scope();
+        const QFileInfo original(image.path);
+        // Check the version picked in quick search before requesting a thumbnail in the library.
+        if (sample_action && files_enabled && service.files->content_available() && area.features.photos &&
+            (image.external || area.allows(image.path)) && original.isFile() && original.size() == image.size &&
+            original.lastModified().toMSecsSinceEpoch() == image.modified) {
+            if (file_workspace)
+                service.leave_collection();
+            previous_text = text;
+            sample = image;
+            sample_action->setIcon(service.model.file_icon(sample.path, sample.modified, sample.size));
+            sample_action->setText(QCoreApplication::translate("Fora.Deck", "Remove sample image"));
+            input.clear();
+            emit sample_changed();
+            update_query();
+            return;
+        }
+        service.notify(
+            QCoreApplication::translate("Fora.Deck", "This file changed or is unavailable. Search again to check it."));
+    }
+    reset_sample(false);
+    input.setText(text);
     update_query();
 }
 
@@ -1029,7 +1049,9 @@ void SearchResults::update_query(const bool debounce_files) {
     if (sample_action) {
         sample_action->setVisible(files_enabled && service.files->content_available() &&
                                   service.files->analysis_scope().features.photos);
-        if (!files_enabled || !search_active)
+        // A query handed off from quick search or a saved rule can change without a textEdited signal.
+        if (!files_enabled || !search_active || !input.text().isEmpty() ||
+            (file_workspace && service.active_collection()))
             reset_sample(false);
     }
     if (action_menu)
