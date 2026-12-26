@@ -3941,6 +3941,16 @@ private slots:
         QCOMPARE(running->currentItem()->text(0), record.name);
         QCOMPARE(running->columnCount(), 4);
         QCOMPARE(service.selection(), service.model.at(0).id);
+        desktop.window->resize(wide, appearance::scaled(service.settings, 1600));
+        QCoreApplication::processEvents();
+        capture_widget(details, "running-details-tall.png");
+        for (const auto *id : {"inspector_open_folder", "inspector_copy_path", "inspector_new_instance"}) {
+            auto *control = details->findChild<QPushButton *>(id);
+            QVERIFY(control && control->isVisible());
+            auto *row = control->parentWidget();
+            QCOMPARE(row->height(), row->heightForWidth(row->width()));
+        }
+        desktop.window->resize(wide, 900);
         if (qEnvironmentVariableIsSet("FORADECK_TEST_CAPTURES")) {
             auto *system_cpu = page->findChild<QAbstractButton *>("monitor_cpu_chart");
             QVERIFY(system_cpu);

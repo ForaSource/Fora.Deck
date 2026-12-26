@@ -2439,7 +2439,6 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
     auto *folder = quick_action(context.actions.value("open_folder"));
     quick_action(context.actions.value("copy_path"));
     quick_action(context.actions.value("new_instance"), QCoreApplication::translate("Fora.Deck", "New instance"));
-    root->addStretch();
     root->addWidget(action_button(context.actions.value("edit_application")));
     auto *separator = new QFrame;
     separator->setObjectName("inspector_separator");
@@ -2462,6 +2461,7 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
     remove->setProperty("danger", true);
     remove->setProperty("quiet", true);
     root->addWidget(remove);
+    root->addStretch(1);
     auto *container = new QWidget;
     auto *pages = new QStackedLayout(container);
     pages->setContentsMargins(0, 0, 0, 0);
