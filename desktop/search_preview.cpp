@@ -16,6 +16,9 @@
 #include <QScrollBar>
 #include <QShortcut>
 #include <QtConcurrent/QtConcurrentRun>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 #include "attachments.h"
 #include "ContentSpeech.h"
@@ -28,6 +31,16 @@
 #include "UiHelpers.h"
 
 namespace {
+quint32 clipboard_sequence() {
+#ifdef Q_OS_WIN
+    // WM_CLIPBOARDUPDATE for a previous copy can arrive after a new decode starts.
+    // The native sequence also detects a newer action before Qt delivers its notification.
+    if (QGuiApplication::platformName() == "windows" || QGuiApplication::platformName() == "direct2d")
+        return GetClipboardSequenceNumber();
+#endif
+    return 0;
+}
+
 bool same_version(const search_entry &entry) {
     const QFileInfo file(entry.path);
     return file.isFile() && file.size() == entry.size && file.lastModified().toMSecsSinceEpoch() == entry.modified &&
@@ -204,6 +217,7 @@ void search_preview::copy_image(DesktopService &service, const search_entry &ent
             pending.clear();
     };
     auto *clipboard = QApplication::clipboard();
+    const auto sequence = clipboard_sequence();
     if (QGuiApplication::platformName().startsWith("wayland")) {
         // Closing a Wayland menu reoffers the selection when keyboard focus
         // returns. Qt can announce the same local object more than once, or
@@ -228,7 +242,7 @@ void search_preview::copy_image(DesktopService &service, const search_entry &ent
             }
             superseded();
         });
-    } else {
+    } else if (!sequence) {
         QObject::connect(clipboard, &QClipboard::dataChanged, read, superseded);
     }
     QObject::connect(service.files, &FileManager::configuration_changed, read, superseded);
@@ -237,7 +251,7 @@ void search_preview::copy_image(DesktopService &service, const search_entry &ent
         if (pending != read)
             return;
         pending.clear();
-        if (!current(service, entry))
+        if ((sequence && clipboard_sequence() != sequence) || !current(service, entry))
             return;
         const auto pixels = read->result();
         if (pixels.isNull()) {

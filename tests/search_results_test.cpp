@@ -21,6 +21,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QTemporaryDir>
 #include <QToolButton>
 #include <QTranslator>
@@ -1330,6 +1331,16 @@ private slots:
         QCOMPARE(clipboard->image().size(), screenshot.size());
         QCOMPARE(clipboard->image().pixelColor(30, 30), QColor(Qt::blue));
 
+#ifdef Q_OS_WIN
+        if (QGuiApplication::platformName() == "windows") {
+            // A native write is observable before Windows posts the clipboard change to Qt.
+            const QSignalBlocker delayed(clipboard);
+            search_preview::copy_image(service, first);
+            clipboard->setText("pending notification");
+            QTRY_VERIFY(pending().isEmpty());
+            QCOMPARE(clipboard->text(), QString("pending notification"));
+        }
+#endif
         search_preview::copy_image(service, first);
         clipboard->setText("newer action");
         QTRY_VERIFY(pending().isEmpty());
