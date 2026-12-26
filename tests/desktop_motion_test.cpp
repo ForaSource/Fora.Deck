@@ -3517,6 +3517,34 @@ private slots:
         QVERIFY(render("Spring") != render("Autumn"));
     }
 
+    void library_cards_fill_the_row_with_and_without_scrolling() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        for (const auto &name : {QString("Alpha"), QString("Beta"), QString("Gamma")}) {
+            app_record record;
+            record.name = name;
+            record.path = desktop.application_file(name);
+            QVERIFY(!record.path.isEmpty());
+            QVERIFY(service.save_application(record));
+        }
+        QTRY_COMPARE(service.filter.rowCount(), 3);
+        auto *cards = desktop.window->findChild<QListView *>("application_cards");
+        QVERIFY(cards);
+        desktop.trigger("library_cards");
+        QTRY_VERIFY(cards->isVisible());
+        const auto card = [&](int row) { return cards->visualRect(cards->model()->index(row, 0)); };
+        const auto scale = [&](int value) { return appearance::scaled(service.settings, value); };
+        for (const int height : {400, 220, 400}) {
+            cards->setFixedSize(scale(550), scale(height));
+            QTRY_COMPARE(cards->verticalScrollBar()->isVisible(), height == 220);
+            QTRY_VERIFY(!card(0).isEmpty() && card(1).top() == card(0).top());
+            QVERIFY(card(2).top() > card(0).top());
+            QVERIFY(card(1).right() < cards->viewport()->width());
+            QVERIFY(cards->viewport()->width() - card(1).right() <= cards->verticalScrollBar()->sizeHint().width() + 4);
+        }
+    }
+
     void library_cards_fit_the_viewport_after_resizing() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());

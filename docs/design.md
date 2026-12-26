@@ -11,8 +11,10 @@ The full library places navigation and tags on the left, search above the main
 list or compact cards, and details for the selected application on the right. On small screens with
 large text, the navigation button switches between the sidebar and the current page. The saved
 pane widths apply again when both fit. The list and card views share the same model,
-filtering, sorting and selection. Related rows share
-a surface; spacing and thin dividers separate groups. Primary launch actions use
+filtering, sorting and selection. Cards divide the available width into equal columns
+and leave room for the scrollbar. A subtle edge separates adjacent cards. The accent
+marker stays short even on tall cards. Related rows share a surface. Spacing and thin
+dividers separate groups. Primary launch actions use
 coral and placement for emphasis. In the inspector, launch precedes tags and technical details;
 browser launch-profile controls stay next to it. Removal is separated from the other actions.
 The search toolbar keeps the add command next to search. Discovery is in the library actions menu.
@@ -72,8 +74,10 @@ Alt+1–Alt+9 / Alt+0 hints for the first ten actionable results. File/path and 
 use the shared search presentation. In application mode, an empty query can show favorite or previously
 launched applications; file mode prompts for a filename. Opening the library carries the query into the full window.
 
-Settings, editors, workspaces, menus and onboarding should use the same
-typography, icons and control styles as the library. Their headings and spacing
+Settings, editors, workspaces, menus and onboarding share the library's
+typography, icons and control styles. Tabs pair accent text with a tinted background
+for the current page. A separate outline shows keyboard focus. Disabled commands
+use muted text in menus as well as on buttons. Headings and spacing
 provide hierarchy without introducing large decorative cards. The workspace run report shows
 the status of each resource. Confirmations use dialogs.
 
@@ -83,7 +87,8 @@ Fields can move below their labels and action rows wrap. Each section scrolls in
 stay visible. The Update section puts the installed version and update actions first. During a download, the
 transferred size, percentage and cancellation control appear above a thin progress bar.
 
-The empty library search field shows the configured focus shortcut when there is room.
+The empty library search field shortens its prompt to **Search** when space is tight.
+The configured focus shortcut appears in spare space without moving adjacent actions.
 The **Add** dialog, application editor and document draft share a drop surface that highlights local file drags.
 The application editor uses a turning chevron for its additional options, and the quick-search
 row-count slider keeps its value visible while dragging. A successful addition to favorites from

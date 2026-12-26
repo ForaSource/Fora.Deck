@@ -142,9 +142,15 @@ class SearchInput : public QLineEdit {
         initStyleOption(&frame);
         const auto contents = style()->subElementRect(QStyle::SE_LineEditContents, &frame, this);
         const auto reserved = key_hint->width() + 12;
+        const auto full_prompt = QCoreApplication::translate("Fora.Deck", "Search, calculate or enter a path");
+        const int room = contents.width() - fontMetrics().height() * 2;
+        const auto prompt = room >= fontMetrics().horizontalAdvance(full_prompt)
+                                ? full_prompt
+                                : QCoreApplication::translate("Fora.Deck", "Search");
+        if (placeholderText() != prompt)
+            setPlaceholderText(prompt);
         const bool show = isVisible() && text().isEmpty() && !key_hint->text().isEmpty() &&
-                          contents.width() > reserved + fontMetrics().horizontalAdvance(placeholderText()) +
-                                                 fontMetrics().height() * 2;
+                          room > reserved + fontMetrics().horizontalAdvance(prompt);
         key_hint->move(contents.right() - key_hint->width() - 6, contents.center().y() - key_hint->height() / 2);
         if (show != showing_hint) {
             showing_hint = show;
@@ -175,6 +181,13 @@ public:
     }
 
     bool shortcut_hint_visible() const { return showing_hint; }
+
+    QSize sizeHint() const override {
+        auto hint = QLineEdit::sizeHint();
+        // The shortcut uses spare space. Showing it must not push toolbar actions onto a second row.
+        hint.rwidth() -= textMargins().right();
+        return hint;
+    }
 
 signals:
     void hint_visibility_changed();
@@ -294,16 +307,19 @@ class ApplicationDelegate : public QStyledItemDelegate {
     }
 
     static void paint_tags(QPainter *painter, const QStyleOptionViewItem &option, const QRect &area,
-                           const QStringList &tags, bool card = false) {
+                           const QStringList &tags, const QColor &background) {
         painter->save();
         auto font = option.font;
         font.setPixelSize(scaled_size(option, 12));
         painter->setFont(font);
-        const QFontMetrics metrics(font);
+        const QFontMetricsF metrics(font);
         const int padding = scaled_size(option, 8);
         const int gap = scaled_size(option, 5);
-        const int height = qMax(scaled_size(option, 24), metrics.height() + scaled_size(option, 4));
+        const int height = qMax(scaled_size(option, 24), qCeil(metrics.height()) + scaled_size(option, 4));
         const int minimum = scaled_size(option, 20);
+        const auto badge_width = [&](const QString &text) {
+            return qCeil(metrics.horizontalAdvance(text)) + padding * 2;
+        };
         int x = area.left();
         bool remainder = false;
         for (qsizetype index = 0; index < tags.size(); ++index) {
@@ -311,25 +327,23 @@ class ApplicationDelegate : public QStyledItemDelegate {
             if (available < minimum)
                 break;
             QString text = '#' + tags[index];
-            int width = metrics.horizontalAdvance(text) + padding * 2;
+            int width = badge_width(text);
             const int count_width =
-                index + 1 < tags.size()
-                    ? metrics.horizontalAdvance('+' + QString::number(tags.size() - index - 1)) + padding * 2 + gap
-                    : 0;
+                index + 1 < tags.size() ? badge_width('+' + QString::number(tags.size() - index - 1)) + gap : 0;
             if (remainder || (index > 0 && width + count_width > available)) {
                 text = '+' + QString::number(tags.size() - index);
-                width = qMin(available, metrics.horizontalAdvance(text) + padding * 2);
+                width = qMin(available, badge_width(text));
                 remainder = true;
             } else if (width + count_width > available) {
                 width = available - count_width;
                 if (width < minimum) {
                     text = '+' + QString::number(tags.size() - index);
-                    width = qMin(available, metrics.horizontalAdvance(text) + padding * 2);
+                    width = qMin(available, badge_width(text));
                 }
                 remainder = true;
             }
             const QRect badge(x, area.center().y() - height / 2, width, height);
-            painter->setBrush(option.palette.color(card ? QPalette::Base : QPalette::Button));
+            painter->setBrush(background);
             painter->setPen(Qt::NoPen);
             painter->drawRoundedRect(badge, scaled_size(option, 6), scaled_size(option, 6));
             painter->setPen(option.palette.color(QPalette::Text));
@@ -356,9 +370,11 @@ public:
         if (index.isValid() && index.flags() == Qt::NoItemFlags && parent()->property("file_workspace").toBool())
             return index.data(Qt::SizeHintRole).toSize();
         if (const auto *cards = qobject_cast<QListView *>(parent()); cards && cards->property("cards").toBool()) {
-            const int width = scaled_size(option, 240);
-            const int available = cards->viewport()->width();
-            return {available > 0 ? qMin(width, available) : width, scaled_size(option, 184)};
+            // IconMode reserves the scrollbar even when hidden and wraps past the last pixel.
+            const int available =
+                qMax(1, cards->maximumViewportSize().width() - cards->verticalScrollBar()->sizeHint().width() - 1);
+            const int columns = qMax(1, available / scaled_size(option, 208));
+            return {available / columns, scaled_size(option, 184)};
         }
         return {100, qMax(scaled_size(option, 52), option.fontMetrics.height() + scaled_size(option, 20))};
     }
@@ -434,23 +450,26 @@ public:
             painter->restore();
             return;
         }
+        // The item view's style sheet can give Button and Base the same brush.
+        const auto surfaces = plugin_themed ? option.palette : QApplication::palette();
         if (parent()->property("cards").toBool()) {
             const auto rect = option.rect.adjusted(4, 4, -4, -4);
             const int padding = scaled_size(option, 12);
             const auto body = rect.adjusted(padding, padding, -padding, -padding);
-            painter->setPen(Qt::NoPen);
-            painter->setBrush(option.palette.color(option.state & QStyle::State_MouseOver ? QPalette::AlternateBase
-                                                                                          : QPalette::Button));
             const auto custom_radius = parent()->property("foradeckCardRadius");
             const auto radius = custom_radius.isValid() ? custom_radius.toInt() : 10;
-            painter->drawRoundedRect(rect, radius, radius);
-            if (option.state & QStyle::State_Selected)
-                appearance::paint_selection(*painter, QRectF(rect).adjusted(.5, .5, -.5, -.5), selection_palette,
-                                            radius, option.state & QStyle::State_HasFocus);
-            else if (option.state & QStyle::State_HasFocus) {
-                painter->setBrush(Qt::NoBrush);
-                painter->setPen(QPen(focus_color, 2));
-                painter->drawRoundedRect(QRectF(rect).adjusted(1, 1, -1, -1), radius, radius);
+            const auto bounds = QRectF(rect).adjusted(.5, .5, -.5, -.5);
+            const bool focused = option.state & QStyle::State_HasFocus;
+            if (selected) {
+                appearance::paint_selection(*painter, bounds, selection_palette, radius, focused);
+            } else {
+                const bool hovered = option.state & QStyle::State_MouseOver;
+                painter->setBrush(surfaces.color(hovered ? QPalette::AlternateBase : QPalette::Button));
+                painter->setPen(plugin_themed ? QPen(Qt::NoPen)
+                                              : QPen(surfaces.color(hovered ? QPalette::Dark : QPalette::Mid)));
+                if (focused)
+                    painter->setPen(QPen(focus_color, 2));
+                painter->drawRoundedRect(bounds, radius, radius);
             }
             const int icon_size = scaled_size(option, 42);
             auto icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
@@ -460,7 +479,7 @@ public:
             const int slot = scaled_size(option, 24);
             star_icon().paint(painter, QRect(body.right() - slot * 2, body.top(), slot, slot));
             painter->setPen(text_color);
-            appearance::icon("more", text_color).paint(painter, card_menu_rect(option));
+            appearance::icon("more", secondary_color).paint(painter, card_menu_rect(option));
             auto name_font = option.font;
             name_font.setWeight(QFont::Medium);
             painter->setFont(name_font);
@@ -494,7 +513,8 @@ public:
             const QRect tags_rect(body.left(),
                                   body.bottom() - option.fontMetrics.height() - scaled_size(option, 8) - badge_height,
                                   body.width(), badge_height);
-            paint_tags(painter, option, tags_rect, index.data(LibraryModel::tags_role).toStringList(), true);
+            paint_tags(painter, option, tags_rect, index.data(LibraryModel::tags_role).toStringList(),
+                       surfaces.color(QPalette::Base));
             auto status_rect = QRect(body.left(), body.bottom() - option.fontMetrics.height(), body.width(),
                                      option.fontMetrics.height());
             if (index.data(LibraryModel::running_role).toBool()) {
@@ -567,7 +587,8 @@ public:
                     text_rect, Qt::AlignVCenter,
                     QFontMetrics(name_font).elidedText(index.data().toString(), Qt::ElideRight, text_rect.width()));
         } else if (index.column() == 1) {
-            paint_tags(painter, option, text_rect, index.data(LibraryModel::tags_role).toStringList());
+            paint_tags(painter, option, text_rect, index.data(LibraryModel::tags_role).toStringList(),
+                       surfaces.color(QPalette::Button));
         } else if (running_service) {
             painter->drawText(
                 text_rect, Qt::AlignVCenter | Qt::AlignRight,
@@ -992,7 +1013,6 @@ QScrollArea *scrollable_results(QWidget *page, QAbstractItemView *list, QAbstrac
     auto *area = scroll(page);
     area->setFrameShape(QFrame::NoFrame);
     area->setFocusPolicy(Qt::NoFocus);
-    page->setAutoFillBackground(false);
     const auto reveal = [=](QWidget *control) {
         if (!control || !area->verticalScrollBar()->maximum() || !control->isVisible() || !page->isAncestorOf(control))
             return;
@@ -1175,13 +1195,12 @@ QWidget *search_bar(const ui_context &context, QWidget *const parent) {
     auto *layout = new AdaptiveToolbar;
     root->addLayout(layout);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(12);
+    layout->setSpacing(8);
     auto *search = new SearchInput;
     search->setMaxLength(static_cast<int>(catalog_limits::text_length));
     search->setObjectName("search_input");
     search->setAccessibleName(
         QCoreApplication::translate("Fora.Deck", "Search applications and files, calculate or enter a path"));
-    search->setPlaceholderText(QCoreApplication::translate("Fora.Deck", "Search, calculate or enter a path"));
     search->setClearButtonEnabled(true);
     search->show_shortcut_hint(context.actions.value("focus_search"));
     auto *search_icon = search->addAction(appearance::icon("search"), QLineEdit::LeadingPosition);
@@ -1789,7 +1808,10 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     stack->addWidget(cards);
     auto *empty = new BackgroundFrame(service, "library");
     auto *empty_layout = new QVBoxLayout(empty);
+    empty_layout->setSpacing(10);
     empty_layout->addStretch();
+    auto *empty_icon = icon_badge("search", appearance::scaled(service->settings, 48));
+    empty_layout->addWidget(empty_icon, 0, Qt::AlignHCenter);
     auto *empty_title = label(QCoreApplication::translate("Fora.Deck", "Loading the library…"), "subheading");
     empty_title->setAlignment(Qt::AlignCenter);
     empty_layout->addWidget(empty_title);
@@ -1809,7 +1831,7 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
         else
             service->setup_file_search(context.window);
     });
-    auto *check_folder = button(QCoreApplication::translate("Fora.Deck", "Check a folder"), "quiet", "database");
+    auto *check_folder = button(QCoreApplication::translate("Fora.Deck", "Check a folder"), nullptr, "database");
     check_folder->setObjectName("library_check_folder");
     empty_actions_layout->addWidget(check_folder);
     QObject::connect(check_folder, &QPushButton::clicked, widget, [=] { service->navigate("archive"); });
@@ -1886,9 +1908,10 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
                 continue;
             const auto *action = context.actions.value(id);
             if (!action->shortcut().isEmpty())
-                hints.append(action->shortcut().toString(QKeySequence::NativeText) + "  " + action->text());
+                hints.append(action->shortcut().toString(QKeySequence::NativeText) + QStringLiteral("\u00a0\u00a0") +
+                             action->text());
         }
-        shortcut_hint->setText(hints.join("     "));
+        shortcut_hint->setText(hints.join("   "));
     };
     if (auto *search_input = context.window->findChild<SearchInput *>("search_input"))
         QObject::connect(search_input, &SearchInput::hint_visibility_changed, shortcut_hint, update_shortcut_hint);
@@ -1963,6 +1986,7 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
         const bool has_rows = service->filter.rowCount() > 0;
         visible_count->setText(QString::number(service->filter.rowCount()));
         const bool no_apps = service->is_ready() && service->model.rowCount() == 0;
+        empty_icon->setVisible(service->is_ready());
         const auto *previous_page = stack->currentWidget();
         stack->setCurrentWidget(has_rows ? (cards_action->isChecked() ? static_cast<QWidget *>(cards) : view) : empty);
         empty_actions->setVisible(no_apps);
@@ -2757,8 +2781,6 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
     QObject::connect(&service->model, &QAbstractItemModel::dataChanged, contents, [=] { update(); });
     update();
     auto *result = scroll(container);
-    result->viewport()->setAutoFillBackground(false);
-    container->setAutoFillBackground(false);
     result->setObjectName("details");
     result->setParent(parent);
     result->setProperty("panel", true);
@@ -2901,9 +2923,8 @@ QWidget *empty_card(const QString &title, const QString &hint, const QString &ic
     auto *layout = new QVBoxLayout(card);
     layout->setContentsMargins(20, 20, 20, 20);
     layout->addStretch();
-    auto *symbol = new QLabel;
-    symbol->setPixmap(appearance::icon(icon_name).pixmap(36, 36));
-    layout->addWidget(symbol, 0, Qt::AlignHCenter);
+    layout->setSpacing(8);
+    layout->addWidget(ui_helpers::icon_badge(icon_name, 44), 0, Qt::AlignHCenter);
     auto *heading = ui_helpers::label(title, "subheading");
     heading->setAlignment(Qt::AlignCenter);
     layout->addWidget(heading);
