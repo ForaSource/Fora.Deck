@@ -82,7 +82,7 @@ bool playback_times(const QString &input, const QString &type, qint64 &position_
         }
         bool ok = false;
         const auto seconds = value.mid(value.indexOf('=') + 1).toDouble(&ok);
-        if (!ok || !std::isfinite(seconds) || std::abs(seconds) > maximum_ms / 1000)
+        if (!ok || !std::isfinite(seconds) || std::abs(seconds) > maximum_ms / 1000.0)
             continue;
         const auto ms = qRound64(seconds * 1000);
         if (value.startsWith("start_time="))
