@@ -45,7 +45,9 @@ class FileWatch final : public QObject {
     std::unique_ptr<QFileSystemWatcher> watcher;
     QTimer *debounce;
     QTimer *reconcile;
+    QTimer *root_check;
     QTimer *settle;
+    QHash<QString, QByteArray> directory_ids;
     QSet<QString> dirty;
     QSet<QString> touched;
     struct pending_write {
@@ -58,6 +60,7 @@ class FileWatch final : public QObject {
     QHash<QString, pending_write> pending;
     void observe(const file_index::entry &item, bool indexed);
     bool cancelled() const;
+    void check_roots();
     QStringList approved_volume(const QString &directory) const;
     void collect_writes(const QSet<QString> &monitored);
     void scan(bool full);

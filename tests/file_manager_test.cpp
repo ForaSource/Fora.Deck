@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFutureWatcher>
+#include <QSaveFile>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -396,6 +397,74 @@ private slots:
         QCOMPARE(search_files(files).first().name, QString("new.txt"));
     }
 
+    void follows_replacements_at_the_same_root_and_subfolder_paths() {
+        QTemporaryDir directory(QDir::current().filePath("watch-rebind-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("chosen");
+        const auto replacement = directory.filePath("replacement");
+        const auto moved = directory.filePath("outside");
+        const auto nested = root + "/same";
+        const auto document = nested + "/deep/report.txt";
+        const auto next = directory.filePath("next");
+        QVERIFY(write_file(document, "originaltext"));
+        QVERIFY(write_file(replacement + "/same/deep/report.txt", "replacedtext"));
+        QVERIFY(write_file(replacement + "/same/deep/arrived.txt", "newarrival"));
+        QVERIFY(write_file(replacement + "/private/secret.txt", "privatecontent"));
+        QVERIFY(write_file(next + "/deep/report.txt", "nextversion"));
+        QVERIFY(write_file(next + "/deep/latest.txt", "anotherarrival"));
+        FileManager files(directory.filePath("profile"));
+        content_settings selected{true, {root}};
+        selected.features.photos = selected.features.video = false;
+        files.configure(file_search_mode::selected, {root}, {root + "/private"}, selected);
+        const auto text = [&](const QString &phrase) {
+            return search_files(files, phrase, file_search_target::documents);
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(text("originaltext").size(), 1, 10000);
+        // Make sure this exercises an installed watch rather than the first enumeration.
+        QVERIFY(write_file(root + "/ready.txt"));
+        QTRY_COMPARE_WITH_TIMEOUT(search_files(files).size(), 2, 6000);
+        const auto completed = files.sources().front().completed;
+        QVERIFY(QDir().rename(root, moved));
+        QVERIFY(QDir().rename(replacement, root));
+        QTRY_COMPARE_WITH_TIMEOUT(text("newarrival").size(), 1, 8000);
+        QCOMPARE(search_files(files, "arrived").size(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(text("replacedtext").size(), 1, 6000);
+        QVERIFY(text("originaltext").isEmpty());
+        QVERIFY(text("privatecontent").isEmpty());
+        QVERIFY(search_files(files, "secret").isEmpty());
+        QVERIFY(write_file(document, "editedafter"));
+        QTRY_COMPARE_WITH_TIMEOUT(text("editedafter").size(), 1, 6000);
+
+        // The parent receives a single combined event with the same child name.
+        QVERIFY(QDir().rename(nested, root + "/private/previous"));
+        QVERIFY(QDir().rename(next, nested));
+        QTRY_COMPARE_WITH_TIMEOUT(text("anotherarrival").size(), 1, 6000);
+        QCOMPARE(search_files(files, "latest").size(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(text("nextversion").size(), 1, 6000);
+        QVERIFY(text("editedafter").isEmpty());
+        QVERIFY(write_file(moved + "/same/deep/outside.txt", "outsidecontent"));
+        QVERIFY(write_file(root + "/private/previous/deep/hidden.txt", "hiddencontent"));
+        const auto original_time = QFileInfo(document).lastModified();
+        for (int i = 0; i < 10; ++i) {
+            QSaveFile save(document);
+            QVERIFY(save.open(QIODevice::WriteOnly));
+            const auto body = "atomchange" + QByteArray::number(i);
+            QCOMPARE(save.write(body), body.size());
+            QVERIFY(save.commit());
+            QFile file(document);
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(original_time, QFileDevice::FileModificationTime));
+            QTest::qWait(35);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(text("atomchange9").size(), 1, 6000);
+        QVERIFY(text("atomchange1").isEmpty());
+        QVERIFY(write_file(document, "finalchange"));
+        QTRY_COMPARE_WITH_TIMEOUT(text("finalchange").size(), 1, 6000);
+        QVERIFY(text("hiddencontent").isEmpty() && text("outsidecontent").isEmpty());
+        QVERIFY(search_files(files, "hidden").isEmpty() && search_files(files, "outside").isEmpty());
+        QCOMPARE(files.sources().front().completed, completed);
+    }
+
     void watches_rejected_replacements_and_unavailable_saved_links() {
         QTemporaryDir directory(QDir::current().filePath("rejected-watch-XXXXXX"));
         const auto root = directory.filePath("chosen");
@@ -621,6 +690,31 @@ private slots:
     }
 
 #ifndef Q_OS_WIN
+    void detached_root_reappears_after_an_untrusted_link() {
+        QTemporaryDir directory(QDir::current().filePath("watch-detached-XXXXXX"));
+        const auto root = directory.filePath("chosen");
+        const auto target = directory.filePath("outside");
+        QVERIFY(write_file(root + "/documents/first.txt"));
+        QVERIFY(write_file(target + "/documents/hidden.txt"));
+        FileManager files(directory.filePath("profile"));
+        files.configure(file_search_mode::selected, {root});
+        QTRY_VERIFY(!files.indexing_names());
+        QVERIFY(write_file(root + "/ready.txt"));
+        QTRY_COMPARE_WITH_TIMEOUT(search_files(files).size(), 2, 6000);
+        QSignalSpy updates(&files, &FileManager::index_refreshed);
+        QVERIFY(QDir().rename(root, directory.filePath("moved")));
+        QVERIFY(QFile::link(target, root));
+        QTRY_VERIFY_WITH_TIMEOUT(!updates.isEmpty(), 6000);
+        QVERIFY(search_files(files, "hidden").isEmpty());
+        QVERIFY(search_files(files, {}, file_search_target::recent).isEmpty());
+        QVERIFY(QFile::remove(root));
+        QVERIFY(write_file(root + "/documents/fresh.txt"));
+        QTRY_COMPARE_WITH_TIMEOUT(search_files(files, "fresh").size(), 1, 8000);
+        QVERIFY(write_file(root + "/documents/later.txt"));
+        QTRY_COMPARE_WITH_TIMEOUT(search_files(files, "later").size(), 1, 6000);
+        QCOMPARE(search_files(files).size(), 2);
+    }
+
     void replaced_exclusion_protects_the_original_path_and_the_link_target() {
         QTemporaryDir directory(QDir::current().filePath("excluded-alias-XXXXXX"));
         const auto root = directory.filePath("chosen");

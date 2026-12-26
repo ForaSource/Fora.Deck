@@ -65,6 +65,13 @@ cannot be opened, the watcher retries with increasing delays. An unavailable fol
 missing drive is insufficient evidence of deletion. Pausing content analysis still allows
 names to update. New contents wait until analysis can resume.
 
+The selection applies to the folder path on its approved volume. Moving a folder outside the
+selection stops updates from that location. If another ordinary folder takes its place on the
+same volume, Fora.Deck checks the replacement and its subfolders under the same exclusions.
+Links and Windows reparse points cannot redirect the watch. A move of the selected folder itself
+can be silent, so Fora.Deck checks the identity of each watched root about every two seconds,
+less often on slow storage. This check reads folder metadata without watching the parent folder.
+
 The operating system can merge events or limit the number of watches. Fora.Deck registers
 up to 4,096 directories and 4,096 individual files, prioritizing arriving files. It also
 checks watched trees at startup and normally once a minute, backing off to five minutes
