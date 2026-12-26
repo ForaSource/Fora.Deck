@@ -20,6 +20,7 @@
 #include "ContentVideo.h"
 #include "ContentWorker.h"
 #include "FileManager.h"
+#include "FileWatch.h"
 #include "SqliteHelpers.h"
 
 namespace {
@@ -539,7 +540,8 @@ bool content_index::clear(const QString &database) {
 }
 
 content_progress content_index::refresh(const content_scope &area, const encoder &encode, const cancellation &cancelled,
-                                        const progress_callback &progress, const video_encoder &encode_video) {
+                                        const progress_callback &progress, const video_encoder &encode_video,
+                                        const QStringList &watched_roots) {
     content_progress status;
     if (area.roots.isEmpty() || cancelled())
         return status;
@@ -620,14 +622,16 @@ content_progress content_index::refresh(const content_scope &area, const encoder
             while (after < end && !cancelled()) {
                 QVector<source_file> batch;
                 {
-                    const auto sql = QByteArray("SELECT f.path,f.volume_root,f.volume_device") + candidates +
-                                     " ORDER BY f.path LIMIT 64";
+                    const auto sql =
+                        QByteArray("SELECT f.path,f.volume_root,f.volume_device,f.size,f.modified,f.revision") +
+                        candidates + " ORDER BY f.path LIMIT 64";
                     SqliteStatement rows(db.get(), sql.constData());
                     rows.bind(1, area.key);
                     rows.bind(2, after);
                     rows.bind(3, end);
                     while (rows.next())
-                        batch.append({rows.qtext(0), rows.qtext(1), rows.qtext(2), 0, 0, 0});
+                        batch.append({rows.qtext(0), rows.qtext(1), rows.qtext(2), rows.number(3), rows.number(4), 0,
+                                      rows.number(5)});
                 }
                 if (batch.isEmpty())
                     break;
@@ -650,10 +654,22 @@ content_progress content_index::refresh(const content_scope &area, const encoder
                         continue;
                     }
                     const QFileInfo info(item.path);
-                    item.size = info.size();
-                    item.modified = info.lastModified().toMSecsSinceEpoch();
+                    const auto size = info.size();
+                    const auto modified = info.lastModified().toMSecsSinceEpoch();
+                    const auto revision = FileManager::file_revision(item.path);
+                    // A change to a sibling can start a pass while this file is still
+                    // being saved. Let the watcher publish the stable version first.
+                    if ((item.size != size || item.modified != modified || item.revision != revision) &&
+                        std::ranges::any_of(watched_roots, [&](const auto &root) {
+                            return file_index::contains_path(root, item.path);
+                        })) {
+                        ++status.skipped;
+                        continue;
+                    }
+                    item.size = size;
+                    item.modified = modified;
                     item.created = info.birthTime().toMSecsSinceEpoch();
-                    item.revision = FileManager::file_revision(item.path);
+                    item.revision = revision;
                     qint64 id = 0;
                     bool has_frames = false;
                     bool has_text = false;

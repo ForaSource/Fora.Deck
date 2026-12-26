@@ -65,6 +65,11 @@ cannot be opened, the watcher retries with increasing delays. An unavailable fol
 missing drive is insufficient evidence of deletion. Pausing content analysis still allows
 names to update. New contents wait until analysis can resume.
 
+Automatic content analysis waits for the watcher to confirm a new revision, even if a
+change to another file starts an indexing pass in the meantime. A single manual pass
+reads the version currently on disk. If a file is still being written, run another
+manual pass when the save finishes.
+
 The selection applies to the folder path on its approved volume. Moving a folder outside the
 selection stops updates from that location. If another ordinary folder takes its place on the
 same volume, Fora.Deck checks the replacement and its subfolders under the same exclusions.

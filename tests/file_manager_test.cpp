@@ -465,6 +465,95 @@ private slots:
         QCOMPARE(files.sources().front().completed, completed);
     }
 
+    void deleting_a_sibling_does_not_index_an_unfinished_replacement() {
+        QTemporaryDir directory(QDir::current().filePath("watch-interleaved-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("chosen");
+        const auto document = root + "/report.txt";
+        const auto sibling = root + "/sibling.txt";
+        QVERIFY(write_file(document, "original 000"));
+        QVERIFY(write_file(sibling, "unrelated"));
+        const auto date = QFileInfo(document).lastModified();
+        FileManager files(directory.filePath("profile"));
+        content_settings selected{true, {root}};
+        selected.features.photos = selected.features.video = false;
+        files.configure(file_search_mode::selected, {root}, {}, selected);
+        const auto text = [&](const QString &phrase) {
+            return search_files(files, phrase, file_search_target::documents);
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(files.analysis_progress().ready, 2, 10000);
+        QSignalSpy updates(&files, &FileManager::index_refreshed);
+        // The deletion starts a background pass while the report keeps changing.
+        // Its size and modification time alone cannot identify the accepted version.
+        for (int i = 0; i < 10; ++i) {
+            QSaveFile save(document);
+            QVERIFY(save.open(QIODevice::WriteOnly));
+            const auto body = "changing " + QByteArray::number(100 + i);
+            QCOMPARE(save.write(body), body.size());
+            QVERIFY(save.commit());
+            QFile file(document);
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(date, QFileDevice::FileModificationTime));
+            file.close();
+            if (i == 1)
+                QVERIFY(QFile::remove(sibling));
+            QTest::qWait(110);
+            QVERIFY(text("changing").isEmpty());
+        }
+        QVERIFY(!updates.isEmpty());
+        QVERIFY(text("original").isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(text("\"changing 109\"").size(), 1, 6000);
+        QVERIFY(text("unrelated").isEmpty());
+
+        selected.manual = true;
+        files.configure(file_search_mode::selected, {root}, {}, selected);
+        QTRY_VERIFY(!files.indexing_names());
+        QVERIFY(files.content_paused());
+        QVERIFY(write_file(document, "manualversion"));
+        files.pause_content(false);
+        QTRY_VERIFY_WITH_TIMEOUT(files.content_paused(), 6000);
+        QCOMPARE(text("manualversion").size(), 1);
+        QVERIFY(text("changing").isEmpty());
+    }
+
+    void reopening_checks_closed_edits_without_accepting_a_concurrent_save() {
+        QTemporaryDir directory(QDir::current().filePath("watch-opening-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("chosen");
+        const auto profile = directory.filePath("profile");
+        const auto closed = root + "/closed.txt";
+        const auto writing = root + "/writing.txt";
+        QVERIFY(write_file(closed, "previousrecord"));
+        QVERIFY(write_file(writing, "oldrecord"));
+        content_settings selected{true, {root}};
+        selected.features.photos = selected.features.video = false;
+        qint64 completed = 0;
+        {
+            FileManager files(profile);
+            files.configure(file_search_mode::selected, {root}, {}, selected);
+            QTRY_COMPARE_WITH_TIMEOUT(files.analysis_progress().ready, 2, 10000);
+            completed = files.sources().front().completed;
+        }
+        QVERIFY(write_file(closed, "closededit"));
+        QVERIFY(write_file(writing, "unfinished 0"));
+        FileManager files(profile);
+        files.configure(file_search_mode::selected, {root}, {}, selected);
+        const auto text = [&](const QString &phrase) {
+            return search_files(files, phrase, file_search_target::documents);
+        };
+        for (int i = 1; i <= 12; ++i) {
+            QTest::qWait(100);
+            QVERIFY(text("unfinished").isEmpty());
+            QVERIFY(write_file(writing, "unfinished " + QByteArray::number(i)));
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(text("closededit").size(), 1, 6000);
+        QVERIFY(text("previousrecord").isEmpty());
+        QVERIFY(write_file(writing, "finishedrecord"));
+        QTRY_COMPARE_WITH_TIMEOUT(text("finishedrecord").size(), 1, 6000);
+        QVERIFY(text("unfinished").isEmpty());
+        QCOMPARE(files.sources().front().completed, completed);
+    }
+
     void watches_rejected_replacements_and_unavailable_saved_links() {
         QTemporaryDir directory(QDir::current().filePath("rejected-watch-XXXXXX"));
         const auto root = directory.filePath("chosen");

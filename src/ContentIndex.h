@@ -61,7 +61,8 @@ QHash<QString, QString> image_stamp_text(const content_scope &area, const QStrin
 QVector<content_documents::pdf_match> pdf_matches(const content_scope &area, const file_match &match,
                                                   const cancellation &cancelled);
 content_progress refresh(const content_scope &area, const encoder &encode, const cancellation &cancelled,
-                         const progress_callback &progress, const video_encoder &encode_video = {});
+                         const progress_callback &progress, const video_encoder &encode_video = {},
+                         const QStringList &watched_roots = {});
 // A caller can refine FTS candidates and inspect the same authorized text that produced the quote.
 struct text_filter {
     QRegularExpression literal;

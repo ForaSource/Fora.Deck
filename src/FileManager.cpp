@@ -614,10 +614,11 @@ void FileManager::stop_watching() {
         QMetaObject::invokeMethod(watch, &FileWatch::stop, Qt::QueuedConnection);
 }
 
-void FileManager::watch_folders() {
+namespace {
+QHash<QString, QStringList> live_sources(file_search_mode mode, QStringList selected,
+                                         const QVector<file_index_source> &sources) {
     // Limit live monitoring to explicitly selected folders and the standard
     // personal folders in Basic. Full-disk scans keep their own schedule.
-    auto selected = custom_roots;
     if (mode == file_search_mode::basic)
         for (const auto type :
              {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation}) {
@@ -626,10 +627,16 @@ void FileManager::watch_folders() {
                 selected.append(identity(directory));
         }
     QHash<QString, QStringList> approved;
-    for (const auto &source : std::as_const(source_states))
+    for (const auto &source : sources)
         if (selected.contains(source.root) && source.depth < 0 && source.state != "unavailable" &&
             !source.volume_root.isEmpty() && !source.volume_device.isEmpty())
             approved.insert(source.root, {source.volume_root, source.volume_device});
+    return approved;
+}
+}
+
+void FileManager::watch_folders() {
+    auto approved = live_sources(mode, custom_roots, source_states);
     if (approved.isEmpty())
         return;
     if (!watch) {
@@ -887,20 +894,49 @@ void FileManager::verify_cached_links() {
         else
             schedule_refresh();
     });
+    const auto watched = content_available() && !content_paused() && !background_paused()
+                             ? live_sources(mode, custom_roots, source_states).keys()
+                             : QStringList{};
     watcher->setFuture(QtConcurrent::run(
-        &scan_pool, [path = database_path, key = scope, expected, generation = scan_generation]() -> QString {
+        &scan_pool,
+        [path = database_path, key = scope, expected, generation = scan_generation, watched,
+         area = analysis_scope()]() -> QString {
             try {
                 auto db = open_index(path);
                 QStringList missing;
+                QVector<file_index::entry> edited;
+                QElapsedTimer observed;
                 QHash<QString, QStringList> checked_parents;
                 {
                     foradeck::SqliteStatement rows(
-                        db.get(), "SELECT path,volume_root,volume_device FROM files WHERE scope=? ORDER BY path");
+                        db.get(),
+                        "SELECT path,volume_root,volume_device,revision FROM files WHERE scope=? ORDER BY path");
                     rows.bind(1, key);
                     while (rows.next()) {
                         if (generation->load() != expected)
                             return {};
                         const auto file = rows.qtext(0);
+                        // Recover edits made while closed as part of this link check.
+                        // A valid change stamp also confirms the path exists. Leave
+                        // larger imports to the ordinary background reconciliation.
+                        if (!watched.isEmpty() && edited.size() < 1024 && rows.number(3) &&
+                            std::ranges::any_of(watched, [&](const auto &root) { return contains_path(root, file); })) {
+                            const auto revision = file_revision(file);
+                            if (revision) {
+                                if (revision != rows.number(3) && area.allows(file)) {
+                                    const QFileInfo info(file);
+                                    edited.append({file,
+                                                   {},
+                                                   rows.qtext(1),
+                                                   rows.qtext(2),
+                                                   info.size(),
+                                                   info.lastModified().toMSecsSinceEpoch(),
+                                                   revision});
+                                    observed.start();
+                                }
+                                continue;
+                            }
+                        }
                         std::error_code error;
                         const auto status = std::filesystem::symlink_status(filesystem_path(file), error);
                         if (status.type() != std::filesystem::file_type::not_found ||
@@ -927,8 +963,42 @@ void FileManager::verify_cached_links() {
                             missing.append(file);
                     }
                 }
-                if (!missing.isEmpty()) {
+                if (!edited.isEmpty()) {
+                    // No transaction is held while a save can still be in progress.
+                    while (observed.elapsed() < file_index::settle_ms) {
+                        if (generation->load() != expected)
+                            return {};
+                        QThread::msleep(20);
+                    }
+                    edited.removeIf([&](const auto &item) {
+                        if (generation->load() != expected || !area.allows(item.path) ||
+                            !can_open(item.path, item.volume_root, item.volume_device))
+                            return true;
+                        const QFileInfo info(item.path);
+                        return info.size() != item.size || info.lastModified().toMSecsSinceEpoch() != item.modified ||
+                               file_revision(item.path) != item.revision;
+                    });
+                }
+                if (!missing.isEmpty() || !edited.isEmpty()) {
                     foradeck::sqlite_execute(db.get(), "BEGIN IMMEDIATE");
+                    foradeck::SqliteStatement update(db.get(),
+                                                     "UPDATE files SET size=?,modified=?,revision=?,observed=? "
+                                                     "WHERE scope=? AND path=? AND volume_root=? AND volume_device=?");
+                    const auto now = QDateTime::currentMSecsSinceEpoch();
+                    for (const auto &item : std::as_const(edited)) {
+                        if (generation->load() != expected)
+                            return {};
+                        update.bind(1, item.size);
+                        update.bind(2, item.modified);
+                        update.bind(3, item.revision);
+                        update.bind(4, now);
+                        update.bind(5, key);
+                        update.bind(6, item.path);
+                        update.bind(7, item.volume_root);
+                        update.bind(8, item.volume_device);
+                        update.next();
+                        update.reset();
+                    }
                     foradeck::SqliteStatement erase(db.get(), "DELETE FROM files WHERE scope=? AND path=? "
                                                               "AND NOT EXISTS(SELECT 1 FROM saved WHERE path=?)");
                     for (const auto &file : std::as_const(missing)) {
@@ -1064,8 +1134,12 @@ void FileManager::refresh_content() {
     analysis_error.clear();
     auto area = analysis_scope();
     area.fresh = fresh_paths;
+    // Automatic analysis can wait for the watcher's next notification. A manual
+    // one-off pass has no such follow-up and reads the current version directly.
+    const auto watched =
+        watch && !content.manual ? live_sources(mode, custom_roots, source_states).keys() : QStringList{};
     content_pool.start([this, area = std::move(area), folder = model_files->directory(), revision,
-                        visual = ContentWorker::available() && model_files->installed()] {
+                        visual = ContentWorker::available() && model_files->installed(), watched] {
         const auto cancelled = [this, revision] { return content_generation.load() != revision; };
         if (cancelled())
             return;
@@ -1131,7 +1205,7 @@ void FileManager::refresh_content() {
                     }
                 };
             }
-            const auto stats = content_index::refresh(area, analyze, cancelled, report, analyze_video);
+            const auto stats = content_index::refresh(area, analyze, cancelled, report, analyze_video, watched);
             if (!cancelled())
                 report(stats, true, {}, failed);
         } catch (const std::exception &) {

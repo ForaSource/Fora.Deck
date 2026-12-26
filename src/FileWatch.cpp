@@ -12,10 +12,10 @@
 namespace {
 constexpr int maximum_directories = 4096;
 constexpr int maximum_files = 4096;
-constexpr int settle_ms = 450;
 constexpr int root_check_ms = 2000;
 constexpr int reconcile_ms = 60000;
 using file_index::entry;
+using file_index::settle_ms;
 using foradeck::SqliteStatement;
 
 entry snapshot(const QFileInfo &info, const QStringList &volume) {

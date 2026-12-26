@@ -12,6 +12,7 @@
 #include <sqlite3.h>
 
 namespace file_index {
+inline constexpr int settle_ms = 450;
 using connection = std::unique_ptr<sqlite3, decltype(&sqlite3_close)>;
 connection open_index(const QString &path);
 bool contains_path(const QString &root, const QString &path);
