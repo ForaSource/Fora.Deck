@@ -729,7 +729,7 @@ content_progress content_index::refresh(const content_scope &area, const encoder
 
 QVector<file_match> content_index::find(const content_scope &area, const QVector<float> &query, float threshold,
                                         int limit, const std::function<bool(file_match &)> &filter,
-                                        const cancellation &cancelled, const QString &phrase) {
+                                        const cancellation &cancelled, const QString &phrase, text_filter *check) {
     QVector<file_match> hits;
     if (area.roots.isEmpty() || limit < 1 || cancelled() || !exists(area.database))
         return hits;
@@ -752,8 +752,13 @@ QVector<file_match> content_index::find(const content_scope &area, const QVector
         match.modified = item.modified;
         match.revision = item.revision;
         match.extension = QFileInfo(match.name).suffix().toCaseFolded();
-        if (!filter(match) || !item.unchanged(QFileInfo(item.path)) || !item.valid(area))
+        if (!filter(match))
             return std::nullopt;
+        if (!item.unchanged(QFileInfo(item.path)) || !item.valid(area)) {
+            if (check && area.allows(item.path))
+                check->incomplete = true;
+            return std::nullopt;
+        }
         return match;
     };
     const auto terms = text_query(phrase);
@@ -789,7 +794,7 @@ QVector<file_match> content_index::find(const content_scope &area, const QVector
         return hits;
     }
     if (!terms.isEmpty() && (features.documents || features.ocr || !features.speech_model.isEmpty())) {
-        const auto expression = literal_expression(phrase);
+        const auto expression = check ? check->literal : literal_expression(phrase);
         const bool literal = !expression.pattern().isEmpty();
         const auto sql = QByteArray(columns) +
                          "highlight(documents,0,char(1),char(2)),r.engine,r.times,i.revision FROM documents "
@@ -801,10 +806,11 @@ QVector<file_match> content_index::find(const content_scope &area, const QVector
         while (hits.size() < limit && rows.next()) {
             if (cancelled())
                 return {};
+            // Disabled text sources must not affect coverage warnings for an authorized lookup.
+            const auto engine = rows.qtext(10);
+            if (!allowed_text(engine))
+                continue;
             if (auto match = candidate(rows)) {
-                const auto engine = rows.qtext(10);
-                if (!allowed_text(engine))
-                    continue;
                 auto body = rows.qtext(9);
                 auto at = body.indexOf(QChar(1));
                 const auto marked = at < 0 || literal ? QString{} : body.mid(at, 3 * 576);
@@ -814,6 +820,8 @@ QVector<file_match> content_index::find(const content_scope &area, const QVector
                     const auto span = expression.match(body);
                     at = span.capturedStart();
                     literal_length = span.capturedLength();
+                    if (check && at >= 0)
+                        match->phrase = '"' + span.captured() + '"';
                 }
                 if (at < 0)
                     continue;
@@ -847,6 +855,8 @@ QVector<file_match> content_index::find(const content_scope &area, const QVector
                     match->excerpt.append(QChar(0x2026));
                 if (!match->excerpt.isEmpty()) {
                     match_context(*match, body, at, marked, literal_length);
+                    if (check && check->inspect)
+                        check->inspect(*match, body);
                     hits.append(std::move(*match));
                 }
             }

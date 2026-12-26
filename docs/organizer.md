@@ -48,7 +48,10 @@ to the order because the contract and invoice can have different numbers.
 
 Search uses connected locations and enabled sources. To find a reference inside a file with an unrelated
 name, allow document text under **Smart search** and wait for indexing. An exact filename request checks
-names. Use the displayed location, quote and preview to confirm the right party and edition.
+names. Hover over the checked sources to see which folders allow text search. In document references,
+`501 / 26` and `501/26` match the same number. Typographic hyphens also match ordinary hyphens.
+The quote keeps the punctuation printed in the file. Use the displayed location, quote and preview
+to confirm the right party and edition.
 
 | Status | What to check |
 | --- | --- |
@@ -56,29 +59,34 @@ names. Use the displayed location, quote and preview to confirm the right party 
 | **Options available** | The evidence is incomplete or there are alternatives. Expand the row and compare the candidates. |
 | **Not found in the checked locations** | Check search scope, exclusions, drive availability, recognition and indexing progress. |
 
-A check examines up to 100 matches per lookup. A partial-results warning means some sources or candidates
-could not be checked. Editing the request or changing the index can invalidate the answers. Select a file
-under its request and choose **Add selected file** to collect it in [Attachments](attachments.md).
+A check examines up to 100 matches per lookup. The checklist checks the beginning of each indexed text
+for conflicting parties, tentative versions and cancellation notices. A partial-results warning can mean
+that indexing paused, a location was unavailable or a lookup reached its limit. Check again after indexing
+finishes. Editing the request or changing the index can invalidate the answers. Select a file under its
+request and choose **Add selected file** to collect it in [Attachments](attachments.md).
 Fora.Deck does not access a mailbox or send the files.
 
 ## Review relationships and reporting periods
 
 Select a candidate and choose **Related documents**. References in the file name or heading can connect
-a contract, an invoice and a certificate. A date alone is insufficient. Check the counterparty if it is
-missing, and compare the original files when another edition is suggested.
+a contract, an invoice and a certificate. A date alone is insufficient. When an invoice number repeats,
+different issue dates or contract references can indicate separate transactions. Compare the originals
+if the details differ or a counterparty is missing.
 
 **Organizer → Review reports** groups candidates by year. The local rules look for report titles and explicit
 periods in file names and indexed text. A modification date or a comparison with another year is insufficient.
+Conflicting years and ranges such as `2022–23` need a manual check.
 Read the evidence, then choose **Set year** to correct it or **Use detected year** to discard your correction.
 Corrections are local to the current file revision and leave document contents and metadata untouched.
 
-The review checks a bounded selection of up to 300 documents and the first 12,000 characters of available
-document text. References deeper in a long document can be missed. The edition and signature labels are clues.
-Inspect the original to confirm a signature, approval or retention requirement.
+The review checks a selection of up to 300 documents. The **Related documents** view uses up to ten
+references from the selected file. The checklist and review assess the first 12,000 characters of available text.
+References, qualifications and corrections deeper in a long document can be missed. The edition and
+signature labels are clues. Inspect the original to confirm a signature, approval or retention requirement.
 
 Choose a reference folder in [Archives](archives.md), then use **Check archive copies…** and confirm reading
 the folders. The review distinguishes a matching copy on the same drive from one on a separate physical device.
 Keep the original if protection is uncertain. Only a past-period draft in Downloads with a verified separate
-copy can prompt a cleanup review. Favorites, workspace references, protected paths and detected sensitive
-content suppress that suggestion. No files are removed from the review. [Storage](storage-cleanup.md)
+copy can prompt a cleanup review. Partial results, favorites, workspace references, protected paths
+and detected sensitive content suppress that suggestion. No files are removed from the review. [Storage](storage-cleanup.md)
 requires a separate check and confirmation before using the system trash.

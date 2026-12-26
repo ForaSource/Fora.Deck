@@ -13,6 +13,7 @@
 #include <QTreeWidget>
 
 #include "Archive.h"
+#include "ArchiveStorage.h"
 #include "attachments.h"
 #include "DesktopService.h"
 #include "document_review.h"
@@ -38,6 +39,8 @@ class DocumentReviewDialog final : public QDialog {
     QList<QPair<QString, file_search_target>> queries;
     std::shared_ptr<std::atomic<quint64>> revision = std::make_shared<std::atomic<quint64>>(0);
     archive::folder reference;
+    QStringList protected_folders;
+    QVector<workspace_record> workspaces;
     QTreeWidget *list = new QTreeWidget;
     QLabel *scope = label({}, "muted");
     QLabel *state = label({}, "caption");
@@ -98,7 +101,7 @@ class DocumentReviewDialog final : public QDialog {
             case relationship::related:
                 return tr("Same reference and party");
             case relationship::possible:
-                return tr("Check the party");
+                return tr("Check the details");
             case relationship::revision:
                 return tr("Another edition");
             case relationship::unrelated:
@@ -189,7 +192,7 @@ class DocumentReviewDialog final : public QDialog {
                                   .arg(reference_number,
                                        details.party.isEmpty() ? tr("Party not identified") : details.party, quote));
             suggestion->setText(relation == relationship::possible
-                                    ? tr("The party is missing. Verify this document manually.")
+                                    ? tr("The party is missing or the document details differ. Verify the originals.")
                                     : tr("Check the edition and signature in the original."));
             return;
         }
@@ -202,7 +205,7 @@ class DocumentReviewDialog final : public QDialog {
                                                          : tr("Text · %1").arg(reporting.evidence);
         evidence->setText(reporting.corrected ? tr("Your correction · %1\n%2").arg(reporting.year).arg(reason)
                                               : reason);
-        if (document.review_extra_copy(QDate::currentDate().year()))
+        if (!limited && document.review_extra_copy(QDate::currentDate().year()))
             suggestion->setText(tr("Review this extra draft in Downloads. A byte-for-byte copy was checked on another "
                                    "drive. Use Storage to review cleanup."));
         else if (document.copy.state == copy_status::not_found)
@@ -280,6 +283,12 @@ class DocumentReviewDialog final : public QDialog {
         state->setText(tr("Check again to see current results."));
     }
 
+    bool current_settings() const {
+        return reference == archive::reference_location(service.settings) &&
+               protected_folders == archive::cleanup_exclusions(service.settings) &&
+               workspaces == service.catalog().workspaces;
+    }
+
     void load_details(QVector<file_match> files, bool first) {
         const auto request = revision->load();
         auto *watcher = new QFutureWatcher<QVector<reviewed_document>>(this);
@@ -303,7 +312,7 @@ class DocumentReviewDialog final : public QDialog {
                         numbers.append(reference.number);
                 scope->setText(
                     tr("Selected · %1\nReferences · %2   %3").arg(original->file.name, numbers.join(", "), info.party));
-                limited = numbers.size() > 10;
+                limited |= numbers.size() > 10;
                 for (const auto &number : numbers.first(qMin(qsizetype(10), numbers.size())))
                     queue_search(number, true);
                 next();
@@ -332,49 +341,62 @@ class DocumentReviewDialog final : public QDialog {
         auto area = service.files->analysis_scope();
         if (!service.files->content_available())
             area.roots.clear();
-        const auto folders = archive::cleanup_exclusions(service.settings);
-        watcher->setFuture(
-            QtConcurrent::run([files = std::move(files), area, folders, request, generation = revision,
-                               workspaces = service.catalog().workspaces,
-                               downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)] {
+        watcher->setFuture(QtConcurrent::run(
+            [files = std::move(files), area, folders = protected_folders, request, generation = revision,
+             workspaces = workspaces, downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)] {
                 return inspect(files, area, workspaces, folders, downloads,
                                {[generation, request] { return generation->load() != request; }, {}});
             }));
     }
 
     void queue_search(const QString &term, bool exact) {
-        queries.append({term, file_search_target::names});
+        queries.append({exact ? name_query(term) : term, file_search_target::names});
         if (service.files->content_available() && service.files->analysis_scope().features.documents)
-            queries.append({exact ? '"' + term + '"' : term, file_search_target::documents});
+            queries.append({term, file_search_target::documents});
     }
 
     void next() {
         if (queries.isEmpty() || hits.size() >= document_limit) {
-            limited |= !queries.isEmpty() || service.files->indexing_names() || service.files->indexing_contents() ||
-                       service.files->analysis_progress().skipped > 0 || !service.files->content_error().isEmpty();
+            limited |= !queries.isEmpty() || partial_index(*service.files);
             load_details(hits.values(), false);
             return;
         }
         const auto [query, target] = queries.takeFirst();
-        service.files->search(
-            query, revision->load(), this,
-            [this](quint64 expected, const QVector<file_match> &matches) {
-                if (expected != revision->load())
-                    return;
-                limited |= matches.size() >= search_limit;
-                for (const auto &file : matches) {
-                    if (hits.size() >= document_limit) {
-                        limited = true;
-                        break;
-                    }
-                    if (!file.available || file.speech_ms >= 0)
-                        continue;
-                    if (!hits.contains(file.path) || !file.excerpt.isEmpty())
-                        hits.insert(file.path, file);
+        const auto collect = [this](quint64 expected, const QVector<file_match> &matches) {
+            if (expected != revision->load())
+                return;
+            limited |= matches.size() >= search_limit;
+            for (const auto &file : matches) {
+                if (hits.size() >= document_limit) {
+                    limited = true;
+                    break;
                 }
-                next();
-            },
-            revision, service.catalog().file_usage, {}, false, search_limit, 0, target);
+                if (!file.available) {
+                    limited = true;
+                    continue;
+                }
+                if (file.speech_ms >= 0)
+                    continue;
+                if (!hits.contains(file.path) || !file.excerpt.isEmpty())
+                    hits.insert(file.path, file);
+            }
+            next();
+        };
+        if (source && target == file_search_target::documents) {
+            search_reference(*service.files, query, this, revision, false, search_limit,
+                             [this, collect, expected = revision->load()](indexed_matches matches) {
+                                 limited |= matches.limited;
+                                 for (auto &file : matches.files) {
+                                     const auto history = service.catalog().file_usage.value(file.path);
+                                     file.last_used = history.last_used;
+                                     file.use_count = history.count;
+                                 }
+                                 collect(expected, matches.files);
+                             });
+            return;
+        }
+        service.files->search(query, revision->load(), this, collect, revision, service.catalog().file_usage, {}, false,
+                              search_limit, 0, target);
     }
 
     void start() {
@@ -386,7 +408,9 @@ class DocumentReviewDialog final : public QDialog {
         if (!service.files->is_enabled() || service.profile_busy() || service.restart_required())
             return;
         reference = archive::reference_location(service.settings);
-        limited = false;
+        protected_folders = archive::cleanup_exclusions(service.settings);
+        workspaces = service.catalog().workspaces;
+        limited = partial_index(*service.files);
         loading = true;
         update_actions();
         state->setText(tr("Reviewing indexed documents…"));
@@ -431,6 +455,10 @@ class DocumentReviewDialog final : public QDialog {
     void compare_now() {
         if (loading || records.isEmpty() || !reference.valid() || service.profile_busy() || service.restart_required())
             return;
+        if (!current_settings()) {
+            cancel_check();
+            return;
+        }
         loading = true;
         monitor.stop();
         update_actions();
@@ -441,6 +469,10 @@ class DocumentReviewDialog final : public QDialog {
             watcher->deleteLater();
             if (request != revision->load())
                 return;
+            if (!current_settings()) {
+                cancel_check();
+                return;
+            }
             const auto checked = watcher->result();
             for (qsizetype i = 0; i < records.size(); ++i)
                 records[i].copy = checked.value(i);
@@ -491,6 +523,10 @@ class DocumentReviewDialog final : public QDialog {
     void verify_locations() {
         if (verifying || loading)
             return;
+        if (!current_settings()) {
+            cancel_check();
+            return;
+        }
         verifying = true;
         auto *watcher = new QFutureWatcher<QList<int>>(this);
         connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, expected = revision->load()] {
@@ -506,18 +542,21 @@ class DocumentReviewDialog final : public QDialog {
             populate(selected_index());
             state->setText(tr("A source or copy changed or disconnected. Verify again."));
         });
-        watcher->setFuture(QtConcurrent::run(
-            [documents = records, target = reference, expected = revision->load(), generation = revision] {
-                QList<int> missing;
-                const auto connected = archive::available(target);
-                for (int i = 0; i < documents.size() && expected == generation->load(); ++i) {
-                    const auto &document = documents.at(i);
-                    if (document.copy.state != copy_status::unchecked &&
-                        (!connected || (document.copy.state == copy_status::exact && !current_copy(document, target))))
-                        missing.append(i);
-                }
-                return missing;
-            }));
+        watcher->setFuture(QtConcurrent::run([documents = records, target = reference, expected = revision->load(),
+                                              generation = revision] {
+            QList<int> missing;
+            const auto connected = archive::available(target);
+            for (int i = 0; i < documents.size() && expected == generation->load(); ++i) {
+                const auto &document = documents.at(i);
+                if (document.copy.state == copy_status::unchecked)
+                    continue;
+                if (!connected || (document.copy.state == copy_status::exact
+                                       ? !current_copy(document, target)
+                                       : archive::storage::inspect_file(document.file.path) != document.copy.original))
+                    missing.append(i);
+            }
+            return missing;
+        }));
     }
 
 public:
@@ -622,6 +661,11 @@ public:
         });
         connect(owner.files, &FileManager::configuration_changed, this, &DocumentReviewDialog::cancel_check);
         connect(owner.files, &FileManager::changed, this, &DocumentReviewDialog::cancel_check);
+        connect(owner.files, &FileManager::content_index_changed, this, &DocumentReviewDialog::cancel_check);
+        connect(&owner, &DesktopService::catalog_changed, this, [this] {
+            if (workspaces != service.catalog().workspaces)
+                cancel_check();
+        });
         monitor.setInterval(2500);
         connect(&monitor, &QTimer::timeout, this, &DocumentReviewDialog::verify_locations);
         QTimer::singleShot(0, this, &DocumentReviewDialog::start);

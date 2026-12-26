@@ -1,8 +1,10 @@
 #include <algorithm>
 #include <QDialog>
+#include <QFutureWatcher>
 #include <QHeaderView>
 #include <QPlainTextEdit>
 #include <QSignalBlocker>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QTreeWidget>
 
 #include "attachments.h"
@@ -39,15 +41,6 @@ class DocumentChecklist final : public QDialog {
     std::shared_ptr<std::atomic<quint64>> revision = std::make_shared<std::atomic<quint64>>(0);
     bool checking = false;
 
-    bool partial() const {
-        const auto &files = *service.files;
-        return files.indexing_names() || files.indexing_contents() || !files.content_error().isEmpty() ||
-               files.analysis_progress().quota_reached || files.analysis_progress().skipped > 0 ||
-               files.sources().isEmpty() || std::ranges::any_of(files.sources(), [](const auto &source) {
-                   return source.state != "complete" || !source.unavailable_directories.isEmpty();
-               });
-    }
-
     void update_scope() {
         const bool editing = !checking && results.isEmpty();
         instructions->setVisible(editing);
@@ -66,9 +59,15 @@ class DocumentChecklist final : public QDialog {
             sources << tr("Document text");
         if (checking_ocr)
             sources << tr("Text in images");
+        QStringList details{tr("Names"), paths.join('\n')};
+        if (checking_text || checking_ocr) {
+            details << sources.mid(1).join(", ");
+            for (const auto &root : area.roots)
+                details << QDir::toNativeSeparators(root);
+        }
         scope->setText(tr("Checked sources · %1 · Folders · %2").arg(sources.join(", ")).arg(paths.size()) +
-                       (partial() ? tr(" · Coverage is incomplete.") : QString{}));
-        scope->setToolTip(paths.join('\n').toHtmlEscaped());
+                       (partial_index(files) ? tr(" · Coverage is incomplete.") : QString{}));
+        scope->setToolTip(details.join('\n').toHtmlEscaped());
         check->setEnabled(files.is_enabled() && !service.profile_busy() && !service.restart_required());
     }
 
@@ -146,6 +145,20 @@ class DocumentChecklist final : public QDialog {
         next();
     }
 
+    void compare_candidates(const request &item, QVector<file_match> names, indexed_matches contents, bool incomplete) {
+        const auto expected = revision->load();
+        const auto limited = incomplete || contents.limited || partial_index(*service.files);
+        auto *watcher = new QFutureWatcher<document_review::result>(this);
+        connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, expected] {
+            watcher->deleteLater();
+            if (revision->load() == expected)
+                finish_item(watcher->result());
+        });
+        watcher->setFuture(QtConcurrent::run([item, names = std::move(names), contents = std::move(contents), limited] {
+            return evaluate(item, names, contents.files, limited, contents.beginnings);
+        }));
+    }
+
     void next() {
         update_scope();
         if (requests.size() == results.size()) {
@@ -166,27 +179,22 @@ class DocumentChecklist final : public QDialog {
         const auto item = requests.at(results.size());
         summary->setText(tr("Checking %1 of %2").arg(results.size() + 1).arg(requests.size()));
         const auto expected = revision->load();
+        const bool incomplete = partial_index(*service.files, !item.file_name);
         // Keep only one request in the search queue so that an interactive query can run between items.
         service.files->search(
-            item.key, expected, this,
-            [this, item](quint64 id, QVector<file_match> names) {
+            item.file_name ? item.key : name_query(item.key), expected, this,
+            [this, item, incomplete](quint64 id, QVector<file_match> names) {
                 if (id != revision->load())
                     return;
                 if (item.file_name || !service.files->content_available()) {
-                    finish_item(evaluate(item, names, {}, partial()));
+                    finish_item(
+                        evaluate(item, names, {}, incomplete || partial_index(*service.files, !item.file_name)));
                     return;
                 }
-                const auto literal = '"' + item.key + '"';
-                service.files->search(
-                    literal, id, this,
-                    [this, item, names = std::move(names)](quint64 request_id, QVector<file_match> contents) {
-                        if (request_id != revision->load())
-                            return;
-                        contents.removeIf(
-                            [](const file_match &hit) { return hit.excerpt.isEmpty() || hit.speech_ms >= 0; });
-                        finish_item(evaluate(item, names, contents, partial()));
-                    },
-                    revision, service.catalog().file_usage, {}, false, max_hits, 0, file_search_target::content);
+                search_reference(*service.files, item.key, this, revision, true, max_hits,
+                                 [this, item, names = std::move(names), incomplete](indexed_matches contents) mutable {
+                                     compare_candidates(item, std::move(names), std::move(contents), incomplete);
+                                 });
             },
             revision, service.catalog().file_usage, {}, false, max_hits, 0, file_search_target::names);
     }
@@ -284,13 +292,15 @@ public:
         connect(owner.attachments, &AttachmentSet::problem, notice,
                 [this](const QString &message) { notice->show_message(message); });
         connect(owner.files, &FileManager::configuration_changed, this, &DocumentChecklist::reset);
-        connect(owner.files, &FileManager::changed, this, [this] {
+        const auto invalidate = [this] {
             if (checking || !results.isEmpty()) {
                 reset();
                 summary->setText(tr("The index changed. Check the list again."));
             } else
                 update_scope();
-        });
+        };
+        connect(owner.files, &FileManager::changed, this, invalidate);
+        connect(owner.files, &FileManager::content_index_changed, this, invalidate);
         connect(&owner, &DesktopService::profile_state_changed, this, [this] {
             if (service.restart_required())
                 reject();

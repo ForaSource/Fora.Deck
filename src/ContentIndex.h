@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <QHash>
+#include <QRegularExpression>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -61,8 +62,14 @@ QVector<content_documents::pdf_match> pdf_matches(const content_scope &area, con
                                                   const cancellation &cancelled);
 content_progress refresh(const content_scope &area, const encoder &encode, const cancellation &cancelled,
                          const progress_callback &progress, const video_encoder &encode_video = {});
+// A caller can refine FTS candidates and inspect the same authorized text that produced the quote.
+struct text_filter {
+    QRegularExpression literal;
+    std::function<void(const file_match &, QStringView)> inspect;
+    bool incomplete = false;
+};
 QVector<file_match> find(const content_scope &area, const QVector<float> &query, float threshold, int limit,
                          const std::function<bool(file_match &)> &filter, const cancellation &cancelled,
-                         const QString &phrase = {});
+                         const QString &phrase = {}, text_filter *check = nullptr);
 }
 #endif

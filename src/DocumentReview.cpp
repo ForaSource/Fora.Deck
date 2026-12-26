@@ -1,7 +1,10 @@
 #include <algorithm>
 #include <QCryptographicHash>
 #include <QFileInfo>
+#include <QFutureWatcher>
+#include <QPointer>
 #include <QRegularExpression>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QUrl>
 
 #include "ArchiveStorage.h"
@@ -55,6 +58,27 @@ QString number_text(QString value) {
     static const QRegularExpression spaced_slash(R"(\h*/\h*)");
     static const QRegularExpression dash(R"(\p{Pd})");
     return value.replace(spaced_slash, "/").replace(dash, "-");
+}
+
+QRegularExpression reference_expression(const QString &key) {
+    // Let FTS choose the same sequence of words, then compare the complete printed reference.
+    // Punctuation in an ordinary quoted file search remains literal.
+    QString expression;
+    const auto value = number_text(key);
+    for (const auto ch : value) {
+        if (ch == '-')
+            expression += R"(\p{Pd})";
+        else if (ch == '/')
+            expression += R"(\h*/\h*)";
+        else if (ch.isSpace())
+            expression += R"(\s+)";
+        else
+            expression += QRegularExpression::escape(QString(ch));
+    }
+    // The full reference may occur after a longer number containing the same digits.
+    if (number_pattern().match(value).capturedLength() == value.size())
+        expression = R"((?<![\p{L}\d]))" + expression + R"((?![\p{L}\d]|[\p{Pd}/.][\p{L}\d]|\h*/\h*[\p{L}\d]))";
+    return QRegularExpression(expression, unicode);
 }
 
 const QRegularExpression &party_pattern() {
@@ -165,13 +189,52 @@ bool request_or_list(const QString &value) {
         return true;
     // A list can start with an apparently valid heading. Keep explicit references such as
     // "Invoice #19 for order #452", but never treat a second standalone title as proof.
-    static const QRegularExpression separator(R"((?:[\n\r;,+]|\s(?:и|and))\s*$)", unicode);
+    static const QRegularExpression separator(
+        R"((?:[\n\r;,+]|\s(?:и|and))\s*(?:(?:исправленный|предварительный|итоговый|revised|corrected|draft|final)\s+)?)"
+        R"($)",
+        unicode);
     auto labels = type_pattern().globalMatch(text);
     if (labels.hasNext())
         labels.next();
     while (labels.hasNext())
         if (separator.match(text.left(labels.next().capturedStart())).hasMatch())
             return true;
+    return false;
+}
+
+bool uncertain_status(const QString &text) {
+    static const QRegularExpression uncertain(
+        R"((?<!\p{L})(?:не\s*(?:подписан|утвержд[её]н|согласован|одобрен|финальн|действител|актуальн)\p{L}*|)"
+        R"(подписание|согласование|на согласовании|отозван\p{L}*|аннулирован\p{L}*|отмен[её]н\p{L}*|замен[её]н\p{L}*|)"
+        R"((?:not\s+|un)(?:signed|approved|final)|cancell?ed|void|superseded|revoked|pending approval)(?!\p{L}))",
+        unicode);
+    return uncertain.match(text).hasMatch();
+}
+
+bool uncertain_edition(const QString &text) {
+    static const QRegularExpression tentative(
+        R"((?<!\p{L})(?:чернов\p{L}*|образец|проект|шаблон|взамен него|предварительный|draft|sample|template|wip)(?!\p{L}))",
+        unicode);
+    static const QRegularExpression list(R"((?:[,;+]|\bи\b|\band\b)\s*[№#]\s*[\p{L}\d])", unicode);
+    static const QRegularExpression version(R"(\b(?:версия|редакция|revision|version)\s*[\d.]+)", unicode);
+    if (text.size() >= 12000 || uncertain_status(text) || tentative.match(text).hasMatch() ||
+        list.match(text.left(480)).hasMatch())
+        return true;
+    const auto first = version.match(text);
+    if (first.hasMatch() && version.match(text, first.capturedEnd()).hasMatch())
+        return true;
+    // A single PDF can contain multiple revisions. Inspect later headings even outside the excerpt.
+    auto titles = type_pattern().globalMatch(text);
+    if (titles.hasNext())
+        titles.next();
+    while (titles.hasNext()) {
+        const auto label = titles.next();
+        const auto before = QStringView(text).first(label.capturedStart()).right(120);
+        const auto boundary = std::max({before.lastIndexOf('\n'), before.lastIndexOf('\r'), before.lastIndexOf('\f')});
+        if (boundary >= 0 && heading_prefix(before.sliced(boundary + 1).toString()) &&
+            !identifier_after(text.mid(label.capturedEnd(), 160)).isEmpty())
+            return true;
+    }
     return false;
 }
 
@@ -338,16 +401,91 @@ document_review::status document_review::result::state() const {
     return status::found;
 }
 
+bool document_review::partial_index(const FileManager &files, bool include_text) {
+    if (files.indexing_names() || files.sources().isEmpty() ||
+        std::ranges::any_of(files.sources(), [](const auto &source) {
+            return source.state != "complete" || !source.unavailable_directories.isEmpty();
+        }))
+        return true;
+    return include_text && files.content_available() &&
+           (files.indexing_contents() || files.content_paused() || files.background_paused() ||
+            !files.content_error().isEmpty() || files.analysis_progress().quota_reached ||
+            files.analysis_progress().skipped > 0);
+}
+
+QString document_review::name_query(const QString &number) {
+    // A filename can contain a typographic dash. Check its full reference in evaluate/describe.
+    static const QRegularExpression separator(R"([\p{Pd}/.]+)");
+    if (!number_pattern().match(number).hasMatch())
+        return number;
+    QString longest;
+    for (const auto &part : number_text(number).split(separator, Qt::SkipEmptyParts))
+        if (part.size() > longest.size() && std::ranges::any_of(part, [](QChar ch) { return ch.isDigit(); }))
+            longest = part;
+    return longest.isEmpty() ? number : longest;
+}
+
+void document_review::search_reference(const FileManager &files, const QString &key, QObject *receiver,
+                                       const std::shared_ptr<std::atomic<quint64>> &revision, bool checklist, int limit,
+                                       std::function<void(indexed_matches)> completed) {
+    auto area = files.analysis_scope();
+    if (!files.content_available())
+        area.roots.clear();
+    area.features.ocr &= checklist;
+    area.features.speech_model.clear();
+    area.features.photos = area.features.video = false;
+    const auto expected = revision->load();
+    auto *watcher = new QFutureWatcher<indexed_matches>(receiver);
+    auto active = std::make_shared<std::atomic_bool>(true);
+    QObject::connect(&files, &FileManager::configuration_changed, watcher, [active] { active->store(false); });
+    QObject::connect(watcher, &QObject::destroyed, [active] { active->store(false); });
+    const auto cancelled = [revision, expected, active] { return !active->load() || revision->load() != expected; };
+    QObject::connect(watcher, &QFutureWatcherBase::finished, receiver,
+                     [watcher, cancelled, owner = QPointer(&files), completed = std::move(completed)] {
+                         watcher->deleteLater();
+                         if (!owner || cancelled())
+                             return;
+                         auto matches = watcher->result();
+                         for (auto &file : matches.files) {
+                             file.favorite = owner->is_favorite(file.path);
+                             file.tags = owner->tags_for(file.path);
+                         }
+                         completed(std::move(matches));
+                     });
+    watcher->setFuture(QtConcurrent::run([area = std::move(area), key, cancelled, checklist, limit] {
+        indexed_matches result;
+        if (area.roots.isEmpty() || key.isEmpty() || limit <= 0)
+            return result;
+        content_index::text_filter check;
+        check.literal = reference_expression(key);
+        if (checklist)
+            check.inspect = [&](const file_match &file, QStringView text) {
+                result.beginnings.insert(file.path, text.left(12000).toString());
+            };
+        try {
+            result.files = content_index::find(
+                area, {}, 0, limit, [](file_match &) { return true; }, cancelled, '"' + key + '"', &check);
+            result.limited = check.incomplete || result.files.size() >= limit;
+        } catch (const std::exception &) {
+            result.limited = true;
+        }
+        return result;
+    }));
+}
+
 document_review::result document_review::evaluate(const request &item, const QVector<file_match> &names,
-                                                  const QVector<file_match> &contents, bool limited) {
+                                                  const QVector<file_match> &contents, bool limited,
+                                                  const QHash<QString, QString> &beginnings) {
     result output{item, {}, limited || names.size() >= max_hits || contents.size() >= max_hits};
     if (item.key.isEmpty())
         return output;
     QHash<QString, qsizetype> positions;
     const bool numbered = !item.file_name && number_pattern().match(item.key).hasMatch();
     const auto consider = [&](const file_match &file, bool name) {
-        if (!file.available || file.path.isEmpty())
+        if (!file.available || file.path.isEmpty()) {
+            output.limited = true;
             return;
+        }
         const auto title = QFileInfo(file.name).completeBaseName().replace('_', ' ');
         const auto evidence = name ? title : file.context.isEmpty() ? file.excerpt : file.context;
         if (evidence.isEmpty())
@@ -361,7 +499,8 @@ document_review::result document_review::evaluate(const request &item, const QVe
             return;
         if (item.by_order && !order_link().match(evidence).hasMatch())
             return;
-        const auto body = read_parties(evidence);
+        const auto text = name ? evidence : beginnings.value(file.path, evidence);
+        const auto body = read_parties(text);
         const auto parties = match_party({item.party, item.party_role, item.party_form}, body);
         if (parties == agreement::conflict)
             return;
@@ -374,7 +513,8 @@ document_review::result document_review::evaluate(const request &item, const QVe
         // An explicitly requested full filename can stand on its own. For a numbered request a
         // suggestive name is only a candidate, even when the file has no searchable text layer.
         const bool exact = same_name || (!name && direct && !item.uncertain && parties == agreement::confirmed &&
-                                         !conflicting_title(title, evidence, item.type, body));
+                                         (text == evidence || direct_title(text, item)) && !uncertain_edition(text) &&
+                                         !uncertain_edition(title) && !conflicting_title(title, text, item.type, body));
         const auto key = normalized_path(file.path);
         const auto found = positions.constFind(key);
         if (found != positions.cend()) {
@@ -425,17 +565,12 @@ QString name_words(const QString &name) {
         .simplified();
 }
 
-bool uncertain_status(const QString &text) {
-    static const QRegularExpression negated(
-        R"((?<!\p{L})(?:не\s*(?:подписан|утвержд[её]н|согласован|одобрен|финальн)\p{L}*|(?:not\s+|un)(?:signed|approved|final))(?!\p{L}))",
-        unicode);
-    return negated.match(text).hasMatch();
-}
-
 edition version_of(const QString &text) {
-    static const QRegularExpression signed_document(R"((?<!\p{L})(?:подписан\p{L}*|signed)(?!\p{L}))", unicode);
+    static const QRegularExpression signed_document(
+        R"((?<!\p{L})(?:подписан(?:а|о|ы|н(?:ый|ая|ое|ые))?|signed)(?!\p{L}))", unicode);
     static const QRegularExpression final(
-        R"((?<!\p{L})(?:итог(?:ов\p{L}*)?|финал\p{L}*|окончательн\p{L}*|утвержд[её]н\p{L}*|утверждаю|одобрен\p{L}*|согласован\p{L}*|final|approved)(?!\p{L}))",
+        R"((?<!\p{L})(?:итог(?:ов(?:ый|ая|ое|ые))?(?!\s+сумм)|финал\p{L}*|окончательн\p{L}*|)"
+        R"((?:утвержд[её]н|одобрен|согласован)(?:а|о|ы|н(?:ый|ая|ое|ые))?|утверждаю|final|approved)(?!\p{L}))",
         unicode);
     static const QRegularExpression corrected(
         R"((?<!\p{L})(?:исправ\p{L}*|корректиров\p{L}*|ревизия|версия|редакция|revised|revision|corrected|v\d+)(?!\p{L}))",
@@ -456,25 +591,31 @@ edition version_of(const QString &text) {
 document_review::period document_review::reporting_period(const QString &name, const QString &text) {
     static const QRegularExpression title(
         R"((?<!\p{L})(?:отч[её]т(?:ность|ности)?|отч[её]тный период|за отч[её]тный год|reports?|reporting period|fiscal year|financial year)(?!\p{L}))"
+        R"((?:\s+(?:о|об|по|on)\s+[\p{L}\h-]{1,60}?(?=\s+(?:за|for)\s))?)"
         R"([\s:,.\-]*(?:(?:за период|за|по итогам|for|year ended|fy)\s+)?)"
         R"((?:(?:[1234ivx]+[ -]?(?:квартал|кв\.|полугодие)|q[1-4]|январ[ья]|феврал[ья]|марта?|апрел[ья]|ма[йя]|июн[ья]|июл[ья]|августа?|сентябр[ья]|октябр[ья]|ноябр[ья]|декабр[ья]|)"
         R"(january|february|march|april|may|june|july|august|september|october|november|december)\s+)?)"
-        R"(((?:19|20)\d{2})(?![\d\p{L}]|[./\-\s]\d{1,2}\b))",
+        R"(((?:19|20)\d{2})(?![\d\p{L}]|[.\s]\d{1,2}\b))",
         unicode);
     static const QRegularExpression preceding(
-        R"((?<![\d./\-])((?:19|20)\d{2})\s+(?:(?:annual|financial|годовой)\s+)?(?:report|отч[её]т)(?!\p{L}))", unicode);
+        R"((?<![\d./\p{Pd}])((?:19|20)\d{2})\s+(?:(?:annual|financial|годовой)\s+)?(?:report|отч[её]т)(?!\p{L}))",
+        unicode);
     static const QRegularExpression comparison(
         R"((?:сравн\p{L}*|сопостав\p{L}*|по отношению к|относительно|compared|comparison|versus|vs\.?|change from)(?!\p{L}))",
         unicode);
     static const QRegularExpression year(R"((?<!\d)(?:19|20)\d{2}(?!\d))");
     static const QRegularExpression reference(
-        R"((?:основани[ея]|приложени[ея]|см\.|согласно|направляем|по данным|в документе|ссылка на|attached|see|according to|based on|reference)\s*[:.,-]?\s*$)",
+        R"((?:основани[ея]|приложени[ея]|см\.|согласно|направляем|по данным|в документе|ссылка на|базовый|предыдущий|)"
+        R"((?:заменяет|использован|цитируем|источник)|attached|see|according to|based on|reference|previous|prior|source|replaces)[\s:.,«"“(\p{Pd}]*$)",
         unicode);
+    static const QRegularExpression short_range(R"(^\h*[/\p{Pd}]\h*\d{1,2}\b)", unicode);
+    static const QRegularExpression for_comparison(R"(\b(?:для|for)\s*$)", unicode);
     period result;
     const auto consider = [&](const QString &line, bool from_name) {
         const auto comparison_at = comparison.match(line);
         const auto subject = comparison_at.hasMatch() ? line.left(comparison_at.capturedStart()) : line;
-        if (subject.isEmpty() || request_or_list(subject))
+        if (subject.isEmpty() || request_or_list(subject) ||
+            (comparison_at.hasMatch() && for_comparison.match(subject).hasMatch()))
             return;
         auto found = title.match(subject);
         if (!found.hasMatch())
@@ -483,6 +624,8 @@ document_review::period document_review::reporting_period(const QString &name, c
             return;
         const int value = found.captured(1).toInt();
         const auto source = line.left(220);
+        if (short_range.match(subject.mid(found.capturedEnd())).hasMatch())
+            result.conflict = true;
         auto years = year.globalMatch(subject);
         while (years.hasNext()) {
             if (years.next().captured().toInt() != value) {
@@ -527,6 +670,12 @@ document_review::description document_review::describe(const QString &name, cons
             info.type = kind::report;
     }
     info.title = info.type != kind::other && document_kind(heading) == info.type ? heading : label;
+    static const QRegularExpression tax_id(R"(\bинн\h*[:№]?\h*(\d{10}(?:\d{2})?)\b)", unicode);
+    auto ids = tax_id.globalMatch(text.left(4000));
+    while (ids.hasNext())
+        info.tax_numbers.append(ids.next().captured(1));
+    info.tax_numbers.removeDuplicates();
+    info.tax_numbers.sort();
     if (!parties.isEmpty())
         info.party = parties.first().name;
     for (const auto &party : parties)
@@ -545,7 +694,8 @@ document_review::description document_review::describe(const QString &name, cons
     static const QRegularExpression restricted(
         R"((?:подпис|договор|контракт|кадров|зарплат|заработн\p{L}*\s+плат|штатн\p{L}*\s+расписан|рабоч\p{L}*\s+времен|сотрудник|работник|персональн\p{L}*\s+данн|)"
         R"(финанс|налог|бухгалтер|плат[её]ж|банк|сч[её]т|прибыл|убыт[ко]|выручк|баланс|доход|расход|бюджет|дивиденд|)"
-        R"(personal|employee|contract|payroll|salary|wages|personnel|tax|invoice|financial|signed|banking|revenue|income|profit|losses|expenses|balance sheet|budget))",
+        R"(оплат|преми[яийюе]|выплат|пособи|начислен|аудитор|срок хранени|итогов\p{L}*\s+сумм|\b(?:ндс|ндфл|фот|vat)\b|)"
+        R"(personal|employee|contract|payroll|salary|wages|personnel|tax|invoice|financial|signed|banking|revenue|income|profit|losses|expenses|balance sheet|budget|audit|payment|retention period))",
         unicode);
     info.sensitive = unclear || text.size() >= 12000 || info.version == edition::final ||
                      info.version == edition::signed_document || restricted.match(contents).hasMatch();
@@ -564,6 +714,16 @@ document_review::description document_review::describe(const QString &name, cons
                 continue;
             const bool primary =
                 !primary_seen && info.type == label_type && heading_prefix(line.left(type.capturedStart()));
+            if (primary) {
+                static const QRegularExpression date(R"(\bот\s+(\d{1,2})[./](\d{1,2})[./](\d{4})\b)", unicode);
+                const auto issued = date.match(line, type.capturedEnd());
+                if (issued.hasMatch() &&
+                    !type_pattern()
+                         .match(line.mid(type.capturedEnd(), issued.capturedStart() - type.capturedEnd()))
+                         .hasMatch())
+                    info.issued =
+                        QDate(issued.captured(3).toInt(), issued.captured(2).toInt(), issued.captured(1).toInt());
+            }
             info.references.append({label_type, number, line.left(240), primary});
             primary_seen |= primary;
         }
@@ -585,6 +745,7 @@ document_review::relationship document_review::relate(const description &first, 
     if (evidence)
         evidence->clear();
     if (first.type == kind::other || second.type == kind::other ||
+        (!first.tax_numbers.isEmpty() && !second.tax_numbers.isEmpty() && first.tax_numbers != second.tax_numbers) ||
         (!first.party_identities.isEmpty() && !second.party_identities.isEmpty() &&
          first.party_identities != second.party_identities))
         return relationship::unrelated;
@@ -600,8 +761,16 @@ document_review::relationship document_review::relate(const description &first, 
             if (first.party.isEmpty() || second.party.isEmpty())
                 return relationship::possible;
             // Two invoices can cite the same contract. Their own numbers identify editions.
-            if (left.primary && right.primary)
+            if (left.primary && right.primary) {
+                // Counters can restart each year. Different dates or linked contracts need an explicit check.
+                if (first.issued.isValid() && second.issued.isValid() && first.issued != second.issued)
+                    return relationship::possible;
+                for (const auto &a : first.references)
+                    for (const auto &b : second.references)
+                        if (!a.primary && !b.primary && a.type == b.type && a.number != b.number)
+                            return relationship::possible;
                 return relationship::revision;
+            }
             result = relationship::related;
         }
     return result;
@@ -666,10 +835,10 @@ document_review::inspect(const QVector<file_match> &files, const content_scope &
 bool document_review::reviewed_document::review_extra_copy(int current_year) const {
     // Age and a newer edition are never sufficient. Only a separate, validated archived file can
     // support a suggestion, which still requires another check in the storage review.
-    return in_downloads && indexed && !protected_location && !file.favorite && !file.saved && workspaces.isEmpty() &&
-           !info.sensitive && info.type == kind::report && info.version == edition::draft && info.reporting.year > 0 &&
-           info.reporting.year < current_year && !info.reporting.conflict && copy.state == copy_status::exact &&
-           copy.drives == archive::placement::different_drives;
+    return file.available && in_downloads && indexed && !protected_location && !file.favorite && !file.saved &&
+           workspaces.isEmpty() && !info.sensitive && info.type == kind::report && info.version == edition::draft &&
+           info.reporting.year > 0 && info.reporting.year < current_year && !info.reporting.conflict &&
+           copy.state == copy_status::exact && copy.drives == archive::placement::different_drives;
 }
 
 QVector<document_review::copy_evidence> document_review::check_copies(const QVector<reviewed_document> &documents,
@@ -700,8 +869,10 @@ QVector<document_review::copy_evidence> document_review::check_copies(const QVec
             const auto &peer = inventory.files.at(index);
             if (job.stopped())
                 return QVector<copy_evidence>(documents.size());
-            if (peer.original.identity == copy.original.identity)
+            if (peer.original.identity == copy.original.identity) {
+                incomplete = true;
                 continue;
+            }
             if (fingerprint.isEmpty()) {
                 fingerprint = archive::storage::digest(file.path, copy.original, job);
                 if (fingerprint.isEmpty()) {
@@ -749,6 +920,9 @@ QVector<document_review::copy_evidence> document_review::check_copies(const QVec
 
 bool document_review::current_copy(const reviewed_document &document, const archive::folder &reference) {
     return document.copy.state == copy_status::exact && archive::available(reference) &&
+           !inside(normalized_path(document.file.path), reference.path) &&
+           inside(normalized_path(document.copy.peer), reference.path) &&
+           document.copy.original.identity != document.copy.other.identity && unchanged_document(document.file) &&
            archive::storage::inspect_file(document.file.path) == document.copy.original &&
            archive::storage::inspect_file(document.copy.peer) == document.copy.other;
 }

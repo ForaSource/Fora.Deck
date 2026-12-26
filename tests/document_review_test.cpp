@@ -103,6 +103,126 @@ private slots:
         }
     }
 
+    void indexed_reference_variants_are_checked_before_confirmation() {
+        QTemporaryDir directory(QDir::current().filePath("checklist-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("chosen");
+        const auto private_folder = root + "/private";
+        const auto names_only = directory.filePath("names");
+        QVERIFY(QDir().mkpath(private_folder));
+        QVERIFY(QDir().mkpath(names_only));
+        const auto write = [](const QString &path, const QString &contents) {
+            QFile file(path);
+            const auto body = contents.toUtf8();
+            return file.open(QIODevice::WriteOnly) && file.write(body) == body.size();
+        };
+        QVERIFY(write(root + "/one.txt", "Договор №501/26\nООО «Море»"));
+        QVERIFY(write(root + "/two.txt", "Договор №501 / 26\nООО «Море»\nРедакция 2"));
+        QVERIFY(write(root + "/three.txt", "Счёт №502-26"));
+        QVERIFY(write(root + "/four.txt", "Счёт №502‑26\nИсправленная версия"));
+        QVERIFY(write(root + "/five.txt", "Акт №К–503 / 24"));
+        QVERIFY(write(root + "/six.txt", "Счёт №504\n" + QString(640, 'x') + "\nАннулирован"));
+        QVERIFY(write(root + "/seven.txt",
+                      "Счёт №505\nПокупатель ООО «Север»\n" + QString(640, 'x') + "\nПокупатель ООО «Юг»"));
+        QVERIFY(write(root + "/eight.txt", "Счёт №506.1"));
+        QVERIFY(write(root + "/nine.txt", "Счёт №507 по договору №501 / 26\nООО «Море»"));
+        QVERIFY(write(root + "/ten.txt", "Счёт №1508 по договору №508"));
+        QVERIFY(write(private_folder + "/private.txt", "Акт №К-503/24"));
+        QVERIFY(write(names_only + "/unapproved.txt", "Акт №К-503/24"));
+        QVERIFY(write(names_only + "/Договор №509‑А.txt", "Private terms"));
+        FileManager files(directory.filePath("profile"));
+        content_settings selected{true, {root}};
+        selected.features.photos = selected.features.video = false;
+        files.configure(file_search_mode::selected, {root, names_only}, {private_folder}, selected);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !files.indexing_names() && !files.indexing_contents() && files.analysis_progress().ready == 10, 15000);
+        QVERIFY(!partial_index(files));
+        QObject receiver;
+        const auto revision = std::make_shared<std::atomic<quint64>>(1);
+        const auto lookup = [&](const QString &key, int limit = max_hits, bool checklist = true) {
+            std::optional<indexed_matches> matches;
+            QObject target;
+            search_reference(files, key, &target, revision, checklist, limit,
+                             [&](indexed_matches result) { matches = std::move(result); });
+            if (!QTest::qWaitFor([&] { return matches.has_value(); }, 5000))
+                QTest::qFail("Reference search timed out", __FILE__, __LINE__);
+            return matches.value_or(indexed_matches{});
+        };
+        const auto check = [&](const QString &request) {
+            const auto item = parse(request);
+            const auto candidates = lookup(item.key);
+            return evaluate(item, {}, candidates.files, candidates.limited, candidates.beginnings);
+        };
+        for (const auto &request : {"Договор №501/26", "Договор №501 / 26", "Счёт №502-26", "Счёт №502‑26"}) {
+            const auto answer = check(request);
+            QCOMPARE(answer.state(), status::options);
+            QCOMPARE(answer.choices.size(), 2);
+            QVERIFY(!answer.limited);
+        }
+        const auto unique = check("Акт №К-503/24");
+        QCOMPARE(unique.state(), status::found);
+        const auto &hit = unique.choices.front().file;
+        QCOMPARE(hit.name, "five.txt");
+        QCOMPARE(hit.phrase, "\"К–503 / 24\"");
+        QCOMPARE(hit.highlights.size(), 1);
+        const auto [start, length] = hit.highlights.first();
+        QCOMPARE(hit.context.mid(start, length), "К–503 / 24");
+        QVERIFY(hit.excerpt.contains("К–503 / 24"));
+        QCOMPARE(check("Счёт №504").state(), status::options);
+        QCOMPARE(check("Счёт №505 Покупатель ООО «Север»").state(), status::options);
+        QCOMPARE(check("Счёт №506").state(), status::missing);
+        const auto embedded = lookup("508");
+        QCOMPARE(embedded.files.size(), 1);
+        const auto &reference = embedded.files.front();
+        QCOMPARE(reference.highlights.size(), 1);
+        QCOMPARE(reference.highlights.front().first, reference.context.lastIndexOf("508"));
+        std::optional<QVector<file_match>> names;
+        files.search(
+            name_query("509-А"), revision->load(), &receiver,
+            [&](quint64, QVector<file_match> hits) { names = std::move(hits); }, revision);
+        QTRY_VERIFY(names.has_value());
+        QCOMPARE(evaluate(parse("Договор №509-А"), *names, {}).state(), status::options);
+        QVERIFY(lookup("509-А").files.isEmpty());
+        const auto clipped = lookup("502-26", 1);
+        QVERIFY(clipped.limited);
+        QCOMPARE(clipped.files.size(), 1);
+        QCOMPARE(evaluate(parse("Счёт №502-26"), {}, clipped.files, clipped.limited).state(), status::options);
+        const auto related = lookup("501/26", max_hits, false);
+        QCOMPARE(related.files.size(), 3);
+        QVERIFY(related.beginnings.isEmpty());
+        const auto literal = content_index::find(
+            files.analysis_scope(), {}, 0, max_hits, [](file_match &) { return true; }, [] { return false; },
+            "\"501/26\"");
+        QCOMPARE(literal.size(), 1);
+        QCOMPARE(literal.first().name, "one.txt");
+        files.pause_content(true);
+        QVERIFY(partial_index(files));
+        QVERIFY(!partial_index(files, false));
+        bool obsolete = false;
+        search_reference(files, "501/26", &receiver, revision, true, max_hits,
+                         [&](indexed_matches) { obsolete = true; });
+        files.configure(file_search_mode::off);
+        QVERIFY(lookup("501/26").files.isEmpty());
+        QTRY_VERIFY(receiver.children().isEmpty());
+        QVERIFY(!obsolete);
+    }
+
+    void conflicting_edition_is_never_a_single_confirmed_match() {
+        const auto item = parse("Счёт №455");
+        for (const auto &text :
+             {"Счёт №455, №456", "Счёт №455\nИсправленный счёт №458", "Счёт №455, черновик. Не утверждён",
+              "Счёт №455\nНе действителен", "Счёт №455\nОбразец", "Счёт №455\nРедакция 1\nРедакция 2",
+              "Draft invoice #455, not approved for payment", "Invoice #455, superseded by invoice #491"})
+            QCOMPARE(evaluate(item, {}, {document("scan.txt", text)}).state(), status::options);
+        const auto combined = document("scan.txt", "Счёт №455\n" + QString(800, 'x') + "\fСчёт №455\nРедакция 2");
+        QCOMPARE(evaluate(item, {}, {combined}).state(), status::options);
+        auto offline = document("old.txt", "Счёт №455");
+        offline.available = false;
+        const auto answer = evaluate(item, {}, {offline, document("current.txt", "Счёт №455")});
+        QVERIFY(answer.limited);
+        QCOMPARE(answer.state(), status::options);
+    }
+
     void order_checklists_require_a_separate_order_reference() {
         const auto rows = split_list("по заказу 452 нужны договор, счёт и акт");
         QCOMPARE(rows, QStringList({"Договор по заказу №452", "Счёт по заказу №452", "Акт по заказу №452"}));
@@ -163,6 +283,18 @@ private slots:
             QCOMPARE(reporting_period("notes.txt", text).year, 0);
         QCOMPARE(reporting_period("notes.txt", "Отчёт за октябрь 2022 г.").year, 2022);
         QCOMPARE(reporting_period("notes.txt", "Report for Q4 2022").year, 2022);
+        for (const auto &note : {"По данным «Отчёт за 2022 год»", "Приложение «Отчёт за 2022 год»",
+                                 "Базовый отчёт за 2022 год для сравнения", "Source: “Report for 2022”"}) {
+            QCOMPARE(reporting_period("notes.txt", note).year, 0);
+            const auto checked = reporting_period("notes.txt", QString("Отчёт о работе за 2025 год\n") + note);
+            QCOMPARE(checked.year, 2025);
+            QVERIFY(!checked.conflict);
+        }
+        for (const auto &range : {"Отчёт за 2022–23 годы", "Отчёт за 2022 / 23 годы", "Report for 2022-23"}) {
+            const auto checked = reporting_period("notes.txt", range);
+            QCOMPARE(checked.year, 0);
+            QVERIFY(checked.conflict);
+        }
         QVERIFY(describe("report draft.txt", "Report for 2022\nAPPROVED\nDetails").sensitive);
         QVERIFY(describe("отчёт черновик.txt", "Отчёт за 2022\nУтверждено\nВыручка").sensitive);
         const auto named = reporting_period("отчет_2021_финальный.pdf", {});
@@ -198,18 +330,25 @@ private slots:
         item.file.saved = true;
         QVERIFY(!item.review_extra_copy(2026));
         item.file.saved = false;
-        for (const auto &contents : {"Прибыль и убытки. Выручка 300000 руб.", "Заработная плата", "Штатное расписание",
-                                     "Табель учёта рабочего времени", "Персональные данные", "УТВЕРЖДАЮ\nДиректор",
-                                     "Revenue and expenses", "Personnel", "Salary"}) {
+        for (const auto &contents :
+             {"Прибыль и убытки. Выручка 300000 руб.", "Заработная плата", "Штатное расписание",
+              "Табель учёта рабочего времени", "Персональные данные", "УТВЕРЖДАЮ\nДиректор", "Revenue and expenses",
+              "Personnel", "Salary", "Сумма к оплате 5000 рублей", "НДС 20 процентов", "Начисления на ФОТ",
+              "Срок хранения 10 лет", "Итоговая сумма: 4000 рублей", "Премии по отделам", "Аудиторское заключение"}) {
             item.info = describe(name, heading + contents);
             QVERIFY2(item.info.sensitive, contents);
             QVERIFY(!item.review_extra_copy(2026));
         }
-        for (const auto &status : {"Не подписан", "Не утверждён", "Not signed", "Not approved"}) {
+        for (const auto &status : {"Не подписан", "Не утверждён", "Not signed", "Not approved",
+                                   "Согласование не завершено", "Подписание запланировано на завтра"}) {
             item.info = describe(name, heading + status);
             QCOMPARE(item.info.version, edition::unknown);
             QVERIFY(!item.review_extra_copy(2026));
         }
+        QVERIFY(describe(name, heading + "Подписант: Иванов").version != edition::signed_document);
+        QVERIFY(describe(name, heading + "Итоговая сумма: 10 руб.").version != edition::final);
+        QCOMPARE(describe(name, heading + "Подписано").version, edition::signed_document);
+        QCOMPARE(describe(name, heading + "Утверждено").version, edition::final);
         for (const auto &file : {"отчёт_2022_03_14_черновик.txt", "отчёт_2022-3-7_черновик.txt"}) {
             item.info = describe(file, "Пояснения к показателям");
             QCOMPARE(item.info.reporting.year, 0);
@@ -256,6 +395,13 @@ private slots:
         const auto date_only = describe("nearby.txt", "Счет 01.03.2025\nООО «Север»");
         QVERIFY(date_only.references.isEmpty());
         QCOMPARE(relate(agreement, date_only), relationship::unrelated);
+        const auto january = describe("a.txt", "Счёт №33 от 01.01.2024\nООО «Море»");
+        const auto next_year = describe("b.txt", "Счёт №33 от 01.01.2025\nООО «Море»");
+        QCOMPARE(relate(january, next_year), relationship::possible);
+        QCOMPARE(relate(bill, describe("copy.txt", "Счёт №881 по договору №20\nООО «Север»")), relationship::possible);
+        QCOMPARE(relate(describe("a.txt", "Договор №92\nООО «Север» ИНН 0123456789"),
+                        describe("b.txt", "Договор №92\nООО «Север» ИНН 9876543210")),
+                 relationship::unrelated);
     }
 
     void only_independent_copies_of_unprotected_drafts() {
@@ -297,6 +443,9 @@ private slots:
         item.copy = states.first();
         QCOMPARE(item.copy.state, copy_status::exact);
         QVERIFY(current_copy(item, archive));
+        const auto unrelated = directory.filePath("different archive");
+        QVERIFY(QDir().mkdir(unrelated));
+        QVERIFY(!current_copy(item, archive::inspect_folder(unrelated)));
         QVERIFY(!item.review_extra_copy(2026));
         item.copy.drives = archive::placement::different_drives;
         item.indexed = true;

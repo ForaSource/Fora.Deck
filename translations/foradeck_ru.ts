@@ -9961,10 +9961,6 @@ approved terms.pdf</source>
         <translation>Совпадают номер и контрагент</translation>
     </message>
     <message>
-        <source>Check the party</source>
-        <translation>Проверьте контрагента</translation>
-    </message>
-    <message>
         <source>Another edition</source>
         <translation>Другая редакция</translation>
     </message>
@@ -10045,10 +10041,6 @@ approved terms.pdf</source>
     <message>
         <source>Party not identified</source>
         <translation>Контрагент не определён</translation>
-    </message>
-    <message>
-        <source>The party is missing. Verify this document manually.</source>
-        <translation>Контрагент не указан. Проверьте документ вручную.</translation>
     </message>
     <message>
         <source>Check the edition and signature in the original.</source>
@@ -10203,6 +10195,14 @@ References · %2   %3</source>
     <message>
         <source>Added to attachments · %1</source>
         <translation>Добавлено во вложения · %1</translation>
+    </message>
+    <message>
+        <source>Check the details</source>
+        <translation>Проверьте реквизиты</translation>
+    </message>
+    <message>
+        <source>The party is missing or the document details differ. Verify the originals.</source>
+        <translation>Контрагент не указан или реквизиты различаются. Сверьте оригиналы.</translation>
     </message>
 </context>
 <context>

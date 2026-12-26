@@ -35,6 +35,8 @@ struct description {
     kind type = kind::other;
     QString party;
     QStringList party_identities;
+    QStringList tax_numbers;
+    QDate issued;
     QString title;
     QVector<reference> references;
     period reporting;
@@ -107,7 +109,17 @@ request parse(const QString &text);
 kind document_kind(const QString &text);
 QString counterparty(const QString &text);
 bool has_reference(const QString &text, const QString &number);
+bool partial_index(const FileManager &files, bool include_text = true);
+QString name_query(const QString &number);
+struct indexed_matches {
+    QVector<file_match> files;
+    QHash<QString, QString> beginnings;
+    bool limited = false;
+};
+void search_reference(const FileManager &files, const QString &key, QObject *receiver,
+                      const std::shared_ptr<std::atomic<quint64>> &revision, bool checklist, int limit,
+                      std::function<void(indexed_matches)> completed);
 result evaluate(const request &item, const QVector<file_match> &names, const QVector<file_match> &contents,
-                bool limited = false);
+                bool limited = false, const QHash<QString, QString> &beginnings = {});
 }
 #endif
