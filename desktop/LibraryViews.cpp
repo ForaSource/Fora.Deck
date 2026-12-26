@@ -1034,12 +1034,6 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
     auto *layout = new QVBoxLayout(widget);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(10);
-    auto *heading = new AdaptiveToolbar;
-    auto *add = action_button(context.actions.value("add_items"));
-    add->setObjectName("saved_files_add");
-    add->setProperty("primary", true);
-    heading->addWidget(add);
-    layout->addLayout(heading);
     auto *list = new QTreeWidget;
     list->setObjectName("my_files_list");
     list->setProperty("workspace_table", true);
@@ -1173,8 +1167,6 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
     layout->addWidget(tools_panel);
     if (service->section() == "files")
         reload();
-    apply_plugin_region(service, "my_files", widget,
-                        {{"toolbar", heading}, {"entries", layout->itemAt(layout->indexOf(list))}});
     return scrollable_results(widget, list);
 }
 

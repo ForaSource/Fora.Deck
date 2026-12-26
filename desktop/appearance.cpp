@@ -25,7 +25,8 @@ protected:
     bool eventFilter(QObject *const object, QEvent *const event) override {
         auto *control = qobject_cast<QWidget *>(object);
         if (!control ||
-            (!qobject_cast<QAbstractButton *>(object) && control->objectName() != "application_options_tabs"))
+            (!qobject_cast<QAbstractButton *>(object) && control->objectName() != "application_options_tabs" &&
+             control->objectName() != "my_files_tabs"))
             return QObject::eventFilter(object, event);
         bool keyboard_focus = control->property("keyboard_focus").toBool();
         if (event->type() == QEvent::FocusIn) {
@@ -185,6 +186,15 @@ QIcon appearance::icon(const QString &name, const QColor &requested_color, const
         path.lineTo(3, 4);
         path.closeSubpath();
         painter.drawPath(path);
+    } else if (name == "drive") {
+        painter.drawRoundedRect(QRectF(2.5, 12, 19, 7), 2, 2);
+        painter.drawPolyline(QPolygonF{QPointF(3, 13), QPointF(6, 5), QPointF(18, 5), QPointF(21, 13)});
+        painter.drawPoint(QPointF(6, 15.5));
+        painter.drawLine(QPointF(14, 15.5), QPointF(18, 15.5));
+    } else if (name == "archive") {
+        painter.drawRoundedRect(QRectF(2.5, 4, 19, 5), 1.5, 1.5);
+        painter.drawPolyline(QPolygonF{QPointF(4, 9), QPointF(4, 20), QPointF(20, 20), QPointF(20, 9)});
+        painter.drawLine(QPointF(10, 13), QPointF(14, 13));
     } else if (name == "copy") {
         painter.drawRoundedRect(QRectF(8, 8, 12, 13), 2, 2);
         painter.drawPolyline(QPolygonF{QPointF(5, 16), QPointF(3, 16), QPointF(3, 3), QPointF(15, 3), QPointF(15, 5)});
@@ -539,12 +549,14 @@ void appearance::apply(const QSettings &settings) {
         QTextEdit#inspector_application_path:focus { border-color: %16; border-radius: 5px; }
         QDialog[fit_content="true"] QPlainTextEdit#application_aliases { background: %5; border: 2px solid @input_border@; border-radius: 8px; padding: 2px 4px; selection-background-color: %7; }
         QDialog[fit_content="true"] QPlainTextEdit#application_aliases:focus { border-color: %16; }
-        QTabBar[section_tabs="true"]::tab { background: transparent; color: %4; border: 2px solid transparent; border-bottom-color: %6; padding: 7px 14px; min-height: %10px; }
+        QFrame#my_files_sections { border-radius: 11px; }
+        QTabBar[section_tabs="true"]::tab { background: transparent; color: %4; border: 2px solid transparent; border-radius: 8px; padding: 6px; min-height: %10px; margin-right: 2px; }
+        QTabBar[section_tabs="true"]::tab:last { margin-right: 0; }
         QTabBar[section_tabs="true"]::tab:hover { color: %1; background: %17; }
-        QTabBar[section_tabs="true"]::tab:selected { color: %1; background: %7; border-bottom-color: %16; font-weight: 600; }
+        QTabBar[section_tabs="true"]::tab:selected { color: %16; background: %7; font-weight: 600; }
         QTabBar[section_tabs="true"][keyboard_focus="true"]::tab:selected:focus { border-color: %16; }
         QTabBar[section_tabs="true"]::scroller { width: 2em; }
-        QTabBar[section_tabs="true"] QToolButton { padding: 0; min-width: 0; min-height: 0; }
+        QTabBar[section_tabs="true"] QToolButton { padding: 0; min-width: 0; min-height: 0; border-radius: 6px; }
         QTabWidget#workspaces_tabs::pane, QTabWidget#storage_results::pane { border: 0; background: transparent; }
         QTabBar#shortcut_tabs::tab, QTabBar#workspace_report_tabs::tab { background: transparent; color: %4; border: 1px solid transparent; border-radius: 8px; padding: 8px 12px; margin-right: 8px; min-height: %10px; }
         QTabBar#shortcut_tabs::tab:last, QTabBar#workspace_report_tabs::tab:last { margin-right: 0; }

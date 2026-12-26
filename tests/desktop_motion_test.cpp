@@ -22,6 +22,7 @@
 #include <QJsonDocument>
 #include <QKeySequenceEdit>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QLocalServer>
@@ -3456,6 +3457,11 @@ private slots:
         auto *saved = window->findChild<QPushButton *>("saved_files_add");
         QVERIFY(files && projects && search && saved);
         QCOMPARE(files->count(), 4);
+        for (int i = 0; i < files->count(); ++i) {
+            QVERIFY(!files->tabIcon(i).isNull());
+            QVERIFY(!files->tabText(i).isEmpty());
+            QCOMPARE(files->tabToolTip(i), files->tabText(i));
+        }
         QVERIFY(!files->isVisible() && !projects->isVisible() && search->isVisible());
         QVERIFY(!window->findChild<QWidget *>("tool_page_storage"));
         workspace_item item;
@@ -3480,11 +3486,35 @@ private slots:
                 capture_widget(window, name + "-" + QString::number(width) + ".png");
             };
             capture("saved");
+            capture_widget(saved->parentWidget(), "files-page-" + QString::number(width) + ".png");
+            const auto tab_center = files->mapTo(window, files->tabRect(0).center());
+            const auto add_rect = QRect(saved->mapTo(window, QPoint{}), saved->size());
+            QVERIFY(tab_center.y() >= add_rect.top() && tab_center.y() <= add_rect.bottom());
+            QVERIFY(files->mapTo(window, files->rect().topRight()).x() < add_rect.left());
+            QVERIFY(files->rect().contains(files->tabRect(0).center()));
+            const auto bar_size = files->size();
+            if (files->font().pixelSize() == 14 && saved->parentWidget()->width() >= 636)
+                QVERIFY(files->rect().contains(files->tabRect(files->count() - 1)));
             auto *empty = window->findChild<QWidget *>("saved_files_empty");
             QVERIFY(empty && empty->isVisible());
             const auto gap = [window](QWidget *above, QWidget *below) {
                 return below->mapTo(window, QPoint{}).y() - above->mapTo(window, QPoint(0, above->height())).y();
             };
+            if (width == 1920) {
+                auto *presentation = service.findChild<PluginPresentation *>();
+                QVERIFY(presentation);
+                const QJsonObject layout{{"order", QJsonArray{"entries", "toolbar"}}};
+                QVERIFY(
+                    presentation
+                        ->publish("custom", "ui.regions.publishLayout", {{"region", "my_files"}, {"layout", layout}})
+                        .contains("result"));
+                presentation->choose_region("my_files", "custom");
+                saved->parentWidget()->layout()->activate();
+                QVERIFY(gap(empty, saved) >= 0);
+                presentation->remove("custom");
+                saved->parentWidget()->layout()->activate();
+                QVERIFY(gap(saved, empty) >= 0);
+            }
             QTRY_VERIFY(gap(saved, empty) <= saved->fontMetrics().height());
             for (const auto *route : {"organizer", "storage", "archive"}) {
                 QTest::keyClick(files, Qt::Key_Right);
@@ -3494,6 +3524,8 @@ private slots:
                 QVERIFY(page && page->isVisible() && active("files"));
                 QVERIFY(!saved->isVisible());
                 capture(route);
+                QCOMPARE(files->size(), bar_size);
+                QVERIFY(!files->tabIcon(files->currentIndex()).isNull());
             }
             auto *source = window->findChild<QComboBox *>("archive_source");
             auto *mode = window->findChild<QComboBox *>("archive_mode");

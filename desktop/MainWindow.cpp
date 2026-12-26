@@ -68,14 +68,49 @@ QVBoxLayout *page_column(QWidget *page, DesktopService &service, const QString &
 
 // Keep deep links and the individual page lifetimes, including background jobs, when switching tabs.
 class MyFilesPage final : public QWidget {
+    const QSettings &settings;
     QTabBar *tabs = new QTabBar;
+    QPushButton *add_files;
     QStackedWidget *content = new QStackedWidget;
     QHash<QString, QWidget *> pages;
+    QStringList icons;
+
+    void fit_icons() {
+        const int size = std::clamp(width() / 40, appearance::scaled(settings, 16), appearance::scaled(settings, 20));
+        tabs->setIconSize({size, size});
+    }
+
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        fit_icons();
+    }
+
+    void refresh_icons() {
+        const auto colors = PluginPresentation::widget_palette(*tabs);
+        for (int i = 0; i < tabs->count(); ++i) {
+            const bool active = i == tabs->currentIndex();
+            const QColor themed(colors.value(active ? "accentText" : "text").toString());
+            const auto color =
+                themed.isValid() ? themed : tabs->palette().color(active ? QPalette::Link : QPalette::PlaceholderText);
+            const auto state =
+                active ? appearance::icon_state::navigation_selected : appearance::icon_state::navigation;
+            tabs->setTabIcon(i, appearance::icon(icons.at(i), color, state));
+        }
+    }
 
 public:
-    explicit MyFilesPage(DesktopService &service) {
+    MyFilesPage(DesktopService &service, QAction *add_items)
+        : settings(service.settings), add_files(action_button(add_items)) {
         const auto title = QCoreApplication::translate("Fora.Deck", "My files");
         auto *layout = page_column(this, service, title);
+        auto *toolbar = new QHBoxLayout;
+        toolbar->setSpacing(12);
+        auto *strip = new QFrame;
+        strip->setObjectName("my_files_sections");
+        strip->setProperty("panel", true);
+        auto *sections = new QHBoxLayout(strip);
+        sections->setContentsMargins(4, 4, 4, 4);
+        sections->addWidget(tabs);
         tabs->setObjectName("my_files_tabs");
         tabs->setProperty("section_tabs", true);
         tabs->setAccessibleName(title);
@@ -83,15 +118,39 @@ public:
         tabs->setDrawBase(false);
         tabs->setUsesScrollButtons(true);
         tabs->setElideMode(Qt::ElideNone);
-        const auto add = [this](const QString &id, const QString &caption) {
-            tabs->setTabData(tabs->addTab(caption), id);
+        const auto add = [this](const QString &id, const QString &caption, const QString &icon) {
+            const int index = tabs->addTab(caption);
+            tabs->setTabData(index, id);
+            tabs->setTabToolTip(index, caption);
+            icons.append(icon);
         };
-        add("files", QCoreApplication::translate("Fora.Deck", "Saved"));
-        add("organizer", QCoreApplication::translate("Fora.Deck", "Smart folders"));
-        add("storage", QCoreApplication::translate("Fora.Deck", "Drives"));
-        add("archive", QCoreApplication::translate("Fora.Deck", "Archives"));
-        layout->addWidget(tabs);
+        add("files", QCoreApplication::translate("Fora.Deck", "Saved"), "saved_file");
+        add("organizer", QCoreApplication::translate("Fora.Deck", "Smart folders"), "folder");
+        add("storage", QCoreApplication::translate("Fora.Deck", "Drives"), "drive");
+        add("archive", QCoreApplication::translate("Fora.Deck", "Archives"), "archive");
+        add_files->setObjectName("saved_files_add");
+        add_files->setProperty("primary", true);
+        add_files->setProperty("appearance_icon", add_items->property("appearance_icon"));
+        // Keep the tab positions and available width stable when leaving Saved.
+        auto policy = add_files->sizePolicy();
+        policy.setRetainSizeWhenHidden(true);
+        add_files->setSizePolicy(policy);
+        toolbar->addWidget(strip);
+        toolbar->addStretch();
+        toolbar->addWidget(add_files);
+        layout->addLayout(toolbar);
         layout->addWidget(content, 1);
+        if (auto *presentation = service.findChild<PluginPresentation *>()) {
+            presentation->apply_region("my_files", layout->parentWidget(),
+                                       {{"toolbar", toolbar}, {"entries", layout->itemAt(layout->indexOf(content))}});
+            connect(presentation, &PluginPresentation::changed, this, &MyFilesPage::refresh_icons);
+        }
+        const auto refresh = [this] {
+            fit_icons();
+            refresh_icons();
+        };
+        refresh();
+        connect(&service, &DesktopService::appearance_changed, this, refresh, Qt::QueuedConnection);
         connect(tabs, &QTabBar::currentChanged, this,
                 [this, &service](int index) { service.navigate(tabs->tabData(index).toString()); });
     }
@@ -106,6 +165,8 @@ public:
         for (int i = 0; i < tabs->count(); ++i)
             if (tabs->tabData(i) == section)
                 tabs->setCurrentIndex(i);
+        add_files->setVisible(section == "files");
+        refresh_icons();
         content->setCurrentWidget(pages.value(section));
     }
 };
@@ -187,7 +248,7 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
     body->addWidget(transition, 1);
     const int library = pages->addWidget(context.registry->create("library", context, pages));
     const int search_results = pages->addWidget(context.registry->create("file_workspace", context, pages));
-    auto *files = new MyFilesPage(*service);
+    auto *files = new MyFilesPage(*service, context.actions.value("add_items"));
     pages->addWidget(files);
     files->add_page("files", context.registry->create("my_files", context, files));
     auto *workspaces = new QWidget;
