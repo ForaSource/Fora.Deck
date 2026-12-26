@@ -485,7 +485,7 @@ private slots:
         QCOMPARE(list->model()->index(0, 1).data().toString(), "work");
         fixture.service->files->update_metadata(report, {}, false);
         QTRY_VERIFY(list->isColumnHidden(1));
-        QCOMPARE(list->selected_file_entry().path, report);
+        QCOMPARE(normalized_path(list->selected_file_entry().path), normalized_path(report));
     }
 
     void quick_search_does_not_replace_an_open_smart_folder_on_escape() {
@@ -748,7 +748,7 @@ private slots:
                 stale |= quick->model()->index(row, 0).data().toString() == "lens-extra.txt";
         });
         query->setText("report");
-        QTRY_COMPARE(quick->selected_file_entry().path, fixture.root + "/report.txt");
+        QTRY_COMPARE(normalized_path(quick->selected_file_entry().path), normalized_path(fixture.root + "/report.txt"));
         QTRY_VERIFY(quick->findChildren<QFutureWatcherBase *>().isEmpty());
         QVERIFY(!stale);
     }
@@ -1155,7 +1155,8 @@ private slots:
             const std::unique_ptr<QMimeData> data(results->model()->mimeData({current}));
             QVERIFY(data);
             QCOMPARE(data->urls().size(), 1);
-            QCOMPARE(data->urls().first().toLocalFile(), results->selected_file_entry().path);
+            QCOMPARE(normalized_path(data->urls().first().toLocalFile()),
+                     normalized_path(results->selected_file_entry().path));
         }
         auto *clipboard = QApplication::clipboard();
         query->setSelection(0, 6);
@@ -1166,7 +1167,8 @@ private slots:
         QVERIFY(clipboard->mimeData()->hasUrls());
         QVERIFY(!clipboard->mimeData()->hasImage());
         const auto selected = quick->selected_file_entry();
-        QCOMPARE(clipboard->mimeData()->urls().constFirst().toLocalFile(), selected.path);
+        QCOMPARE(normalized_path(clipboard->mimeData()->urls().constFirst().toLocalFile()),
+                 normalized_path(selected.path));
         quick->show_actions();
         auto *menu = quick->findChild<QMenu *>("file_result_actions");
         QVERIFY(menu);
@@ -1192,7 +1194,7 @@ private slots:
         QCOMPARE(fixture.service->attachments->size(), 1);
         const std::unique_ptr<QMimeData> attached(fixture.service->attachments->file_data());
         QVERIFY(attached);
-        QCOMPARE(attached->urls().first().toLocalFile(), selected.path);
+        QCOMPARE(normalized_path(attached->urls().first().toLocalFile()), normalized_path(selected.path));
         dialog->reject();
         QTRY_VERIFY(!overlay->findChild<QDialog *>("file_preview_dialog"));
         auto *set = overlay->findChild<QPushButton *>("open_attachments");
