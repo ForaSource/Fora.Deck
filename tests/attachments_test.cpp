@@ -105,6 +105,126 @@ private slots:
         QVERIFY(!QFileInfo::exists(temporary));
     }
 
+    void delayed_requests_recheck_the_original_set() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto first = directory.filePath("first.txt");
+        const auto second = directory.filePath("Счёт #1.txt");
+        QVERIFY(write_file(first, "one") && write_file(second, "two"));
+        std::unique_ptr<QMimeData> retained;
+        {
+            DesktopService service(nullptr, directory.path(), directory.filePath("catalog.db"));
+            QTRY_VERIFY(service.is_ready());
+            auto &set = *service.attachments;
+            QVERIFY(set.add(first) && set.add(second));
+            const std::unique_ptr<QMimeData> files(set.file_data());
+            QVERIFY(files && files->hasUrls());
+            const auto urls = files->urls();
+            QCOMPARE(urls.size(), 2);
+            QCOMPARE(urls.back(), QUrl::fromLocalFile(QFileInfo(second).canonicalFilePath()));
+            set.clear();
+            QImage source(12, 8, QImage::Format_ARGB32);
+            source.fill(Qt::red);
+            QVERIFY(set.paste_image(source));
+            retained.reset(set.file_data());
+            set.clear();
+            QCOMPARE(files->urls(), urls);
+            QVERIFY(retained && retained->urls().size() == 1);
+            QVERIFY(QFile::rename(second, second + ".saved"));
+            QVERIFY(write_file(second, "new"));
+            // No partial transfer, even if the replacement has the same size.
+            QVERIFY(files->urls().isEmpty());
+            QVERIFY(files->text().isEmpty());
+            QVERIFY(files->data("text/uri-list").isEmpty());
+#ifdef Q_OS_LINUX
+            QVERIFY(files->data("x-special/gnome-copied-files").isEmpty());
+#endif
+            QCOMPARE(retained->urls().size(), 1);
+        }
+        // Clipboard or drag data can outlive the controller that offered it.
+        QVERIFY(retained->urls().isEmpty());
+    }
+
+    void png_cleanup_preserves_edits_replacements_and_unrelated_files() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QStringList images;
+        QString temporary, extra;
+        {
+            DesktopService service(nullptr, directory.path(), directory.filePath("catalog.db"));
+            QTRY_VERIFY(service.is_ready());
+            auto &set = *service.attachments;
+            QImage source(12, 8, QImage::Format_ARGB32);
+            source.fill(Qt::blue);
+            for (int i = 0; i < 3; ++i)
+                QVERIFY(set.paste_image(source));
+            images = set.paths();
+            temporary = QFileInfo(images.first()).absolutePath();
+            QVERIFY(QFileInfo(temporary).fileName().startsWith("ForaDeck-attachments-"));
+            const auto export_folder = QDir(temporary).filePath("personal-copy");
+            QVERIFY(QDir().mkdir(export_folder));
+            extra = QDir(export_folder).filePath("keep.txt");
+            QVERIFY(write_file(extra, "independent copy"));
+            QVERIFY(QFile::rename(images[0], images[0] + ".saved"));
+            QVERIFY(write_file(images[0], "replacement"));
+            QVERIFY(write_file(images[1], "edited"));
+            set.clear();
+            QVERIFY(QFileInfo::exists(images[2]));
+        }
+        QVERIFY(!QFileInfo::exists(images[2]));
+        QVERIFY(QFileInfo::exists(images[0] + ".saved"));
+        for (const auto &path : {images[0], images[1], extra}) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QCOMPARE(file.readAll(), path == images[0]   ? "replacement"
+                                     : path == images[1] ? "edited"
+                                                         : "independent copy");
+        }
+        QVERIFY(QDir().rename(temporary, directory.filePath("kept")));
+    }
+
+#ifdef Q_OS_LINUX
+    void swapped_png_directory_is_never_used_for_writes_or_cleanup_data() {
+        QTest::addColumn<bool>("link");
+        QTest::newRow("new directory") << false;
+        QTest::newRow("symlink") << true;
+    }
+
+    void swapped_png_directory_is_never_used_for_writes_or_cleanup() {
+        QFETCH(bool, link);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QString temporary, other;
+        {
+            DesktopService service(nullptr, directory.path(), directory.filePath("catalog.db"));
+            QTRY_VERIFY(service.is_ready());
+            auto &set = *service.attachments;
+            QImage source(12, 8, QImage::Format_ARGB32);
+            source.fill(Qt::green);
+            QVERIFY(set.paste_image(source));
+            temporary = QFileInfo(set.paths().first()).absolutePath();
+            QVERIFY(QFileInfo(temporary).fileName().startsWith("ForaDeck-attachments-"));
+            QVERIFY(QDir().rename(temporary, directory.filePath("saved")));
+            other = link ? directory.filePath("other") : temporary;
+            QVERIFY(QDir().mkdir(other));
+            if (link)
+                QVERIFY(QFile::link(other, temporary));
+            QVERIFY(write_file(other + "/keep.txt", "foreign"));
+            set.clear();
+            QVERIFY(set.paste_image(source));
+            QVERIFY(QFileInfo(set.paths().first()).absolutePath() != temporary);
+            QCOMPARE(QImage(set.paths().first()).convertToFormat(QImage::Format_ARGB32), source);
+            QCOMPARE(QDir(other).entryList(QDir::Files), QStringList{"keep.txt"});
+        }
+        QCOMPARE(QDir(other).entryList(QDir::Files), QStringList{"keep.txt"});
+        if (link) {
+            QVERIFY(QFileInfo(temporary).isSymLink());
+            QVERIFY(QFile::remove(temporary));
+        } else
+            QVERIFY(QDir().rename(temporary, directory.filePath("kept")));
+    }
+#endif
+
     void open_a_prefilled_set_with_accessibility() {
         QTemporaryDir directory(QDir::current().filePath("prefilled-XXXXXX"));
         QVERIFY(directory.isValid());

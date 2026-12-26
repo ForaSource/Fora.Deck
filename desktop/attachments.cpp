@@ -1,3 +1,11 @@
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 #include <algorithm>
 #include <limits>
 #include <QApplication>
@@ -7,8 +15,9 @@
 #include <QFileDialog>
 #include <QHeaderView>
 #include <QImage>
-#include <QSaveFile>
+#include <QScopeGuard>
 #include <QShortcut>
+#include <QTemporaryDir>
 #include <QTreeWidget>
 #include <QUuid>
 
@@ -23,6 +32,27 @@
 namespace {
 using namespace ui_helpers;
 using attachment_export::max_files;
+
+// A recipient can ask Qt for the URLs after the set has changed or its dialog
+// has closed. Keep exactly the approved selection, independent of the UI.
+class AttachmentMimeData final : public QMimeData {
+    const QVector<attachment_export::selection> files;
+
+protected:
+    QVariant retrieveData(const QString &type, QMetaType preferred) const override {
+        if (!std::ranges::all_of(files, attachment_export::current))
+            return {};
+        return QMimeData::retrieveData(type, preferred);
+    }
+
+public:
+    AttachmentMimeData(const QVector<attachment_export::selection> &files, const QMimeData &prepared) : files(files) {
+        setUrls(prepared.urls());
+        for (const auto &type : prepared.formats())
+            if (type != "text/uri-list")
+                setData(type, prepared.data(type));
+    }
+};
 
 class AttachmentList final : public QTreeWidget {
     AttachmentSet &attachments;
@@ -57,6 +87,136 @@ public:
     }
 };
 }
+
+class AttachmentSet::TemporaryImages {
+    QString directory;
+    QByteArray identity;
+    QHash<QString, archive::revision> images;
+#ifdef Q_OS_WIN
+    HANDLE parent = INVALID_HANDLE_VALUE;
+#else
+    int parent = -1;
+#endif
+
+    void remove_image(const QString &name, const archive::revision &stamp) const {
+        const auto path = QDir(directory).filePath(name);
+#ifdef Q_OS_WIN
+        // Disposition applies to this handle. A replacement must never be
+        // removed by reopening the name after the last check.
+        const auto handle =
+            CreateFileW(QDir::toNativeSeparators(path).toStdWString().c_str(), DELETE | FILE_READ_ATTRIBUTES,
+                        FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (handle == INVALID_HANDLE_VALUE)
+            return;
+        const auto close = qScopeGuard([&] { CloseHandle(handle); });
+        if (available() && archive::storage::inspect_file(path) == stamp) {
+            FILE_DISPOSITION_INFO disposition{TRUE};
+            SetFileInformationByHandle(handle, FileDispositionInfo, &disposition, sizeof(disposition));
+        }
+#else
+        QFile checked(path);
+        if (!archive::storage::open_current(checked, stamp))
+            return;
+        struct stat opened {};
+        struct stat entry {};
+        const auto native = QFile::encodeName(name);
+        if (available() && ::fstat(checked.handle(), &opened) == 0 &&
+            ::fstatat(parent, native.constData(), &entry, AT_SYMLINK_NOFOLLOW) == 0 && opened.st_dev == entry.st_dev &&
+            opened.st_ino == entry.st_ino && archive::storage::unchanged(checked, path, stamp))
+            ::unlinkat(parent, native.constData(), 0);
+#endif
+    }
+
+public:
+    TemporaryImages() {
+        const auto root = QDir::temp().canonicalPath();
+        if (root.isEmpty() || root.startsWith("//"))
+            return;
+        QTemporaryDir owner(QDir(root).filePath("ForaDeck-attachments-XXXXXX"));
+        // The user can put other files or their own export here. Never use
+        // recursive cleanup, even if the original directory still exists.
+        owner.setAutoRemove(false);
+        if (!owner.isValid())
+            return;
+        directory = owner.path();
+#ifdef Q_OS_WIN
+        parent = CreateFileW(QDir::toNativeSeparators(directory).toStdWString().c_str(), FILE_READ_ATTRIBUTES,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (parent == INVALID_HANDLE_VALUE)
+            return;
+#else
+        const auto native = QFile::encodeName(directory);
+        parent = ::open(native.constData(), O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        struct stat opened {};
+        struct stat entry {};
+        if (parent < 0 || ::fstat(parent, &opened) != 0 || ::lstat(native.constData(), &entry) != 0 ||
+            opened.st_dev != entry.st_dev || opened.st_ino != entry.st_ino)
+            return;
+#endif
+        identity = archive::storage::inspect_space(directory, true).revision.identity;
+    }
+
+    Q_DISABLE_COPY_MOVE(TemporaryImages)
+
+    ~TemporaryImages() {
+        if (available()) {
+            for (auto it = images.cbegin(); it != images.cend(); ++it)
+                remove_image(it.key(), it.value());
+        }
+#ifdef Q_OS_WIN
+        if (parent != INVALID_HANDLE_VALUE)
+            CloseHandle(parent);
+#else
+        if (parent >= 0)
+            ::close(parent);
+#endif
+        if (available())
+            QDir().rmdir(directory);
+    }
+
+    const QString &path() const { return directory; }
+
+    bool available() const {
+        return !identity.isEmpty() && archive::storage::inspect_space(directory, true).revision.identity == identity;
+    }
+
+    item save(const QImage &image) {
+        if (!available())
+            return {};
+        const auto name = QStringLiteral("clipboard-%1.png").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const auto path = QDir(directory).filePath(name);
+        QFile png(path);
+#ifdef Q_OS_WIN
+        if (!png.open(QIODevice::ReadWrite | QIODevice::NewOnly))
+            return {};
+#else
+        const auto fd = ::openat(parent, QFile::encodeName(name).constData(),
+                                 O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_CREAT | O_EXCL, 0600);
+        if (fd < 0)
+            return {};
+        if (!png.open(fd, QIODevice::WriteOnly, QFileDevice::AutoCloseHandle)) {
+            ::close(fd);
+            return {};
+        }
+#endif
+        // No pixels are written until the file and its parent are verified.
+        const auto created = archive::storage::inspect_file(path);
+        if (!created.valid() || !available() || !archive::storage::unchanged(png, path, created))
+            return {};
+        const bool saved = image.save(&png, "PNG") && png.flush();
+        png.close();
+        const auto stamp = archive::storage::inspect_file(path);
+        if (!available() || !stamp.valid() || stamp.identity != created.identity)
+            return {};
+        images.insert(name, stamp);
+        if (!saved || png.error() != QFileDevice::NoError)
+            return {};
+        return {path, stamp, FileManager::content_volume(path)};
+    }
+};
+
+AttachmentSet::~AttachmentSet() = default;
 
 AttachmentSet::AttachmentSet(DesktopService &service) : QObject(&service), service(service) {
     connect(this, &AttachmentSet::problem, this, [this](const QString &text) {
@@ -116,16 +276,16 @@ bool AttachmentSet::paste_image(const QImage &image) {
     }
     // Clipboard owners and drop targets may open the URL well after the dialog closes.
     // Keep private PNGs for this process, even after the set itself is cleared.
-    if (!temporary)
-        temporary = std::make_unique<QTemporaryDir>(QDir::temp().filePath("ForaDeck-attachments-XXXXXX"));
-    const auto name = QStringLiteral("clipboard-%1.png").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
-    const auto path = temporary->isValid() ? temporary->filePath(name) : QString{};
-    QSaveFile png(path);
-    if (path.isEmpty() || !png.open(QIODevice::WriteOnly) || !image.save(&png, "PNG") || !png.commit()) {
+    if (!temporary || !temporary->available())
+        temporary = std::make_unique<TemporaryImages>();
+    auto file = temporary->save(image);
+    if (!attachment_export::current(file) || !FileManager::accepts_file(file.path)) {
         emit problem(QCoreApplication::translate("Fora.Deck", "Could not create the temporary PNG."));
         return false;
     }
-    return add(path);
+    items.append(std::move(file));
+    emit changed();
+    return true;
 }
 
 void AttachmentSet::remove(const qsizetype index) {
@@ -158,7 +318,8 @@ QStringList AttachmentSet::checked_paths() const {
 }
 
 QMimeData *AttachmentSet::file_data() const {
-    return ui_helpers::file_mime_data(checked_paths());
+    const std::unique_ptr<QMimeData> prepared(ui_helpers::file_mime_data(checked_paths()));
+    return prepared ? new AttachmentMimeData(items, *prepared) : nullptr;
 }
 
 void AttachmentSet::show(QWidget *parent) {

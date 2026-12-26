@@ -28,10 +28,16 @@ This does not add their parent folders to search. A set holds up to 256 files du
 - Choose **Paste image as PNG** or press **Ctrl+V** in the set to save an image from the clipboard.
   Clipboard access happens on request. The image limit is 40 megapixels and 160 MiB of decoded data.
   Temporary PNGs remain readable until Fora.Deck exits, even after you clear the list.
+  On normal exit, Fora.Deck removes its unchanged PNGs and the empty temporary folder.
+  Edited or replaced files, separate copies and other items in that folder stay in place.
+  If a temporary folder is moved or replaced, the next paste uses a fresh folder.
 - **Remove selected** and **Clear set** change only the list. Review the remaining files, then drag
   **any row** to transfer the whole set or use **Copy files** (**Ctrl+C**).
 - If a file changed or its drive became unavailable, remove the entry and check it again before adding it.
-  The recipient can read a file reference later. Keep the files available and Fora.Deck running until it finishes.
+  Fora.Deck rechecks the set when a recipient asks for the file references. If any entry has
+  changed, review the whole set and copy it again. A recipient can save a path immediately and
+  open it later. Keep the files unchanged and Fora.Deck running until it finishes. If you plan
+  to edit the originals, [create a separate copy](#create-a-separate-copy) before sharing.
 
 ## Create a separate copy
 

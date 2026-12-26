@@ -5,7 +5,6 @@
 #include <QObject>
 #include <QPointer>
 #include <QStringList>
-#include <QTemporaryDir>
 #include <QVector>
 
 #include "AttachmentExport.h"
@@ -19,14 +18,16 @@ class QWidget;
 class AttachmentSet final : public QObject {
     Q_OBJECT
     using item = attachment_export::selection;
+    class TemporaryImages;
     DesktopService &service;
     QVector<item> items;
-    std::unique_ptr<QTemporaryDir> temporary;
+    std::unique_ptr<TemporaryImages> temporary;
     QPointer<QDialog> dialog;
     QStringList checked_paths() const;
 
 public:
     explicit AttachmentSet(DesktopService &service);
+    ~AttachmentSet() override;
     bool add(const QString &path);
     bool paste_image(const QImage &image);
     void show(QWidget *parent);
