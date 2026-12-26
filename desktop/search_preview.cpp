@@ -166,8 +166,21 @@ bool search_preview::current(DesktopService &service, const search_entry &entry,
 QMimeData *search_preview::file_data(DesktopService &service, const search_entry &entry) {
     if (!current(service, entry))
         return nullptr;
-    return ui_helpers::file_mime_data(
-        {entry.path}, [owner = QPointer(&service), entry] { return owner && current(*owner, entry, false); });
+    const auto revoked = std::make_shared<bool>(false);
+    auto *data = ui_helpers::file_mime_data({entry.path}, [owner = QPointer(&service), entry, revoked] {
+        return !*revoked && owner && current(*owner, entry, false);
+    });
+    if (data && entry.type == search_entry::kind::working_file && !entry.saved) {
+        // A filename hit can outlive its search scope on the clipboard. Restoring
+        // the folder must not reactivate an offer made before it was disconnected.
+        auto *files = service.files;
+        const auto scope = files->analysis_scope().key;
+        QObject::connect(files, &FileManager::configuration_changed, data, [files, scope, revoked] {
+            if (files->analysis_scope().key != scope)
+                *revoked = true;
+        });
+    }
+    return data;
 }
 
 void search_preview::copy_file(DesktopService &service, const search_entry &entry) {

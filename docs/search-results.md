@@ -87,6 +87,8 @@ before transferring it. See [Prepare attachments](attachments.md) for clipboard 
 If you copy another result first, the newer request takes priority. Disconnecting the folder cancels
 the pending copy. On Wayland, keep Fora.Deck active until the confirmation appears.
 
-File actions check that the source is still available and matches the result. If it changed, repeat
-the search. A clipboard file reference does not freeze its contents. Keep the original in place until
-the receiving application finishes reading it.
+File actions check that the source is still available and matches the result. After you change the
+folders or exclusions used for file search, copy an indexed result again. This also applies if you
+reconnect a folder. Individually saved files and explicit attachment sets have their own checks.
+An application that already received a path can keep it. Keep the original unchanged until the
+receiving application finishes reading it.

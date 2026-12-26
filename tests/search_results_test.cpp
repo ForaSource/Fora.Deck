@@ -1127,6 +1127,36 @@ private slots:
         QCOMPARE(quick->currentIndex().data().toString(), QString("newer.txt"));
     }
 
+    void disconnecting_a_name_only_result_withdraws_pending_file_transfers() {
+        SearchFixture fixture;
+        auto &service = *fixture.service;
+        QTRY_VERIFY(service.is_ready());
+        const auto path = fixture.root + "/report.txt";
+        QVERIFY(write_file(path, "unchanged"));
+        service.files->configure(file_search_mode::selected, {fixture.root}, {}, {false});
+        service.set_searching_files(true);
+        auto *input = fixture.window->findChild<QLineEdit *>("search_input");
+        auto *list = fixture.window->findChild<SearchResults *>("file_list");
+        QVERIFY(input && list);
+        input->setText("report.txt");
+        QTRY_COMPARE(list->result_count(), 1);
+        const auto row = list->selected_file_entry();
+        QVERIFY(row.match_detail.isEmpty() && !row.saved);
+        const std::unique_ptr<QMimeData> transfer(list->model()->mimeData({list->currentIndex()}));
+        QVERIFY(transfer && transfer->urls().size() == 1);
+        service.files->configure(file_search_mode::selected, {fixture.root}, {fixture.root}, {false});
+        QVERIFY(transfer->urls().isEmpty());
+        QVERIFY(transfer->text().isEmpty());
+        service.files->configure(file_search_mode::selected, {fixture.root}, {}, {false});
+        QTRY_COMPARE(list->result_count(), 1);
+        QVERIFY(transfer->urls().isEmpty());
+        const std::unique_ptr<QMimeData> fresh(search_preview::file_data(service, list->selected_file_entry()));
+        QVERIFY(fresh && fresh->urls().size() == 1);
+        service.files->configure(file_search_mode::off);
+        QVERIFY(fresh->urls().isEmpty());
+        QVERIFY(QFileInfo::exists(path));
+    }
+
     void image_copy_keeps_the_latest_request_and_respects_revocation() {
         SearchFixture fixture;
         auto &service = *fixture.service;
