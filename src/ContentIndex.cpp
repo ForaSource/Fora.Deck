@@ -290,15 +290,27 @@ QString checked_document(const content_scope &area, const file_match &match, int
     }
 }
 
-QRegularExpression literal_expression(const QString &phrase) {
+struct passage_pattern {
+    QRegularExpression expression;
+    bool required = false;
+};
+
+passage_pattern text_pattern(const QString &phrase) {
     const bool quoted = phrase.size() >= 2 && phrase.front() == '"' && phrase.back() == '"';
     const auto needle = quoted ? phrase.mid(1, phrase.size() - 2) : phrase;
-    if (!quoted && !needle.contains('+') && !needle.contains('_') && !needle.contains('.') && !needle.contains('-'))
-        return {};
+    const bool required =
+        quoted || needle.contains('+') || needle.contains('_') || needle.contains('.') || needle.contains('-');
     auto words = needle.split(' ', Qt::SkipEmptyParts);
+    if (!required && (words.size() < 2 || words.size() > 32 || needle.size() > 512))
+        return {};
     for (auto &word : words)
         word = QRegularExpression::escape(word);
-    return QRegularExpression(words.join("\\s+"), QRegularExpression::CaseInsensitiveOption);
+    auto pattern = words.join("\\s+");
+    // An earlier hit on just one word can lead to the wrong page. Prefer all words together
+    // when possible, but keep the index's prefix and scattered matches for an ordinary query.
+    if (!required)
+        pattern = R"((?<![\p{L}\p{M}\p{N}]))" + pattern + R"((?![\p{L}\p{M}\p{N}]))";
+    return {QRegularExpression(pattern, QRegularExpression::CaseInsensitiveOption), required};
 }
 
 // Keep a bounded, selectable quote. FTS has already found the words, including prefixes and
@@ -386,13 +398,20 @@ QVector<content_documents::pdf_match> content_index::pdf_matches(const content_s
     auto body = checked_document(area, match, 1, terms);
     if (body.isEmpty() || cancelled())
         return {};
-    const auto expression = literal_expression(match.phrase);
-    const bool literal = !expression.pattern().isEmpty();
-    if (literal)
-        body.remove(QChar(1)).remove(QChar(2));
-    // The full-text index can match a quoted phrase across a page break. Locate the
-    // phrase in the same complete text and expose its visible part on each page.
-    auto spans = literal ? expression.globalMatch(body) : QRegularExpressionMatchIterator{};
+    const auto [expression, required] = text_pattern(match.phrase);
+    // A phrase can cross a page break. Locate it in the complete text and expose its
+    // visible part on each page. Keep the original markers if only separate words match.
+    QRegularExpressionMatchIterator spans;
+    if (!expression.pattern().isEmpty()) {
+        auto plain = required ? std::move(body) : body;
+        plain.remove(QChar(1)).remove(QChar(2));
+        spans = expression.globalMatch(plain);
+        if (spans.hasNext())
+            body = std::move(plain);
+        else if (required)
+            return {};
+    }
+    const bool literal = spans.hasNext();
     const auto advance = [&] { return spans.hasNext() ? spans.next() : QRegularExpressionMatch{}; };
     auto span = advance();
     QVector<pdf_match> matches;
@@ -794,8 +813,8 @@ QVector<file_match> content_index::find(const content_scope &area, const QVector
         return hits;
     }
     if (!terms.isEmpty() && (features.documents || features.ocr || !features.speech_model.isEmpty())) {
-        const auto expression = check ? check->literal : literal_expression(phrase);
-        const bool literal = !expression.pattern().isEmpty();
+        const auto [expression, required] =
+            check ? passage_pattern{check->literal, !check->literal.pattern().isEmpty()} : text_pattern(phrase);
         const auto sql = QByteArray(columns) +
                          "highlight(documents,0,char(1),char(2)),r.engine,r.times,i.revision FROM documents "
                          "JOIN items i ON i.id=documents.rowid LEFT JOIN recognition r ON r.item=i.id" +
@@ -813,15 +832,17 @@ QVector<file_match> content_index::find(const content_scope &area, const QVector
             if (auto match = candidate(rows)) {
                 auto body = rows.qtext(9);
                 auto at = body.indexOf(QChar(1));
-                const auto marked = at < 0 || literal ? QString{} : body.mid(at, 3 * 576);
+                const auto marked = at < 0 || required ? QString{} : body.mid(at, 3 * 576);
                 body.remove(QChar(1)).remove(QChar(2));
                 qsizetype literal_length = 0;
-                if (literal) {
+                if (!expression.pattern().isEmpty()) {
                     const auto span = expression.match(body);
-                    at = span.capturedStart();
-                    literal_length = span.capturedLength();
-                    if (check && at >= 0)
-                        match->phrase = '"' + span.captured() + '"';
+                    if (required || span.hasMatch()) {
+                        at = span.capturedStart();
+                        literal_length = span.capturedLength();
+                        if (check && at >= 0)
+                            match->phrase = '"' + span.captured() + '"';
+                    }
                 }
                 if (at < 0)
                     continue;

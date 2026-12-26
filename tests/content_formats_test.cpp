@@ -3,7 +3,6 @@
 #include <QFile>
 #include <QFontDatabase>
 #include <QPainter>
-#include <QPdfWriter>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -199,7 +198,8 @@ private slots:
         const auto root = directory.filePath("documents");
         QVERIFY(QDir().mkpath(root + "/node_modules"));
         QVERIFY(write_file(root + "/001.txt", QStringLiteral("Первая строка\nПлан поездки в Казань").toUtf8()));
-        QVERIFY(write_file(root + "/002.md", "# Purple meadow\n\nmore words\nC++ reference and foo_bar.cpp"));
+        QVERIFY(write_file(root + "/002.md", "# Purple meadow\n\nmore words\nC++ reference and foo_bar.cpp\n"
+                                             "A log entry\nsubsystem log\nSystem log"));
         QVERIFY(write_file(root + "/003.csv", "town,value\nMadrid,750"));
         QVERIFY(write_file(root + "/004.srt", "1\n00:00:01,000 --> 00:00:04,000\nOpening credits\n"));
         QVERIFY(write_file(root + "/005.txt", QByteArray::fromHex("fffe10044004310443043704")));
@@ -210,19 +210,7 @@ private slots:
         QVERIFY(archive(root + "/007.odt", "content.xml", "<doc xmlns:t='urn:test'><t:p>Beach holiday</t:p></doc>"));
         QVERIFY(archive(root + "/008.xlsx", "xl/sharedStrings.xml", "<sst><si><t>Quarterly revenue</t></si></sst>"));
         QVERIFY(archive(root + "/009.pptx", "ppt/slides/slide2.xml", "<s><p><r><t>Festival schedule</t></r></p></s>"));
-        {
-            const auto font = QFontDatabase::addApplicationFont(QFINDTESTDATA("../assets/fonts/inter-regular.ttf"));
-            QVERIFY(font >= 0);
-            QPdfWriter pdf(root + "/010.pdf");
-            QPainter painter(&pdf);
-            QVERIFY(painter.isActive());
-            painter.setFont(QFont(QFontDatabase::applicationFontFamilies(font).first(), 14));
-            painter.drawText(100, 300, "First page");
-            QVERIFY(pdf.newPage());
-            painter.drawText(100, 300, "Second page");
-            QVERIFY(pdf.newPage());
-            painter.drawText(100, 300, "Lemon orchard");
-        }
+        QVERIFY(write_file(root + "/010.pdf", search_test_pdf()));
         QVERIFY(write_file(root + "/011.rtf",
                            R"({\rtf1\ansi Green garden\par \uc1\u1042\'c2\u1077\'e5\u1095\'f7\u1077\'e5\u1088\'f0})"));
         QVERIFY(archive(root + "/012.epub", "OEBPS/chapter.xhtml",
@@ -262,7 +250,17 @@ private slots:
             QCOMPARE(QFileInfo(hits.front().name).baseName().toInt(), i + 1);
         }
         QCOMPARE(find_files(files, "750 .csv").value(0).name, QString("003.csv"));
-        QCOMPARE(find_files(files, "Lemon orchard").value(0).text_position, 3);
+        const auto lemon = find_files(files, "Lemon orchard").value(0);
+        QCOMPARE(lemon.text_position, 3);
+        QVERIFY(lemon.excerpt.contains("Lemon orchard"));
+        QVERIFY(!lemon.context.contains("Red"));
+        const auto log = find_files(files, "system log").value(0);
+        QCOMPARE(log.text_position, 7);
+        QCOMPARE(log.highlights.size(), 1);
+        const auto [start, length] = log.highlights.first();
+        QCOMPARE(log.context.mid(start, length), QString("System log"));
+        QCOMPARE(find_files(files, "purple log").value(0).text_position, 1);
+        QVERIFY(find_files(files, "\"purple log\"").isEmpty());
         QCOMPARE(find_files(files, QStringLiteral("Казань")).value(0).text_position, 2);
         QCOMPARE(find_files(files, QStringLiteral("поставку")).value(0).text_position, 1);
         QVERIFY(find_files(files, QStringLiteral("\"поездки План\"")).isEmpty());

@@ -46,6 +46,10 @@ stay below the preview as you scroll through the file. If the controls need more
 their panel or use **Tab** and **Shift+Tab** to move between actions. Press **Space** to use the
 focused button. **Esc** or **F3** returns to the query and selected row.
 
+When you search for several words, the preview prefers the full phrase if it appears together.
+If the words occur separately, the preview highlights individual matches. Put the phrase in
+quotation marks to require it.
+
 On small screens at large text sizes, quick search shortens **Preview**, **Copy excerpt** and
 **Add to attachments** to **F3**, **Text** and **Attach** or shows their icons. Hover for the full
 action name. If a notification replaces the source controls, dismiss it to bring them back.

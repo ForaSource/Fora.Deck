@@ -7,7 +7,6 @@
 #include <QDialogButtonBox>
 #include <QElapsedTimer>
 #include <QFile>
-#include <QFontDatabase>
 #include <QFutureWatcher>
 #include <QImage>
 #include <QLabel>
@@ -16,8 +15,6 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMimeData>
-#include <QPainter>
-#include <QPdfWriter>
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
@@ -31,6 +28,7 @@
 
 #include "appearance.h"
 #include "attachments.h"
+#include "content_search_fixture.h"
 #include "ContentDocuments.h"
 #include "ContentOcr.h"
 #include "ContentVideo.h"
@@ -961,21 +959,7 @@ private slots:
         auto &service = *fixture.service;
         QTRY_VERIFY(service.is_ready());
         const auto path = fixture.root + "/numbered.pdf";
-        const auto font = QFontDatabase::addApplicationFont(QFINDTESTDATA("../assets/fonts/inter-regular.ttf"));
-        QVERIFY(font >= 0);
-        {
-            QPdfWriter pdf(path);
-            pdf.setResolution(120);
-            QPainter painter(&pdf);
-            QVERIFY(painter.isActive());
-            painter.setFont(QFont(QFontDatabase::applicationFontFamilies(font).first(), 16));
-            painter.drawText(50, 90, "Cover");
-            QVERIFY(pdf.newPage());
-            painter.drawText(50, 90, "Red orchard");
-            QVERIFY(pdf.newPage());
-            painter.drawText(50, 180, "Green orchard");
-            painter.drawText(50, 280, "Yellow orchard");
-        }
+        QVERIFY(write_file(path, search_test_pdf()));
         fixture.configure();
         QTRY_COMPARE_WITH_TIMEOUT(service.files->analysis_progress().ready, 1, 15000);
         auto *input = fixture.window->findChild<QLineEdit *>("search_input");
@@ -1037,6 +1021,17 @@ private slots:
         area->verticalScrollBar()->setValue(0);
         capture(dialog, "search-pdf-dialog.png");
         dialog->reject();
+        input->setText("Lemon orchard");
+        QTRY_COMPARE(list->selected_file_entry().text_position, 3);
+        QTRY_COMPARE(position->text(), QString("Page 3 · 1 / 1"));
+        QCOMPARE(quote->extraSelections().size(), 1);
+        QCOMPARE(quote->extraSelections().first().cursor.selectedText(), QString("Lemon orchard"));
+        input->setText("red lemon");
+        QTRY_COMPARE(position->text(), QString("Page 2 · 1 / 2"));
+        next->click();
+        QTRY_COMPARE(position->text(), QString("Page 3 · 2 / 2"));
+        QTRY_COMPARE(quote->extraSelections().size(), 1);
+        QCOMPARE(quote->extraSelections().first().cursor.selectedText(), QString("Lemon"));
         input->setText("\"Green orchard\"");
         QTRY_COMPARE(position->text(), QString("Page 3 · 1 / 1"));
         QCOMPARE(quote->extraSelections().size(), 1);
