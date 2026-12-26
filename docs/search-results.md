@@ -83,6 +83,10 @@ accept the file, use **Show in folder**. On systems without item selection suppo
 instead. Use **Add to attachments** to collect several files across searches and inspect the set
 before transferring it. See [Prepare attachments](attachments.md) for clipboard PNGs and ZIP copies.
 
+**Copy image** decodes the picture in the background. Wait for **Image copied** before pasting.
+If you copy another result first, the newer request takes priority. Disconnecting the folder cancels
+the pending copy. On Wayland, keep Fora.Deck active until the confirmation appears.
+
 File actions check that the source is still available and matches the result. If it changed, repeat
 the search. A clipboard file reference does not freeze its contents. Keep the original in place until
 the receiving application finishes reading it.

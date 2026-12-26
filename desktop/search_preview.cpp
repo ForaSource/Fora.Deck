@@ -178,25 +178,60 @@ void search_preview::copy_file(DesktopService &service, const search_entry &entr
     }
 }
 
-void search_preview::copy_image(DesktopService &service, const search_entry &entry) {
+void search_preview::copy_image(DesktopService &service, const search_entry &entry, bool from_menu) {
     if (!image_file(entry) || !current(service, entry))
         return;
+    // Both windows share one clipboard. Only the latest request may publish a
+    // result, even if an earlier decode finished before the GUI handled it.
+    static QPointer<QFutureWatcher<QImage>> pending;
     auto *read = new QFutureWatcher<QImage>(&service);
-    // A clipboard operation performed while a large image decodes always wins.
-    const auto cancelled = std::make_shared<bool>(false);
-    const auto superseded = [cancelled] { *cancelled = true; };
-    QObject::connect(QApplication::clipboard(), &QClipboard::dataChanged, read, superseded);
+    pending = read;
+    const auto superseded = [read] {
+        if (pending == read)
+            pending.clear();
+    };
+    auto *clipboard = QApplication::clipboard();
+    if (QGuiApplication::platformName().startsWith("wayland")) {
+        // Closing a Wayland menu reoffers the selection when keyboard focus
+        // returns. Qt can announce the same local object more than once, or
+        // create a fresh offer for an external owner. Never request its data.
+        const QPointer<const QMimeData> owned(clipboard->ownsClipboard() ? clipboard->mimeData() : nullptr);
+        const auto offered_formats = [clipboard] {
+            const auto *offer = clipboard->mimeData();
+            return offer ? offer->formats() : QStringList{};
+        };
+        const auto previous = from_menu && !owned ? offered_formats() : QStringList{};
+        QObject::connect(qApp, &QGuiApplication::applicationStateChanged, read,
+                         [superseded](Qt::ApplicationState state) {
+                             if (state != Qt::ApplicationActive)
+                                 superseded();
+                         });
+        QObject::connect(clipboard, &QClipboard::dataChanged, read, [=, returning = from_menu && !owned]() mutable {
+            if (owned && clipboard->ownsClipboard() && clipboard->mimeData() == owned.data())
+                return;
+            if (returning && !clipboard->ownsClipboard() && offered_formats() == previous) {
+                returning = false;
+                return;
+            }
+            superseded();
+        });
+    } else {
+        QObject::connect(clipboard, &QClipboard::dataChanged, read, superseded);
+    }
     QObject::connect(service.files, &FileManager::configuration_changed, read, superseded);
     QObject::connect(read, &QFutureWatcher<QImage>::finished, &service, [=, &service] {
         read->deleteLater();
-        if (*cancelled || !current(service, entry))
+        if (pending != read)
+            return;
+        pending.clear();
+        if (!current(service, entry))
             return;
         const auto pixels = read->result();
         if (pixels.isNull()) {
             service.notify(QCoreApplication::translate("Fora.Deck", "Could not read the image. Try copying the file."));
             return;
         }
-        QApplication::clipboard()->setImage(pixels);
+        clipboard->setImage(pixels);
         service.notify(QCoreApplication::translate("Fora.Deck", "Image copied."));
     });
     read->setFuture(QtConcurrent::run([entry] { return ContentWorker::read_image(entry.path); }));

@@ -22,7 +22,7 @@ void attach(DesktopService &service, const search_entry &entry);
 bool current(DesktopService &service, const search_entry &entry, bool report = true);
 QMimeData *file_data(DesktopService &service, const search_entry &entry);
 void copy_file(DesktopService &service, const search_entry &entry);
-void copy_image(DesktopService &service, const search_entry &entry);
+void copy_image(DesktopService &service, const search_entry &entry, bool from_menu = false);
 void copy_excerpt(DesktopService &service, const search_entry &entry, bool include_source = false,
                   const QString &selection = {});
 void reveal(DesktopService &service, const search_entry &entry);

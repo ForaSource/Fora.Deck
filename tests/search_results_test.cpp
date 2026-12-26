@@ -1127,6 +1127,51 @@ private slots:
         QCOMPARE(quick->currentIndex().data().toString(), QString("newer.txt"));
     }
 
+    void image_copy_keeps_the_latest_request_and_respects_revocation() {
+        SearchFixture fixture;
+        auto &service = *fixture.service;
+        QTRY_VERIFY(service.is_ready());
+        QImage screenshot(430, 85, QImage::Format_RGB32);
+        screenshot.fill(Qt::red);
+        QVERIFY(screenshot.save(fixture.root + "/first.png"));
+        screenshot.fill(Qt::blue);
+        QVERIFY(screenshot.save(fixture.root + "/second.png"));
+        fixture.configure();
+        auto *input = fixture.window->findChild<QLineEdit *>("search_input");
+        auto *list = fixture.window->findChild<SearchResults *>("file_list");
+        QVERIFY(input && list);
+        input->setText("first.png");
+        QTRY_VERIFY(list->selected_file_entry().path.endsWith("first.png"));
+        const auto first = list->selected_file_entry();
+        input->setText("second.png");
+        QTRY_VERIFY(list->selected_file_entry().path.endsWith("second.png"));
+        const auto second = list->selected_file_entry();
+        auto *clipboard = QApplication::clipboard();
+        const auto pending = [&] {
+            return service.findChildren<QFutureWatcherBase *>(QString{}, Qt::FindDirectChildrenOnly);
+        };
+        QTRY_VERIFY(pending().isEmpty());
+        clipboard->setText("before");
+        search_preview::copy_image(service, first);
+        // The first decode finishes, but the GUI has not handled its result yet.
+        QCOMPARE(pending().size(), 1);
+        pending().first()->waitForFinished();
+        search_preview::copy_image(service, second);
+        QCOMPARE(pending().size(), 2);
+        QTRY_VERIFY(pending().isEmpty());
+        QCOMPARE(clipboard->image().size(), screenshot.size());
+        QCOMPARE(clipboard->image().pixelColor(30, 30), QColor(Qt::blue));
+
+        search_preview::copy_image(service, first);
+        clipboard->setText("newer action");
+        QTRY_VERIFY(pending().isEmpty());
+        QCOMPARE(clipboard->text(), QString("newer action"));
+        search_preview::copy_image(service, first);
+        service.files->configure(file_search_mode::off);
+        QTRY_VERIFY(pending().isEmpty());
+        QCOMPARE(clipboard->text(), QString("newer action"));
+    }
+
     void clipboard_and_drag_keep_originals() {
         SearchFixture fixture;
         QTRY_VERIFY(fixture.service->is_ready());

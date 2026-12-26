@@ -1395,7 +1395,8 @@ void SearchResults::show_actions() {
         if (entry.available && ContentWorker::supports_image(entry.extension)) {
             auto *pixels = menu->addAction(QCoreApplication::translate("Fora.Deck", "Copy image"));
             pixels->setObjectName("copy_image");
-            connect(pixels, &QAction::triggered, this, [this, entry] { search_preview::copy_image(service, entry); });
+            connect(pixels, &QAction::triggered, this,
+                    [this, entry] { search_preview::copy_image(service, entry, true); });
         }
         if (entry.available && service.files->content_available() && ContentWorker::supports_image(entry.extension) &&
             service.files->analysis_scope().features.photos && service.files->analysis_scope().allows(entry.path)) {
