@@ -605,7 +605,27 @@ public:
     }
 };
 
-QColor tag_color(int hue, const QColor &background) {
+QMap<QString, QString> library_symbols() {
+    return {{"tag", QCoreApplication::translate("Fora.Deck", "Tag")},
+            {"folder", QCoreApplication::translate("Fora.Deck", "Folder")},
+            {"favorite", QCoreApplication::translate("Fora.Deck", "Star")},
+            {"play", QCoreApplication::translate("Fora.Deck", "Play")},
+            {"web", QCoreApplication::translate("Fora.Deck", "Web")},
+            {"keyboard", QCoreApplication::translate("Fora.Deck", "Keyboard")},
+            {"palette", QCoreApplication::translate("Fora.Deck", "Palette")},
+            {"lock", QCoreApplication::translate("Fora.Deck", "Lock")}};
+}
+
+QMap<int, QString> library_hues() {
+    return {{15, QCoreApplication::translate("Fora.Deck", "Coral")},
+            {42, QCoreApplication::translate("Fora.Deck", "Amber")},
+            {155, QCoreApplication::translate("Fora.Deck", "Mint")},
+            {207, QCoreApplication::translate("Fora.Deck", "Blue")},
+            {265, QCoreApplication::translate("Fora.Deck", "Violet")},
+            {325, QCoreApplication::translate("Fora.Deck", "Pink")}};
+}
+
+QColor library_color(int hue, const QColor &background) {
     return background.lightness() < 128 ? QColor::fromHsv(hue, 110, 244) : QColor::fromHsv(hue, 185, 143);
 }
 
@@ -644,10 +664,10 @@ public:
         const auto text_color = themed_text.isValid() ? themed_text : option.palette.color(QPalette::Text);
         const auto size = option.fontMetrics.height();
         const QColor background(colors.value("background").toString());
-        const auto tint = selected
-                              ? text_color
-                              : tag_color(index.data(Qt::UserRole + 3).toInt(),
-                                          background.isValid() ? background : qApp->palette().color(QPalette::Window));
+        const auto tint =
+            selected ? text_color
+                     : library_color(index.data(Qt::UserRole + 3).toInt(),
+                                     background.isValid() ? background : qApp->palette().color(QPalette::Window));
         appearance::icon(index.data(Qt::UserRole + 2).toString(), tint)
             .paint(painter, QRect(body.left(), body.center().y() - size / 2, size, size));
         const auto text_rect = body.adjusted(size + 9, 0, -count_width, 0);
@@ -811,20 +831,8 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
     tags->setContextMenuPolicy(Qt::CustomContextMenu);
     layout->addWidget(tags, 1);
     layout->addStretch();
-    const QMap<QString, QString> symbols{{"tag", QCoreApplication::translate("Fora.Deck", "Tag")},
-                                         {"folder", QCoreApplication::translate("Fora.Deck", "Folder")},
-                                         {"favorite", QCoreApplication::translate("Fora.Deck", "Star")},
-                                         {"play", QCoreApplication::translate("Fora.Deck", "Play")},
-                                         {"web", QCoreApplication::translate("Fora.Deck", "Web")},
-                                         {"keyboard", QCoreApplication::translate("Fora.Deck", "Keyboard")},
-                                         {"palette", QCoreApplication::translate("Fora.Deck", "Palette")},
-                                         {"lock", QCoreApplication::translate("Fora.Deck", "Lock")}};
-    const QMap<int, QString> hues{{15, QCoreApplication::translate("Fora.Deck", "Coral")},
-                                  {42, QCoreApplication::translate("Fora.Deck", "Amber")},
-                                  {155, QCoreApplication::translate("Fora.Deck", "Mint")},
-                                  {207, QCoreApplication::translate("Fora.Deck", "Blue")},
-                                  {265, QCoreApplication::translate("Fora.Deck", "Violet")},
-                                  {325, QCoreApplication::translate("Fora.Deck", "Pink")}};
+    const auto symbols = library_symbols();
+    const auto hues = library_hues();
     auto rebuild = [=] {
         const QSignalBlocker blocker(tags);
         const auto current = service->tags();
@@ -938,19 +946,9 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         const auto tag = item->data(Qt::UserRole).toString();
         const auto symbol = item->data(Qt::UserRole + 2).toString();
         const auto hue = item->data(Qt::UserRole + 3).toInt();
+        library_icon_style style{symbol, hue};
         QMenu menu(tags);
-        auto *icons = menu.addMenu(QCoreApplication::translate("Fora.Deck", "Icon"));
-        auto *colors = menu.addMenu(QCoreApplication::translate("Fora.Deck", "Color"));
-        const QColor background(PluginPresentation::widget_palette(*tags).value("background").toString());
-        const auto surface = background.isValid() ? background : qApp->palette().color(QPalette::Window);
-        for (auto it = symbols.cbegin(); it != symbols.cend(); ++it) {
-            auto *action = icons->addAction(appearance::icon(it.key(), tag_color(hue, surface)), it.value());
-            action->setData(it.key());
-        }
-        for (auto it = hues.cbegin(); it != hues.cend(); ++it) {
-            auto *action = colors->addAction(appearance::icon(symbol, tag_color(it.key(), surface)), it.value());
-            action->setData(it.key());
-        }
+        style.add_choices(menu, *tags);
         menu.addSeparator();
         auto *edit = menu.addAction(QCoreApplication::translate("Fora.Deck", "Rename"));
         auto *remove = menu.addAction(QCoreApplication::translate("Fora.Deck", "Remove tag"));
@@ -958,9 +956,7 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         if (chosen && chosen->data().isValid() && !service->profile_busy() && !service->restart_required()) {
             auto styles = service->settings.value("appearance/tags").toMap();
             const auto key = tag_name_key(tag);
-            styles.insert(key,
-                          QVariantMap{{"icon", icons->actions().contains(chosen) ? chosen->data().toString() : symbol},
-                                      {"hue", colors->actions().contains(chosen) ? chosen->data().toInt() : hue}});
+            styles.insert(key, QVariantMap{{"icon", style.symbol}, {"hue", style.hue}});
             service->settings.setValue("appearance/tags", styles);
             rebuild();
         }
@@ -2846,6 +2842,57 @@ QWidget *application_menu(const ui_context &context, QWidget *const parent) {
     return menu;
 }
 
+}
+
+QIcon library_icon_style::icon(const QWidget &owner) const {
+    if (hue < 0)
+        return appearance::icon(symbol);
+    const QColor background(PluginPresentation::widget_palette(owner).value("background").toString());
+    const auto surface = background.isValid() ? background : qApp->palette().color(QPalette::Window);
+    return appearance::icon(symbol, library_color(hue, surface), appearance::icon_state::item_selected);
+}
+
+library_icon_style library_icon_style::workspace(const QSettings &settings, const qint64 id) {
+    const auto value = settings.value("appearance/workspaces/" + QString::number(id)).toMap();
+    if (value.isEmpty())
+        return {};
+    library_icon_style style;
+    const auto symbol = value.value("icon").toString();
+    const auto hue = value.value("hue", -1).toInt();
+    if (library_symbols().contains(symbol))
+        style.symbol = symbol;
+    if (library_hues().contains(hue))
+        style.hue = hue;
+    return style;
+}
+
+void library_icon_style::add_choices(QMenu &menu, const QWidget &owner, const bool workspace_options) {
+    auto symbols = library_symbols();
+    if (workspace_options)
+        symbols.insert("workspaces", QCoreApplication::translate("Fora.Deck", "Workspaces"));
+    const auto hues = library_hues();
+    auto *icons = menu.addMenu(QCoreApplication::translate("Fora.Deck", "Icon"));
+    auto *colors = menu.addMenu(QCoreApplication::translate("Fora.Deck", "Color"));
+    for (auto it = symbols.cbegin(); it != symbols.cend(); ++it) {
+        auto *action = icons->addAction(library_icon_style{it.key(), hue}.icon(owner), it.value());
+        action->setData(it.key());
+        action->setCheckable(true);
+        action->setChecked(it.key() == symbol);
+        QObject::connect(action, &QAction::triggered, &menu, [this, key = it.key()] { symbol = key; });
+    }
+    for (auto it = hues.cbegin(); it != hues.cend(); ++it) {
+        auto *action = colors->addAction(library_icon_style{symbol, it.key()}.icon(owner), it.value());
+        action->setData(it.key());
+        action->setCheckable(true);
+        action->setChecked(it.key() == hue);
+        QObject::connect(action, &QAction::triggered, &menu, [this, key = it.key()] { hue = key; });
+    }
+    if (workspace_options) {
+        menu.addSeparator();
+        auto *reset = menu.addAction(QCoreApplication::translate("Fora.Deck", "Reset"));
+        reset->setEnabled(*this != library_icon_style{});
+        QObject::connect(reset, &QAction::triggered, &menu, [this] { *this = {}; });
+    }
 }
 
 QWidget *empty_card(const QString &title, const QString &hint, const QString &icon_name) {

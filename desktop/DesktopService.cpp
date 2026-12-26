@@ -387,6 +387,15 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
             leave_collection();
     });
     connect(worker, &Manager::loaded, this, [this](const catalog_snapshot &value) {
+        if (value.workspaces.size() < snapshot.workspaces.size() && !restart_pending &&
+            profile_status != operation_state::loading) {
+            QSet<qint64> retained;
+            for (const auto &workspace : value.workspaces)
+                retained.insert(workspace.id);
+            for (const auto &workspace : snapshot.workspaces)
+                if (!retained.contains(workspace.id))
+                    settings.remove("appearance/workspaces/" + QString::number(workspace.id));
+        }
         snapshot = value;
         if (active_folder) {
             const auto item = std::ranges::find(value.filters, active_collection(), &saved_filter::id);

@@ -8318,6 +8318,10 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
 <context>
     <name>Workspaces</name>
     <message>
+        <source>Choose an icon and color</source>
+        <translation>Выбрать значок и цвет</translation>
+    </message>
+    <message>
         <source>On the left</source>
         <translation>Слева</translation>
     </message>

@@ -102,6 +102,29 @@ QString browser_host_program(QProcess &host) {
 }
 #endif
 
+void choose_icon_action(QWidget *owner, const QVariant &value) {
+    QTimer::singleShot(0, owner, [value] {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu)
+            return;
+        for (auto *entry : menu->actions()) {
+            auto *submenu = entry->menu();
+            if (!submenu)
+                continue;
+            for (auto *option : submenu->actions()) {
+                if (option->data() != value)
+                    continue;
+                menu->setActiveAction(entry);
+                QTest::keyClick(menu, Qt::Key_Right);
+                submenu->setActiveAction(option);
+                QTest::keyClick(submenu, Qt::Key_Return);
+                return;
+            }
+        }
+        menu->close();
+    });
+}
+
 bool drop_urls(QWidget *target, const QList<QUrl> &urls, Qt::DropActions actions = Qt::CopyAction) {
     QMimeData mime;
     mime.setUrls(urls);
@@ -685,26 +708,7 @@ private slots:
         QVERIFY(tags);
         QTRY_COMPARE(tags->count(), 1);
         const auto choose = [tags](const QVariant &value) {
-            QTimer::singleShot(0, tags, [value] {
-                auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-                if (!menu)
-                    return;
-                for (auto *entry : menu->actions()) {
-                    auto *submenu = entry->menu();
-                    if (!submenu)
-                        continue;
-                    for (auto *option : submenu->actions()) {
-                        if (option->data() != value)
-                            continue;
-                        menu->setActiveAction(entry);
-                        QTest::keyClick(menu, Qt::Key_Right);
-                        submenu->setActiveAction(option);
-                        QTest::keyClick(submenu, Qt::Key_Return);
-                        return;
-                    }
-                }
-                menu->close();
-            });
+            choose_icon_action(tags, value);
             emit tags->customContextMenuRequested(tags->visualItemRect(tags->item(0)).center());
         };
         choose(QStringLiteral("keyboard"));
@@ -1556,6 +1560,65 @@ private slots:
         QTRY_VERIFY(!service.saving_catalog());
         QCOMPARE(service.model.find(id)->default_launch_profile, QString("normal"));
         QVERIFY(!service.model.find(id)->favorite);
+    }
+
+    void workspace_icon_survives_rename_and_restart() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        workspace_item item;
+        item.kind = workspace_item_kind::url;
+        item.target = "https://example.org/";
+        QVERIFY(desktop.service->save_workspace({0, "Study", {item}}));
+        QTRY_COMPARE(desktop.service->catalog().workspaces.size(), 1);
+        const auto id = desktop.service->catalog().workspaces.front().id;
+        const auto key = "appearance/workspaces/" + QString::number(id);
+        desktop.service->navigate("workspaces");
+        auto *list = desktop.window->findChild<QTreeWidget *>("workspace_projects");
+        QVERIFY(list && list->topLevelItemCount() == 1);
+        const auto initial = list->topLevelItem(0)->icon(0).pixmap(22).toImage();
+        const auto choose = [&](const QVariant &value) {
+            choose_icon_action(list, value);
+            emit list->customContextMenuRequested(list->visualItemRect(list->topLevelItem(0)).center());
+        };
+        choose(QStringLiteral("favorite"));
+        const auto star = list->topLevelItem(0)->icon(0).pixmap(22).toImage();
+        QVERIFY(initial != star);
+        choose(265);
+        const auto colored = list->topLevelItem(0)->icon(0).pixmap(22).toImage();
+        QVERIFY(star != colored);
+        auto workspace = desktop.service->catalog().workspaces.front();
+        workspace.name = "Research";
+        QVERIFY(desktop.service->save_workspace(workspace));
+        QTRY_VERIFY(!desktop.service->saving_catalog());
+        desktop.reopen();
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.service->navigate("workspaces");
+        list = desktop.window->findChild<QTreeWidget *>("workspace_projects");
+        QVERIFY(list && list->topLevelItemCount() == 1);
+        QCOMPARE(list->topLevelItem(0)->text(0), workspace.name);
+        QCOMPARE(list->topLevelItem(0)->icon(0).pixmap(22).toImage(), colored);
+        capture_widget(desktop.window.get(), "workspace-icon.png");
+        auto *page = desktop.window->findChild<QWidget *>("workspaces_page");
+        QVERIFY(page);
+        auto *edit = page->findChild<QPushButton *>("workspace_edit");
+        QVERIFY(edit && edit->isEnabled());
+        QTimer::singleShot(0, edit, [&] {
+            auto *editor = desktop.window->findChild<QDialog *>("workspace_editor");
+            QVERIFY(editor);
+            const auto close = qScopeGuard([&] { editor->reject(); });
+            auto *icon = editor->findChild<QPushButton *>("workspace_icon");
+            QVERIFY(icon);
+            QCOMPARE(icon->icon().pixmap(22).toImage(), colored);
+            choose_icon_action(icon, QStringLiteral("keyboard"));
+            icon->click();
+            QVERIFY(icon->icon().pixmap(22).toImage() != colored);
+            capture_widget(editor, "workspace-icon-editor.png");
+        });
+        edit->click();
+        QCOMPARE(desktop.service->settings.value(key).toMap().value("icon").toString(), "favorite");
+        QVERIFY(desktop.service->remove_workspace(id));
+        QTRY_VERIFY(desktop.service->catalog().workspaces.isEmpty());
+        QVERIFY(!desktop.service->settings.contains(key));
     }
 
     void workspace_preflight_wraps_warnings() {

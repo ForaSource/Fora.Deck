@@ -16,6 +16,7 @@
 #include <QHeaderView>
 #include <QItemSelectionModel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMimeData>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -850,9 +851,18 @@ std::optional<workspace_item> edit_browser_set(DesktopService &service, const ui
     return item;
 }
 
+void save_workspace_icon(DesktopService &service, const qint64 id, const library_icon_style &style) {
+    const auto key = "appearance/workspaces/" + QString::number(id);
+    if (style == library_icon_style{})
+        service.settings.remove(key);
+    else
+        service.settings.setValue(key, QVariantMap{{"icon", style.symbol}, {"hue", style.hue}});
+    emit service.workspace_icon_changed(id);
+}
+
 bool edit_workspace(DesktopService &service, const ui_context &context, QWidget *parent, workspace_record record,
                     workspace_capture_review *review = nullptr, const qint64 focus_item = 0,
-                    const bool begin_recording = false) {
+                    const bool begin_recording = false, library_icon_style *draft_icon = nullptr) {
     const bool from_capture = review != nullptr;
     QDialog dialog(parent);
     dialog.setObjectName("workspace_editor");
@@ -866,7 +876,32 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     auto *name = new QLineEdit(record.name);
     name->setMaxLength(128);
     name->setPlaceholderText(QCoreApplication::translate("Workspaces", "e.g. Design, Study, or Work"));
-    field(layout, QCoreApplication::translate("Workspaces", "Workspace name"), name);
+    const auto caption = QCoreApplication::translate("Workspaces", "Workspace name");
+    name->setAccessibleName(caption);
+    auto *name_label = label(caption, "muted");
+    name_label->setBuddy(name);
+    layout->addWidget(name_label);
+    auto *identity = new QHBoxLayout;
+    auto style = draft_icon ? *draft_icon : library_icon_style::workspace(service.settings, record.id);
+    auto *customize = button(QCoreApplication::translate("Fora.Deck", "Icon"));
+    customize->setObjectName("workspace_icon");
+    customize->setAutoDefault(false);
+    customize->setToolTip(QCoreApplication::translate("Workspaces", "Choose an icon and color"));
+    const int icon_size = appearance::scaled(service.settings, 22);
+    customize->setIconSize({icon_size, icon_size});
+    identity->addWidget(customize);
+    identity->addWidget(name, 1);
+    layout->addLayout(identity);
+    layout->addSpacing(8);
+    const auto preview_icon = [&] { customize->setIcon(style.icon(*customize)); };
+    preview_icon();
+    QObject::connect(&service, &DesktopService::appearance_changed, &dialog, preview_icon);
+    QObject::connect(customize, &QPushButton::clicked, &dialog, [&] {
+        QMenu menu(customize);
+        style.add_choices(menu, *customize, true);
+        menu.exec(customize->mapToGlobal(QPoint(0, customize->height())));
+        preview_icon();
+    });
 
     layout->addWidget(label(QCoreApplication::translate("Workspaces", "Add to workspace"), "subheading"));
     auto *add_actions = new QGridLayout;
@@ -948,6 +983,7 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
             add->setEnabled(!save_request && record.items.size() < foradeck::workspace_item_limit);
         add_set->setEnabled(!save_request && record.items.size() < foradeck::workspace_item_limit);
         record_actions->setEnabled(!save_request);
+        customize->setEnabled(!save_request);
         record_actions->setText(has_rule() ? QCoreApplication::translate("Automation", "Edit recorded actions")
                                            : QCoreApplication::translate("Automation", "Record actions"));
         trial->setVisible(has_rule() && !save_request);
@@ -1132,9 +1168,12 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
             sync_buttons();
         }
     });
-    QObject::connect(&service, &DesktopService::workspace_saved, &dialog, [&](const quint64 request, qint64) {
-        if (request == save_request)
+    QObject::connect(&service, &DesktopService::workspace_saved, &dialog, [&](const quint64 request, const qint64 id) {
+        if (request == save_request) {
+            if (style != library_icon_style::workspace(service.settings, id))
+                save_workspace_icon(service, id, style);
             dialog.accept();
+        }
     });
     QObject::connect(&service, &DesktopService::operation_changed, &dialog, [&](const operation_result &result) {
         if (save_request && save_request == result.id && result.state == operation_state::error) {
@@ -1165,6 +1204,8 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     if (trial_id && trial_id == runs.run_id())
         runs.cancel();
     if (!accepted && review) {
+        if (draft_icon)
+            *draft_icon = style;
         record.name = name->text();
         review->draft = std::move(record);
     }
@@ -1275,6 +1316,7 @@ void show_workspace_capture(DesktopService &service, const ui_context &context, 
     QVector<workspace_item> selected;
     QVector<int> selected_rows;
     workspace_capture_review review;
+    library_icon_style draft_icon;
     struct branch {
         QString family;
         qsizetype snapshot = -1;
@@ -1741,7 +1783,7 @@ void show_workspace_capture(DesktopService &service, const ui_context &context, 
             status->show();
             return;
         }
-        if (edit_workspace(service, context, &dialog, review.draft, &review)) {
+        if (edit_workspace(service, context, &dialog, review.draft, &review, 0, false, &draft_icon)) {
             dialog.accept();
             return;
         }
@@ -1907,6 +1949,33 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
         QCoreApplication::translate("Workspaces", "Saved workspaces"));
     const auto minimum_table_height = appearance::scaled(service->settings, 96);
     list->setObjectName("workspace_projects");
+    list->setContextMenuPolicy(Qt::CustomContextMenu);
+    QObject::connect(list, &QTreeWidget::customContextMenuRequested, list, [=](const QPoint &position) {
+        auto *item = list->itemAt(position);
+        if (!item || service->profile_busy() || service->restart_required())
+            return;
+        const auto id = item->data(0, Qt::UserRole).toLongLong();
+        const auto original = library_icon_style::workspace(service->settings, id);
+        auto style = original;
+        QMenu menu(list);
+        style.add_choices(menu, *list, true);
+        menu.exec(list->viewport()->mapToGlobal(position));
+        if (style != original && !service->profile_busy() && !service->restart_required() &&
+            std::ranges::find(service->catalog().workspaces, id, &workspace_record::id) !=
+                service->catalog().workspaces.cend())
+            save_workspace_icon(*service, id, style);
+    });
+    const auto refresh_project_icons = [=](const qint64 changed) {
+        for (int i = 0; i < list->topLevelItemCount(); ++i) {
+            auto *item = list->topLevelItem(i);
+            const auto id = item->data(0, Qt::UserRole).toLongLong();
+            if (!changed || changed == id)
+                item->setIcon(0, library_icon_style::workspace(service->settings, id).icon(*list));
+        }
+    };
+    QObject::connect(service, &DesktopService::workspace_icon_changed, list, refresh_project_icons);
+    QObject::connect(
+        service, &DesktopService::appearance_changed, list, [=] { refresh_project_icons(0); }, Qt::QueuedConnection);
     const auto fit_projects = [=] {
         const int rows = qBound(1, list->topLevelItemCount(), 5);
         const int row_height = qMax(list->sizeHintForRow(0), list->fontMetrics().height() + 10);
@@ -1926,6 +1995,7 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     auto *run = button(QCoreApplication::translate("Workspaces", "Run workspace"), "primary", "play");
     run->setObjectName("workspace_run");
     auto *edit = button(QCoreApplication::translate("Workspaces", "Edit"), nullptr, "edit");
+    edit->setObjectName("workspace_edit");
     auto *duplicate = button(QCoreApplication::translate("Workspaces", "Duplicate"), nullptr, "copy");
     auto *remove = button(QCoreApplication::translate("Workspaces", "Delete"), "quiet", "trash");
     auto *login = button(QCoreApplication::translate("Automation", "Run at login"));
@@ -2127,10 +2197,10 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
         for (const auto &workspace : service->catalog().workspaces) {
             auto *item = row(list, {workspace.name, QString::number(workspace.items.size())});
             item->setData(0, Qt::UserRole, workspace.id);
-            item->setIcon(0, appearance::icon("workspaces"));
             if (workspace.id == id)
                 list->setCurrentItem(item);
         }
+        refresh_project_icons(0);
         if (!list->currentItem())
             list->setCurrentItem(list->topLevelItem(0));
         fit_projects();
@@ -2298,7 +2368,8 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
             copy.name = QCoreApplication::translate("Workspaces", "Copy of %1").arg(copy.name.left(112));
             for (auto &item : copy.items)
                 item.id = 0;
-            edit_workspace(*service, context, page, std::move(copy));
+            auto style = library_icon_style::workspace(service->settings, workspace->id);
+            edit_workspace(*service, context, page, std::move(copy), nullptr, 0, false, &style);
         }
     });
     QObject::connect(remove, &QPushButton::clicked, page, [=] {

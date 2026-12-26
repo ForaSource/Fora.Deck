@@ -24,6 +24,7 @@
 #include "ContentWorker.h"
 #include "DesktopService.h"
 #include "editors.h"
+#include "LibraryViews.h"
 #include "PathHelpers.h"
 #include "PlatformIntegration.h"
 #include "PluginPresentation.h"
@@ -344,7 +345,9 @@ public:
             : entry.type == search_entry::kind::workspace   ? "workspaces"
                                                             : "file";
         auto icon = appearance::icon(icon_name, option.palette.color(QPalette::PlaceholderText));
-        if (entry.type == search_entry::kind::application) {
+        if (entry.type == search_entry::kind::workspace && entry.workspace_id && option.widget) {
+            icon = library_icon_style::workspace(service.settings, entry.workspace_id).icon(*option.widget);
+        } else if (entry.type == search_entry::kind::application) {
             // Reuse the model's asynchronous icon cache; painting never touches the disk.
             const auto row = service.model.row_for_id(entry.application_id);
             if (row >= 0) {
@@ -532,6 +535,7 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
     connect(&service, &DesktopService::profile_state_changed, this,
             [this] { setEnabled(!this->service.profile_busy() && !this->service.restart_required()); });
     connect(&service, &DesktopService::appearance_changed, this, [this] { update_query(); });
+    connect(&service, &DesktopService::workspace_icon_changed, viewport(), qOverload<>(&QWidget::update));
     connect(&service, &DesktopService::application_launch_finished, this,
             [this](qint64, const operation_result &result) {
                 if (pending_launch && pending_launch == result.id) {

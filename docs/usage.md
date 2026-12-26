@@ -326,6 +326,9 @@ Directory reads run in the background, but slow disks or network shares can dela
 
 Open **Workspaces** and choose **New workspace**. Enter a name and use the resource buttons
 to add up to 32 resources, including library applications, files, folders, HTTP(S) links and browser sets.
+Use **Icon** beside the name to choose a symbol and color. The editor previews your choice until you save.
+Right-click a saved workspace to change its icon or color immediately, or choose **Reset** to restore the
+default. Your choice follows the workspace when you rename it and appears in quick search.
 Use **Application** to search the library.
 Drag items or use **Move up** and **Move down** to set launch order. Clear an item's checkbox to skip it during
 runs. Use **Launch and window options** to choose a supported browser profile or set a window position.
