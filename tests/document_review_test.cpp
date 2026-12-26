@@ -63,6 +63,36 @@ private slots:
         QCOMPARE(check(9).state(), status::found);
     }
 
+    void type_without_number_only_offers_candidates() {
+        const QVector<file_match> texts{document("one.txt", "Акт выполненных работ №17\nООО «Море»"),
+                                        document("two.txt", "Договор №19\nООО «Восток»"),
+                                        document("three.txt", "Договор №20\nООО «Запад»"),
+                                        document("four.txt", "Invoice #23\nCustomer North"),
+                                        document("five.txt", "Invoice #24\nCustomer South"),
+                                        document("six.txt", "Актёрский состав"),
+                                        document("seven.txt", "Счёт №120 по договору №19\nООО «Восток»")};
+        const auto candidate = [&](const QString &line, const QString &name) {
+            const auto item = parse(line);
+            QVERIFY2(!item.key.isEmpty() && item.uncertain, qPrintable(line));
+            const auto answer = evaluate(item, {}, texts);
+            QCOMPARE(answer.state(), status::options);
+            QCOMPARE(answer.choices.size(), 1);
+            QCOMPARE(answer.choices.front().file.name, name);
+            QVERIFY(!answer.choices.front().exact);
+        };
+        candidate("Акт", "one.txt");
+        candidate("Акт выполненных работ", "one.txt");
+        candidate("Договор ООО «Восток»", "two.txt");
+        candidate("Invoice Customer North", "four.txt");
+        const auto requests = split_list("Нужен акт\nPlease send the invoice Customer North");
+        QCOMPARE(requests.size(), 2);
+        candidate(requests.front(), "one.txt");
+        candidate(requests.back(), "four.txt");
+        QCOMPARE(evaluate(parse("Договор"), {}, texts).choices.size(), 2);
+        QCOMPARE(evaluate(parse("Договор ООО «Юг»"), {}, texts).state(), status::missing);
+        QCOMPARE(evaluate(parse("Certificate"), {document("Certificate.pdf")}, {}).state(), status::options);
+    }
+
     void require_a_document_title_and_consistent_evidence() {
         const auto invoice = parse("Счёт №452");
         for (const auto &message : {"Пришлите счёт №452 до пятницы.", "Счёт №452 пришлите до пятницы.",
@@ -130,6 +160,8 @@ private slots:
         QVERIFY(write(private_folder + "/private.txt", "Акт №К-503/24"));
         QVERIFY(write(names_only + "/unapproved.txt", "Акт №К-503/24"));
         QVERIFY(write(names_only + "/Договор №509‑А.txt", "Private terms"));
+        QVERIFY(write(names_only + "/Счёт №511.txt", "Private terms"));
+        QVERIFY(write(names_only + "/Расчёт №512.txt", "Private terms"));
         FileManager files(directory.filePath("profile"));
         content_settings selected{true, {root}};
         selected.features.photos = selected.features.video = false;
@@ -159,6 +191,10 @@ private slots:
             QCOMPARE(answer.choices.size(), 2);
             QVERIFY(!answer.limited);
         }
+        const auto unnumbered = check("Счет");
+        QCOMPARE(unnumbered.state(), status::options);
+        QCOMPARE(unnumbered.choices.size(), check("Счёт").choices.size());
+        QVERIFY(unnumbered.choices.first().file.excerpt.contains("Счёт"));
         const auto unique = check("Акт №К-503/24");
         QCOMPARE(unique.state(), status::found);
         const auto &hit = unique.choices.front().file;
@@ -183,6 +219,15 @@ private slots:
         QTRY_VERIFY(names.has_value());
         QCOMPARE(evaluate(parse("Договор №509-А"), *names, {}).state(), status::options);
         QVERIFY(lookup("509-А").files.isEmpty());
+        names.reset();
+        files.search(
+            name_query("Счет"), revision->load(), &receiver,
+            [&](quint64, QVector<file_match> hits) { names = std::move(hits); }, revision);
+        QTRY_VERIFY(names.has_value());
+        const auto named = evaluate(parse("Счет"), *names, {});
+        QCOMPARE(named.state(), status::options);
+        QCOMPARE(named.choices.size(), 1);
+        QCOMPARE(named.choices.front().file.name, "Счёт №511.txt");
         const auto clipped = lookup("502-26", 1);
         QVERIFY(clipped.limited);
         QCOMPARE(clipped.files.size(), 1);
@@ -212,7 +257,9 @@ private slots:
         for (const auto &text :
              {"Счёт №455, №456", "Счёт №455\nИсправленный счёт №458", "Счёт №455, черновик. Не утверждён",
               "Счёт №455\nНе действителен", "Счёт №455\nОбразец", "Счёт №455\nРедакция 1\nРедакция 2",
-              "Draft invoice #455, not approved for payment", "Invoice #455, superseded by invoice #491"})
+              "Draft invoice #455, not approved for payment", "Invoice #455, superseded by invoice #491",
+              "Счёт №455\nНе оплачивать.", "Счёт №455\nОшибочно выставлен.", "Счёт №455\nВыставлен ошибочно.",
+              "Invoice #455\nDo not pay.", "Invoice #455\nIssued in error."})
             QCOMPARE(evaluate(item, {}, {document("scan.txt", text)}).state(), status::options);
         const auto combined = document("scan.txt", "Счёт №455\n" + QString(800, 'x') + "\fСчёт №455\nРедакция 2");
         QCOMPARE(evaluate(item, {}, {combined}).state(), status::options);
@@ -318,6 +365,33 @@ private slots:
         QVERIFY(correction_key(file) != key);
     }
 
+    void report_body_is_not_a_request_for_the_report() {
+        for (const auto &text :
+             {"Отчёт за 2022 год\nЗадолженность отсутствует.",
+              "Годовой отчёт за 2022 год\nДля завершения проекта нужно обновить освещение.",
+              "Report for 2022\nTwo items are missing.", "Annual report for 2022\nRepairs are needed."}) {
+            const auto report = describe("one.txt", text);
+            QCOMPARE(report.type, kind::report);
+            QCOMPARE(report.reporting.year, 2022);
+        }
+        for (const auto &text : {"Нужен отчёт за 2022 год", "Отчёт за 2022 год\nПришлите копию до пятницы",
+                                 "Отчёт за 2022 год\nДоговор №43\nАкт №95", "Report for 2022 needed",
+                                 "Report for 2022\nPlease send a signed copy.", "Report for 2022\nInvoice #59"})
+            QCOMPARE(describe("letter.txt", text).type, kind::other);
+    }
+
+    void evidence_in_long_lines_contains_the_matched_text() {
+        const auto filler = QStringLiteral("Операции по работам ").repeated(14);
+        const auto report = reporting_period("one.txt", filler + "Отчёт за 2020 год");
+        QCOMPARE(report.year, 2020);
+        QVERIFY2(report.evidence.contains("Отчёт за 2020"), qPrintable(report.evidence));
+        const auto contract = describe("two.txt", "Договор №АБ-19\nООО «Восток»");
+        const auto invoice = describe("three.txt", "Счёт №452 " + filler + "по договору №АБ-19\nООО «Восток»");
+        QString evidence;
+        QCOMPARE(relate(contract, invoice, nullptr, &evidence), relationship::related);
+        QVERIFY2(evidence.contains("договору №АБ-19"), qPrintable(evidence));
+    }
+
     void protect_sensitive_or_ambiguous_reports() {
         reviewed_document item;
         item.in_downloads = item.indexed = true;
@@ -327,6 +401,14 @@ private slots:
         const QString heading = "Годовой отчёт за 2022 год\n";
         item.info = describe(name, heading + "Проект озеленения");
         QVERIFY(item.review_extra_copy(2026));
+        for (const auto &title : {"Отчёт за 2022 год. Проект «Маяк»", "Проект «Маяк». Отчёт за 2022 год",
+                                  "Report for 2022. Project Sunrise"}) {
+            item.info = describe("one.txt", title);
+            QCOMPARE(item.info.reporting.year, 2022);
+            QVERIFY(item.info.version != edition::draft);
+            QVERIFY(!item.review_extra_copy(2026));
+        }
+        item.info = describe(name, heading + "Проект озеленения");
         item.file.saved = true;
         QVERIFY(!item.review_extra_copy(2026));
         item.file.saved = false;

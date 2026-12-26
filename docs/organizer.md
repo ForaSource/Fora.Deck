@@ -38,9 +38,15 @@ Open **Organizer → Check a list**. Paste up to 40 short requests, one per line
 ```text
 Invoice 452
 Договор №9134
+Договор ООО «Восток»
+Certificate
 approved terms.pdf
 Order 452: contract, invoice and certificate
 ```
+
+When a number is unavailable, enter the document type and optionally the counterparty.
+Even a single match needs review. Expand the row and select a file to see its evidence.
+An invoice marked as issued in error or carrying a payment warning also needs a manual check.
 
 For an order with several document types, use the short form in the last example or
 `по заказу 452 нужны договор, счёт и акт`. Each type gets its own row. Look for an explicit link
@@ -77,6 +83,7 @@ if the details differ or a counterparty is missing.
 periods in file names and indexed text. A modification date or a comparison with another year is insufficient.
 Conflicting years and ranges such as `2022–23` need a manual check.
 Read the evidence, then choose **Set year** to correct it or **Use detected year** to discard your correction.
+After a reset, the same document stays selected if its revision is still available.
 Corrections are local to the current file revision and leave document contents and metadata untouched.
 
 The review checks a selection of up to 300 documents. The **Related documents** view uses up to ten
@@ -86,7 +93,8 @@ signature labels are clues. Inspect the original to confirm a signature, approva
 
 Choose a reference folder in [Archives](archives.md), then use **Check archive copies…** and confirm reading
 the folders. The review distinguishes a matching copy on the same drive from one on a separate physical device.
-Keep the original if protection is uncertain. Only a past-period draft in Downloads with a verified separate
+Keep the original if protection is uncertain. A project name alone does not mark a report as a draft.
+Only a past-period draft in Downloads with a verified separate
 copy can prompt a cleanup review. Partial results, favorites, workspace references, protected paths
 and detected sensitive content suppress that suggestion. No files are removed from the review. [Storage](storage-cleanup.md)
 requires a separate check and confirmation before using the system trash.

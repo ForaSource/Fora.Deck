@@ -46,6 +46,21 @@ kind type_of(const QRegularExpressionMatch &hit) {
     return kind::other;
 }
 
+bool type_only(const QString &key) {
+    return !key.isEmpty() && type_pattern().match(key).capturedLength() == key.size();
+}
+
+qsizetype optional_yo(const QString &key) {
+    if (!type_only(key))
+        return -1;
+    const auto value = normalized(key);
+    if (value.startsWith("счет"))
+        return 2;
+    if (value.startsWith("отчет"))
+        return 3;
+    return -1;
+}
+
 const QRegularExpression &number_pattern() {
     static const QRegularExpression pattern(
         R"((?<![\p{L}\d])(?<ref>(?:\p{L}{1,14}[\p{Pd}/]?)?\d{1,32}(?:(?:[\p{Pd}.]|\h*/\h*)[\p{L}\d]{1,24}){0,4}\p{L}{0,5}))"
@@ -78,6 +93,8 @@ QRegularExpression reference_expression(const QString &key) {
     // The full reference may occur after a longer number containing the same digits.
     if (number_pattern().match(value).capturedLength() == value.size())
         expression = R"((?<![\p{L}\d]))" + expression + R"((?![\p{L}\d]|[\p{Pd}/.][\p{L}\d]|\h*/\h*[\p{L}\d]))";
+    else if (type_only(value))
+        expression = R"((?<![\p{L}\d]))" + expression + R"((?!\p{L}))";
     return QRegularExpression(expression, unicode);
 }
 
@@ -178,14 +195,20 @@ bool heading_prefix(QString text) {
     return modifiers.match(text.remove(party_pattern()).trimmed()).hasMatch();
 }
 
-bool request_or_list(const QString &value) {
+bool request_or_list(const QString &value, bool report_heading = false) {
     static const QRegularExpression request_words(
-        R"((?<!\p{L})(?:пришли(?:те)?|прислать|нужен|нужн[аоы]|требу[ею]тся|прошу|просим|просьб\p{L}*|отправь(?:те)?|отправлять|отправить|пришл[её]м|вышли(?:те)?|выслать|)"
-        R"(прикрепи(?:ть|те)?|приложи(?:ть|те)?|направь(?:те)?|направить|запрос|аннулирован\p{L}*|отмен[её]н\p{L}*|недействителен|отсутствует|)"
-        R"(send|please|request|attach|need|needed|cancelled|canceled|void|missing)(?!\p{L}))",
+        R"((?<!\p{L})(?:пришли(?:те)?|прислать|прошу|просим|просьб\p{L}*|отправь(?:те)?|отправлять|отправить|пришл[её]м|вышли(?:те)?|выслать|)"
+        R"(прикрепи(?:ть|те)?|приложи(?:ть|те)?|направь(?:те)?|направить|запрос|аннулирован\p{L}*|отмен[её]н\p{L}*|недействителен|)"
+        R"(send|please|request|attach|cancelled|canceled|void)(?!\p{L}))",
         unicode);
-    const auto text = value.left(480);
-    if (request_words.match(text).hasMatch())
+    static const QRegularExpression need(
+        R"((?<!\p{L})(?:нужен|нужн[аоы]|требу[ею]тся|отсутствует|need|needed|missing)(?!\p{L}))", unicode);
+    const auto text = value.left(480).trimmed();
+    // A report may describe missing items or needed work in its body. Still reject explicit
+    // requests, cancellations and lists even when the subject looks like a standalone report.
+    static const QRegularExpression line_break(R"([\r\n\f])");
+    const auto first_break = report_heading ? text.indexOf(line_break) : -1;
+    if (request_words.match(text).hasMatch() || need.match(first_break < 0 ? text : text.left(first_break)).hasMatch())
         return true;
     // A list can start with an apparently valid heading. Keep explicit references such as
     // "Invoice #19 for order #452", but never treat a second standalone title as proof.
@@ -206,7 +229,9 @@ bool uncertain_status(const QString &text) {
     static const QRegularExpression uncertain(
         R"((?<!\p{L})(?:не\s*(?:подписан|утвержд[её]н|согласован|одобрен|финальн|действител|актуальн)\p{L}*|)"
         R"(подписание|согласование|на согласовании|отозван\p{L}*|аннулирован\p{L}*|отмен[её]н\p{L}*|замен[её]н\p{L}*|)"
-        R"((?:not\s+|un)(?:signed|approved|final)|cancell?ed|void|superseded|revoked|pending approval)(?!\p{L}))",
+        R"(не\s+(?:оплачивать|оплачивайте|для\s+оплаты)|ошибочно\s+выставлен\p{L}*|выставлен\p{L}*\s+ошибочно|)"
+        R"((?:not\s+|un)(?:signed|approved|final)|cancell?ed|void|superseded|revoked|pending approval|)"
+        R"(invalid(?:ated)?|not\s+valid|do\s+not\s+pay|not\s+for\s+payment|issued\s+in\s+error|incorrectly\s+issued)(?!\p{L}))",
         unicode);
     return uncertain.match(text).hasMatch();
 }
@@ -308,7 +333,7 @@ QStringList order_requests(const QString &line) {
 QStringList document_review::split_list(const QString &text) {
     static const QRegularExpression divider(R"([\r\n;]+)");
     static const QRegularExpression prefix(
-        R"(^\s*(?:(?:[-•*–—]|\d{1,2}[.)])\s+)?(?:(?:пожалуйста[,]?\s*)?(?:пришли(?:те)?|отправь(?:те)?|приложи(?:те)?|нужны?|вышли(?:те)?|прикрепи(?:те)?|(?:please\s+)?(?:send|attach|include))\s*[:,]?\s+)?(?:пожалуйста[,]?\s+)?)",
+        R"(^\s*(?:(?:[-•*–—]|\d{1,2}[.)])\s+)?(?:(?:пожалуйста[,]?\s*)?(?:пришли(?:те)?|отправь(?:те)?|приложи(?:те)?|нужен|нужн[аоы]|вышли(?:те)?|прикрепи(?:те)?|(?:please\s+)?(?:send|attach|include))\s*[:,]?\s+)?(?:пожалуйста[,]?\s+)?)",
         unicode);
     QStringList lines;
     for (auto line : text.split(divider, Qt::SkipEmptyParts)) {
@@ -376,18 +401,22 @@ document_review::request document_review::parse(const QString &text) {
     if (type.hasMatch())
         line.replace(type.capturedStart(), type.capturedLength(), " ");
     const auto reference = number_pattern().match(line);
+    static const QRegularExpression qualifiers(
+        R"((?<!\p{L})(?:на оплату|выполненных работ|оказанных услуг|номер|no|number|n|для|for)(?!\p{L})|[\s.№:#,!?«»"()\-])",
+        unicode);
     if (reference.hasMatch()) {
         item.key = reference.captured();
         auto remainder = line;
         remainder.remove(reference.capturedStart(), reference.capturedLength());
         remainder.remove(type_pattern());
-        static const QRegularExpression qualifiers(
-            R"((?<!\p{L})(?:на оплату|выполненных работ|оказанных услуг|номер|no|number|n|для|for)(?!\p{L})|[\s.№:#,!?«»"()\-])",
-            unicode);
         remainder.remove(qualifiers);
         item.uncertain = !remainder.isEmpty() || item.type == kind::other || multiple_types;
     } else {
-        item.key = line.trimmed();
+        // A type can be the only search term after removing the requested party.
+        // Keep it searchable but never confirm a particular document by type alone.
+        const auto remainder = QString(line).remove(qualifiers).toCaseFolded();
+        const bool bare = remainder.isEmpty() || remainder == "the" || remainder == "a" || remainder == "an";
+        item.key = type.hasMatch() && !multiple_types && bare ? type.captured() : line.trimmed();
         item.uncertain = true;
     }
     return item;
@@ -414,6 +443,9 @@ bool document_review::partial_index(const FileManager &files, bool include_text)
 }
 
 QString document_review::name_query(const QString &number) {
+    // Let the name index retrieve both spellings. evaluate() checks the full type afterwards.
+    if (const auto letter = optional_yo(number); letter >= 0)
+        return '*' + QString(number).replace(letter, 1, "?") + '*';
     // A filename can contain a typographic dash. Check its full reference in evaluate/describe.
     static const QRegularExpression separator(R"([\p{Pd}/.]+)");
     if (!number_pattern().match(number).hasMatch())
@@ -457,14 +489,28 @@ void document_review::search_reference(const FileManager &files, const QString &
         if (area.roots.isEmpty() || key.isEmpty() || limit <= 0)
             return result;
         content_index::text_filter check;
-        check.literal = reference_expression(key);
         if (checklist)
             check.inspect = [&](const file_match &file, QStringView text) {
                 result.beginnings.insert(file.path, text.left(12000).toString());
             };
         try {
-            result.files = content_index::find(
-                area, {}, 0, limit, [](file_match &) { return true; }, cancelled, '"' + key + '"', &check);
+            // SQLite's Unicode tokenizer keeps е and ё separate. Share the result limit
+            // across both spellings and keep the original spelling in each quotation.
+            QStringList terms{key};
+            if (const auto letter = optional_yo(key); checklist && letter >= 0) {
+                auto other = key.toCaseFolded();
+                other[letter] = other.at(letter) == u'ё' ? u'е' : u'ё';
+                terms.append(other);
+            }
+            for (const auto &term : std::as_const(terms)) {
+                if (cancelled() || result.files.size() >= limit)
+                    break;
+                check.literal = reference_expression(term);
+                result.files.append(content_index::find(
+                    area, {}, 0, limit - int(result.files.size()),
+                    [&](const file_match &file) { return !result.beginnings.contains(file.path); }, cancelled,
+                    '"' + term + '"', &check));
+            }
             result.limited = check.incomplete || result.files.size() >= limit;
         } catch (const std::exception &) {
             result.limited = true;
@@ -481,6 +527,7 @@ document_review::result document_review::evaluate(const request &item, const QVe
         return output;
     QHash<QString, qsizetype> positions;
     const bool numbered = !item.file_name && number_pattern().match(item.key).hasMatch();
+    const bool by_type = !item.file_name && item.type != kind::other && type_only(item.key);
     const auto consider = [&](const file_match &file, bool name) {
         if (!file.available || file.path.isEmpty()) {
             output.limited = true;
@@ -499,7 +546,11 @@ document_review::result document_review::evaluate(const request &item, const QVe
             return;
         if (item.by_order && !order_link().match(evidence).hasMatch())
             return;
-        const auto text = name ? evidence : beginnings.value(file.path, evidence);
+        const auto text = name && !by_type ? evidence : beginnings.value(file.path, evidence);
+        // A word in a longer name or a reference in another document is not a title.
+        if (by_type && (document_kind(evidence) != item.type || document_kind(text) != item.type ||
+                        request_or_list(text, item.type == kind::report)))
+            return;
         const auto body = read_parties(text);
         const auto parties = match_party({item.party, item.party_role, item.party_form}, body);
         if (parties == agreement::conflict)
@@ -565,6 +616,24 @@ QString name_words(const QString &name) {
         .simplified();
 }
 
+QString evidence_near(const QString &line, qsizetype position, qsizetype width) {
+    if (line.size() <= width)
+        return line;
+    // Keep the label, its number or year, and a little context even late in a long line.
+    auto start = qBound<qsizetype>(0, position - 40, line.size() - width);
+    auto end = start + width;
+    if (start > 0 && line.at(start).isLowSurrogate())
+        --start;
+    if (end < line.size() && line.at(end).isLowSurrogate())
+        --end;
+    auto quote = line.mid(start, end - start);
+    if (start)
+        quote.prepend(u'…');
+    if (end < line.size())
+        quote.append(u'…');
+    return quote;
+}
+
 edition version_of(const QString &text) {
     static const QRegularExpression signed_document(
         R"((?<!\p{L})(?:подписан(?:а|о|ы|н(?:ый|ая|ое|ые))?|signed)(?!\p{L}))", unicode);
@@ -575,7 +644,10 @@ edition version_of(const QString &text) {
     static const QRegularExpression corrected(
         R"((?<!\p{L})(?:исправ\p{L}*|корректиров\p{L}*|ревизия|версия|редакция|revised|revision|corrected|v\d+)(?!\p{L}))",
         unicode);
-    static const QRegularExpression draft(R"((?<!\p{L})(?:чернов\p{L}*|проект|draft|wip)(?!\p{L}))", unicode);
+    // A project name describes the subject, not a document edition.
+    static const QRegularExpression draft(
+        R"((?<!\p{L})(?:чернов\p{L}*|проект\s+(?:отч[её]та|договора|сч[её]та|акта|заказа)|draft|wip)(?!\p{L}))",
+        unicode);
     if (signed_document.match(text).hasMatch())
         return edition::signed_document;
     if (final.match(text).hasMatch())
@@ -623,7 +695,7 @@ document_review::period document_review::reporting_period(const QString &name, c
         if (!found.hasMatch() || reference.match(subject.left(found.capturedStart())).hasMatch())
             return;
         const int value = found.captured(1).toInt();
-        const auto source = line.left(220);
+        const auto source = evidence_near(line, found.capturedStart(), 220);
         if (short_range.match(subject.mid(found.capturedEnd())).hasMatch())
             result.conflict = true;
         auto years = year.globalMatch(subject);
@@ -660,7 +732,7 @@ document_review::description document_review::describe(const QString &name, cons
     if (info.type == kind::other)
         info.type = document_kind(label);
     const auto parties = read_parties(text.left(4000));
-    if (request_or_list(text) ||
+    if (request_or_list(text, document_kind(heading) == kind::report) ||
         (!heading.isEmpty() && info.type != kind::report &&
          conflicting_title(QFileInfo(name).completeBaseName().replace('_', ' '), heading, info.type, parties)))
         info.type = kind::other;
@@ -724,7 +796,7 @@ document_review::description document_review::describe(const QString &name, cons
                     info.issued =
                         QDate(issued.captured(3).toInt(), issued.captured(2).toInt(), issued.captured(1).toInt());
             }
-            info.references.append({label_type, number, line.left(240), primary});
+            info.references.append({label_type, number, evidence_near(line, type.capturedStart(), 240), primary});
             primary_seen |= primary;
         }
     }

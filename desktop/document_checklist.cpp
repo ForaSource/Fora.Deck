@@ -29,8 +29,10 @@ class DocumentChecklist final : public QDialog {
     QPushButton *add = button(tr("Add selected file"), "primary", "add");
     QPushButton *preview = button(tr("Preview"));
     QPushButton *link = button(tr("Related documents"));
-    QLabel *instructions = label(
-        tr("Paste one file name or document type and number per line. Only the local index is searched."), "muted");
+    QLabel *instructions =
+        label(tr("Paste one file name, document type or reference per line. A type alone gives candidates to review. "
+                 "Only the local index is searched."),
+              "muted");
     QLabel *summary = label({}, "muted");
     QLabel *scope = label({}, "caption");
     QLabel *evidence = label({}, "caption");

@@ -36,6 +36,7 @@ class DocumentReviewDialog final : public QDialog {
     std::optional<reviewed_document> original;
     QVector<reviewed_document> records;
     QHash<QString, file_match> hits;
+    QString selected_key;
     QList<QPair<QString, file_search_target>> queries;
     std::shared_ptr<std::atomic<quint64>> revision = std::make_shared<std::atomic<quint64>>(0);
     archive::folder reference;
@@ -274,6 +275,7 @@ class DocumentReviewDialog final : public QDialog {
         loading = false;
         monitor.stop();
         hits.clear();
+        selected_key.clear();
         queries.clear();
         records.clear();
         list->clear();
@@ -319,6 +321,7 @@ class DocumentReviewDialog final : public QDialog {
                 return;
             }
             limited |= checked.size() < hits.size();
+            int selected = -1;
             for (auto &document : checked) {
                 const auto &file = document.file;
                 if (original) {
@@ -328,7 +331,10 @@ class DocumentReviewDialog final : public QDialog {
                 } else if (document.info.type != kind::report) {
                     continue;
                 }
-                const auto correction = service.settings.value(correction_key(file)).toInt();
+                const auto key = correction_key(file);
+                if (key == selected_key)
+                    selected = int(records.size());
+                const auto correction = service.settings.value(key).toInt();
                 if (correction >= 1900 && correction <= 2099) {
                     document.info.reporting.year = correction;
                     document.info.reporting.corrected = true;
@@ -336,7 +342,8 @@ class DocumentReviewDialog final : public QDialog {
                 records.append(std::move(document));
             }
             hits.clear();
-            populate();
+            selected_key.clear();
+            populate(selected);
         });
         auto area = service.files->analysis_scope();
         if (!service.files->content_available())
@@ -404,9 +411,13 @@ class DocumentReviewDialog final : public QDialog {
             cancel_check();
             return;
         }
+        // Resetting a correction can reorder the groups. Restore the same document revision.
+        const auto selected = selected_index();
+        const auto previous = selected < 0 ? QString{} : correction_key(records.at(selected).file);
         cancel_check();
         if (!service.files->is_enabled() || service.profile_busy() || service.restart_required())
             return;
+        selected_key = previous;
         reference = archive::reference_location(service.settings);
         protected_folders = archive::cleanup_exclusions(service.settings);
         workspaces = service.catalog().workspaces;

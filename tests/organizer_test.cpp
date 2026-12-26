@@ -221,6 +221,52 @@ private slots:
         QVERIFY(!search->isEnabled() && !add->isEnabled());
     }
 
+    void checklist_accepts_mixed_numbers_types_and_parties() {
+        fixture profile;
+        const QMap<QString, QByteArray> documents{
+            {"one.txt", "Счёт №452\nООО «Море»"},         {"two.txt", "Акт выполненных работ №17\nООО «Море»"},
+            {"three.txt", "Договор №19\nООО «Восток»"},   {"four.txt", "Договор №20\nООО «Запад»"},
+            {"five.txt", "Invoice #899\nCustomer North"}, {"six.txt", "Счёт №445\nНе оплачивать. Ошибочно выставлен."}};
+        for (auto it = documents.cbegin(); it != documents.cend(); ++it)
+            QVERIFY(write_file(profile.root + '/' + it.key(), it.value()));
+        profile.open();
+        auto &service = *profile.service;
+        QTRY_VERIFY(service.is_ready() && service.files->is_enabled());
+        content_settings selected{true, {profile.root}};
+        selected.features.photos = selected.features.video = false;
+        service.files->configure(file_search_mode::selected, {profile.root}, {}, selected);
+        QTRY_VERIFY_WITH_TIMEOUT(!service.files->indexing_names() && !service.files->indexing_contents() &&
+                                     service.files->analysis_progress().ready == documents.size(),
+                                 15000);
+        service.navigate("organizer");
+        auto *window = profile.window.get();
+        auto *checklist = window->findChild<QPushButton *>("check_document_list");
+        QVERIFY(checklist && checklist->isEnabled());
+        checklist->click();
+        auto *input = window->findChild<QPlainTextEdit *>("checklist_input");
+        auto *search = window->findChild<QPushButton *>("checklist_search");
+        auto *rows = window->findChild<QTreeWidget *>("checklist_results");
+        auto *add = window->findChild<QPushButton *>("checklist_attach");
+        auto *evidence = window->findChild<QLabel *>("checklist_evidence");
+        QVERIFY(input && search && rows && add && evidence);
+        input->setPlainText("Счёт №452\nАкт\nДоговор ООО «Восток»\nInvoice Customer North\nСчёт №445");
+        search->click();
+        QTRY_COMPARE(rows->topLevelItemCount(), 5);
+        const QStringList expected{"one.txt", "two.txt", "three.txt", "five.txt", "six.txt"};
+        using document_review::status;
+        for (int i = 0; i < expected.size(); ++i) {
+            auto *row = rows->topLevelItem(i);
+            rows->setCurrentItem(row);
+            QCOMPARE(row->data(0, Qt::UserRole).toInt(), int(i ? status::options : status::found));
+            QCOMPARE(add->isEnabled(), i == 0);
+            QCOMPARE(row->childCount(), 1);
+            QCOMPARE(row->child(0)->text(0), expected.at(i));
+            rows->setCurrentItem(row->child(0));
+            QVERIFY(add->isEnabled());
+            QVERIFY(evidence->text().contains(expected.at(i)));
+        }
+    }
+
     void order_checklist_distinguishes_variants_and_lookalikes() {
         fixture profile;
         const QMap<QString, QByteArray> documents{
@@ -381,6 +427,47 @@ private slots:
         QTRY_COMPARE(documents->topLevelItemCount(), 0);
         QVERIFY(!description->text().contains("9134"));
         QVERIFY(!matches->findChild<QLabel *>("report_evidence")->text().contains("9134"));
+    }
+
+    void reset_year_keeps_the_reviewed_report_selected() {
+        fixture profile;
+        QVERIFY(write_file(profile.root + "/one.txt", "Отчёт за 2020 год\nВыполнены все работы."));
+        QVERIFY(write_file(profile.root + "/two.txt", "Отчёт за 2024 год\nЗадолженность отсутствует."));
+        profile.open();
+        auto &service = *profile.service;
+        QTRY_VERIFY(service.is_ready() && service.files->is_enabled());
+        content_settings selected{true, {profile.root}};
+        selected.features.photos = selected.features.video = false;
+        service.files->configure(file_search_mode::selected, {profile.root}, {}, selected);
+        QTRY_VERIFY_WITH_TIMEOUT(!service.files->indexing_names() && !service.files->indexing_contents() &&
+                                     service.files->analysis_progress().ready == 2,
+                                 15000);
+        service.navigate("organizer");
+        auto *window = profile.window.get();
+        auto *button = window->findChild<QPushButton *>("review_reports");
+        QVERIFY(button && button->isEnabled());
+        button->click();
+        auto *list = window->findChild<QTreeWidget *>("review_documents");
+        auto *year = window->findChild<QSpinBox *>("report_year");
+        auto *correct = window->findChild<QPushButton *>("correct_report_year");
+        auto *reset = window->findChild<QPushButton *>("reset_report_year");
+        auto *evidence = window->findChild<QLabel *>("report_evidence");
+        QVERIFY(list && year && correct && reset && evidence);
+        QTRY_COMPARE(list->topLevelItemCount(), 2);
+        list->setCurrentItem(list->topLevelItem(1));
+        QCOMPARE(list->currentItem()->text(0), "two.txt");
+        QCOMPARE(year->value(), 2024);
+        year->setValue(2019);
+        correct->click();
+        QCOMPARE(list->currentItem()->text(0), "two.txt");
+        QCOMPARE(list->currentItem()->text(1), "2019");
+        QVERIFY(reset->isEnabled());
+        reset->click();
+        QTRY_COMPARE(list->topLevelItemCount(), 2);
+        QCOMPARE(list->currentItem()->text(0), "two.txt");
+        QCOMPARE(year->value(), 2024);
+        QVERIFY(!reset->isEnabled());
+        QVERIFY(evidence->text().contains("Отчёт за 2024"));
     }
 
     void renaming_a_tag_keeps_smart_folder_boundaries() {

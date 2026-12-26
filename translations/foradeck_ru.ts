@@ -9838,10 +9838,6 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Проверить комплект документов</translation>
     </message>
     <message>
-        <source>Paste one file name or document type and number per line. Only the local index is searched.</source>
-        <translation>Вставьте имена файлов или типы и номера документов по одному в строке. Поиск идёт только по локальному индексу.</translation>
-    </message>
-    <message>
         <source>Invoice 452
 Contract 831
 approved terms.pdf</source>
@@ -9884,6 +9880,10 @@ approved terms.pdf</source>
     <message>
         <source>Order 452: contract, invoice and certificate</source>
         <translation>По заказу 452 нужны договор, счёт и акт</translation>
+    </message>
+    <message>
+        <source>Paste one file name, document type or reference per line. A type alone gives candidates to review. Only the local index is searched.</source>
+        <translation>Вставьте по одному имени файла, типу документа или номеру в строке. По одному типу программа предлагает варианты для проверки. Поиск идёт только по локальному индексу.</translation>
     </message>
 </context>
 <context>
