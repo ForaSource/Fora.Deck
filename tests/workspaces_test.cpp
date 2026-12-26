@@ -401,6 +401,17 @@ private slots:
         changed = workspace;
         changed.items.front().requires_ready = true;
         QVERIFY(!runs.can_retry(changed, item.id));
+
+        const auto automatic = runs.prepare(workspace, {application()});
+        QTRY_VERIFY(runs.awaiting_confirmation());
+        QCOMPARE(runs.window_choices().front().windows.size(), 1);
+        QVERIFY(runs.choose_window(automatic, 0, 2));
+        controlled->windows({first, second});
+        const int moves = controlled->placement_count.load();
+        QVERIFY(runs.start(automatic));
+        QTRY_COMPARE(runs.outcome(), workspace_outcome::failed);
+        QCOMPARE(runs.report().front().state, workspace_step_state::skipped);
+        QCOMPARE(controlled->placement_count.load(), moves);
         QCOMPARE(launches, 0);
     }
 

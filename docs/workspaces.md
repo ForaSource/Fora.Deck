@@ -115,8 +115,9 @@ before choosing **Move window**. This option requires exactly one new, distingui
 of a previously verified browser process and the original windows still present. A changed window or destination
 stops the move. Placement is read back independently. This action never reopens links or confirms addresses.
 
-Fora.Deck checks all regular windows, irrespective of focus or order. It polls for session changes every
-100 ms while waiting, but the browser controls when its session is saved. If the browser forwards the request
+Fora.Deck checks all regular windows, irrespective of focus or order. Both the initial check and
+**Verify tabs again** poll session file metadata at 50 ms intervals. Fora.Deck limits repeated reads of
+unchanged files. The browser controls when its session is saved. If the browser forwards the request
 to an existing process, placement waits for both the requested tabs and a unique new desktop window. The
 initial session and desktop window counts must agree. All old windows must remain identifiable. The new
 window must belong to a previously observed browser process with the expected executable, process ID and
@@ -140,11 +141,11 @@ preview. A different manual target has no captured placement. Switching between 
 individual tab choices. Saving two sets for the same browser requires distinct snapshots. Returning from
 review retains the draft and applies subsequent changes to the corresponding capture rows.
 
-Preflight prepares a report before the run starts. Invalid items can be skipped
-after reviewing the report. The coordinator runs one item at a time. It records
-launch acceptance separately from verified window readiness and reports a
-timeout as unverified. Multiple equally suitable windows default to a skip.
-The user can choose a specific eligible window. Before reuse, the coordinator rechecks its handle, process,
+After preflight, the coordinator starts ordinary runs automatically and dispatches one item at a time.
+Invalid resources and ambiguous window matches are skipped with a reason in the report.
+[Recorded actions](automation.md) keep their separate consent and readiness checks.
+The report distinguishes launch acceptance, window readiness and placement.
+Before reusing a unique window, the coordinator rechecks its handle, process,
 executable, title, geometry and maximized state. Opting out of reuse requests a fresh launch and permits
 placement only on a newly identified window. Profiles and custom arguments
 restrict reuse where window identity cannot prove the selected configuration.

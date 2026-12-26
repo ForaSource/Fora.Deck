@@ -1621,49 +1621,68 @@ private slots:
         QVERIFY(!desktop.service->settings.contains(key));
     }
 
-    void workspace_preflight_wraps_warnings() {
-        QTranslator translator;
-        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
-            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
-            qApp->installTranslator(&translator);
-        }
-        TestDesktop desktop;
-        QTRY_VERIFY(desktop.service->is_ready());
-        QTemporaryDir directory;
-        QVERIFY(directory.isValid());
-        workspace_item item;
-        item.kind = workspace_item_kind::file;
-        item.target = directory.filePath("missing.pdf");
-        item.display_name = "Fora.Deck — Research and design — Project notes, diagrams and documentation.pdf";
-        QVERIFY(desktop.service->save_workspace({0, "Research", {item}}));
-        QTRY_COMPARE(desktop.service->catalog().workspaces.size(), 1);
-        QTRY_VERIFY(!desktop.service->saving_catalog());
-        desktop.service->navigate("workspaces");
-        bool reviewed = false;
+    void workspace_progress_separates_launches_waits_and_failures() {
+        int launches = 0;
+        auto coordinator = std::make_unique<WorkspaceCoordinator>(
+            std::make_unique<FakeBackend>(workspace_desktop{}), [&](const auto &...) { return ++launches; },
+            [](const auto &) { return true; });
+        TestDesktop desktop(std::move(coordinator));
+        auto &service = *desktop.service;
+        auto &runs = service.workspace_runs();
+        QTRY_VERIFY(service.is_ready());
+        app_record program;
+        program.name = "Editor";
+        program.path = desktop.application_file("editor");
+        QVERIFY(!program.path.isEmpty());
+        QVERIFY(service.save_application(program));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        workspace_item editor;
+        editor.application_id = service.catalog().applications.front().id;
+        workspace_item missing;
+        missing.kind = workspace_item_kind::file;
+        missing.target = program.path + ".missing";
+        workspace_item link;
+        link.kind = workspace_item_kind::url;
+        link.target = "https://example.org/";
+        auto disabled = link;
+        disabled.enabled = false;
+        QVERIFY(service.save_workspace({0, "Research", {link, editor, link, missing, disabled}}));
+        QTRY_COMPARE(service.catalog().workspaces.size(), 1);
+        QTRY_VERIFY(!service.saving_catalog());
+        service.navigate("workspaces");
+        auto *bar = desktop.window->findChild<QProgressBar *>("workspace_progress");
+        auto *percent = desktop.window->findChild<QLabel *>("workspace_progress_percent");
+        auto *count = desktop.window->findChild<QLabel *>("workspace_progress_count");
+        QVERIFY(bar && percent && count);
         QTimer prompt;
         connect(&prompt, &QTimer::timeout, &prompt, [&] {
-            auto *dialog = desktop.window->findChild<QDialog *>("workspace_preflight");
-            if (!dialog || !dialog->isVisible())
-                return;
-            prompt.stop();
-            const auto close = qScopeGuard([dialog] { dialog->reject(); });
-            auto *warning = dialog->findChild<QLabel *>("workspace_warning");
-            auto *buttons = dialog->findChild<QDialogButtonBox *>();
-            auto *area = dialog->findChild<QScrollArea *>();
-            QVERIFY(warning && buttons && area);
-            QVERIFY(warning->wordWrap() && warning->text().startsWith(item.display_name));
-            QVERIFY(warning->height() >= warning->heightForWidth(warning->width()));
-            QVERIFY(warning->height() > warning->fontMetrics().height());
-            QVERIFY(dialog->rect().contains(buttons->geometry()));
-            capture_widget(dialog, "workspace-warning.png");
-            QCOMPARE(area->verticalScrollBar()->maximum(), 0);
-            QVERIFY(area->viewport()->rect().contains(warning->mapTo(area->viewport(), warning->rect().bottomRight())));
-            reviewed = true;
+            if (auto *dialog = desktop.window->findChild<QDialog *>("workspace_preflight")) {
+                dialog->reject();
+                QFAIL("A missing file must not block other resources.");
+            }
         });
         prompt.start(25);
-        QVERIFY(desktop.service->prepare_workspace(desktop.service->catalog().workspaces.front().id));
-        QTRY_VERIFY(reviewed);
-        QTRY_COMPARE(desktop.service->workspace_runs().outcome(), workspace_outcome::cancelled);
+        QVERIFY(service.prepare_workspace(service.catalog().workspaces.front().id));
+        QTRY_COMPARE(launches, 1);
+        QCOMPARE(bar->maximum(), 4);
+        QCOMPARE(bar->value(), 1);
+        QCOMPARE(count->text(), "1 of 4 launched");
+        QCOMPARE(percent->text(), "25%");
+        QCOMPARE(bar->accessibleDescription(), "Launched 1, Waiting 1, Queued 1, Launch failed 1");
+        capture_widget(bar->parentWidget(), "workspace-progress-mixed.png");
+        runs.launch_finished({1, "workspace_launch", operation_state::completed, {}}, 0);
+        QTRY_COMPARE(runs.outcome(), workspace_outcome::partial);
+        QCOMPARE(runs.report()[3].state, workspace_step_state::skipped);
+        QVERIFY(runs.report()[3].detail.contains("missing"));
+        QCOMPARE(percent->text(), "75%");
+        QCOMPARE(bar->accessibleDescription(), "Launched 3, Waiting 0, Queued 0, Launch failed 1");
+
+        QVERIFY(service.prepare_workspace(service.catalog().workspaces.front().id));
+        QTRY_COMPARE(launches, 2);
+        runs.cancel();
+        QCOMPARE(percent->text(), "25%");
+        QVERIFY(bar->accessibleDescription().contains("Cancelled 2"));
+        QVERIFY(bar->accessibleDescription().contains("Launch failed 1"));
     }
 
     void workspace_lists_fit_a_full_row_at_large_text_sizes() {
@@ -2031,8 +2050,6 @@ private slots:
         if (warm)
             controlled->windows({old});
         auto &runs = desktop.service->workspace_runs();
-        bool reviewed = false;
-        bool themed = false, restored = false;
         auto *presentation = desktop.service->findChild<PluginPresentation *>();
         if (quick && warm) {
             QVERIFY(presentation);
@@ -2041,7 +2058,7 @@ private slots:
                                       {"text", "#f3ecfa"},
                                       {"accent", "#bc94eb"},
                                       {"accentText", "#251535"}};
-            const QJsonObject surfaces{{"popups", QJsonObject{{"palette", palette}}}};
+            const QJsonObject surfaces{{"main", QJsonObject{{"palette", palette}}}};
             QVERIFY(
                 presentation->publish("custom", "ui.themes.publish", {{"theme", QJsonObject{{"surfaces", surfaces}}}})
                     .contains("result"));
@@ -2050,21 +2067,12 @@ private slots:
         }
         QTimer prompt;
         connect(&prompt, &QTimer::timeout, &prompt, [&] {
-            auto *dialog = desktop.window->findChild<QDialog *>("workspace_preflight");
-            if (!dialog || !dialog->isVisible())
-                return;
-            prompt.stop();
-            auto *choice = dialog->findChild<QComboBox *>("workspace_target");
-            reviewed = choice && choice->currentData().toInt() == 1;
-            capture_widget(dialog, quick ? "workspace-preflight-themed.png" : "workspace-preflight.png");
-            if (quick && warm) {
-                themed = dialog->property("foradeckPluginCaptionColor").value<QColor>() == QColor("#1c1526");
-                presentation->remove("custom");
-                restored = !dialog->property("foradeckPluginCaptionColor").isValid();
+            if (auto *dialog = desktop.window->findChild<QDialog *>("workspace_preflight")) {
+                dialog->reject();
+                QFAIL("A running browser must not require a separate launch confirmation.");
             }
-            dialog->accept();
         });
-        prompt.start(30);
+        prompt.start(25);
         if (quick) {
             desktop.window->show_overlay();
             QWidget *overlay = nullptr;
@@ -2083,14 +2091,23 @@ private slots:
             run->click();
         }
         QTRY_COMPARE(launches, 1);
-        QCOMPARE(reviewed, warm);
-        if (quick && warm)
-            QVERIFY(themed && restored);
+        auto *bar = desktop.window->findChild<QProgressBar *>("workspace_progress");
+        auto *percent = desktop.window->findChild<QLabel *>("workspace_progress_percent");
+        QVERIFY(bar && percent);
+        if (quick && warm) {
+            QTRY_COMPARE(PluginPresentation::widget_palette(*bar).value("accent").toString(), "#bc94eb");
+            capture_widget(bar->parentWidget(), "workspace-progress-themed.png");
+            presentation->remove("custom");
+            QTRY_VERIFY(PluginPresentation::widget_palette(*bar).isEmpty());
+        }
         QCOMPARE(runs.workspace_id(), desktop.service->catalog().workspaces.front().id);
         controlled->windows(warm ? QVector<workspace_window>{added, old} : QVector<workspace_window>{added});
         runs.launch_finished({1, "workspace_launch", operation_state::completed, {}}, warm ? 43 : added.pid);
         if (locked) {
             QTRY_COMPARE(runs.outcome(), workspace_outcome::partial);
+            QCOMPARE(percent->text(), "0%");
+            QVERIFY(bar->accessibleDescription().contains(QCoreApplication::translate("Workspaces", "Not verified") +
+                                                          " 1"));
             auto *place = desktop.window->findChild<QPushButton *>("workspace_review_placement");
             QVERIFY(place && place->isVisible() && place->isEnabled());
             bool previewed = false;
@@ -2123,7 +2140,8 @@ private slots:
         QVERIFY(runs.report().front().opened);
         QCOMPARE(runs.report().front().placement_verified, !warm);
         QCOMPARE(runs.outcome(), workspace_outcome::none);
-        auto *bar = desktop.window->findChild<QProgressBar *>("workspace_progress");
+        QCOMPARE(percent->text(), "0%");
+        QVERIFY(bar->accessibleDescription().contains(QCoreApplication::translate("Workspaces", "Waiting") + " 1"));
         auto *status = desktop.window->findChild<QLabel *>("workspace_progress_status");
         auto *tabs = desktop.window->findChild<QTabWidget *>("workspaces_tabs");
         QVERIFY(bar && status && tabs && tabs->currentWidget());
@@ -2168,6 +2186,7 @@ private slots:
         QVERIFY(runs.report().front().placement_verified);
         QVERIFY(report->topLevelItem(0)->text(1).contains("3/3"));
         QCOMPARE(bar->value(), 1);
+        QCOMPARE(percent->text(), "100%");
         QCOMPARE(status->text(), QCoreApplication::translate("Workspaces", "Workspace run finished"));
         QVERIFY(!cancel->isVisible());
         QCOMPARE(controlled->snapshot().windows.first().frame, QRect(-1920, 30, 960, 1000));
@@ -2217,13 +2236,12 @@ private slots:
         auto *status = desktop.window->findChild<QLabel *>("workspace_progress_status");
         QVERIFY(bar && count && status);
         QTRY_VERIFY(bar->isVisible());
-        QCOMPARE(bar->height(), 8);
+        QCOMPARE(bar->height(), appearance::scaled(desktop.service->settings, 12));
         QVERIFY(!bar->isTextVisible());
-        QTRY_COMPARE(bar->value(), 1);
-        QCOMPARE(bar->maximum(), 1);
-        QCOMPARE(count->text(), QString("1 / 1 steps processed"));
-        QTRY_COMPARE(status->text(), QString("Workspace failed"));
-        QCOMPARE(bar->accessibleDescription(), status->text());
+        QTRY_COMPARE(bar->value(), 0);
+        QVERIFY(!count->isVisible());
+        QTRY_COMPARE(status->text(), QString("All resources are disabled"));
+        QCOMPARE(bar->accessibleDescription(), "Launched 0, Waiting 0, Queued 0, Launch failed 0");
         capture_widget(desktop.window.get(), "workspace-launch-report.png");
 
         auto *tabs = desktop.window->findChild<QTabWidget *>("workspaces_tabs");

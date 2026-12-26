@@ -310,54 +310,17 @@ quint64 WorkspaceCoordinator::prepare(workspace_record workspace, QVector<app_re
             set_capabilities(result.first);
             if (id != generation || phase != Phase::preflight)
                 return;
-            QStringList warnings;
-            for (qsizetype position = 0; position < entries.size(); ++position) {
-                const auto &entry = entries[position];
-                if (!entry.item.enabled)
-                    continue;
-                QString reason = entry.issue;
-                bool browser_running = false;
-                if (reason.isEmpty() && entry.app && entry.item.reuse_existing) {
-                    const auto matches = workspace_matching_windows(result.first, entry.executable).size();
-                    if (matches && entry.can_reuse && entry.ambiguous_configuration)
-                        reason = QCoreApplication::translate(
-                            "Workspaces", "The existing window matches several launch configurations. Turn off reuse "
-                                          "to request a fresh launch.");
-                    else if (entry.can_reuse && matches > 1)
-                        reason = QCoreApplication::translate(
-                            "Workspaces",
-                            "Several windows match. This resource will be skipped while the match is ambiguous.");
-                    else if (matches && !entry.can_reuse && !entry.browser_family.isEmpty())
-                        browser_running = true;
-                    else if (matches && !entry.can_reuse)
-                        reason = QCoreApplication::translate("Workspaces",
-                                                             "Existing windows cannot be reused with these launch "
-                                                             "options. A fresh launch will be requested.");
+            // Report known failures even if an earlier resource is still waiting for its window.
+            for (qsizetype i = 0; i < entries.size(); ++i) {
+                if (!entries[i].issue.isEmpty()) {
+                    steps[i].state = workspace_step_state::skipped;
+                    steps[i].detail = entries[i].issue;
                 }
-                if (reason.isEmpty() && entry.item.placement) {
-                    if (!capabilities.can_place)
-                        reason = capabilities.limitation.isEmpty()
-                                     ? QCoreApplication::translate("Workspaces", "Window placement is unavailable.")
-                                     : capabilities.limitation;
-                    else if (entry.executable.isEmpty())
-                        reason = QCoreApplication::translate(
-                            "Workspaces", "Window identity cannot be verified for this launch configuration.");
-                    else if (const auto *monitor =
-                                 workspace_find_monitor(entry.item.placement->monitor_id, capabilities.monitors);
-                             !monitor || (!entry.item.placement->monitor_id.isEmpty() &&
-                                          monitor->id != entry.item.placement->monitor_id))
-                        reason = QCoreApplication::translate(
-                            "Workspaces", "Saved monitor unavailable. The primary monitor will be used if available.");
-                }
-                if (reason.isEmpty() && browser_running)
-                    reason = QCoreApplication::translate("Workspaces", "The browser may use an existing window.");
-                if (!reason.isEmpty())
-                    warnings.append(steps[position].label + " — " + reason);
             }
             phase = Phase::confirm;
             emit changed();
             if (id == generation && awaiting_confirmation())
-                emit preflight_ready(id, warnings);
+                emit preflight_ready(id);
         });
     return id;
 }
@@ -426,7 +389,16 @@ bool WorkspaceCoordinator::choose_window(const quint64 id, const qsizetype step,
     if (entry.candidates.isEmpty() || !entry.issue.isEmpty())
         return false;
     if (choice == 0) {
-        entry.issue = QCoreApplication::translate("Workspaces", "Skipped during preflight.");
+        entry.issue =
+            entry.ambiguous_configuration
+                ? QCoreApplication::translate("Workspaces", "The existing window matches several launch "
+                                                            "configurations. Turn off reuse to request a fresh launch.")
+            : entry.candidates.size() > 1
+                ? QCoreApplication::translate("Workspaces",
+                                              "Several windows match. Turn off reuse to request a fresh launch.")
+                : QCoreApplication::translate("Workspaces", "Skipped during preflight.");
+        steps[step].state = workspace_step_state::skipped;
+        steps[step].detail = entry.issue;
     } else if (choice == 1 && entry.allow_fresh && !entry.item.condition) {
         entry.launch_fresh = true;
     } else if (choice >= 2 && choice - 2 < entry.candidates.size() && !entry.ambiguous_configuration &&
@@ -574,6 +546,21 @@ void WorkspaceCoordinator::next() {
 void WorkspaceCoordinator::resolve_app(workspace_desktop desktop) {
     const auto &entry = entries[index];
     previous_windows = workspace_matching_windows(desktop, entry.executable);
+    const auto should_reuse = entry.item.reuse_existing && entry.can_reuse && !entry.launch_fresh;
+    if (should_reuse && entry.ambiguous_configuration && !previous_windows.isEmpty()) {
+        complete_step(workspace_step_state::skipped,
+                      QCoreApplication::translate("Workspaces",
+                                                  "The existing window matches several launch configurations. Turn "
+                                                  "off reuse to request a fresh launch."));
+        return;
+    }
+    // A window selected by uniqueness must still be the only match at dispatch.
+    if (should_reuse && previous_windows.size() > 1 && (!entry.chosen || entry.candidates.size() == 1)) {
+        complete_step(workspace_step_state::skipped,
+                      QCoreApplication::translate("Workspaces",
+                                                  "Several windows match. Turn off reuse to request a fresh launch."));
+        return;
+    }
     if (entry.chosen) {
         const auto chosen = std::ranges::find_if(previous_windows, [&](const auto &window) {
             return same_workspace_window(window, *entry.chosen) && window.title == entry.chosen->title &&
@@ -584,20 +571,6 @@ void WorkspaceCoordinator::resolve_app(workspace_desktop desktop) {
                           QCoreApplication::translate("Workspaces", "The chosen window changed. Review it again."));
         else
             use_window(*chosen, desktop, true);
-        return;
-    }
-    const auto should_reuse = entry.item.reuse_existing && entry.can_reuse && !entry.launch_fresh;
-    if (should_reuse && entry.ambiguous_configuration && !previous_windows.isEmpty()) {
-        complete_step(workspace_step_state::skipped,
-                      QCoreApplication::translate("Workspaces",
-                                                  "The existing window matches several launch configurations. Turn "
-                                                  "off reuse to request a fresh launch."));
-        return;
-    }
-    if (should_reuse && previous_windows.size() > 1) {
-        complete_step(workspace_step_state::skipped,
-                      QCoreApplication::translate("Workspaces",
-                                                  "Several windows match. Turn off reuse to request a fresh launch."));
         return;
     }
     if (should_reuse && previous_windows.size() == 1) {
@@ -1053,7 +1026,12 @@ void WorkspaceCoordinator::check_browser_tabs(BrowserCheck check) {
                     emit changed();
             }
             if (!complete && !expired) {
-                const auto delay = static_cast<int>(qMin<qint64>(100, check.deadline.remainingTime()));
+                // Once a partial count is reported, only a new session read can improve it.
+                // Keep polling metadata without enumerating desktop windows for the same count.
+                if (reliable)
+                    check.matches.reset();
+                constexpr int tab_poll_ms = 50;
+                const auto delay = static_cast<int>(qMin<qint64>(tab_poll_ms, check.deadline.remainingTime()));
                 QTimer::singleShot(delay, this, [this, check = std::move(check)] { check_browser_tabs(check); });
                 return;
             }
@@ -1432,7 +1410,7 @@ void WorkspaceCoordinator::cancel() {
         return;
     for (qsizetype position = index; position < steps.size(); ++position) {
         auto &step = steps[position];
-        if (step.state != workspace_step_state::disabled) {
+        if (step.state != workspace_step_state::disabled && step.state != workspace_step_state::skipped) {
             step.state = workspace_step_state::cancelled;
             step.detail = QCoreApplication::translate("Workspaces", "Run cancelled. Open applications stay open.");
         }

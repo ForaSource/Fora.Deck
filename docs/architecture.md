@@ -28,7 +28,7 @@ Startup resolves the installed profile directory from the same platform path as 
 | [`ProfileSchema`](../src/ProfileSchema.h), [`ProfileBackup`](../src/ProfileBackup.h), [`ProfileSettings`](../src/ProfileSettings.h) | Schema validation/migration and profile backup, recovery and settings handling. |
 | [`SearchQuery`](../src/SearchQuery.h), [`LaunchIdentity`](../src/LaunchIdentity.h), [`LaunchArguments`](../src/LaunchArguments.h) | Shared search matching and launch identity/argument rules. |
 | [`DesktopService`](../desktop/DesktopService.h) | Qt-facing coordination, operation state, settings, selection, scenarios and signals consumed by the UI. |
-| [`WorkspaceCoordinator`](../desktop/WorkspaceCoordinator.h) | Preflight, confirmation, serial execution, and cancellation. A dedicated executor queries the native window backend and verifies placement. |
+| [`WorkspaceCoordinator`](../desktop/WorkspaceCoordinator.h) | Preflight, serial execution, readiness checks and cancellation. A dedicated executor queries the native window backend and verifies placement. |
 | [Recording and playback](../desktop/workspace_automation.h) | Workspace dependencies, explicit local consent, session startup and access to [native controls](../desktop/workspace_action.h). |
 | [`SystemMonitor`](../desktop/system_monitor.h) | Presents whole-system samples from Heartbeat, handles time-limited history and verifies window targets. |
 | [`AiService`](../desktop/ai_service.h) | Routes connected requests through the [tool registry](../src/AssistantTools.cpp), desktop operations and existing catalog transactions. |

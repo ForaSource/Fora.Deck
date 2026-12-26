@@ -124,7 +124,7 @@ public:
 signals:
     void capabilities_changed();
     void capture_ready(quint64 id, const QVector<workspace_capture_candidate> &candidates);
-    void preflight_ready(quint64 id, const QStringList &warnings);
+    void preflight_ready(quint64 id);
     void readiness_requested(quint64 id, const QString &client, int timeout_seconds);
     void started(quint64 id);
     void changed();

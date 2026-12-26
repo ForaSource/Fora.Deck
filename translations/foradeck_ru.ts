@@ -8470,22 +8470,6 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Выберите отдельный снимок вкладок для каждого окна.</translation>
     </message>
     <message>
-        <source>Check the project before reusing a window. A fresh launch may still use the existing instance.</source>
-        <translation>Перед выбором окна проверьте проект. Даже при новом запуске программа может использовать уже открытый экземпляр.</translation>
-    </message>
-    <message>
-        <source>The browser is already running. A new window may duplicate open tabs.</source>
-        <translation>Браузер уже работает. В новом окне могут повториться открытые вкладки.</translation>
-    </message>
-    <message>
-        <source>Skip this resource</source>
-        <translation>Пропустить этот ресурс</translation>
-    </message>
-    <message>
-        <source>Request a fresh launch</source>
-        <translation>Запросить новый запуск</translation>
-    </message>
-    <message>
         <source>Retry resource</source>
         <translation>Повторить шаг</translation>
     </message>
@@ -8994,24 +8978,8 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Существующее окно подходит нескольким конфигурациям запуска. Отключите повторное использование окон, чтобы запросить новый запуск.</translation>
     </message>
     <message>
-        <source>Several windows match. This resource will be skipped while the match is ambiguous.</source>
-        <translation>Найдено несколько подходящих окон. Ресурс будет пропущен, пока совпадение неоднозначно.</translation>
-    </message>
-    <message>
-        <source>Existing windows cannot be reused with these launch options. A fresh launch will be requested.</source>
-        <translation>С этими параметрами нельзя использовать существующие окна. Будет запрошен новый запуск.</translation>
-    </message>
-    <message>
         <source>Window placement is unavailable.</source>
         <translation>Размещение окон недоступно.</translation>
-    </message>
-    <message>
-        <source>Window identity cannot be verified for this launch configuration.</source>
-        <translation>Для этой конфигурации запуска не удалось подтвердить принадлежность окна.</translation>
-    </message>
-    <message>
-        <source>Saved monitor unavailable. The primary monitor will be used if available.</source>
-        <translation>Сохранённый монитор недоступен. При наличии будет выбран основной монитор.</translation>
     </message>
     <message>
         <source>The system accepted the request. Opening remains unconfirmed.</source>
@@ -9083,7 +9051,7 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
     </message>
     <message>
         <source>Pending</source>
-        <translation>Ожидает</translation>
+        <translation>В очереди</translation>
     </message>
     <message>
         <source>Disabled</source>
@@ -9326,20 +9294,12 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Выберите не более %1 окон.</translation>
     </message>
     <message>
-        <source>Workspace preflight</source>
-        <translation>Проверка пространства</translation>
-    </message>
-    <message>
         <source>The browser may use an existing window.</source>
         <translation>Браузер может использовать уже открытое окно.</translation>
     </message>
     <message>
         <source>New browser window found. Review it before moving it.</source>
         <translation>Найдено новое окно браузера. Проверьте его перед перемещением.</translation>
-    </message>
-    <message>
-        <source>Warnings</source>
-        <translation>Предупреждения</translation>
     </message>
     <message>
         <source>Run workspace</source>
@@ -9394,12 +9354,36 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Последний запуск среди всех пространств</translation>
     </message>
     <message>
-        <source>Workspace steps processed</source>
-        <translation>Обработанные шаги запуска</translation>
+        <source>Resources launched</source>
+        <translation>Запущенные ресурсы</translation>
     </message>
     <message>
-        <source>%1 / %2 steps processed</source>
-        <translation>Обработано шагов: %1 из %2</translation>
+        <source>%1 of %2 launched</source>
+        <translation>Запущено %1 из %2</translation>
+    </message>
+    <message>
+        <source>All resources are disabled</source>
+        <translation>Все ресурсы отключены</translation>
+    </message>
+    <message>
+        <source>Launched</source>
+        <translation>Запущено</translation>
+    </message>
+    <message>
+        <source>Waiting</source>
+        <translation>В ожидании</translation>
+    </message>
+    <message>
+        <source>Queued</source>
+        <translation>В очереди</translation>
+    </message>
+    <message>
+        <source>Launch failed</source>
+        <translation>Не удалось запустить</translation>
+    </message>
+    <message>
+        <source>Not verified</source>
+        <translation>Не подтверждено</translation>
     </message>
     <message>
         <source>Details</source>

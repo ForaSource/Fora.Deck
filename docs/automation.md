@@ -72,7 +72,8 @@ runs. Only one workspace can be selected. To revoke it, choose **Stop running at
 The trigger is the initial background start of Fora.Deck. It records an attempt for the
 login session before starting, so another background invocation cannot silently retry it.
 If the operating system provides a boot identifier without a session identifier, the
-attempt is limited to once per boot. Ambiguous windows and manual checks still need you.
+attempt is limited to once per boot. If several windows match the client, Fora.Deck skips it
+and blocks its dependent resources. Manual checks still require your confirmation.
 Review and approve again after changing the workspace or its launch configuration.
 Upgrading a profile never enables a new workspace to run at login.
 

@@ -339,7 +339,7 @@ An optional [AI connection](assistant.md) can explain a completed report or prop
 If you used launch scenarios in an earlier version, see [what moves to Workspaces](profile.md#upgrading-launch-scenarios).
 
 In quick search, enter `@` to list workspaces or type a name after it, for example `@fora`. Select a result
-and press **Enter** to open Workspaces and run the same preflight and launch as **Run workspace**.
+and press **Enter** to run it and see its progress in Workspaces.
 With no saved workspaces, press **Enter** on **New workspace** to open the editor. An empty library still
 supports files, folders and links. **Add file to library** in the application picker lets you add an executable.
 
@@ -379,25 +379,36 @@ Tabs with only a web address for the favicon, or with an unusable image, show th
 Check the window and the tabs you want to reopen. Clearing a window keeps its tab choices available if you check it again.
 The workspace saves selected HTTP(S) links in the preview order, along with any captured window placement.
 
-Select a saved workspace and choose **Run workspace**. Review any preflight warnings and confirm.
-**Last run across workspaces** shows the name of the workspace that ran and each resource's outcome, including a missing
-target, an accepted open request, a reused window or verified positioning. The report stays visible when you select a
-different workspace. Progress counts the steps that Fora.Deck has processed. When the system accepts an open request
-for a file, folder or link, the actual opening remains unconfirmed. Check the per-resource status for failures and
-for any windows that Fora.Deck could verify.
-When a browser is added as an **Application**, it can open a link in an existing window. In that case
-**Open request accepted** reports that the browser launch was accepted. Use a **Browser set** to check
-the requested addresses separately.
+Select a saved workspace and choose **Run workspace**. Fora.Deck checks the resources and starts automatically.
+If a resource is missing or several windows qualify for reuse, Fora.Deck skips that resource and explains
+why in the report. [Recorded actions](automation.md) still require your approval.
+
+To request a fresh launch, edit the application resource, open **Launch and window options** and clear
+**Reuse existing window when identity is verified**. A browser set always requests a fresh launch, even
+when the browser is running. Disable the set before running if you want to avoid reopening its tabs.
+
+**Last run across workspaces** shows the percentage of enabled resources launched. Each browser set
+counts as one resource. With two of four resources launched, the bar shows 50% even if the run has ended.
+
+- **Launched** counts successful launch requests and reused windows. Reviewing the position of an
+  already launched window leaves this count unchanged. A regular browser set counts as launched
+  once all its requested addresses are verified.
+- **Waiting** includes resources currently opening or awaiting verification. **Queued** resources
+  have yet to start.
+- **Launch failed** includes resources that could not launch or had to be skipped. **Not verified** and
+  **Cancelled** appear separately when applicable.
+
+The report stays visible when you select a different workspace.
+**Cancel run** stops pending work, including late tab checks, and leaves opened applications running.
+
+**Open request accepted** means the system accepted the request. Opening a file, folder or link can
+still fail. A browser added as an **Application** can open a link in an existing window. Use a
+**Browser set** to check the requested addresses separately.
 Drag the right edge of **Resource**, **Status** or **Details** to resize that column in the report.
 For a regular browser set, **Checking tabs** waits in the background for a fresh local session snapshot.
 **Addresses: 2/3** means two of three requested addresses were verified in one new window. A redirect can change
 the third address before the snapshot is written. **Tabs not verified** means there was insufficient evidence.
 **Position not verified** concerns the saved window position. Private tabs are not checked.
-
-Before reusing an existing window, check its title, size and position. When several windows match, the default is
-**Skip this resource**. Choose a specific verified window or **Request a fresh launch** where available. For an
-already running browser, skip a set if those tabs are already open. **Cancel run** stops pending work, including
-late tab checks, and leaves opened applications running.
 
 Select a row in **Last run across workspaces** to **Edit resource** in its original workspace. **Retry resource**
 runs just that step when it is safe to do so. The step must be unchanged, skipped, refused or cancelled without
