@@ -1680,8 +1680,6 @@ QWidget *SystemMonitor::create_page(QWidget *parent, const ui_context *context) 
         return state->panel;
     auto *contents = new State::Panel(*state, parent, context);
     auto *page = ui_helpers::scroll(contents);
-    contents->setAutoFillBackground(false);
-    page->viewport()->setAutoFillBackground(false);
     page->setParent(parent);
     page->setFocusPolicy(Qt::NoFocus);
     connect(qApp, &QApplication::focusChanged, page, [page, contents](QWidget *, QWidget *current) {

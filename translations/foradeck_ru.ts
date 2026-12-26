@@ -2658,6 +2658,14 @@
         <translation>В этом сеансе ошибки операций не зафиксированы.</translation>
     </message>
     <message>
+        <source>No application issues to display.</source>
+        <translation>В списке нет приложений с ошибками.</translation>
+    </message>
+    <message>
+        <source>Scan results will appear here.</source>
+        <translation>Здесь появятся результаты сканирования.</translation>
+    </message>
+    <message>
         <source>Last operation error this session: %1</source>
         <translation>Последняя ошибка операции в этом сеансе: %1</translation>
     </message>

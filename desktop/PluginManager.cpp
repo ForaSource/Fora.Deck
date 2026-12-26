@@ -88,17 +88,8 @@ QLabel *market_badge() {
 }
 
 QLabel *plugin_icon(const QString &name, int size, const QImage &image = {}) {
-    auto *icon = new QLabel;
+    auto *icon = ui_helpers::icon_badge(name, size, image);
     icon->setObjectName("plugin_icon");
-    icon->setAlignment(Qt::AlignCenter);
-    icon->setFixedSize(size, size);
-    const int glyph = size * 3 / 5;
-    if (image.isNull()) {
-        icon->setProperty("accent_icon", name);
-        icon->setPixmap(appearance::icon(name, icon->palette().color(QPalette::Link)).pixmap(glyph, glyph));
-    } else {
-        icon->setPixmap(QIcon(QPixmap::fromImage(image)).pixmap(QSize(glyph, glyph), icon->devicePixelRatioF()));
-    }
     return icon;
 }
 
@@ -319,7 +310,6 @@ void show_authoring_tools(DesktopService &service, QWidget *parent) {
     }
     auto *area = ui_helpers::scroll(body);
     area->setObjectName("plugin_authoring_content");
-    body->setAutoFillBackground(false);
     layout->addWidget(area, 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);

@@ -111,7 +111,7 @@ void show_catalog_review(const ui_context &context) {
     auto *tools = new QHBoxLayout;
     auto *all = button(QCoreApplication::translate("Fora.Deck", "Select all"));
     auto *none = button(QCoreApplication::translate("Fora.Deck", "Clear selection"));
-    auto *count = label({});
+    auto *count = label({}, "muted");
     tools->addWidget(all);
     tools->addWidget(none);
     tools->addWidget(count, 1);
@@ -183,6 +183,7 @@ void show_catalog_review(const ui_context &context) {
     layout->addWidget(table, 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     auto *confirm = buttons->button(QDialogButtonBox::Ok);
+    confirm->setProperty(removal ? "danger" : "primary", true);
     auto *cancel = buttons->button(QDialogButtonBox::Cancel);
     const auto update_count = [=] {
         int selected = 0;

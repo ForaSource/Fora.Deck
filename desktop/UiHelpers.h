@@ -8,6 +8,7 @@
 #include <QDragEnterEvent>
 #include <QEvent>
 #include <QFrame>
+#include <QImage>
 #include <QLabel>
 #include <QMessageBox>
 #include <QMimeData>
@@ -436,6 +437,22 @@ inline QLabel *label(const QString &text, const char *const property = nullptr) 
         result->setProperty(property, true);
     return result;
 }
+
+inline QLabel *icon_badge(const QString &name, int size, const QImage &image = {}) {
+    auto *icon = new QLabel;
+    icon->setProperty("icon_badge", true);
+    icon->setAlignment(Qt::AlignCenter);
+    icon->setFixedSize(size, size);
+    const int glyph = size * 3 / 5;
+    if (image.isNull()) {
+        icon->setProperty("accent_icon", name);
+        icon->setPixmap(appearance::icon(name, icon->palette().color(QPalette::Link)).pixmap(glyph, glyph));
+    } else {
+        icon->setPixmap(QIcon(QPixmap::fromImage(image)).pixmap(QSize(glyph, glyph), icon->devicePixelRatioF()));
+    }
+    return icon;
+}
+
 inline QVBoxLayout *settings_layout(QWidget *page, const QString &title) {
     auto *layout = new QVBoxLayout(page);
     layout->setContentsMargins(20, 14, 20, 18);
@@ -505,6 +522,9 @@ inline QScrollArea *scroll(QWidget *const contents) {
     result->setWidgetResizable(true);
     result->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     result->setWidget(contents);
+    // setWidget enables automatic filling with the shell color, even inside a dialog or a card.
+    result->viewport()->setAutoFillBackground(false);
+    contents->setAutoFillBackground(false);
     return result;
 }
 inline void field(QVBoxLayout *const layout, const QString &name, QWidget *const control) {

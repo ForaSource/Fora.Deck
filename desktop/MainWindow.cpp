@@ -261,8 +261,6 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
     int plugins_index = -1;
     if (plugin_manager) {
         auto *plugins = scroll(plugin_manager->create_page(pages));
-        // QScrollArea enables auto-fill on its child, masking the themed workspace around the panels.
-        plugins->widget()->setAutoFillBackground(false);
         plugins_index = pages->addWidget(plugins);
         plugin_page = new PluginPageView;
         pages->addWidget(plugin_page);
@@ -1107,7 +1105,7 @@ void MainWindow::show_tutorial() {
     });
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "A quick tour of Fora.Deck"));
-    prepare_dialog(dialog, context, {640, 384}, {420, 320});
+    prepare_dialog(dialog, context, {640, 448}, {420, 320});
     auto *root = new QVBoxLayout(dialog);
     root->setContentsMargins(24, 20, 24, 20);
     root->setSpacing(16);
@@ -1201,8 +1199,6 @@ void MainWindow::show_tutorial() {
         layout->addWidget(divider);
         layout->addWidget(label(topic[3], "subheading"));
         auto *page = ui_helpers::scroll(contents);
-        page->viewport()->setAutoFillBackground(false);
-        contents->setAutoFillBackground(false);
         pages->addWidget(page);
     }
     bar->setRange(0, pages->count());

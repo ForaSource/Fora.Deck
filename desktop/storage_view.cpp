@@ -962,6 +962,5 @@ QWidget *storage_view(DesktopService &service, QWidget *parent) {
     auto *page = new StorageView(service);
     auto *area = ui_helpers::scroll(page);
     area->setParent(parent);
-    page->setAutoFillBackground(false);
     return area;
 }

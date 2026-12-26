@@ -131,7 +131,6 @@ QScrollArea *workspace_panel(QWidget *page) {
     auto *area = ui_helpers::scroll(page);
     area->setFrameShape(QFrame::NoFrame);
     area->setFocusPolicy(Qt::NoFocus);
-    page->setAutoFillBackground(false);
     const auto reveal = [=](QWidget *current) {
         if (!current || !current->isVisible() || !page->isAncestorOf(current))
             return;

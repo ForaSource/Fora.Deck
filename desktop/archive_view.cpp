@@ -1304,6 +1304,5 @@ QWidget *archive_view(DesktopService &service, QWidget *parent) {
     auto *contents = new ArchiveView(service, parent);
     auto *area = ui_helpers::scroll(contents);
     area->setParent(parent);
-    contents->setAutoFillBackground(false);
     return area;
 }

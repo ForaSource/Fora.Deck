@@ -593,11 +593,18 @@ void show_library_health(const ui_context &context) {
     table->setSelectionMode(QAbstractItemView::SingleSelection);
     table->verticalHeader()->hide();
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    auto *empty = label(QCoreApplication::translate("Fora.Deck", "No application issues to display."), "muted");
+    empty->setAlignment(Qt::AlignCenter);
+    empty->setAttribute(Qt::WA_TransparentForMouseEvents);
+    auto *empty_layout = new QVBoxLayout(table->viewport());
+    empty_layout->addWidget(empty);
     auto *files = new QPlainTextEdit;
     files->setReadOnly(true);
     files->setAccessibleName(QCoreApplication::translate("Fora.Deck", "File index diagnostics"));
     auto *report = new QPlainTextEdit;
     report->setReadOnly(true);
+    report->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Scan report"));
+    report->setPlaceholderText(QCoreApplication::translate("Fora.Deck", "Scan results will appear here."));
     tabs->addTab(table, QCoreApplication::translate("Fora.Deck", "Applications"));
     tabs->addTab(files, QCoreApplication::translate("Fora.Deck", "File index diagnostics"));
     tabs->addTab(report, QCoreApplication::translate("Fora.Deck", "Scan report"));
@@ -616,7 +623,6 @@ void show_library_health(const ui_context &context) {
     auto *area = scroll(contents);
     area->setFrameShape(QFrame::NoFrame);
     area->setFocusPolicy(Qt::NoFocus);
-    contents->setAutoFillBackground(false);
     QObject::connect(qApp, &QApplication::focusChanged, area, [=](QWidget *, QWidget *now) {
         if (now && now->parentWidget() == contents)
             area->ensureWidgetVisible(now, 0, 4);
@@ -678,6 +684,7 @@ void show_library_health(const ui_context &context) {
                 table->setCurrentCell(row, 0);
         }
         table->resizeRowsToContents();
+        empty->setVisible(service->is_ready() && table->rowCount() == 0);
         summary->setText(
             QCoreApplication::translate(
                 "Fora.Deck",
