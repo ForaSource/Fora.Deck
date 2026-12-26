@@ -92,7 +92,9 @@ independently of the in-memory CPU and memory history.
 
 1. Review the list of applications with known executables. Search by name or path. Select an entry
    and choose **Exclude application** to skip it. Excluding a program also clears its observed starts.
-   **Include application** allows future observations.
+   **Include application** starts with a fresh reading for that application. Other applications
+   continue without a gap. Shortcuts and symbolic links to the same executable share an exclusion.
+   Search for any of their names to find the shared row.
 2. Choose **Enable observations**. The first reading establishes which processes are already running.
    The table counts new instances seen between consecutive readings. Two independent instances can
    add two starts. Shortcuts to one executable share a count. Child processes of the same program
@@ -112,17 +114,33 @@ CPU and memory readings. A short-lived process, an inaccessible executable or a 
 can be missed. The count cannot tell which launcher was used, which window was active or how long
 someone used the app. A zero count provides no basis for uninstalling an application.
 
+On Linux, Fora.Deck can identify the program behind a simple `env` command in a desktop shortcut.
+It skips ambiguous shortcuts that identify only a shared interpreter or package launcher, such
+as `python`, `sh` or `flatpak`. Running another script with that interpreter does not count as a
+start of the shortcut.
+
 The local profile stores aggregate counts, the time of the latest observed start per executable,
 intervals, exclusions and the recording setting. The observation file uses profile-specific hashed
 identifiers. It contains no executable paths, names or process IDs. Observations and the local grant
-are excluded from profile backups. A new profile or library requires its own opt-in. The app writes
-checkpoints in the background on new starts and about once a minute during steady sampling. A crash
-can lose the most recent uncommitted observations.
+are excluded from profile backups. The app writes checkpoints in the background on new starts and
+about once a minute during steady sampling. A crash can lose the most recent uncommitted observations.
+
+A new profile or library requires its own opt-in. The local permission uses the library path,
+the file identifier and its creation time when available. Ordinary catalog edits keep the same
+counts. Restoring a library backup in Fora.Deck installs a different file and starts with observations
+off. The previous file keeps its separate local history. If the file changes while recording, reopen
+the library to manage observations. Older profiles retain their totals and exclusions, but a permission
+saved for a path alone requires you to enable observations again.
+
+If a library returns to first-run setup, observations stay off until you enable them again.
+Skipping the tour does not grant permission. Before overwriting a library in place with another
+tool, turn off observations. An external rewrite that preserves the file identifier, creation
+time and completed setup can look like an ordinary database edit.
 
 Only one instance can manage observations for the same profile and library at a time. If another
-instance is using them, close it and reopen the library. Fora.Deck records a pause or revocation in
-the local settings before replacing the observation summary. A failure to replace that summary
-cannot undo a successfully saved pause on restart.
+instance is using them, close it and reopen the library. Fora.Deck suspends the local permission
+before saving a pause, exclusion or clear request. If the summary cannot be updated, the next
+launch keeps observations off. Check the exclusions and saved totals before enabling them again.
 
 ## Manage an installation
 

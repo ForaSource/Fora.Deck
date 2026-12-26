@@ -435,6 +435,64 @@ struct process_identity {
     bool script = false;
 };
 
+bool unwrap_environment(QStringList &command, QString &directory, bool observations) {
+    if (command.isEmpty())
+        return false;
+    if (QFileInfo(command.front()).fileName() == "env") {
+        command.removeFirst();
+        bool options = true;
+        bool directory_changed = false;
+        QString env_directory;
+        while (!command.isEmpty()) {
+            const auto argument = command.front();
+            if (options && (argument == "--" || argument == "-")) {
+                options = false;
+                command.removeFirst();
+            } else if (options && (argument == "-C" || argument == "--chdir")) {
+                if (command.size() < 2)
+                    return false;
+                command.removeFirst();
+                env_directory = command.takeFirst();
+                directory_changed = true;
+            } else if (options && (argument.startsWith("--chdir=") || argument.startsWith("-C"))) {
+                env_directory = argument.mid(argument.startsWith("--chdir=") ? 8 : 2);
+                directory_changed = true;
+                command.removeFirst();
+            } else if (options && (argument == "-u" || argument == "--unset")) {
+                if (command.size() < 2)
+                    return false;
+                command.removeFirst();
+                if (observations && command.front() == "PATH")
+                    return false;
+                command.removeFirst();
+            } else if (options && argument.startsWith('-')) {
+                if (observations && argument != "-i" && argument != "--ignore-environment")
+                    return false;
+                command.removeFirst();
+            } else if (argument.contains('=')) {
+                if (observations && argument.startsWith("PATH="))
+                    return false;
+                options = false;
+                command.removeFirst();
+            } else {
+                break;
+            }
+        }
+        if (directory_changed) {
+            if (env_directory.isEmpty())
+                return false;
+            // GNU env applies the final -C once, relative to its launch directory.
+            directory = QDir(directory.isEmpty() ? QDir::currentPath() : directory).absoluteFilePath(env_directory);
+        }
+    }
+    return !command.isEmpty();
+}
+
+bool shared_interpreter(const QString &program) {
+    return program.startsWith("python") || program == "perl" || program == "ruby" || program == "node" ||
+           program == "java" || program == "bash" || program == "dash" || program == "zsh" || program == "sh";
+}
+
 process_identity application_identity(const app_record &record) {
     process_identity result;
     const auto &path = record.path;
@@ -467,48 +525,7 @@ process_identity application_identity(const app_record &record) {
         directory = QFileInfo(path).absolutePath();
     }
     command.append(user_arguments(record.arguments));
-    if (QFileInfo(command.front()).fileName() == "env") {
-        command.removeFirst();
-        bool options = true;
-        bool directory_changed = false;
-        QString env_directory;
-        while (!command.isEmpty()) {
-            const auto argument = command.front();
-            if (options && (argument == "--" || argument == "-")) {
-                options = false;
-                command.removeFirst();
-            } else if (options && (argument == "-C" || argument == "--chdir")) {
-                if (command.size() < 2)
-                    return {};
-                command.removeFirst();
-                env_directory = command.takeFirst();
-                directory_changed = true;
-            } else if (options && (argument.startsWith("--chdir=") || argument.startsWith("-C"))) {
-                env_directory = argument.mid(argument.startsWith("--chdir=") ? 8 : 2);
-                directory_changed = true;
-                command.removeFirst();
-            } else if (options && (argument == "-u" || argument == "--unset")) {
-                if (command.size() < 2)
-                    return {};
-                command.removeFirst();
-                command.removeFirst();
-            } else if (options && argument.startsWith('-')) {
-                command.removeFirst();
-            } else if (argument.contains('=')) {
-                options = false;
-                command.removeFirst();
-            } else {
-                break;
-            }
-        }
-        if (directory_changed) {
-            if (env_directory.isEmpty())
-                return {};
-            // GNU env applies the final -C once, relative to its launch directory.
-            directory = QDir(directory.isEmpty() ? QDir::currentPath() : directory).absoluteFilePath(env_directory);
-        }
-    }
-    if (command.isEmpty())
+    if (!unwrap_environment(command, directory, false))
         return {};
     result.executable = executable_path(command.front());
     if (!result.executable.isEmpty()) {
@@ -588,8 +605,7 @@ bool matches_process(const process_identity &identity, const QString &process_di
     if (identity.executable == executable) {
         // Many applications share an interpreter; distinguish them by the script being launched.
         const auto program = QFileInfo(identity.executable).fileName();
-        if (program.startsWith("python") || program == "perl" || program == "ruby" || program == "node" ||
-            program == "java" || program == "bash" || program == "dash" || program == "zsh" || program == "sh") {
+        if (shared_interpreter(program)) {
             if (arguments.size() <= identity.arguments.size())
                 return false;
             for (qsizetype index = 0; index < identity.arguments.size(); ++index) {
@@ -1041,6 +1057,38 @@ qint64 Application::launch_application(const app_record &record, const launch_mo
                                      .arg(process.errorString())
                                      .toStdString());
     return pid;
+}
+
+QString Application::observation_path(const app_record &record) {
+    if (target_kind(record) != "desktop")
+        return process_path(record);
+    auto path = record.executable_path;
+    if (QFileInfo(path).fileName() == "env") {
+        // Old catalog entries store the wrapper as executable_path. Resolve the
+        // shortcut itself without reading command lines from unrelated processes.
+        if (!QFileInfo(record.path).isFile())
+            return {};
+        try {
+            auto command = entry_command(read_entry(record.path));
+            auto directory = record.working_directory;
+            if (command.isEmpty() || QFileInfo(command.front()).fileName() != "env" ||
+                !unwrap_environment(command, directory, true))
+                return {};
+            path = executable_path(command.front());
+        } catch (const std::exception &) {
+            return {};
+        }
+    }
+    // A shared runtime cannot identify a particular script or package. Check
+    // the real executable as well, since /proc reports the resolved image.
+    const auto runtime = [](const QString &name) {
+        return shared_interpreter(name) || name == "env" || name == "flatpak" || name == "snap" || name == "busybox";
+    };
+    const QFileInfo program(path);
+    if (runtime(program.fileName()) || path.startsWith("/snap/bin/") ||
+        (program.isSymLink() && runtime(QFileInfo(program.canonicalFilePath()).fileName())))
+        return {};
+    return path;
 }
 
 QString Application::configured_arguments(const app_record &record) {

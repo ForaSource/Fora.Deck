@@ -76,6 +76,8 @@ public:
                                               const std::function<void(const discovery_progress &)> &progress = {});
     static qint64 launch_application(const app_record &record, launch_mode mode);
 #ifdef Q_OS_LINUX
+    // Only identities that can be observed without collecting process arguments.
+    static QString observation_path(const app_record &record);
     // Return the default working directory only when launching through Exec.
     static QString validate_desktop_launch(const app_record &record);
 #endif

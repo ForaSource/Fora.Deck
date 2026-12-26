@@ -14,6 +14,7 @@
 #include <QUuid>
 
 #include "ActivityHistory.h"
+#include "ArchiveStorage.h"
 #include "PathHelpers.h"
 #include "ProfileSettings.h"
 
@@ -33,6 +34,15 @@ struct summary {
 
 QString digest(const QByteArray &value) {
     return QString::fromLatin1(QCryptographicHash::hash(value, QCryptographicHash::Sha256).toHex());
+}
+
+QString library_binding(const QString &path) {
+    // SQLite changes the size and modification time during ordinary use. A restore
+    // publishes a different file under the old path, which requires a new grant.
+    const auto file = archive::storage::inspect_space(QFileInfo(path).canonicalFilePath(), false);
+    if (!file.revision.valid())
+        return {};
+    return digest(file.revision.identity + '\0' + QByteArray::number(file.created));
 }
 
 bool valid_digest(const QString &key) {
@@ -121,7 +131,8 @@ bool child_of_same_app(const process &item, const instances &current, const inst
         const auto candidate = current.constFind(parent);
         // A parent can exit and its PID can be reused between two polls. A process
         // born after the child cannot be its parent. Try the earlier reading instead.
-        const auto &snapshot = candidate != current.cend() && candidate->birth <= latest ? current : previous;
+        const auto &snapshot =
+            candidate != current.cend() && candidate->birth && candidate->birth <= latest ? current : previous;
         const auto ancestor = snapshot.constFind(parent);
         // A reused PID is not evidence of ancestry.
         if (ancestor == snapshot.cend() || !ancestor->birth || ancestor->birth > latest)
@@ -138,6 +149,8 @@ bool child_of_same_app(const process &item, const instances &current, const inst
 class ActivityHistory::State {
 public:
     QString settings_file;
+    QString library_file;
+    QString binding;
     QString marker;
     QString token;
     QString path;
@@ -147,23 +160,36 @@ public:
     summary data;
     QHash<QString, QString> catalog;
     instances previous;
+    QSet<QString> awaiting_baseline;
     quint64 cutoff = 0;
     quint64 revision = 0;
     qint64 last_elapsed = -1;
     qint64 checkpoint = 0;
     bool registered = false;
+    bool detached = false;
     bool failed = false;
     bool changed = false;
     bool urgent = false;
     QThreadPool pool;
     QFuture<bool> saving;
 
-    State(const QString &settings_path, const QString &library) : settings_file(settings_path) {
+    State(const QString &settings_path, const QString &library)
+        : settings_file(settings_path), library_file(library), binding(library_binding(library)) {
         pool.setMaxThreadCount(1);
         QSettings settings(settings_file, QSettings::IniFormat);
         settings.setFallbacksEnabled(false);
-        const auto scope = digest(normalized_path(QFileInfo(settings_file).absoluteFilePath()).toUtf8() + '\0' +
-                                  normalized_path(QFileInfo(library).absoluteFilePath()).toUtf8());
+        if (binding.isEmpty()) {
+            detached = failed = true;
+            return;
+        }
+        const auto location = digest(normalized_path(QFileInfo(settings_file).absoluteFilePath()).toUtf8() + '\0' +
+                                     normalized_path(QFileInfo(library).absoluteFilePath()).toUtf8());
+        const auto legacy = "observations/" + location;
+        const auto previous_binding = settings.value(legacy + "/library").toString();
+        // Keep old totals and exclusions available. A path-only grant is never enough
+        // to resume, and a replacement library must not overwrite the old history.
+        const bool existing = settings.contains(legacy) && (previous_binding.isEmpty() || previous_binding == binding);
+        const auto scope = existing ? location : digest(location.toUtf8() + '\0' + binding.toUtf8());
         marker = "observations/" + scope;
         path = QFileInfo(settings_file).dir().filePath("activity-" + scope + ".json");
         reservation = std::make_unique<QLockFile>(path + ".lock");
@@ -179,7 +205,8 @@ public:
         failed = settings.status() != QSettings::NoError ||
                  (registered && (!reservation->tryLock() || !read_file(path, owner, data)));
         // A saved recording snapshot alone must never undo a later pause or revocation.
-        if (data.status == mode::recording && !settings.value(marker + "/recording", true).toBool())
+        if (data.status == mode::recording && (settings.value(marker + "/library").toString() != binding ||
+                                               settings.value(marker + "/recording").toString() != "true"))
             data.status = mode::off;
     }
 
@@ -192,12 +219,14 @@ public:
     QString key(const QString &executable) const {
         if (executable.isEmpty())
             return {};
-        const auto prepared = catalog.constFind(executable);
-        return prepared == catalog.cend() ? digest(salt + normalized_path(executable).toUtf8()) : *prepared;
+        const auto path = normalized_path(executable);
+        const auto prepared = catalog.constFind(path);
+        return prepared == catalog.cend() ? digest(salt + path.toUtf8()) : *prepared;
     }
 
     void reset() {
         previous.clear();
+        awaiting_baseline.clear();
         last_elapsed = -1;
         cutoff = 0;
     }
@@ -215,12 +244,21 @@ public:
         return true;
     }
 
-    bool commit(summary next, bool recovery = false) {
+    enum class edit { consent, exclusion, clear };
+
+    bool commit(summary next, edit action) {
         // Drain the writer before changing consent, exclusions or clearing data.
         // An older queued checkpoint must never restore a deleted observation.
         finish(true);
-        reset();
-        if (failed && !recovery && next.status == mode::recording)
+        if (action != edit::exclusion)
+            reset();
+        // Revoking consent must still work when the library disappeared. A new
+        // grant can only target the same library that supplied this catalog.
+        if (!reservation || (next.status == mode::recording && library_binding(library_file) != binding)) {
+            detached = failed = true;
+            return false;
+        }
+        if (failed && action != edit::clear && next.status == mode::recording)
             return false;
         // An older writer must not resurrect cleared counts or re-enable recording on exit.
         // A never-enabled library acquires no lock until the first explicit settings change.
@@ -236,10 +274,11 @@ public:
             failed = true;
             return false;
         }
-        // Persist consent separately before updating the larger summary. Even if that
-        // replacement fails, an older summary cannot start recording on the next launch.
+        // Suspend the local grant before replacing the summary. If a pause, clear
+        // or exclusion fails, an older snapshot cannot silently resume recording.
         settings.setValue(marker, token);
-        settings.setValue(marker + "/recording", next.status == mode::recording);
+        settings.setValue(marker + "/library", binding);
+        settings.setValue(marker + "/recording", false);
         settings.sync();
         if (settings.status() != QSettings::NoError) {
             failed = true;
@@ -249,6 +288,15 @@ public:
         failed = !write_file(path, owner, next);
         if (failed)
             return false;
+        if (next.status == mode::recording) {
+            settings.setValue(marker + "/recording", true);
+            settings.sync();
+            if (settings.status() != QSettings::NoError) {
+                settings.setValue(marker + "/recording", false);
+                failed = true;
+                return false;
+            }
+        }
         data = std::move(next);
         ++revision;
         changed = urgent = false;
@@ -279,7 +327,11 @@ bool ActivityHistory::failed() const {
     return state->failed;
 }
 bool ActivityHistory::in_use() const {
-    return !state->reservation->isLocked() && state->reservation->error() == QLockFile::LockFailedError;
+    return state->reservation && !state->reservation->isLocked() &&
+           state->reservation->error() == QLockFile::LockFailedError;
+}
+bool ActivityHistory::library_available() const {
+    return !state->detached;
 }
 quint64 ActivityHistory::revision() const {
     return state->revision;
@@ -299,42 +351,68 @@ bool ActivityHistory::set_mode(mode value) {
         return !failed();
     auto next = state->data;
     next.status = value;
-    return state->commit(std::move(next));
+    return state->commit(std::move(next), State::edit::consent);
 }
 
 bool ActivityHistory::set_excluded(const QString &executable, bool exclude) {
     const auto key = state->key(executable);
     if (key.isEmpty() || !state->catalog.contains(normalized_path(executable)))
         return false;
+    if (state->data.excluded.contains(key) == exclude)
+        return !failed();
     auto next = state->data;
     if (exclude) {
         next.totals.remove(key);
         next.excluded.insert(key);
     } else
         next.excluded.remove(key);
-    return state->commit(std::move(next));
+    if (!state->commit(std::move(next), State::edit::exclusion))
+        return false;
+    // Including an app starts its own baseline. Other applications can continue
+    // across this change without losing a start or gaining an artificial gap.
+    if (!exclude)
+        state->awaiting_baseline.insert(key);
+    return true;
 }
 
 bool ActivityHistory::clear() {
+    if (!library_available())
+        return false;
     auto next = state->data;
     next.status = status();
     next.periods.clear();
     next.totals.clear();
-    return state->commit(std::move(next), true);
+    return state->commit(std::move(next), State::edit::clear);
 }
 
-void ActivityHistory::set_catalog(const QStringList &executables) {
+QStringList ActivityHistory::set_catalog(const QStringList &executables) {
     QHash<QString, QString> catalog;
+    QStringList paths;
+    paths.reserve(executables.size());
     for (const auto &executable : executables) {
-        if (executable.isEmpty())
+        if (executable.isEmpty()) {
+            paths.append(QString{});
             continue;
-        const auto path = normalized_path(executable);
-        auto key = state->catalog.value(path);
+        }
+        const auto raw = normalized_path(executable);
+        const auto canonical = QDir::fromNativeSeparators(executable).startsWith("//")
+                                   ? QString{}
+                                   : QFileInfo(executable).canonicalFilePath();
+        const auto path = canonical.isEmpty() ? raw : normalized_path(canonical);
+        paths.append(path);
+        auto key = catalog.value(path);
         if (key.isEmpty())
-            key = state->key(path);
+            key = digest(state->salt + path.toUtf8());
         catalog.insert(path, key);
+        catalog.insert(raw, key);
+        // Older versions saved exclusions under the spelling of a shortcut.
+        if (raw != path && state->data.excluded.remove(digest(state->salt + raw.toUtf8()))) {
+            state->data.excluded.insert(key);
+            state->data.totals.remove(key);
+        }
     }
     state->catalog = std::move(catalog);
+    return paths;
 }
 
 void ActivityHistory::suspend() {
@@ -348,6 +426,13 @@ void ActivityHistory::append(const Heartbeat::system_sample &sample, qint64 time
     s.finish(false);
     if (status() != mode::recording)
         return;
+    if (library_binding(s.library_file) != s.binding) {
+        // A live swap must not carry the old consent into a different catalog.
+        // Flush the old totals under their original identity before stopping.
+        set_mode(mode::off);
+        s.detached = s.failed = true;
+        return;
+    }
     if (!sample.available || timestamp_ms <= 0 || elapsed_ms < 0) {
         suspend();
         return;
@@ -362,7 +447,14 @@ void ActivityHistory::append(const Heartbeat::system_sample &sample, qint64 time
     for (const auto &entry : sample.processes) {
         if (!entry.sample.pid)
             continue;
-        const auto key = entry.executable.isEmpty() ? QString{} : s.catalog.value(normalized_path(entry.executable));
+        auto key = entry.executable.isEmpty() ? QString{} : s.catalog.value(normalized_path(entry.executable));
+        // A still-running parent's image may become inaccessible. Preserve only a
+        // previously verified identity, never an association based on PID alone.
+        if (continuous && entry.executable.isEmpty() && entry.sample.start_time) {
+            const auto prior = s.previous.constFind(entry.sample.pid);
+            if (prior != s.previous.cend() && prior->birth == entry.sample.start_time)
+                key = prior->key;
+        }
         current.insert(entry.sample.pid, {entry.sample.start_time, entry.parent_pid, key});
     }
     if (!continuous) {
@@ -373,7 +465,8 @@ void ActivityHistory::append(const Heartbeat::system_sample &sample, qint64 time
     } else {
         spans.back().end_ms = timestamp_ms;
         for (auto it = current.cbegin(); it != current.cend(); ++it) {
-            if (it->key.isEmpty() || it->birth <= s.cutoff || s.data.excluded.contains(it->key))
+            if (it->key.isEmpty() || it->birth <= s.cutoff || s.data.excluded.contains(it->key) ||
+                s.awaiting_baseline.contains(it->key))
                 continue;
             const auto prior = s.previous.constFind(it.key());
             if ((prior != s.previous.cend() && (!prior->birth || prior->birth == it->birth)) ||
@@ -387,6 +480,7 @@ void ActivityHistory::append(const Heartbeat::system_sample &sample, qint64 time
             s.urgent = true;
         }
     }
+    s.awaiting_baseline.clear();
     s.previous = std::move(current);
     s.last_elapsed = elapsed_ms;
     s.cutoff = sample.birth_cutoff;

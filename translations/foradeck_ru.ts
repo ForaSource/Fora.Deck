@@ -1968,6 +1968,10 @@
         <source>Another instance is using these observations. Reopen the library after it closes.</source>
         <translation>Эти наблюдения открыты в другом экземпляре приложения. Закройте его и снова откройте библиотеку.</translation>
     </message>
+    <message>
+        <source>The library changed or is unavailable. Reopen it to manage observations.</source>
+        <translation>Библиотека изменилась или недоступна. Откройте её заново, чтобы управлять наблюдениями.</translation>
+    </message>
 </context>
 <context>
     <name>ContentModels</name>

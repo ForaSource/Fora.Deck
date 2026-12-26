@@ -201,10 +201,15 @@ public:
     UsageHistory buffer;
     std::unique_ptr<ActivityHistory> history;
     QString history_library;
-    QHash<QString, QString> history_catalog;
+    struct shortcut {
+        QString name;
+        QString path;
+    };
+    QHash<QString, QVector<shortcut>> history_catalog;
     quint64 catalog_revision = 0;
     quint64 history_generation = 0;
     bool showing_history = false;
+    bool revoke_inherited_consent = false;
     QVector<monitored_window> windows;
     QStringList launches;
     std::shared_ptr<std::atomic_bool> action_pending;
@@ -234,22 +239,30 @@ public:
                !service.settings.property("profile_locked").toBool();
     }
 
-    bool recording() const { return writable() && history->status() == ActivityHistory::mode::recording; }
+    bool recording() const {
+        return writable() && !revoke_inherited_consent && history->status() == ActivityHistory::mode::recording;
+    }
 
     void index_observations() {
         history_catalog.clear();
         ++catalog_revision;
         if (!history || (!showing_history && !recording()))
             return;
+        QStringList paths, names;
         for (const auto &record : service.model.applications()) {
+#ifdef Q_OS_LINUX
+            const auto path = Application::observation_path(record);
+#else
             const auto path = monitored_path(record);
+#endif
             if (path.isEmpty())
                 continue;
-            const auto key = normalized_path(path);
-            if (!history_catalog.contains(key))
-                history_catalog.insert(key, record.name.isEmpty() ? QFileInfo(path).fileName() : record.name);
+            paths.append(path);
+            names.append(record.name.isEmpty() ? QFileInfo(path).fileName() : record.name);
         }
-        history->set_catalog(history_catalog.keys());
+        const auto identities = history->set_catalog(paths);
+        for (qsizetype i = 0; i < identities.size(); ++i)
+            history_catalog[identities[i]].append({names[i], paths[i]});
     }
 
     void sync_observations(bool catalog_changed) {
@@ -260,7 +273,16 @@ public:
             history.reset();
             if (!library.isEmpty())
                 history = std::make_unique<ActivityHistory>(service.settings.fileName(), library);
+            // A third-party reset in place can keep the file ID but recreate the
+            // first-run state. Check once before the tour can be dismissed. Never
+            // revoke a fresh choice on later catalog refreshes in this session.
+            revoke_inherited_consent =
+                history && service.is_first_run() && history->status() == ActivityHistory::mode::recording;
             catalog_changed = true;
+        }
+        if (revoke_inherited_consent && writable()) {
+            history->set_mode(ActivityHistory::mode::off);
+            revoke_inherited_consent = false;
         }
         if (history && !writable()) {
             ++history_generation;
@@ -765,10 +787,13 @@ class SystemMonitor::State::Observations final : public QWidget {
         };
         QVector<application> found;
         for (auto it = catalog.cbegin(); it != catalog.cend(); ++it) {
-            if (!query.isEmpty() && !it.value().contains(query, Qt::CaseInsensitive) &&
-                !it.key().contains(query, Qt::CaseInsensitive))
-                continue;
-            found.append({it.key(), it.value(), history.observed(it.key())});
+            const auto &shortcuts = it.value();
+            const auto match = std::ranges::find_if(shortcuts, [&](const shortcut &entry) {
+                return query.isEmpty() || entry.name.contains(query, Qt::CaseInsensitive) ||
+                       entry.path.contains(query, Qt::CaseInsensitive) || it.key().contains(query, Qt::CaseInsensitive);
+            });
+            if (match != shortcuts.cend())
+                found.append({it.key(), match->name, history.observed(it.key())});
         }
         // Keep the widget count bounded even on a large catalog. Filter all
         // entries first so an exclusion can be made for any application.
@@ -818,10 +843,13 @@ class SystemMonitor::State::Observations final : public QWidget {
         pause->setVisible(history.status() != mode::off);
         pause->setEnabled(available);
         pause->setText(history.status() == mode::paused ? message("Resume") : message("Pause"));
-        clear->setEnabled(model.writable() && !history.in_use() && (history.failed() || !spans.isEmpty()));
+        clear->setEnabled(model.writable() && history.library_available() && !history.in_use() &&
+                          (history.failed() || !spans.isEmpty()));
         const auto state =
             history.in_use()
                 ? message("Another instance is using these observations. Reopen the library after it closes.")
+            : !history.library_available()
+                ? message("The library changed or is unavailable. Reopen it to manage observations.")
             : history.failed()  ? message("Local observations are unavailable. Clear observations to reset.")
             : !model.writable() ? message("Waiting for the profile.")
             : history.status() == mode::off    ? message("Observations off")
@@ -950,7 +978,7 @@ public:
             if (remove && model.history->observed(path).starts &&
                 !ui_helpers::confirm(
                     this, message("Exclude application"),
-                    message("Stop observing %1 and clear its observed starts?").arg(model.history_catalog.value(path)),
+                    message("Stop observing %1 and clear its observed starts?").arg(apps->currentItem()->text(0)),
                     message("Exclude")))
                 return;
             if (current == model.history_generation && model.writable() && model.history_catalog.contains(path))
