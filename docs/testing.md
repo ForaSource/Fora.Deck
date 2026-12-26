@@ -27,6 +27,11 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 | --- | --- |
 | `catalog_test` | JSON import preview, malformed records and limits, metadata transfer, skip/replace conflicts, bulk edits, undo after deletion or conflicting edits, and transactional recovery of moved applications. |
 | `file_manager_test` | File eligibility, names and masks with tags, exclusions, saved paths, batch skips and rollback, queued saves during shutdown, favorites and metadata, and added dates from an older index. |
+| `search_results_test` | Selection on late answers, combined results, recent items, clipboard formats, previews, PDF locations and video seeking. |
+| `organizer_test`, `document_review_test` | Live rules, overlapping folders, exclusions, document evidence, competing candidates, periods, corrections and offline copies. |
+| `attachments_test` | Temporary PNG lifetime, stale selections, destination conflicts, duplicate names, cancellation and ZIP contents where supported. |
+| `archive_test`, `archive_view_test`, `photo_albums_test` | Exact comparisons, hard links, existing albums, date conflicts, offline and incomplete copies, restore and path recovery. |
+| `storage_survey_test`, `storage_view_test`, `storage_cleanup_test` | Allocations, incomplete trees, renames, growth, opt-in snapshots, protected objects, cancellation and trash handling. |
 | `desktop_motion_test` | First-run tour dismissal and replay across restarts, sidebar tag customization across renames and restarts, drop routing in the add forms, cancellation before confirmation, isolation of asynchronous results, saving the quick-search row count, settings page layout, and update progress and cancellation. |
 | `launch_test` | Argument parsing, scenario preflight, workspace launch dispatch and cancellation, history on success or failure, and process monitoring using the test process itself. |
 | `profile_settings_test` | Typed settings in backups, malformed values, retention of the destination's credential marker, and preservation of previous settings during restore. |
@@ -151,7 +156,19 @@ under `video/0481.mp4` with a two-second black intro followed by that image unti
 containers with the same scene can be placed in the same folder. Run `content_formats_test`, `content_search_test` and
 `desktop_motion_test smart_search_uses_both_windows` directly. Set `FORADECK_TEST_PLANE` to the absolute path
 of a test photo of an airplane to exercise Russian and English queries in both search windows.
-Set `FORADECK_TEST_OCR=1` on a machine with local English OCR to run the synthetic screenshot check.
+Set `FORADECK_TEST_OCR=1` on a machine with local English OCR to run the synthetic screenshot checks.
+`desktop_motion_test screenshot_to_attachment` creates three long filenames with distinct Client, Editor and
+Server errors. A fourth file arrives while the query is visible. Check both search windows, including
+the difference between copying a selected query and copying a local file. Run `file_manager_test` with
+`FORADECK_TEST_LARGE_WATCH=1` for the larger watch fixture.
+
+For a native transfer check, open a local draft in a separate application that accepts file URLs.
+Use a disposable image and document, including a non-ASCII filename. Drag the image from the
+library, quick search and the F3 preview. Add both files to the attachment set and drag a row into
+the draft. Repeat with **Ctrl+C** and paste. Verify the received bytes, the original paths and the
+presence of both originals. Discard the draft without sending anything. Run the prefilled attachment
+and smart folder checks with a screen reader active to exercise selection at window creation.
+
 Verify that removing a sample restores the previous query, a manual pause survives game exit and
 resuming a partly indexed clip keeps earlier moments. Test a real multilingual Whisper model separately.
 The separate network check is opt-in.
@@ -166,9 +183,12 @@ Use a disposable profile and a small folder of documents, images, unsupported ex
    excluded files must stay absent. In Files mode an empty query should show eligible indexed files.
 3. Switch file search Off during scanning, then back to Basic or Full. Off must stop indexing; enabled modes must resume it. Change the query and folder scope while work is pending;
    old results must not overwrite the new query or scope. Check Basic depth limits and recursive standard/additional folders.
-   Confirm Full is marked not recommended. The Applications / Files choice must appear in both search surfaces only in Basic and Full.
+   Confirm Full is marked not recommended. The Applications / Files choice must appear in both search surfaces for any enabled mode.
+   With Selected folders only, check that an unrelated sibling stays outside the index. Simply visiting
+   Smart search must not authorize reading document contents.
    Change it with a query and a pending file request: Applications shows only applications, Files shows only files, and both windows stay synchronized.
-   With an empty file query, check indexed results, favorites and recent usage. Check list/cards views, the result count,
+   With an empty quick search, check recent items, hidden locations and clearing. In All, verify that
+   delayed file results keep the current application selected. In the main window, check indexed results and favorites. Check list/cards views, the result count,
    sorting, tag editing, `#tag`/`-#tag` with names, extensions and masks, and sidebar tags/favorites without leaving file mode.
    Restart a disposable profile and verify file tags/favorites persist independently of My files. Check both switch directions,
    rapid reversal, resizing, disabled animations and a pending search; file actions must never target the selected application.
@@ -176,21 +196,39 @@ Use a disposable profile and a small folder of documents, images, unsupported ex
    EXIF rotation, transparency, unsupported/corrupt images, Unicode paths and files removed while loading. Scroll through
    more than 32 uncached entries and switch modes during loading; icons must keep updating without moving selection.
    Check default extension groups (case-insensitive alphabetical order) and newest-added-first order inside each group,
-   both with and without a query and in quick search. Check extension/date columns, their headers and the sort menu.
+   in the main file list. Check the sort menu and visible date header. Extensions stay in the file name.
    Refresh an old index twice: migration must retain its files and added dates must remain unchanged by the second scan.
    Check equal dates, unknown dates, saved files outside the current scan scope, and changing paths while date lookup is pending.
-   In file mode, the main workspace hides application rows and keeps the details pane with a neutral placeholder.
-   Check the placeholder with an empty application list; switching modes must not move the mode choice.
+   In file mode, the main workspace hides application rows. Check that the details pane collapses
+   when selection clears. Switching modes must keep the mode choice reachable.
    Disable indexing while files are selected:
    both mode controls must disappear and application search must return. Re-enable indexing and check the choice again.
    Search during scanning and keep a query open: progress and application discovery must not move its results.
    Add a matching document and refresh the index. The new match should appear after the scan without retyping the query;
    a still-matching selection should remain selected.
-   Restart after a completed scan: the cached index must be searchable without another scan before six hours; manual refresh must bypass the interval.
+   Restart after a completed scan. The cached index should remain searchable during background reconciliation.
+   Manual refresh must bypass the full-scan interval.
 4. Save a result to My files, restart, and check persistence. Removing it from My files must keep the disk file.
    Open files to check usage ordering, then clear usage history. Restore a full profile backup and confirm saved paths and history return.
 5. Check keyboard result actions, calculator copying, and direct folder browsing separately from indexed search.
    Exit while scanning and restart; verify shutdown and subsequent indexing without using the normal profile as a fixture.
+
+## Folder comparisons and recovery
+
+Use disposable files and a separate temporary profile. Confirm that quitting a wizard, declining a read
+or cancelling a copy leaves the originals and existing destination files intact.
+
+1. Compare 120 pictures with 84 byte-identical copies under different names, 11 resized candidates and
+   25 missing files. Inspect the proposed paths and size. Only missing files should be selected automatically.
+2. Disconnect the destination, replace its mount with another volume and reconnect the original. Check
+   that no old report confirms a live copy. Repeat with low space, a name conflict and a concurrent edit.
+3. Make a folder backup on a second physical device. On another computer with an empty profile,
+   disconnect the source, verify the backup and restore to an empty folder. Compare every byte, including
+   zero-length files. Check that an absent empty directory or modified file prevents a complete result.
+4. Measure an isolated tree before and after controlled growth, a rename and a move. Compare allocated
+   space with the operating system. Confirm that inaccessible data stays separate and that protected
+   paths cannot enter the trash review. Use a disposable user and an isolated trash directory for any
+   actual recycling. Check that cancelling or losing trash access leaves the files in place.
 
 ## Updates
 

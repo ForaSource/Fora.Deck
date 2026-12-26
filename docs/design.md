@@ -15,7 +15,7 @@ coral and placement for emphasis. In the inspector, launch precedes tags and tec
 browser launch-profile controls stay next to it. Removal is separated from the other actions.
 The search toolbar keeps the add command next to search. Discovery is in the library actions menu.
 The current workspace determines whether the command opens the application editor or the My files form.
-Launch count and last launch time share one row in the inspector. The full selectable launch target
+Opens via Fora.Deck and the last opening share one row in the inspector. The full selectable launch target
 sits above quick actions with their configured shortcuts. Local paths emphasize the final component.
 Status color belongs to a small indicator or
 message, with text describing the state.
@@ -27,18 +27,23 @@ keyboard hints and file actions sit below. The last column identifies the contai
 The details pane keeps its width when switching between applications and files, preserving the search layout.
 Selected files show their type, size, modification date, tags, path and default opening application, with a small
 application icon when available. The same inspector covers saved files; **Details** opens it in a dialog on narrow windows.
-An empty selection shows a prompt.
+An empty selection collapses the inspector. On narrow windows file actions stay near the results.
+The first line of a text match gives the highlighted context and its location when space allows.
+The secondary line preserves the file extension, parent folder and any location that did not fit above.
+**F3** opens a preview and returns focus to the same search.
 Favorites and sidebar tags apply to the selected result type; running applications, scenarios and saved files
 remain separate sections. An empty file query shows ranked indexed files. File metadata remains separate from
 application metadata and from the saved-file collection.
-Both search surfaces show the shared **Applications / Files** segments only while indexing mode is Basic or Full.
-The segments select applications or files exclusively. Each surface moves a single selection background
-between the segments over 160 ms while keyboard focus has a separate outline. Indexing mode belongs to Settings.
+When indexing is on, both windows offer **Applications** and **Files**. Quick search also offers
+**All** to show immediate application matches followed by file results. With no query it shows recent items.
+The selected segment moves over 160 ms while keyboard focus has a separate outline.
+A clean profile offers a one-folder setup with separate opt-ins for recognizing screenshots and reading documents.
 Changing result type fades between snapshots with a small directional slide over 220 ms. Rapid reversals capture
 the displayed frame; resizing cancels the transition. Disabled interface or system animations switch immediately.
 
-Navigation groups library, favorites, running applications and system activity above scenarios and saved files.
-Tags have their own searchable group. Settings and help sit at the bottom.
+Navigation groups the library and favorites, process activity, organizer and saved files, storage and
+archives, and scenarios and workspaces. The library remains the default. Overview hides empty groups.
+Tag search appears once there are tags. Settings and help sit at the bottom.
 System activity uses the central workspace with its own search field. The system page and the running
 app inspector share the same expandable charts.
 Sidebar tag icons use a per-tag color and the selected text color on highlighted rows.

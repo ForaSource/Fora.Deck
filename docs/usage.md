@@ -6,7 +6,9 @@
 
 The quick tour opens the first time you open the library, including for existing profiles that have no tour record yet.
 If you start in the tray or quick search, the tour waits until you open the library.
-Close the window, press **Esc** at any step, or choose **Finish** to dismiss it for this profile.
+Choose **Skip tour**, close the window, press **Esc** at any step or choose **Finish** to dismiss it for this profile.
+Choose **Find a file** to [search a folder of screenshots](attachments.md#find-and-attach-a-screenshot).
+You can do this with an empty application library.
 You can take the tour again from **Settings → Quick help**.
 Both **Quick help** and **About** link to the [ForaSource website](https://forasource.github.io/) and
 the [documentation index](README.md). To report a problem, open **About → Support**.
@@ -16,6 +18,18 @@ from **Settings → General**.
 
 Choose the interface language in **Settings → General**, then restart. The system language is used by default when supported,
 with English as the fallback. Appearance settings control the theme, text size, and interface animations.
+
+## Overview
+
+The library opens first. Choose **Overview** for up to five recent files, free space on local volumes,
+changes from saved [storage measurements](storage.md) and the last checks of [important folders](archives.md).
+These sections appear when data is available. Preview a recent file or add it to [Attachments](attachments.md).
+Historical counts describe the last comparison. Reconnect the original drives and check again to confirm a copy.
+
+Use **Organizer** to [save searches, check a list and review reports](organizer.md).
+**Running applications** and **System activity** cover current processes and optional history.
+**Scenarios** and **Workspaces** remain available beside the tools for managing files.
+Settings and help are at the bottom of the navigation pane.
 
 ## Application search
 
@@ -35,8 +49,10 @@ Use **In the library** to set tags, favorites, or search aliases.
 Choose **Library actions** (…) → **Find installed applications** to start discovery.
 Settings and quick help are at the bottom of navigation.
 Right-click a sidebar tag to choose its **Icon** or **Color**. These choices are saved in the current profile.
-The details pane shows launches recorded by Fora.Deck, the last launch time in the local time zone,
-the configured global hotkey and any search aliases.
+The details pane shows **Opens via Fora.Deck**, the last opening in local time, the global hotkey and aliases.
+Switching to an existing window can also count as an opening. [Process observations](monitoring.md) have a
+separate opt-in history. Where supported, the card can open the system's installation manager.
+Removing an entry from the library leaves the installed application in place.
 **Quick actions** shows the current keyboard shortcuts for opening the folder, copying the launch target
 and requesting a new instance. Applications may reuse an existing window.
 On narrower windows the inspector is hidden. **Details** opens the selected application's dialog.
@@ -109,7 +125,9 @@ Escape or the global shortcut dismisses quick search. The button on the right op
 | Ctrl+Alt+Space | Open quick search. |
 | Ctrl+Alt+Shift+Space | Open the full library. |
 | Ctrl+K | Focus search inside the library. |
-| Enter | Launch the selected app or switch to it, according to its launch settings. |
+| Enter | Open the selected file, launch the selected app or switch to its window. |
+| F3 | Open or close a [file preview](search-results.md#check-the-result). |
+| Ctrl+C | Copy selected query text, or copy the selected file when no text is selected. |
 | Ctrl+Enter | Launch a new instance. |
 | Alt+Enter | Open the selected application's folder. |
 | Ctrl+Shift+C | Copy the selected application's path. |
@@ -126,17 +144,22 @@ Deleting an application or scenario removes its assignment. Complete profile bac
 
 ## File search and My files
 
-File search starts **Off**. Enable it in **Settings → File search** or [add a folder for smart search](#smart-search) to reveal the **Applications / Files** choice
-in the main window and quick search. Select **Applications** or **Files**;
-the two result types are never mixed. Both windows share the selection, starting with applications.
-Selecting files opens the main **Files** workspace instead of the application list.
+File search starts **Off**. Choose **Find a file** or **Connect a folder** to search one folder
+and its subfolders. Choose whether to read document text and recognize text in images. Both start off
+in this dialog. Changing folders clears the choices. Replacing a previous scope requires confirmation.
+For several folders use **Settings → File search**.
+
+The main **Applications / Files** switch changes the workspace. In quick search, **All** can show up to
+two matching applications above the files. **Applications** and **Files** are available as separate
+filters. See [Results and previews](search-results.md) for combined search and file actions.
 Selecting a file in the list, cards or **My files** shows its type, size, modification date, tags and path in the details pane.
 **Opens with** identifies the system's default application, with its icon when available; an unresolved association is shown explicitly.
 Use **Open**, **Open folder** or **Copy path** in the pane. On narrower windows, **Details** opens the same information in a dialog.
-The pane keeps its width when switching between applications and files and prompts for a selection when empty.
+The inspector collapses when there is no selection. When the sidebar has no tags, its tag search stays hidden.
 Favorites and sidebar tags filter the selected result type. Running applications, scenarios and My files return
-search to applications. Disabling file search hides this choice and shows applications.
-An empty file query shows indexed files. The main workspace shows a count, sorting, list/cards views and file actions.
+search to applications. Disabling file search hides the switch.
+The main Files workspace shows indexed files for an empty query. Empty quick search can show
+[recent files](file-search.md#open-recent-files). Use **Save search** to create a [smart folder](organizer.md).
 In **Settings → File search**, choose how many indexed results to show in the **Files** tab. The default is 200.
 Choose 50, 100, 200, 500 or 1000, or enter a custom limit from 1 to 5000.
 Switching between applications and files uses a brief fade and slide, respecting disabled interface/system animations.
@@ -146,9 +169,9 @@ is supported by Qt or the Windows thumbnail provider. Other files use their asso
 use the generic file symbol.
 
 For filename searches, the default **Recommended** order groups extensions alphabetically (ignoring case), with the newest additions
-first inside each group. This also applies to quick search and to the presentation of matching search results.
-Choose **By extension** or **By date added** in the sort menu, or click the corresponding list header;
-name, recent opens, favorites and tag sorting remain available. An explicit saved sort choice is retained.
+first inside each group. Empty quick search uses recency.
+Choose **By extension** or **By date added** in the sort menu. The extension stays in the filename.
+Name, recent opens, favorites and tag sorting remain available. An explicit saved sort choice is retained.
 The added date records first discovery in the index, or the first save to My files. Refreshing the index preserves it.
 For an older index, the last recorded scan date is used because its original discovery date was not stored.
 Unindexed files have no added date; rebuilding the index starts these dates again.
@@ -167,18 +190,20 @@ and opening history break ties in the default order; their dedicated sort modes 
 In **Settings → File search**, select a mode and choose **Save**:
 
 - **Off** stops indexing and automatic refreshes.
+- **Selected folders only** checks folders you add here and under Smart search, including subfolders.
+  This mode starts with filename search unless you authorize reading contents.
 - **Basic** indexes Desktop, Documents and Downloads recursively. Other accessible local drives are checked at their root
   and one directory level below it (`max-depth=1`).
 - **Full (not recommended)** checks all accessible local drives recursively, including system, hidden and build folders.
   This can take a long time.
-- **Additional recursive folders** extend the recursive scope in either enabled mode.
+- **Folders to search recursively** lets you add folders to any enabled mode.
 - **Excluded folders and files** are checked after selecting the scope. Exclusions always win, including inside additional folders;
   excluding a folder prunes its whole subtree. They also hide matching saved paths from indexed search without deleting saved entries.
 
 The index stores paths and metadata locally and survives restart. At startup Fora.Deck checks existing links
 in the background and reuses unchanged content. Missing files are removed only when their original directory
-can be checked on the same volume. Offline drives retain their cached records. New files are discovered
-on the scheduled six-hour scan or a manual refresh. Changing scope builds the newly selected index.
+can be checked on the same volume. Offline drives retain their cached records. A [folder watcher](file-search.md#how-updates-work) checks new
+and changed files in selected folders between full scans. A scheduled scan runs roughly every six hours. Changing scope builds the newly selected index.
 **Refresh file index** bypasses the interval manually. Apply settings before using it.
 The diagnostics below the status show each source's last attempt, last complete scan and unavailable folders
 (up to 200 paths displayed per source). These records survive restart. A partial or interrupted scan does not
@@ -186,7 +211,7 @@ advance the last complete scan time; a refresh warning means an empty result is 
 While file search is enabled, a background check runs about every 30 seconds when no scan is active.
 When an unavailable source returns on the recorded local volume, only that source is scanned; newly mounted
 local drives are scanned to the depth selected by Basic/Full mode. Other sources and their timestamps are retained.
-This recovery can run before the regular six-hour refresh. It does not monitor every file change.
+This recovery runs independently of the folder watcher. Whole drives use scheduled and manual scans.
 An unrelated volume at the same mount path remains unavailable until a manual refresh explicitly indexes it.
 On Linux, source identity uses the filesystem UUID and subvolume where exposed by the system.
 Without an exposed UUID, cached deletions are kept conservatively and source identity is limited to the current boot;
@@ -215,18 +240,21 @@ Use **Settings → Library → Clear usage history** to clear application and fi
 ### Smart search
 
 Search for words in a document or describe a photo or video scene in English or Russian.
-**Search file contents** is enabled by default. It follows the active **File search** scope automatically.
+Use **Settings → Smart search** to check recognition languages, current sources and indexing progress.
 
-1. Enable **Basic** or **Full** under **Settings → File search**. There is no second folder list to fill in.
-   **Full** includes indexed files across all local drives. To narrow analysis, select **Limit to selected folders**
-   in **Smart search**, add folders and save. This preserves existing manual selections and enables **Basic** if
-   file search was off. File search exclusions always apply. Saving a link in **My files** alone does not add it.
+1. Choose **Search file contents**. Basic and Full modes follow the active file search scope by default.
+   Full can include indexed files across all local drives. To limit analysis, choose **Limit to selected folders**,
+   add folders and save. On a clean profile saving your first authorized folder turns on **Selected folders only**.
+   If a previous profile has inactive file search paths, review them first. File search exclusions still apply.
+   Saving a link in **My files** alone does not grant content access.
+   If a second window changes folder permissions, review the updated settings before saving again.
+   After [moving a portable profile](profile.md), review its content permissions in the new location.
 2. Documents are indexed immediately after the filename scan. For photos and videos, choose **Download model**
    on the same settings page. This downloads [SigLIP 2 Base 224](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX)
    from Hugging Face into the current profile (1.43 GiB). You can cancel and retry. Completed files
    are verified and reused. For video, install [FFmpeg](https://ffmpeg.org/download.html) on the system
    PATH and restart Fora.Deck. The model and FFmpeg are optional for text searches.
-3. Check **Content index** for progress. Use **Settings → File search → Refresh file index** to pick up changes.
+3. Check **Content index** for progress. To request a full scan, use **Settings → File search → Refresh file index**.
    Select **Files** in the library or quick search. Try `lemon orchard .pdf`,
    `dog with a balloon .mp4`, `самолет фото` or `собака с воздушным шариком .jpg #party`.
    Put `photo`, `фото`, `video` or `видео` before or after a description to narrow the visual matches.
@@ -234,13 +262,14 @@ Search for words in a document or describe a photo or video scene in English or 
 4. **Everywhere** combines names and contents. **By content** restricts descriptions and text to indexed content.
    **By name** uses filename search. Both windows also have filters for photos, video scenes, documents,
    recognized text and speech. Enable the corresponding source in **Smart search** before filtering by it.
-   Masks, paths and filters without a description keep their usual behavior.
+   With an explicit content source, masks and date filters use indexed items from that source.
+   Absolute paths keep their separate folder-browsing behavior.
 
 | Source | What you can find |
 | --- | --- |
 | Documents | Words and word prefixes in TXT, Markdown, CSV, TSV, SRT, VTT, basic RTF, DOCX, PPTX, XLSX, ODT, ODP, ODS, ODG, EPUB and PDFs with a text layer. The excerpt identifies the first matching page, paragraph or extracted line. Use **Copy excerpt** from the result menu. |
 | Photos | Visual descriptions in JPEG, PNG, GIF, BMP, WebP, TIFF, HEIC, HEIF and AVIF when the relevant Qt image decoder is available. Animated images use the first frame. Use **Find similar** on an indexed photo, or choose a sample from the search field. The latter processes one local file without adding its folder. Click the sample again to return to the previous query. |
-| Videos | Scenes in MP4, MKV, MOV, M4V, AVI, WebM, WMV, MPG, MPEG, M2TS, FLV, OGV and 3GP when the installed FFmpeg supports the codecs. The library lists up to three moments per video. Quick search shows the strongest one. Right-click for timestamps, **Copy time** and, with FFplay installed, **Play from**. **Open** still uses your default player. |
+| Videos | Scenes in MP4, MKV, MOV, M4V, AVI, WebM, WMV, MPG, MPEG, M2TS, FLV, OGV and 3GP when the installed FFmpeg supports the codecs. The library lists up to three moments per video. Quick search shows the strongest one. Use the preview to inspect matching frames. **Copy time** copies the timestamp. FFplay enables **Play from**. **Open** still uses your default player. |
 | Text in images | Turn on **Text in images (OCR)** to read screenshots locally. This works independently of photo descriptions, using Windows OCR or a system installation of Tesseract with English or Russian language data. |
 | Speech | Turn on **Speech in audio and video** and choose a local multilingual Whisper model for whisper-cli. Requires FFmpeg and whisper-cli on PATH. The engine processes the preferred audio track in videos and in MP3, WAV, FLAC, OGG, OPUS, M4A and AAC files. Speech playback starts up to one second before the match. |
 

@@ -22,7 +22,12 @@ the index is not a copy of the documents themselves.
 optional screenshot text, speech transcripts, timing data and in-progress video checkpoints.
 Copying an entire portable folder also copies this data. Clear the content index and remove the model in
 **Settings → Smart search** before sharing a portable copy. Review the search scope after moving a profile.
-The default follows File search. A local folder restriction stays restricted if a folder or volume disappears.
+Saving Basic or Full file search binds the content permission to the current computer and profile
+location. If you copy a portable data directory to another location, filename indexing can keep running.
+Review content access under **Settings → Smart search** before enabling it in the new location.
+An older settings file without a recorded binding may still use the original defaults.
+The single-folder setup asks separately about reading documents and images. A local folder
+restriction stays restricted if a folder or volume disappears.
 At startup the app checks cached links and reuses matching file versions, including document text and image vectors.
 
 On the first launch after upgrading from an installed XLibrary build, Fora.Deck copies the previous catalog and settings to the new profile directory.
@@ -33,16 +38,21 @@ The previous catalog stays available as a safety copy. If you rename or replace 
 
 Choose **Settings → Profile → Back up profile…** to create a `.foradeckprofile` file.
 The backup includes application cards and launch configurations, aliases, all tags, scenarios, workspaces with resource order and placement, settings, hotkey assignments,
-saved filter records, saved file paths and file favorites/tags, discovery sources, launch/file usage history,
+saved filter records (including smart-folder rules and path exclusions), saved file paths and file favorites/tags,
+discovery sources, launch/file usage history,
 and whether you have dismissed the [quick tour](usage.md#first-launch).
 This transfers more than the [JSON catalog format](catalog.md#json-import-and-export).
 
-Backups contain private paths and arguments. They retain saved paths rather than the documents at those paths;
-copy documents separately when moving computers. Native plugin binaries, local [theme background copies](plugins.md#personal-backgrounds)
+Backups contain private paths and arguments. To transfer the actual documents, create and check a separate
+[folder backup in Archives](archives.md#make-a-portable-backup-or-transfer). Native plugin binaries, local [theme background copies](plugins.md#personal-backgrounds)
 and OS-stored credentials are excluded. [Recorded actions](automation.md) include their chosen labels,
 selectors and dependent resources. Treat these details as private. [AI](assistant.md) settings, approvals,
 activity, provider keys, monitoring samples and permission to run at sign-in stay outside the backup.
 Smart search folder approvals, pause state, downloaded weights and the derived content index are also excluded.
+Archive locations and comparisons, cleanup protections, storage measurements, optional process observations and
+manual report-year corrections stay local. The temporary attachment set is never saved in the catalog.
+After restoring a backup, file search starts off. Review the saved file search paths before enabling indexing again.
+Set up important folders and exclusions again before reviewing cleanup on the destination computer.
 See [updating portable copies](updates.md#upgrading-to-100) before replacing a ZIP or AppImage.
 
 ## Restoring a profile

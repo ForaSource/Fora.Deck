@@ -1,0 +1,64 @@
+# Finding and sharing local files
+
+[Documentation index](README.md) · [User guide](usage.md) · [Search scope and recent files](file-search.md)
+
+## Choose what to search
+
+Use **Connect a folder** to choose a folder and decide whether Fora.Deck may recognize text in its
+images. The query stays in the field while you configure the folder. The **Files** source selector
+lets you narrow a search to filenames, document text, text in images, scenes or speech. If a source
+is unavailable, its empty result explains what needs attention. Check the selected folders and the
+status of the relevant recognizer before assuming a missing result means a file is absent.
+
+Source filters also apply to tags, dates and masks. For example, choose **Text in images** and
+enter `*.png today` to see today's PNGs with indexed text. Use **By name** or **Everywhere** to
+find a new file before recognition finishes. A source-only filter uses the existing index and
+does not start a model.
+
+In quick search, **All** shows up to two matching applications above the file results. You can launch
+an application immediately, while filenames and content matches are still arriving. Use
+**Applications** for the full application ranking or **Files** for an explicit source. A calculation,
+a directory path and an `@` workspace query still use their own result lists.
+
+With an empty quick search, **All** includes the most recently used available application and recent
+files. **Files** shows just the files. Hidden recent folders stay searchable when you type a query.
+**Clear recent** clears the list in this profile. It leaves files, the index and launch counts intact.
+
+## Check the result
+
+The first line of a text match highlights the words in context and shows the line, paragraph, PDF
+page or speech time. The second line identifies the file and folder. Select a row to inspect the image
+or a longer, selectable quote in the library. Press **F3** to open a larger preview from either search
+field. Copy and attachment controls stay visible as you scroll through a large preview.
+**Esc** or **F3** returns to the query and selected row.
+
+* For a PDF with indexed text, use the arrows or **Ctrl+Page Up** and **Ctrl+Page Down** to step through
+  occurrences. **Zoom to match** centers the selected passage. **Fit page** shows the full page.
+  When an exact phrase continues onto the next page, both parts are highlighted on their respective
+  pages. The counter shows a plus sign if navigation stops at the first 1,000 matches. Scanned pages need a
+  searchable text layer. PDF preview uses the same local PDFium runtime as document indexing.
+* For a video match, the preview starts at the matching speech time or strongest matching scene.
+  Choose another timestamp to inspect that frame with local FFmpeg. **Copy time** copies the
+  timestamp. **Play from** appears when ffplay is available. Speech playback starts up to a second
+  early for context. Speech search requires a configured local speech recognizer.
+
+## Copy or drag
+
+| Action | What the receiving application gets |
+| --- | --- |
+| **Copy file** or **Ctrl+C** on a file result | A reference to the original local file |
+| **Copy image** | Decoded image pixels |
+| **Copy path** | The path as plain text |
+| **Copy excerpt** | The short result excerpt, or the selected text or longer quote when used inside the preview |
+| **Copy with source** | The quote, native path and location in the source |
+
+When part of the search query is selected, **Ctrl+C** copies the selected query text. Use **Tab**
+in the search field or right-click a result for more actions. Drag a result, card or preview into a
+compatible chat or editor to offer a copy. Fora.Deck never requests a move. If the recipient cannot
+accept the file, use **Show in folder**. On systems without item selection support the folder opens
+instead. Use **Add to attachments** to collect several files across searches and inspect the set
+before transferring it. See [Prepare attachments](attachments.md) for clipboard PNGs and ZIP copies.
+
+File actions check that the source is still available and matches the result. If it changed, repeat
+the search. A clipboard file reference does not freeze its contents. Keep the original in place until
+the receiving application finishes reading it.
