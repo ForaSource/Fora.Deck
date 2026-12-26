@@ -33,27 +33,6 @@ namespace {
 using namespace ui_helpers;
 using attachment_export::max_files;
 
-// A recipient can ask Qt for the URLs after the set has changed or its dialog
-// has closed. Keep exactly the approved selection, independent of the UI.
-class AttachmentMimeData final : public QMimeData {
-    const QVector<attachment_export::selection> files;
-
-protected:
-    QVariant retrieveData(const QString &type, QMetaType preferred) const override {
-        if (!std::ranges::all_of(files, attachment_export::current))
-            return {};
-        return QMimeData::retrieveData(type, preferred);
-    }
-
-public:
-    AttachmentMimeData(const QVector<attachment_export::selection> &files, const QMimeData &prepared) : files(files) {
-        setUrls(prepared.urls());
-        for (const auto &type : prepared.formats())
-            if (type != "text/uri-list")
-                setData(type, prepared.data(type));
-    }
-};
-
 class AttachmentList final : public QTreeWidget {
     AttachmentSet &attachments;
 
@@ -318,8 +297,9 @@ QStringList AttachmentSet::checked_paths() const {
 }
 
 QMimeData *AttachmentSet::file_data() const {
-    const std::unique_ptr<QMimeData> prepared(ui_helpers::file_mime_data(checked_paths()));
-    return prepared ? new AttachmentMimeData(items, *prepared) : nullptr;
+    // Editing the set must not change an earlier clipboard selection.
+    return ui_helpers::file_mime_data(
+        checked_paths(), [files = items] { return std::ranges::all_of(files, attachment_export::current); });
 }
 
 void AttachmentSet::show(QWidget *parent) {

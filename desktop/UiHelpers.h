@@ -1,6 +1,7 @@
 #ifndef FORADECK_UI_HELPERS_H
 #define FORADECK_UI_HELPERS_H
 
+#include <functional>
 #include <initializer_list>
 #include <QDialog>
 #include <QDir>
@@ -18,6 +19,7 @@
 #include <QUrl>
 #include <QVariantAnimation>
 #include <QVBoxLayout>
+#include <utility>
 
 #include "appearance.h"
 #include "localization.h"
@@ -25,8 +27,22 @@
 #include "UiRegistry.h"
 
 namespace ui_helpers {
+// A recipient can request the actual data after the originating dialog closes.
+// Check every format, including file manager copy instructions and plain text.
+class FileMimeData final : public QMimeData {
+    const std::function<bool()> current;
+
+protected:
+    QVariant retrieveData(const QString &type, QMetaType preferred) const override {
+        return current() ? QMimeData::retrieveData(type, preferred) : QVariant{};
+    }
+
+public:
+    explicit FileMimeData(std::function<bool()> check) : current(std::move(check)) {}
+};
+
 // The recipient owns the data. A file manager must treat pasting these URLs as a copy.
-inline QMimeData *file_mime_data(const QStringList &paths) {
+inline QMimeData *file_mime_data(const QStringList &paths, std::function<bool()> current) {
     QList<QUrl> urls;
     for (const auto &path : paths) {
         if (!QDir::isAbsolutePath(path) || path.startsWith(':') || path.contains(QChar::Null))
@@ -35,7 +51,7 @@ inline QMimeData *file_mime_data(const QStringList &paths) {
     }
     if (urls.isEmpty())
         return nullptr;
-    auto *data = new QMimeData;
+    auto *data = new FileMimeData(std::move(current));
     data->setUrls(urls);
 #ifdef Q_OS_LINUX
     QByteArray copied("copy");

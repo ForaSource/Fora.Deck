@@ -16,6 +16,7 @@
    **Show in folder** and select the file in the receiving application.
 
 The receiving application decides what it can accept. Fora.Deck offers a copy and leaves sending the draft to you.
+If the file changes before the application requests its path, repeat the search and check the new version.
 See [Copy or drag](search-results.md#copy-or-drag) for paths, quotes, timestamps and keyboard shortcuts.
 
 ## Collect several files

@@ -164,7 +164,10 @@ bool search_preview::current(DesktopService &service, const search_entry &entry,
 }
 
 QMimeData *search_preview::file_data(DesktopService &service, const search_entry &entry) {
-    return current(service, entry) ? ui_helpers::file_mime_data({entry.path}) : nullptr;
+    if (!current(service, entry))
+        return nullptr;
+    return ui_helpers::file_mime_data(
+        {entry.path}, [owner = QPointer(&service), entry] { return owner && current(*owner, entry, false); });
 }
 
 void search_preview::copy_file(DesktopService &service, const search_entry &entry) {

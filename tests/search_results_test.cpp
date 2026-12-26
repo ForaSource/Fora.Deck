@@ -1070,6 +1070,13 @@ private slots:
         match.volume_device = "replaced";
         QVERIFY(content_index::document_text(scope, match).isEmpty());
         match.volume_device = volume;
+        const auto result = search_results::file_entry(match);
+        const std::unique_ptr<QMimeData> transfer(search_preview::file_data(service, result));
+        QVERIFY(transfer && transfer->urls().size() == 1);
+        service.files->configure(file_search_mode::off);
+        QVERIFY(transfer->urls().isEmpty());
+        QVERIFY(transfer->text().isEmpty());
+        QVERIFY(QFileInfo::exists(path));
         QVERIFY(write_file(path, "changed"));
         QVERIFY(content_index::document_text(scope, match).isEmpty());
     }
@@ -1196,7 +1203,21 @@ private slots:
         QVERIFY(set && set->text().contains("1"));
         fixture.service->attachments->clear();
         clipboard->setText("unchanged");
+        const std::unique_ptr<QMimeData> from_list(list->model()->mimeData({list->currentIndex()}));
+        const std::unique_ptr<QMimeData> from_quick(quick->model()->mimeData({quick->currentIndex()}));
+        const std::unique_ptr<QMimeData> from_preview(search_preview::file_data(*fixture.service, selected));
+        for (const auto *data : {from_list.get(), from_quick.get(), from_preview.get(), attached.get()})
+            QVERIFY(data && data->urls().size() == 1);
         QVERIFY(write_file(path, "replaced"));
+        // The receiving application can request a URL long after the copy or drag started.
+        for (const auto *data : {from_list.get(), from_quick.get(), from_preview.get(), attached.get()}) {
+            QVERIFY(data->urls().isEmpty());
+            QVERIFY(data->text().isEmpty());
+            QVERIFY(data->data("text/uri-list").isEmpty());
+#ifdef Q_OS_LINUX
+            QVERIFY(data->data("x-special/gnome-copied-files").isEmpty());
+#endif
+        }
         QVERIFY(!quick->model()->mimeData({quick->currentIndex()}));
         search_preview::copy_file(*fixture.service, selected);
         QCOMPARE(clipboard->text(), QString("unchanged"));
