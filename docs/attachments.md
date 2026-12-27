@@ -52,4 +52,4 @@ An existing destination will block the operation, including one created after th
 
 Cancellation or a disconnected drive can leave verified files in a partially filled new folder.
 Check the destination before retrying with a new name. The originals stay in place.
-To preserve directory structure and recover files on another computer, use [Archives](archives.md).
+To preserve directory structure and recover files on another computer, use [Backup and restore](archives.md#make-a-portable-backup-or-transfer).

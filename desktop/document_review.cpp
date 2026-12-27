@@ -54,7 +54,7 @@ class DocumentReviewDialog final : public QDialog {
     QPushButton *preview = button(tr("Preview"), "primary");
     QPushButton *link = button(tr("Related documents"));
     QPushButton *attach = button(tr("Add to attachments"));
-    QPushButton *archive_page = button(tr("Open archives"), "quiet");
+    QPushButton *archive_page = button(tr("Backup and restore"), "quiet");
     QSpinBox *year = new QSpinBox;
     QPushButton *correct = button(tr("Set year"));
     QPushButton *reset = button(tr("Use detected year"), "quiet");
@@ -146,8 +146,9 @@ class DocumentReviewDialog final : public QDialog {
         refresh->setEnabled(loading || available);
         refresh->setText(loading ? tr("Cancel") : tr("Refresh"));
         compare->setEnabled(available && !records.isEmpty() && reference.valid());
-        compare->setToolTip(reference.valid() ? QDir::toNativeSeparators(reference.path).toHtmlEscaped()
-                                              : tr("Choose a reference folder in Archives first."));
+        compare->setToolTip(reference.valid()
+                                ? QDir::toNativeSeparators(reference.path).toHtmlEscaped()
+                                : tr("Choose a folder with copies in Backup and restore → Folder protection."));
         for (auto *action : {preview, attach, correct, reset, link})
             action->setEnabled(selected);
         year->setEnabled(selected);
@@ -506,7 +507,7 @@ class DocumentReviewDialog final : public QDialog {
         context.settings = &service.settings;
         prepare_dialog(dialog, context, {580, 420});
         auto *body = settings_layout(dialog, dialog->windowTitle());
-        auto *text = label(tr("Read the listed reports and files of matching sizes in the reference folder to verify "
+        auto *text = label(tr("Read the listed reports and files of matching sizes in the folder with copies to verify "
                               "exact copies. Nothing will be written or removed.\n%1")
                                .arg(QDir::toNativeSeparators(reference.path)));
         text->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);

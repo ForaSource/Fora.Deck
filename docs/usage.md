@@ -27,7 +27,7 @@ Select a chart to open **My files → Drives** with that drive selected. Confirm
 
 Up to five recent files appear with thumbnails or file icons. Select a file to preview it or add it
 to [Attachments](attachments.md). Overview also shows changes from saved measurements and the last
-checks of [important folders](archives.md) when available.
+checks of [important folders](archives.md#important-folders-and-removable-drives) when available.
 Historical counts describe the last comparison. Reconnect the original drives and check again to confirm a copy.
 
 Use **My files** to manage files and storage. Choose the tab that matches your task.
@@ -37,7 +37,7 @@ Use **My files** to manage files and storage. Choose the tab that matches your t
 | [Saved](#file-search-and-my-files) | Keep links to individual files without moving them. |
 | [Smart folders](organizer.md) | Save a search that updates automatically, collect attachments or check a document list. |
 | [Drives](storage.md) | Measure a drive or folder and explore which subfolders take up space. |
-| [Archives](archives.md) | Compare folders, back up files or restore a copy. |
+| [Backup and restore](archives.md) | Compare folders, find duplicates, back up files or restore a copy. |
 
 Use [Workspaces](#workspaces) to open a project's apps, files and browser tabs in the order you choose.
 Settings and help are at the bottom of the navigation pane.

@@ -66,10 +66,19 @@ QVBoxLayout *page_column(QWidget *page, DesktopService &service, const QString &
     return layout;
 }
 
+class MyFilesTabs final : public QTabBar {
+public:
+    QSize sizeHint() const override {
+        // The selected caption is semibold. Reserve room for it before the user switches tabs.
+        return QTabBar::sizeHint() + QSize(fontMetrics().height(), 0);
+    }
+};
+
 // Keep deep links and the individual page lifetimes, including background jobs, when switching tabs.
 class MyFilesPage final : public QWidget {
     const QSettings &settings;
-    QTabBar *tabs = new QTabBar;
+    MyFilesTabs *tabs = new MyFilesTabs;
+    int archive_tab = -1;
     QPushButton *add_files;
     QStackedWidget *content = new QStackedWidget;
     QHash<QString, QWidget *> pages;
@@ -78,6 +87,11 @@ class MyFilesPage final : public QWidget {
     void fit_icons() {
         const int size = std::clamp(width() / 40, appearance::scaled(settings, 16), appearance::scaled(settings, 20));
         tabs->setIconSize({size, size});
+        // Keep all four tabs in reach beside the Saved toolbar on smaller windows.
+        if (archive_tab >= 0)
+            tabs->setTabText(archive_tab, width() < appearance::scaled(settings, 820)
+                                              ? QCoreApplication::translate("Fora.Deck", "Backups")
+                                              : tabs->tabToolTip(archive_tab));
     }
 
     void resizeEvent(QResizeEvent *event) override {
@@ -114,7 +128,7 @@ public:
         tabs->setObjectName("my_files_tabs");
         tabs->setProperty("section_tabs", true);
         tabs->setAccessibleName(title);
-        tabs->setExpanding(false);
+        tabs->setExpanding(true);
         tabs->setDrawBase(false);
         tabs->setUsesScrollButtons(true);
         tabs->setElideMode(Qt::ElideNone);
@@ -123,11 +137,12 @@ public:
             tabs->setTabData(index, id);
             tabs->setTabToolTip(index, caption);
             icons.append(icon);
+            return index;
         };
         add("files", QCoreApplication::translate("Fora.Deck", "Saved"), "saved_file");
         add("organizer", QCoreApplication::translate("Fora.Deck", "Smart folders"), "folder");
         add("storage", QCoreApplication::translate("Fora.Deck", "Drives"), "drive");
-        add("archive", QCoreApplication::translate("Fora.Deck", "Archives"), "archive");
+        archive_tab = add("archive", QCoreApplication::translate("Fora.Deck", "Backup and restore"), "archive");
         add_files->setObjectName("saved_files_add");
         add_files->setProperty("primary", true);
         add_files->setProperty("appearance_icon", add_items->property("appearance_icon"));
@@ -292,7 +307,7 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
         }
         return file_tool ? pages->indexOf(files) : pages->indexOf(page);
     };
-    // A user who asked for reconnect notices should not have to open Archives after each restart.
+    // Reconnect reminders also work before the user visits Backup and restore.
     if (archive::reconnect_reminder(service->settings).enabled())
         tool_page("archive");
     auto *notice = new NotificationBanner(*context.settings, 20);

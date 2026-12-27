@@ -68,13 +68,14 @@ discovery sources, launch/file usage history,
 and whether you have dismissed the [quick tour](usage.md#first-launch).
 This transfers more than the [JSON catalog format](catalog.md#json-import-and-export).
 
-Backups contain private paths and arguments. To transfer the actual documents, create and check a separate
-[folder backup in Archives](archives.md#make-a-portable-backup-or-transfer). Native plugin binaries, local [theme background copies](plugins.md#personal-backgrounds)
+Backups contain private paths and arguments. To transfer the actual documents, create and check a
+[separate folder backup](archives.md#make-a-portable-backup-or-transfer) under **My files → Backup and restore**.
+Native plugin binaries, local [theme background copies](plugins.md#personal-backgrounds)
 and OS-stored credentials are excluded. [Recorded actions](automation.md) include their chosen labels,
 selectors and dependent resources. Treat these details as private. [AI](assistant.md) settings, approvals,
 activity, provider keys, monitoring samples and permission to run at sign-in stay outside the backup.
 Smart search folder approvals, pause state, downloaded weights and the derived content index are also excluded.
-Archive locations and comparisons, cleanup protections, storage measurements, optional process observations and
+Saved comparison folders and their history, cleanup protections, storage measurements, optional process observations and
 manual report-year corrections stay local. The temporary attachment set is never saved in the catalog.
 After restoring a backup, file search starts off. Review the saved file search paths before enabling indexing again.
 Set up important folders and exclusions again before reviewing cleanup on the destination computer.

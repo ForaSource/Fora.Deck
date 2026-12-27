@@ -254,7 +254,7 @@ class StorageCleanupDialog final : public QDialog {
         case issue::needs_copy:
             return tr("Check the archived copy on an independent drive first.");
         case issue::outside_archive:
-            return tr("Choose a regular file inside the reference archive.");
+            return tr("Choose a regular file in the folder with copies.");
         case issue::unconfirmed_drives:
             return tr("The copies are on the same drive or drive independence could not be verified.");
         case issue::different_contents:
@@ -540,10 +540,10 @@ public:
             text->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
             body->addWidget(text);
         }
-        body->addWidget(
-            label(tr("Documents and files shown only because of age require a verified copy on an independent drive. "
-                     "Choose a reference archive to check copies. A dash means no known date."),
-                  "muted"));
+        body->addWidget(label(
+            tr("Documents and files shown only because of age require a verified copy on an independent drive. "
+               "Choose the folder with copies in Backup and restore → Folder protection. A dash means no known date."),
+            "muted"));
         outer->addWidget(ui_helpers::scroll(contents), 1);
         progress->setRange(0, 0);
         outer->addWidget(progress);

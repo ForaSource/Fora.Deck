@@ -95,8 +95,9 @@ references from the selected file. The checklist and review assess the first 12,
 References, qualifications and corrections deeper in a long document can be missed. The edition and
 signature labels are clues. Inspect the original to confirm a signature, approval or retention requirement.
 
-Choose a reference folder in [Archives](archives.md), then use **Check archive copies…** and confirm reading
-the folders. The review distinguishes a matching copy on the same drive from one on a separate physical device.
+Set **Folder with copies** in [Backup and restore → Folder protection](archives.md#important-folders-and-removable-drives)
+and save it. Return to the report review, choose **Check archive copies…** and confirm reading the folders.
+The review distinguishes a matching copy on the same drive from one on a separate physical device.
 Keep the original if protection is uncertain. A project name alone does not mark a report as a draft.
 Only a past-period draft in Downloads with a verified separate
 copy can prompt a cleanup review. Partial results, favorites, workspace references, protected paths

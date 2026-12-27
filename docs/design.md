@@ -48,7 +48,9 @@ the displayed frame; resizing cancels the transition. Disabled interface or syst
 The built-in sidebar links are **Overview**, **Library** (the default), **Running**, **My files**,
 **Workspaces** and **Plugins**. Overview shows used and free space in a ring for each drive.
 Up to five recent previews switch from a single row of cards to a vertical list when space is tight.
-**My files** keeps the Saved, Smart folders, Drives and Archives tabs above a centered content column.
+**My files** keeps the **Saved**, **Smart folders**, **Drives** and **Backup and restore** tabs above a centered content column.
+**Backup and restore** starts with a choice of tasks. Each task shows the folders and options it needs.
+**All tasks** returns to the list. **Folder protection** is separate from one-time checks.
 Direct links select the matching tab. **Workspaces** opens the saved workspace list directly.
 The library menu offers **Favorites only** independently of the favorites-first sorting shortcut.
 Tag search appears once there are tags. Settings and help sit at the bottom.

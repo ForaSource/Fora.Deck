@@ -233,8 +233,20 @@ report plan_backup(const folder &source, const folder &target, const control &jo
     plan.operation = task::backup;
     plan.source = source;
     plan.target = target;
-    if (!storage::validate(plan) || !empty_target(plan))
+    if (!storage::validate(plan))
         return plan;
+    if (!empty_target(plan)) {
+        // Recognize a backup only after the user requested a check. A new task must
+        // revalidate both folders and the manifest before resuming any writes.
+        report existing;
+        if (!job.stopped() && load_manifest(target, existing)) {
+            plan.existing_backup = true;
+            plan.error = QCoreApplication::translate(
+                "Fora.Deck", "This folder already contains a backup. Choose an empty folder for a new backup or "
+                             "check what remains to be copied.");
+        }
+        return plan;
+    }
     auto all = storage::scan(source, job);
     plan.entries = std::move(all.files);
     plan.directories = std::move(all.directories);
@@ -319,10 +331,11 @@ void storage::inspect_layout(report &plan, const control &job) {
         const auto existing = inspect_folder(path);
         if (existing.valid() && existing.volume == root.volume)
             return;
-        if (plan.operation == task::resume && !plan.transferred && !QFileInfo::exists(path) &&
-            !QFileInfo(path).isSymbolicLink() && free_path(root, relative)) {
+        if ((plan.operation == task::resume || plan.operation == task::verify) && !plan.transferred &&
+            !QFileInfo::exists(path) && !QFileInfo(path).isSymbolicLink() && free_path(root, relative)) {
             plan.recreate_folders = true;
-            return;
+            if (plan.operation == task::resume)
+                return;
         }
         plan.partial = true;
         if (plan.warnings.size() < 32)

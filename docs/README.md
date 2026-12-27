@@ -12,7 +12,7 @@ for your first search. If you already use a release candidate, see [upgrading to
 | [Results and previews](search-results.md) | Combined quick search, context, PDF pages, video frames and distinct copy actions. |
 | [Attachments](attachments.md) | Find a screenshot, prepare clipboard images and share a set as files, a folder or a ZIP. |
 | [My files → Smart folders](organizer.md) | Smart folders, photo collections, document checklists, references and report years. |
-| [My files → Archives](archives.md) | Compare folders, protect originals, review albums and verify a portable backup or restore. |
+| [My files → Backup and restore](archives.md) | Compare folders, find duplicates, protect originals, review albums and create, check or restore a backup. |
 | [My files → Drives](storage.md) | Free space, folder and type breakdowns, measurement history and growth. |
 | [Cleanup review](storage-cleanup.md) | Protected files, space estimates, confirmation and the system trash. |
 | [Record actions](automation.md) | Record a client action, check readiness and choose which resources wait. |

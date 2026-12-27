@@ -36,6 +36,13 @@ void capture(QWidget *widget, const QString &name) {
     if (!directory.isEmpty())
         QVERIFY(widget->grab().save(QDir(directory).filePath("archive-" + name + ".png")));
 }
+bool choose_task(QWidget *page, const QString &task) {
+    auto *choice = page->findChild<QPushButton *>("archive_task_" + task);
+    if (!choice || !choice->isVisible() || !choice->isEnabled())
+        return false;
+    choice->click();
+    return !choice->isVisible();
+}
 void verify_table_navigation(QTableView *table) {
     QTRY_VERIFY(table->viewport()->height() >= table->rowHeight(0));
     table->setFocus();
@@ -69,6 +76,166 @@ private slots:
         }
     }
 
+    void task_selection_and_consent() {
+        QTemporaryDir directory(QDir::current().filePath("archive-tasks-XXXXXX"));
+        QVERIFY(directory.isValid());
+        DesktopService service(nullptr, directory.path(), directory.filePath("foradeck.db"));
+        QTRY_VERIFY(service.is_ready());
+        apply_test_theme(service);
+        QMainWindow window;
+        auto *page = archive_view(service, &window);
+        window.setCentralWidget(page);
+        window.resize(980, 720);
+        window.show();
+        auto *back = page->findChild<QPushButton *>("archive_back");
+        auto *preferences = page->findChild<QPushButton *>("archive_preferences");
+        auto *source = page->findChild<QComboBox *>("archive_source");
+        auto *target = page->findChild<QLineEdit *>("archive_target");
+        auto *description = page->findChild<QLineEdit *>("archive_description");
+        auto *pictures = page->findChild<QCheckBox *>("archive_pictures_option");
+        auto *consent = page->findChild<QCheckBox *>("archive_consent");
+        auto *check = page->findChild<QPushButton *>("archive_check");
+        auto *copy = page->findChild<QPushButton *>("archive_copy");
+        QVERIFY(back && preferences && source && target && description && pictures && consent && check && copy);
+        QVERIFY(!source->isVisible() && !check->isVisible() && !back->isVisible());
+        QVERIFY(preferences->isVisible() && preferences->isEnabled());
+        QVERIFY(consent->property("foradeckPluginProtected").toBool());
+        QCoreApplication::processEvents();
+        capture(&window, "tasks");
+        preferences->click();
+        QPointer<QDialog> dialog = page->findChild<QDialog *>("archive_folders");
+        QVERIFY(dialog && dialog->isVisible());
+        for (const auto &name : {QStringLiteral("archive_important"), QStringLiteral("archive_exclusions")}) {
+            auto *list = dialog->findChild<QListWidget *>(name);
+            auto *empty = dialog->findChild<QLabel *>(name + "_empty");
+            QVERIFY(list && !list->isVisible() && empty && empty->isVisible() && !empty->text().isEmpty());
+        }
+        capture(dialog, "folders-empty");
+        dialog->reject();
+        QTRY_VERIFY(!dialog);
+        // The offscreen platform does not reactivate the parent after a modal dialog closes.
+        window.activateWindow();
+        QTRY_VERIFY(window.isActiveWindow());
+        const QStringList tasks{"compare", "duplicates", "backup", "verify", "restore", "resume"};
+        for (const auto &name : {"originals", "copies", "other", "changed"})
+            QVERIFY(QDir(directory.path()).mkdir(name));
+        for (const auto &task : tasks) {
+            auto *choice = page->findChild<QPushButton *>("archive_task_" + task);
+            QVERIFY2(choice && choice->isVisible() && choice->isEnabled(), qPrintable(task));
+            QVERIFY(!choice->text().isEmpty() || !choice->accessibleName().isEmpty());
+            choice->setFocus();
+            QTRY_VERIFY(choice->hasFocus());
+            QTest::keyClick(choice, Qt::Key_Space);
+            QVERIFY(!choice->isVisible() && back->isVisible());
+            QVERIFY(source->isVisible() && !source->accessibleName().isEmpty());
+            const bool needs_target = task != "duplicates" && task != "verify";
+            QCOMPARE(target->isVisible(), needs_target);
+            QCOMPARE(description->isVisible(), task == "backup");
+            QCOMPARE(pictures->isVisible(), task == "compare");
+            QVERIFY(!consent->isChecked() && !check->isEnabled() && !copy->isVisible());
+            QCoreApplication::processEvents();
+            capture(&window, "setup-" + task);
+            source->setEditText(directory.filePath("originals"));
+            if (needs_target)
+                target->setText(directory.filePath("copies"));
+            QVERIFY(!check->isEnabled());
+            consent->click();
+            QVERIFY(check->isEnabled());
+            if (task == "compare") {
+                pictures->click();
+                QVERIFY(!consent->isChecked() && !check->isEnabled());
+                consent->click();
+                target->setText(directory.filePath("other"));
+                QVERIFY(!consent->isChecked() && !check->isEnabled());
+                consent->click();
+            }
+            source->setEditText(directory.filePath("changed"));
+            QVERIFY(!consent->isChecked() && !check->isEnabled());
+            consent->click();
+            QVERIFY(check->isEnabled());
+            back->click();
+            QVERIFY(choice->isVisible() && !check->isVisible() && !consent->isChecked());
+        }
+        QVERIFY(archive::cleanup_exclusions(service.settings).isEmpty());
+    }
+
+    void remember_requires_an_explicit_save() {
+        QTemporaryDir directory(QDir::current().filePath("archive-remember-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto source = directory.filePath("originals");
+        const auto target = directory.filePath("copies");
+        QVERIFY(QDir().mkdir(source));
+        QVERIFY(QDir().mkdir(target));
+        QVERIFY(write_file(source + "/one", "one"));
+        DesktopService service(nullptr, directory.path(), directory.filePath("foradeck.db"));
+        QTRY_VERIFY(service.is_ready());
+        apply_test_theme(service);
+        QMainWindow window;
+        auto *page = archive_view(service, &window);
+        window.setCentralWidget(page);
+        window.resize(980, 720);
+        window.show();
+        QVERIFY(choose_task(page, "compare"));
+        auto *remember = page->findChild<QPushButton *>("archive_remember");
+        auto *source_field = page->findChild<QComboBox *>("archive_source");
+        auto *target_field = page->findChild<QLineEdit *>("archive_target");
+        auto *consent = page->findChild<QCheckBox *>("archive_consent");
+        auto *check = page->findChild<QPushButton *>("archive_check");
+        auto *table = page->findChild<QTableView *>("archive_results");
+        auto *copy = page->findChild<QPushButton *>("archive_copy");
+        QVERIFY(remember && source_field && target_field && consent && check && table && copy);
+        source_field->setEditText(source);
+        target_field->setText(target);
+        QVERIFY(!remember->isVisible());
+        consent->click();
+        check->click();
+        QTRY_VERIFY(remember->isVisible() && remember->isEnabled());
+        auto *options = page->findChild<QPushButton *>("archive_options");
+        QVERIFY(options && options->isVisible() && !source_field->isVisible());
+        options->click();
+        QVERIFY(source_field->isVisible() && target_field->isVisible() && consent->isChecked());
+        options->click();
+        QVERIFY(!source_field->isVisible() && table->isVisible());
+        QCOMPARE(table->model()->rowCount(), 1);
+        QVERIFY(table->model()->setData(table->model()->index(0, 0), Qt::Unchecked, Qt::CheckStateRole));
+        for (const auto decision : {QDialogButtonBox::Cancel, QDialogButtonBox::Save}) {
+            remember->click();
+            QPointer<QDialog> dialog = page->findChild<QDialog *>("archive_folders");
+            QVERIFY(dialog && dialog->isVisible());
+            auto *folders = dialog->findChild<QListWidget *>("archive_important");
+            auto *reference = dialog->findChild<QLineEdit *>("archive_reference");
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            QVERIFY(folders && reference && buttons && buttons->button(decision));
+            QCOMPARE(folders->count(), 1);
+            QCOMPARE(QDir::fromNativeSeparators(folders->item(0)->text()), source);
+            QCOMPARE(QDir::fromNativeSeparators(reference->text()), target);
+            QVERIFY(archive::cleanup_exclusions(service.settings).isEmpty());
+            QVERIFY(!archive::last_check(service.settings, source).checked.isValid());
+            if (decision == QDialogButtonBox::Save)
+                capture(dialog, "remember");
+            else {
+                QVERIFY(QDir().rename(target, target + "-offline"));
+                buttons->button(QDialogButtonBox::Save)->click();
+                QVERIFY(dialog && dialog->isVisible());
+                QVERIFY(archive::cleanup_exclusions(service.settings).isEmpty());
+                QVERIFY(QDir().rename(target + "-offline", target));
+            }
+            buttons->button(decision)->click();
+            QTRY_VERIFY(!dialog);
+            QVERIFY(table->isVisible());
+            QCOMPARE(table->model()->rowCount(), 1);
+            QCOMPARE(table->model()->index(0, 0).data(Qt::CheckStateRole).toInt(), int(Qt::Unchecked));
+            QVERIFY(!copy->isEnabled());
+            QVERIFY(QDir(target).isEmpty());
+        }
+        QCOMPARE(archive::important_folders(service.settings), QStringList{source});
+        QCOMPARE(archive::reference_folder(service.settings), target);
+        const auto saved = archive::last_check(service.settings, source);
+        QVERIFY(saved.checked.isValid());
+        QVERIFY(!saved.records.isEmpty());
+        QVERIFY(!remember->isVisible());
+    }
+
     void explicit_check_and_confirmed_transfer() {
         QTemporaryDir directory(QDir::current().filePath("archive-view-XXXXXX"));
         QVERIFY(directory.isValid());
@@ -88,6 +255,7 @@ private slots:
         window.setCentralWidget(page);
         window.resize(980, 720);
         window.show();
+        QVERIFY(choose_task(page, "compare"));
         auto *consent = page->findChild<QCheckBox *>("archive_consent");
         auto *check = page->findChild<QPushButton *>("archive_check");
         auto *copy = page->findChild<QPushButton *>("archive_copy");
@@ -156,9 +324,11 @@ private slots:
         QCOMPARE(table->model()->rowCount(), 0);
         QVERIFY(!copy->isVisible());
         QVERIFY(!QFileInfo::exists(target + "/one"));
-        auto *mode = page->findChild<QComboBox *>("archive_mode");
-        QVERIFY(mode);
-        mode->setCurrentIndex(mode->findData(int(archive::task::duplicates)));
+        auto *back = page->findChild<QPushButton *>("archive_back");
+        QVERIFY(back && back->isVisible() && back->isEnabled());
+        back->click();
+        QVERIFY(choose_task(page, "duplicates"));
+        QCOMPARE(QDir::fromNativeSeparators(source_field->currentText()), source);
         QVERIFY(!consent->isChecked());
         QVERIFY(!target_field->isVisible());
         QVERIFY(!check->isEnabled());
@@ -201,7 +371,8 @@ private slots:
         window.setCentralWidget(page);
         window.resize(980, 720);
         window.show();
-        auto *mode = page->findChild<QComboBox *>("archive_mode");
+        QVERIFY(choose_task(page, "backup"));
+        auto *back = page->findChild<QPushButton *>("archive_back");
         auto *consent = page->findChild<QCheckBox *>("archive_consent");
         auto *check = page->findChild<QPushButton *>("archive_check");
         auto *copy = page->findChild<QPushButton *>("archive_copy");
@@ -210,8 +381,7 @@ private slots:
         auto *source_field = page->findChild<QComboBox *>("archive_source");
         auto *description = page->findChild<QLineEdit *>("archive_description");
         auto *summary = page->findChild<QLabel *>("archive_summary");
-        QVERIFY(mode && consent && check && copy && table && target_field && source_field && description && summary);
-        mode->setCurrentIndex(mode->findData(int(archive::task::backup)));
+        QVERIFY(back && consent && check && copy && table && target_field && source_field && description && summary);
         source_field->setEditText(source);
         target_field->setText(target);
         QVERIFY(description->isVisible());
@@ -270,8 +440,9 @@ private slots:
         QTRY_COMPARE(service.catalog().applications.first().path, target + "/Files" + relative);
         QVERIFY(QFileInfo::exists(record.path));
         // A catalog update can arrive just before the profile operation releases the controls.
-        QTRY_VERIFY(!service.profile_busy() && mode->isEnabled());
-        mode->setCurrentIndex(mode->findData(int(archive::task::verify)));
+        QTRY_VERIFY(!service.profile_busy() && back->isEnabled());
+        back->click();
+        QVERIFY(choose_task(page, "verify"));
         QCOMPARE(QDir::fromNativeSeparators(source_field->currentText()), target);
         QVERIFY(!description->isVisible());
         QVERIFY(!target_field->isVisible());
@@ -284,7 +455,9 @@ private slots:
         QTRY_COMPARE(table->model()->rowCount(), 1);
         QCOMPARE(table->model()->index(0, 0).data(Qt::UserRole).toInt(), int(archive::status::verified));
         QVERIFY(summary->text().contains("Family photos"));
-        mode->setCurrentIndex(mode->findData(int(archive::task::restore)));
+        back->click();
+        QVERIFY(choose_task(page, "restore"));
+        QCOMPARE(QDir::fromNativeSeparators(source_field->currentText()), target);
         QVERIFY(target_field->isVisible() && target_field->text().isEmpty());
         target_field->setText(output);
         QVERIFY(!consent->isChecked());
@@ -330,13 +503,12 @@ private slots:
         window.setCentralWidget(page);
         window.resize(980, 720);
         window.show();
-        auto *mode = page->findChild<QComboBox *>("archive_mode");
+        QVERIFY(choose_task(page, "verify"));
         auto *consent = page->findChild<QCheckBox *>("archive_consent");
         auto *check = page->findChild<QPushButton *>("archive_check");
         auto *source_field = page->findChild<QComboBox *>("archive_source");
         auto *links = page->findChild<QPushButton *>("archive_relocate_files");
-        QVERIFY(mode && consent && check && source_field && links);
-        mode->setCurrentIndex(mode->findData(int(archive::task::verify)));
+        QVERIFY(consent && check && source_field && links);
         source_field->setEditText(target);
         QVERIFY(!links->isVisible());
         consent->click();
@@ -396,11 +568,23 @@ private slots:
         QCOMPARE(service.files->analysis_scope().roots, scope.roots);
         QCOMPARE(service.files->analysis_scope().volumes, scope.volumes);
         QVERIFY(!QFileInfo::exists(source));
+        auto *options = page->findChild<QPushButton *>("archive_options");
+        QVERIFY(options && options->isVisible());
+        options->click();
+        QVERIFY(consent->isVisible());
         consent->click();
         QVERIFY(!links->isVisible());
     }
 
+    void resume_keeps_skipped_files_in_the_missing_count_data() {
+        QTest::addColumn<QString>("entry");
+        QTest::newRow("direct") << QStringLiteral("resume");
+        QTest::newRow("after-verify") << QStringLiteral("verify");
+        QTest::newRow("existing-backup") << QStringLiteral("backup");
+    }
+
     void resume_keeps_skipped_files_in_the_missing_count() {
+        QFETCH(QString, entry);
         QTemporaryDir directory(QDir::current().filePath("archive-resume-XXXXXX"));
         QVERIFY(directory.isValid());
         const auto source = directory.filePath("Originals");
@@ -423,7 +607,8 @@ private slots:
         window.setCentralWidget(page);
         window.resize(980, 720);
         window.show();
-        auto *mode = page->findChild<QComboBox *>("archive_mode");
+        QVERIFY(choose_task(page, entry));
+        auto *offer = page->findChild<QPushButton *>("archive_resume_offer");
         auto *consent = page->findChild<QCheckBox *>("archive_consent");
         auto *check = page->findChild<QPushButton *>("archive_check");
         auto *copy = page->findChild<QPushButton *>("archive_copy");
@@ -431,10 +616,34 @@ private slots:
         auto *summary = page->findChild<QLabel *>("archive_summary");
         auto *target_field = page->findChild<QLineEdit *>("archive_target");
         auto *source_field = page->findChild<QComboBox *>("archive_source");
-        QVERIFY(mode && consent && check && copy && table && summary && target_field && source_field);
-        mode->setCurrentIndex(mode->findData(int(archive::task::resume)));
-        source_field->setEditText(source);
-        target_field->setText(target);
+        QVERIFY(offer && consent && check && copy && table && summary && target_field && source_field);
+        const bool verify = entry == "verify";
+        source_field->setEditText(verify ? target : source);
+        if (!verify)
+            target_field->setText(target);
+        QVERIFY(!offer->isVisible());
+        if (entry != "resume") {
+            consent->click();
+            check->click();
+            QTRY_VERIFY(offer->isVisible() && offer->isEnabled());
+            QVERIFY(!copy->isVisible());
+            if (verify) {
+                QCOMPARE(table->model()->rowCount(), 2);
+                QCOMPARE(table->model()->index(0, 0).data(Qt::UserRole).toInt(), int(archive::status::incomplete));
+            }
+            capture(&window, verify ? "incomplete" : "existing-backup");
+            offer->click();
+            QVERIFY(!offer->isVisible() && !consent->isChecked() && !check->isEnabled());
+            QVERIFY(target_field->isVisible());
+            QCOMPARE(QDir::fromNativeSeparators(target_field->text()), target);
+            QCOMPARE(table->model()->rowCount(), 0);
+            if (verify) {
+                QVERIFY(source_field->currentText().isEmpty());
+                source_field->setEditText(source);
+            } else {
+                QCOMPARE(QDir::fromNativeSeparators(source_field->currentText()), source);
+            }
+        }
         consent->click();
         check->click();
         QTRY_COMPARE(table->model()->rowCount(), 2);
@@ -451,7 +660,9 @@ private slots:
         QVERIFY2(summary->text().contains(missing.arg(1).arg(0)), qPrintable(summary->text()));
         QCOMPARE(table->model()->index(1, 0).data(Qt::UserRole).toInt(), int(archive::status::incomplete));
         QCOMPARE(archive::verify_backup(backup).count(archive::status::incomplete), 1);
-        check->click();
+        auto *recheck = page->findChild<QPushButton *>("archive_recheck");
+        QVERIFY(recheck && recheck->isVisible() && recheck->isEnabled());
+        recheck->click();
         QTRY_VERIFY(check->isEnabled());
         QCOMPARE(table->model()->index(1, 0).data(Qt::CheckStateRole).toInt(), int(Qt::Checked));
     }
@@ -478,6 +689,7 @@ private slots:
         window.setCentralWidget(page);
         window.resize(980, 720);
         window.show();
+        QVERIFY(choose_task(page, "compare"));
         auto *consent = page->findChild<QCheckBox *>("archive_consent");
         auto *check = page->findChild<QPushButton *>("archive_check");
         auto *copy = page->findChild<QPushButton *>("archive_copy");
@@ -551,6 +763,7 @@ private slots:
         window.setCentralWidget(page);
         window.resize(980, 720);
         window.show();
+        QVERIFY(choose_task(page, "compare"));
         auto *consent = page->findChild<QCheckBox *>("archive_consent");
         auto *check = page->findChild<QPushButton *>("archive_check");
         auto *copy = page->findChild<QPushButton *>("archive_copy");
@@ -645,9 +858,12 @@ private slots:
         auto *folders = dialog->findChild<QListWidget *>("archive_important");
         auto *exclusions = dialog->findChild<QListWidget *>("archive_exclusions");
         auto *reminder = dialog->findChild<QCheckBox *>("archive_reconnect");
+        auto *warning = dialog->findChild<QLabel *>("archive_history_warning");
         auto *buttons = dialog->findChild<QDialogButtonBox *>();
         QVERIFY(folders && exclusions && reminder && reminder->isEnabled() && buttons);
+        QVERIFY(warning && !warning->isVisible());
         folders->clear();
+        QVERIFY(warning->isVisible() && !warning->text().isEmpty());
         exclusions->clear();
         reminder->setChecked(true);
         buttons->button(QDialogButtonBox::Save)->click();
@@ -717,7 +933,13 @@ private slots:
         capture(dialog, theme + "-plugin");
         presentation.remove("archive-test");
         QCOMPARE(dialog->styleSheet(), style);
-        excluded->clear();
+        excluded->setCurrentRow(0);
+        auto *remove = dialog->findChild<QPushButton *>("archive_exclusions_remove");
+        auto *empty = dialog->findChild<QLabel *>("archive_exclusions_empty");
+        QVERIFY(remove && remove->isVisible() && remove->isEnabled() && empty && !empty->isVisible());
+        remove->click();
+        QCOMPARE(excluded->count(), 0);
+        QVERIFY(!excluded->isVisible() && empty->isVisible() && !remove->isVisible());
         auto *buttons = dialog->findChild<QDialogButtonBox *>();
         QVERIFY(buttons && buttons->button(QDialogButtonBox::Save)->isVisible());
         buttons->button(QDialogButtonBox::Save)->click();

@@ -401,7 +401,7 @@ public:
                 search_preview::attach(service, item);
         });
         body->addWidget(recent);
-        auto *safety = section(archives, tr("Important folders"), tr("Archives"), "archive");
+        auto *safety = section(archives, tr("Important folders"), tr("Backup and restore"), "archive");
         checks->setObjectName("overview_copies");
         safety->addWidget(checks);
         body->addWidget(archives);

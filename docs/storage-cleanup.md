@@ -1,6 +1,6 @@
 # Review files before moving them to Trash
 
-[Storage measurements](storage.md) · [Protected folders and archives](archives.md) · [Documentation](README.md)
+[Storage measurements](storage.md) · [Folder protection](archives.md#important-folders-and-removable-drives) · [Documentation](README.md)
 
 ## Read the list
 
@@ -23,8 +23,9 @@ cannot establish ownership, contents or a document's retention period. Check eac
 
 ## Protect important files
 
-Under **My files → Archives → Protected folders…**, add important folders, choose a reference archive and
-add any other exclusions. The review also skips file search exclusions, saved or favorite files,
+Open **My files → Backup and restore → Folder protection**. Cleanup skips the saved original folders and
+the folder with copies. To protect any other folder, add it under **Skip during cleanup only** and choose **Save**.
+The review also skips file search exclusions, saved or favorite files,
 workspace targets, library applications, the current attachment set and the current profile.
 It omits recognized system and hidden locations, incomplete downloads, links, common personal
 media formats and names indicating final, signed, contractual, personnel or financial materials.
@@ -32,9 +33,9 @@ Protect additional folders explicitly when names alone cannot identify important
 
 When you save protected folders, Fora.Deck keeps available folder and volume identifiers in the
 local profile. A missing or replaced protected folder on the measured drive stops the review.
-After a rename, update the path in **My files → Archives → Protected folders…**. To select a replacement
+After a rename, update the path in **Folder protection**. To select a replacement
 at the same path, first protect the original at its new location, remove the old entry and save.
-Then add the replacement. A disconnected archive on a known different volume does not block
+Then add the replacement. A disconnected folder with copies on a known different volume does not block
 review of unrelated files. Older settings and file search exclusions may have only a path.
 Check these paths after a rename, especially when another folder has taken the old name.
 
@@ -48,13 +49,13 @@ listing its contents when you review the selection and immediately before the mo
 
 Documents, recognized project formats and files listed solely because of age require a verified
 copy on an independent drive, including files in Downloads.
-Select a row, choose **Check archived copy…** and select the corresponding file inside the reference
-archive. The two filenames can differ. The app asks before reading both files byte for byte.
+Select a row, choose **Check archived copy…** and select the corresponding file inside the folder
+saved as **Folder with copies**. The two filenames can differ. The app asks before reading both files byte for byte.
 It checks whether the drives are physically separate and repeats the checks before moving the
 selected file. An uncertain drive relationship, a second partition on the same drive or a hard
-link cannot establish an independent copy. The archive stays in place.
+link cannot establish an independent copy. The verified copy stays in place.
 
-On Linux, a reference archive can be on a local disk mounted at `/run/media/<user>/<volume>`
+On Linux, the folder with copies can be on a local disk mounted at `/run/media/<user>/<volume>`
 for the current user. Fora.Deck checks the mount and block device. This exception allows
 reading the selected copy only. Files under `/run` are never cleanup candidates.
 

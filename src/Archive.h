@@ -139,6 +139,7 @@ struct report {
     bool cancelled = false;
     bool partial = false;
     bool recreate_folders = false;
+    bool existing_backup = false;
 
     bool ready() const { return checked.isValid() && error.isEmpty() && !cancelled; }
     bool folders_only() const {

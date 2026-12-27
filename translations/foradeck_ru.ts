@@ -6715,7 +6715,7 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
     </message>
     <message>
         <source>Not found in checked files</source>
-        <translation>Не найдено среди проверенных</translation>
+        <translation>Нет среди проверенных</translation>
     </message>
     <message>
         <source>Exact copy</source>
@@ -6790,36 +6790,8 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Проверено: %1 · Единственный экземпляр: %2 · Изменено после копирования: %3 · Не проверено: %4</translation>
     </message>
     <message>
-        <source>Choose an empty destination. Check the source, including hidden files, then select what to copy. Files remain readable without Fora.Deck.</source>
-        <translation>Выберите пустую папку назначения. Проверьте исходную папку со скрытыми файлами и выберите, что скопировать. Файлы можно открыть без Fora.Deck.</translation>
-    </message>
-    <message>
-        <source>Select the folder containing Fora.Deck.json. Check the bytes of each listed file without the original computer.</source>
-        <translation>Выберите папку с Fora.Deck.json. Программа проверит содержимое каждого файла из списка без исходного компьютера.</translation>
-    </message>
-    <message>
-        <source>Select the folder containing Fora.Deck.json and an empty destination. Only files that pass verification can be restored.</source>
-        <translation>Выберите папку с Fora.Deck.json и пустую папку назначения. Восстановить можно только проверенные файлы.</translation>
-    </message>
-    <message>
-        <source>Select the original folder and the interrupted backup. Only missing files matching the original checksums can be added.</source>
-        <translation>Выберите исходную папку и незавершённую копию. Программа добавит только недостающие файлы с исходными контрольными суммами.</translation>
-    </message>
-    <message>
-        <source>Read selected folders including hidden files. Compressed archives are not unpacked. Search and activity settings stay unchanged.</source>
-        <translation>Проверка включает скрытые файлы в выбранных папках. Сжатые архивы не распаковываются. Настройки поиска и учёта активности сохранятся.</translation>
-    </message>
-    <message>
         <source>Stopped. Verified before stopping: %1. Check again to continue.</source>
         <translation>Остановлено. До остановки проверено: %1. Для продолжения повторите проверку.</translation>
-    </message>
-    <message>
-        <source> · Exact copies: %1 · Hard links: %2</source>
-        <translation> · Точные копии: %1 · Жёсткие ссылки: %2</translation>
-    </message>
-    <message>
-        <source> · Review: %1 · Not found: %2 · Conflicts: %3</source>
-        <translation> · На рассмотрение: %1 · Не найдено: %2 · Конфликты: %3</translation>
     </message>
     <message>
         <source> · Missing: %1 · Changed or unreadable: %2</source>
@@ -6918,32 +6890,8 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Последняя проверка — %1. Текущее состояние файлов ещё не проверено.</translation>
     </message>
     <message>
-        <source>Backup</source>
-        <translation>Резервная копия</translation>
-    </message>
-    <message>
-        <source>Empty folder</source>
-        <translation>Пустая папка</translation>
-    </message>
-    <message>
-        <source>Archive</source>
-        <translation>Архив</translation>
-    </message>
-    <message>
-        <source>Choose the backup folder</source>
-        <translation>Выберите папку резервной копии</translation>
-    </message>
-    <message>
-        <source>Choose the source folder</source>
-        <translation>Выберите исходную папку</translation>
-    </message>
-    <message>
         <source>Choose an empty folder</source>
         <translation>Выберите пустую папку</translation>
-    </message>
-    <message>
-        <source>Choose the archive folder</source>
-        <translation>Выберите папку архива</translation>
     </message>
     <message>
         <source>Select missing</source>
@@ -6970,14 +6918,6 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Проверка папок…</translation>
     </message>
     <message>
-        <source>Protected folders</source>
-        <translation>Защищённые папки</translation>
-    </message>
-    <message>
-        <source>Cleanup skips important folders, the reference archive and your exclusions. Nothing is scanned or copied automatically.</source>
-        <translation>Очистка пропускает важные папки, эталонный архив и ваши исключения. Автоматической проверки и копирования нет.</translation>
-    </message>
-    <message>
         <source>Add folder…</source>
         <translation>Добавить папку…</translation>
     </message>
@@ -6986,76 +6926,16 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Убрать из списка</translation>
     </message>
     <message>
-        <source>Comparing an important folder with the reference archive saves the last check and local fingerprints. Removing the folder from this list clears its record.</source>
-        <translation>После сверки важной папки с эталонным архивом на этом компьютере сохраняются результат последней проверки и контрольные суммы. Удаление папки из списка стирает эту запись.</translation>
-    </message>
-    <message>
-        <source>Important folders</source>
-        <translation>Важные папки</translation>
-    </message>
-    <message>
-        <source>Other cleanup exclusions</source>
-        <translation>Другие исключения из очистки</translation>
-    </message>
-    <message>
-        <source>Reference archive</source>
-        <translation>Эталонный архив</translation>
-    </message>
-    <message>
-        <source>Choose archive…</source>
-        <translation>Выбрать архив…</translation>
-    </message>
-    <message>
-        <source>Forget archive</source>
-        <translation>Забыть архив</translation>
-    </message>
-    <message>
-        <source>Offer a check when the archive reconnects</source>
-        <translation>Предлагать проверку при подключении архива</translation>
-    </message>
-    <message>
-        <source>No stable volume ID is available. Select this drive manually after reconnecting it.</source>
-        <translation>Постоянный идентификатор тома недоступен. После подключения выберите диск вручную.</translation>
-    </message>
-    <message>
         <source>Choose an accessible local folder without links.</source>
         <translation>Выберите доступную локальную папку без ссылок в пути.</translation>
-    </message>
-    <message>
-        <source>While the app is running it checks the volume and folder IDs only. Reading files and adding copies require your confirmation.</source>
-        <translation>Во время работы программа проверяет только идентификаторы тома и папки. Для чтения файлов и пополнения архива потребуется ваше подтверждение.</translation>
-    </message>
-    <message>
-        <source>Connect the original archive or turn off the reminder.</source>
-        <translation>Подключите исходный архив или отключите напоминание.</translation>
     </message>
     <message>
         <source>Cannot save protected folders.</source>
         <translation>Не удалось сохранить защищённые папки.</translation>
     </message>
     <message>
-        <source>Review the reconnected archive</source>
-        <translation>Проверить подключённый архив</translation>
-    </message>
-    <message>
-        <source>Previous archive path: %1</source>
-        <translation>Прежний путь к архиву: %1</translation>
-    </message>
-    <message>
-        <source>Use this reference archive: %1</source>
-        <translation>Использовать эталонный архив: %1</translation>
-    </message>
-    <message>
-        <source>Confirm the reference location, then start a new check. New or edited files will be highlighted when a previous check is available. Nothing will be copied or removed automatically.</source>
-        <translation>Подтвердите расположение архива и запустите новую проверку. Если сохранилась прошлая проверка, программа выделит новые и изменённые файлы. Автоматического копирования и удаления нет.</translation>
-    </message>
-    <message>
         <source>Use this location</source>
         <translation>Использовать эту папку</translation>
-    </message>
-    <message>
-        <source>The selected archive is no longer available.</source>
-        <translation>Выбранный архив больше недоступен.</translation>
     </message>
     <message>
         <source>Confirm file copy</source>
@@ -7102,48 +6982,316 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Новые или изменённые с %1 (%2)</translation>
     </message>
     <message>
-        <source>Archives</source>
-        <translation>Архивы</translation>
+        <source>Original folder</source>
+        <translation>Папка с оригиналами</translation>
     </message>
     <message>
-        <source>Archive operation</source>
-        <translation>Действие с архивом</translation>
+        <source>Backup folder</source>
+        <translation>Папка резервной копии</translation>
+    </message>
+    <message>
+        <source>Choose the folder containing Fora.Deck.json</source>
+        <translation>Выберите папку с файлом Fora.Deck.json</translation>
+    </message>
+    <message>
+        <source>Compare two folders</source>
+        <translation>Сравнить две папки</translation>
+    </message>
+    <message>
+        <source>See which files already have copies and choose what to add.</source>
+        <translation>Узнайте, каких файлов не хватает во второй папке.</translation>
+    </message>
+    <message>
+        <source>Where are the files you want to check?</source>
+        <translation>Где лежат файлы, которые нужно проверить?</translation>
+    </message>
+    <message>
+        <source>Where should Fora.Deck look for copies?</source>
+        <translation>Где искать копии этих файлов?</translation>
+    </message>
+    <message>
+        <source>Find identical files in one folder and its subfolders. Nothing will be deleted.</source>
+        <translation>Найдите одинаковые файлы в папке и её подпапках.</translation>
+    </message>
+    <message>
+        <source>Folder to search</source>
+        <translation>Где искать дубликаты</translation>
+    </message>
+    <message>
+        <source>Choose a folder to search</source>
+        <translation>Выберите папку для поиска</translation>
+    </message>
+    <message>
+        <source>Create a backup</source>
+        <translation>Создать резервную копию</translation>
+    </message>
+    <message>
+        <source>Save a copy of your files to an empty folder, preferably on another drive.</source>
+        <translation>Сохраните файлы в пустую папку, лучше на другом диске.</translation>
+    </message>
+    <message>
+        <source>What to back up</source>
+        <translation>Что скопировать</translation>
+    </message>
+    <message>
+        <source>Choose the folder with your files</source>
+        <translation>Выберите папку с вашими файлами</translation>
+    </message>
+    <message>
+        <source>Where to save the backup</source>
+        <translation>Куда сохранить копию</translation>
+    </message>
+    <message>
+        <source>Review files</source>
+        <translation>Посмотреть файлы</translation>
+    </message>
+    <message>
+        <source>Find missing or changed files without needing the originals.</source>
+        <translation>Найдите пропавшие или изменённые файлы без оригиналов.</translation>
+    </message>
+    <message>
+        <source>Check backup</source>
+        <translation>Проверить копию</translation>
+    </message>
+    <message>
+        <source>Restore files</source>
+        <translation>Восстановить файлы</translation>
+    </message>
+    <message>
+        <source>Choose files from a verified backup and restore them to an empty folder.</source>
+        <translation>Верните нужные файлы из копии в пустую папку.</translation>
+    </message>
+    <message>
+        <source>Where to restore files</source>
+        <translation>Куда восстановить файлы</translation>
+    </message>
+    <message>
+        <source>Check files to restore</source>
+        <translation>Проверить файлы</translation>
+    </message>
+    <message>
+        <source>Finish an interrupted backup using the original files.</source>
+        <translation>Добавьте файлы, которые не успели скопироваться.</translation>
+    </message>
+    <message>
+        <source>Choose the same folder you backed up before</source>
+        <translation>Выберите ту же папку, откуда началось копирование</translation>
+    </message>
+    <message>
+        <source>Incomplete backup</source>
+        <translation>Незавершённая копия</translation>
+    </message>
+    <message>
+        <source>Check remaining files</source>
+        <translation>Проверить оставшиеся файлы</translation>
+    </message>
+    <message>
+        <source>Restart Fora.Deck to continue.</source>
+        <translation>Перезапустите Fora.Deck, чтобы продолжить.</translation>
+    </message>
+    <message>
+        <source>Wait for the current operation to finish.</source>
+        <translation>Дождитесь завершения текущей операции.</translation>
+    </message>
+    <message>
+        <source>Choose two different folders.</source>
+        <translation>Выберите две разные папки.</translation>
+    </message>
+    <message>
+        <source>Allow reading to start the check.</source>
+        <translation>Чтобы начать проверку, разрешите чтение файлов.</translation>
+    </message>
+    <message>
+        <source>What would you like to do?</source>
+        <translation>Что вы хотите сделать?</translation>
+    </message>
+    <message>
+        <source>Ordinary folders</source>
+        <translation>Обычные папки</translation>
+    </message>
+    <message>
+        <source>Fora.Deck backups</source>
+        <translation>Резервные копии Fora.Deck</translation>
+    </message>
+    <message>
+        <source>Only files listed in the backup will be checked. Nothing will be replaced.</source>
+        <translation>Проверим только файлы из списка резервной копии. Существующие файлы останутся на месте.</translation>
+    </message>
+    <message>
+        <source>Only missing files with unchanged originals can be added. Existing files stay in place.</source>
+        <translation>Можно добавить только недостающие файлы, если оригиналы не изменились. Существующие файлы останутся на месте.</translation>
+    </message>
+    <message>
+        <source>The check includes hidden files. ZIP and other archives stay closed. No files will be changed.</source>
+        <translation>Проверим и скрытые файлы. Содержимое ZIP и других архивов не проверяем. Файлы не изменятся.</translation>
+    </message>
+    <message>
+        <source>Folders saved. Cleanup will skip both folders.</source>
+        <translation>Папки сохранены. При очистке обе папки будут пропущены.</translation>
+    </message>
+    <message>
+        <source>Drive reconnected · Review changes…</source>
+        <translation>Диск подключён · Посмотреть изменения…</translation>
+    </message>
+    <message>
+        <source>All tasks</source>
+        <translation>Все задачи</translation>
+    </message>
+    <message>
+        <source>Resume this backup</source>
+        <translation>Продолжить копирование</translation>
+    </message>
+    <message>
+        <source>Remember these folders…</source>
+        <translation>Запомнить эти папки…</translation>
+    </message>
+    <message>
+        <source>Backup and restore</source>
+        <translation>Копии и восстановление</translation>
+    </message>
+    <message>
+        <source>Backups</source>
+        <translation>Копии</translation>
+    </message>
+    <message>
+        <source>This folder already contains a backup. Choose an empty folder for a new backup or check what remains to be copied.</source>
+        <translation>В этой папке уже есть резервная копия. Выберите пустую папку для новой копии или проверьте, что осталось скопировать.</translation>
+    </message>
+    <message>
+        <source>Drive reconnected. Open Backup and restore to check for changes.</source>
+        <translation>Диск снова подключён. Откройте «Копии и восстановление», чтобы проверить изменения.</translation>
+    </message>
+    <message>
+        <source>One of the checked folders is no longer available. Close this window and compare the folders again.</source>
+        <translation>Одна из проверенных папок недоступна. Закройте окно и сравните папки заново.</translation>
+    </message>
+    <message>
+        <source>Check the reconnected drive</source>
+        <translation>Проверить подключённый диск</translation>
+    </message>
+    <message>
+        <source>Previous folder: %1</source>
+        <translation>Прежняя папка: %1</translation>
+    </message>
+    <message>
+        <source>Folder with copies: %1</source>
+        <translation>Папка с копиями: %1</translation>
+    </message>
+    <message>
+        <source>Folders and options</source>
+        <translation>Папки и параметры</translation>
+    </message>
+    <message>
+        <source>No duplicates found.</source>
+        <translation>Дубликатов не найдено.</translation>
+    </message>
+    <message>
+        <source>No files in the original folder.</source>
+        <translation>В исходной папке нет файлов.</translation>
+    </message>
+    <message>
+        <source>Use Browse to fill in “%1”.</source>
+        <translation>Нажмите «Обзор…» рядом с полем «%1».</translation>
+    </message>
+    <message>
+        <source>Confirm the folder and start a new check to see changes since the last comparison. Nothing will be copied or deleted automatically.</source>
+        <translation>Подтвердите папку и запустите проверку, чтобы увидеть изменения с прошлой сверки. Автоматического копирования и удаления нет.</translation>
+    </message>
+    <message>
+        <source>The folder with copies is no longer available.</source>
+        <translation>Папка с копиями больше недоступна.</translation>
+    </message>
+    <message>
+        <source>Folder protection</source>
+        <translation>Защита папок</translation>
+    </message>
+    <message>
+        <source>Fora.Deck skips all folders listed here during cleanup. You decide when to check or copy files.</source>
+        <translation>При очистке Fora.Deck пропускает все папки из этого окна. Вы сами решаете, когда проверять и копировать файлы.</translation>
+    </message>
+    <message>
+        <source>Original folders</source>
+        <translation>Папки с оригиналами</translation>
+    </message>
+    <message>
+        <source>Add folders you compare regularly, such as Pictures.</source>
+        <translation>Добавьте папки, которые часто сверяете, например «Изображения».</translation>
+    </message>
+    <message>
+        <source>After comparison with the folder below, this device keeps the last result and checksums for each original folder.</source>
+        <translation>После сверки с папкой ниже Fora.Deck запомнит на этом устройстве результат и контрольные суммы для каждой папки с оригиналами.</translation>
+    </message>
+    <message>
+        <source>Unlink folder</source>
+        <translation>Отвязать папку</translation>
+    </message>
+    <message>
+        <source>Folder with copies</source>
+        <translation>Папка с копиями</translation>
+    </message>
+    <message>
+        <source>Choose a folder to use by default when comparing originals.</source>
+        <translation>Выберите папку с копиями. При сверке Fora.Deck подставит её автоматически.</translation>
+    </message>
+    <message>
+        <source>Remind me when the drive reconnects</source>
+        <translation>Напомнить при подключении диска</translation>
+    </message>
+    <message>
+        <source>Skip during cleanup only</source>
+        <translation>Только защита от очистки</translation>
+    </message>
+    <message>
+        <source>Add folders to protect without tracking checks.</source>
+        <translation>Добавьте папки, которые нужно пропускать при очистке без сохранения истории проверок.</translation>
+    </message>
+    <message>
+        <source>Saving will unlink the previous folder with copies and clear check history for all originals. Files will stay in place.</source>
+        <translation>При сохранении Fora.Deck отвяжет прежнюю папку с копиями и очистит историю сверок всех оригиналов. Файлы останутся на месте.</translation>
+    </message>
+    <message>
+        <source>Saving clears the check history of removed folders. Files will stay in place.</source>
+        <translation>При сохранении Fora.Deck очистит историю сверок для папок, убранных из списка. Файлы останутся на месте.</translation>
+    </message>
+    <message>
+        <source>Change folder…</source>
+        <translation>Сменить папку…</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>Выбрать папку…</translation>
+    </message>
+    <message>
+        <source>While running, Fora.Deck checks only the drive and folder IDs for this reminder.</source>
+        <translation>Для напоминания Fora.Deck проверяет только идентификаторы диска и папки, пока программа открыта.</translation>
+    </message>
+    <message>
+        <source>This drive cannot be identified reliably. Select the folder manually after reconnecting.</source>
+        <translation>Fora.Deck не сможет надёжно распознать этот диск. При следующем подключении выберите папку вручную.</translation>
+    </message>
+    <message>
+        <source>Connect the drive with copies or turn off the reminder.</source>
+        <translation>Подключите диск с копиями или отключите напоминание.</translation>
     </message>
     <message>
         <source>Compare folders</source>
-        <translation>Сверить папки</translation>
+        <translation>Сравнить папки</translation>
     </message>
     <message>
         <source>Find duplicates</source>
         <translation>Найти дубликаты</translation>
     </message>
     <message>
-        <source>Back up or transfer</source>
-        <translation>Создать копию или перенести</translation>
-    </message>
-    <message>
         <source>Check a backup</source>
-        <translation>Проверить копию</translation>
-    </message>
-    <message>
-        <source>Restore to an empty folder</source>
-        <translation>Восстановить в пустую папку</translation>
+        <translation>Проверить резервную копию</translation>
     </message>
     <message>
         <source>Resume a backup</source>
         <translation>Продолжить копирование</translation>
     </message>
     <message>
-        <source>Protected folders…</source>
-        <translation>Защищённые папки…</translation>
-    </message>
-    <message>
-        <source>Archive reconnected · Review updates…</source>
-        <translation>Архив подключён · Посмотреть изменения…</translation>
-    </message>
-    <message>
         <source>Optional description saved with the files</source>
-        <translation>Описание для сохранения вместе с файлами</translation>
+        <translation>Описание копии (необязательно)</translation>
     </message>
     <message>
         <source>Read files for this check</source>
@@ -7152,10 +7300,6 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
     <message>
         <source>Compare pictures visually</source>
         <translation>Искать похожие изображения</translation>
-    </message>
-    <message>
-        <source>Check</source>
-        <translation>Проверить</translation>
     </message>
     <message>
         <source>Checking files</source>
@@ -7188,10 +7332,6 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
     <message>
         <source>Review application paths…</source>
         <translation>Проверить пути приложений…</translation>
-    </message>
-    <message>
-        <source>Reference archive reconnected. Open Archives to check for changes.</source>
-        <translation>Эталонный архив подключён. Откройте «Архивы», чтобы проверить изменения.</translation>
     </message>
     <message>
         <source>Not checked. Reconnect the drive and check again.</source>
@@ -9885,10 +10025,6 @@ approved terms.pdf</source>
         <translation>Добавить во вложения</translation>
     </message>
     <message>
-        <source>Open archives</source>
-        <translation>Открыть архивы</translation>
-    </message>
-    <message>
         <source>Set year</source>
         <translation>Указать год</translation>
     </message>
@@ -9975,10 +10111,6 @@ approved terms.pdf</source>
     <message>
         <source>Cancel</source>
         <translation>Отмена</translation>
-    </message>
-    <message>
-        <source>Choose a reference folder in Archives first.</source>
-        <translation>Сначала выберите эталонную папку в разделе «Архивы».</translation>
     </message>
     <message>
         <source>Modified %1</source>
@@ -10115,9 +10247,9 @@ References · %2   %3</source>
         <translation>Сверить с архивом</translation>
     </message>
     <message>
-        <source>Read the listed reports and files of matching sizes in the reference folder to verify exact copies. Nothing will be written or removed.
+        <source>Read the listed reports and files of matching sizes in the folder with copies to verify exact copies. Nothing will be written or removed.
 %1</source>
-        <translation>Для проверки точных копий будут прочитаны перечисленные отчёты и файлы совпадающего размера в эталонной папке. Файлы останутся без изменений.
+        <translation>Для сверки Fora.Deck прочитает перечисленные отчёты и файлы такого же размера в папке с копиями. Файлы останутся без изменений.
 %1</translation>
     </message>
     <message>
@@ -10187,6 +10319,14 @@ References · %2   %3</source>
     <message>
         <source>The party is missing or the document details differ. Verify the originals.</source>
         <translation>Контрагент не указан или реквизиты различаются. Сверьте оригиналы.</translation>
+    </message>
+    <message>
+        <source>Backup and restore</source>
+        <translation>Копии и восстановление</translation>
+    </message>
+    <message>
+        <source>Choose a folder with copies in Backup and restore → Folder protection.</source>
+        <translation>Выберите папку с копиями в разделе «Копии и восстановление» → «Защита папок».</translation>
     </message>
 </context>
 <context>
@@ -10399,8 +10539,8 @@ References · %2   %3</source>
         <translation>Важные папки</translation>
     </message>
     <message>
-        <source>Archives</source>
-        <translation>Архивы</translation>
+        <source>Backup and restore</source>
+        <translation>Копии и восстановление</translation>
     </message>
 </context>
 <context>
@@ -10502,8 +10642,8 @@ References · %2   %3</source>
         <translation>Сначала проверьте архивную копию на независимом накопителе.</translation>
     </message>
     <message>
-        <source>Choose a regular file inside the reference archive.</source>
-        <translation>Выберите обычный файл в эталонном архиве.</translation>
+        <source>Choose a regular file in the folder with copies.</source>
+        <translation>Выберите обычный файл в папке с копиями.</translation>
     </message>
     <message>
         <source>The copies are on the same drive or drive independence could not be verified.</source>
@@ -10622,8 +10762,8 @@ References · %2   %3</source>
         <translation>Файлы для проверки</translation>
     </message>
     <message>
-        <source>Documents and files shown only because of age require a verified copy on an independent drive. Choose a reference archive to check copies. A dash means no known date.</source>
-        <translation>Для документов и файлов, попавших в список только по возрасту, нужна проверенная копия на независимом накопителе. Для проверки выберите эталонный архив. Прочерк означает, что дата неизвестна.</translation>
+        <source>Documents and files shown only because of age require a verified copy on an independent drive. Choose the folder with copies in Backup and restore → Folder protection. A dash means no known date.</source>
+        <translation>Для документов и файлов, попавших в список только по возрасту, нужна проверенная копия на независимом накопителе. Выберите папку с копиями в разделе «Копии и восстановление» → «Защита папок». Прочерк означает, что дата неизвестна.</translation>
     </message>
     <message>
         <source>Reviewing the measured files…</source>

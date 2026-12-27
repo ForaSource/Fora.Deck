@@ -76,7 +76,7 @@ The screenshots show an earlier sidebar layout. See the [user guide](docs/usage.
 | **Files and calculations** | Find files by name, save them to My files, browse folders, or calculate an expression. [Smart search](docs/usage.md#smart-search) also finds document text and scenes in indexed photos and videos. |
 | **[Recent files](docs/file-search.md) and [attachments](docs/attachments.md)** | Find a new screenshot by the words in it, check the preview and drag the file into a draft. |
 | **[Smart folders](docs/organizer.md)** | Save a search as a smart folder or check the documents requested in a message. |
-| **[Archives](docs/archives.md)** | Compare a folder with an existing archive, copy missing files and verify a restore. |
+| **[Backup and restore](docs/archives.md)** | Compare folders, find duplicates, copy missing files or restore a verified backup. |
 | **[Drives](docs/storage.md)** | Measure disk usage and compare snapshots before reviewing [cleanup candidates](docs/storage-cleanup.md). |
 | **[Workspaces](docs/usage.md#workspaces)** | Open apps, files, folders and tabs in order. Choose browser profiles and restore window positions on Windows and compatible X11 desktops. |
 | **[Recorded actions](docs/automation.md)** | Wait for a client to connect before opening selected resources. Use accessible controls on Windows or confirm readiness yourself. |

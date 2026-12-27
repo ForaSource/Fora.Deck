@@ -95,27 +95,73 @@ QString protection_text(const archive::check_summary &history) {
         .arg(history.unchecked);
 }
 
-QString explanation(task operation) {
-    switch (operation) {
-    case task::backup:
-        return QCoreApplication::translate("Fora.Deck",
-                                           "Choose an empty destination. Check the source, including hidden files, "
-                                           "then select what to copy. Files remain readable without Fora.Deck.");
-    case task::verify:
-        return QCoreApplication::translate("Fora.Deck", "Select the folder containing Fora.Deck.json. Check the bytes "
-                                                        "of each listed file without the original computer.");
-    case task::restore:
-        return QCoreApplication::translate("Fora.Deck",
-                                           "Select the folder containing Fora.Deck.json and an empty destination. Only "
-                                           "files that pass verification can be restored.");
-    case task::resume:
-        return QCoreApplication::translate("Fora.Deck", "Select the original folder and the interrupted backup. Only "
-                                                        "missing files matching the original checksums can be added.");
+struct task_details {
+    QString name;
+    QString purpose;
+    QString source;
+    QString source_hint;
+    QString target;
+    QString target_hint;
+    QString action;
+};
+
+task_details describe(task kind) {
+    const auto originals = QCoreApplication::translate("Fora.Deck", "Original folder");
+    const auto backup = QCoreApplication::translate("Fora.Deck", "Backup folder");
+    const auto backup_hint = QCoreApplication::translate("Fora.Deck", "Choose the folder containing Fora.Deck.json");
+    switch (kind) {
     case task::compare:
+        return {QCoreApplication::translate("Fora.Deck", "Compare two folders"),
+                QCoreApplication::translate("Fora.Deck", "See which files already have copies and choose what to add."),
+                originals,
+                QCoreApplication::translate("Fora.Deck", "Where are the files you want to check?"),
+                QCoreApplication::translate("Fora.Deck", "Folder with copies"),
+                QCoreApplication::translate("Fora.Deck", "Where should Fora.Deck look for copies?"),
+                QCoreApplication::translate("Fora.Deck", "Compare folders")};
     case task::duplicates:
-        return QCoreApplication::translate("Fora.Deck",
-                                           "Read selected folders including hidden files. Compressed archives are not "
-                                           "unpacked. Search and activity settings stay unchanged.");
+        return {QCoreApplication::translate("Fora.Deck", "Find duplicates"),
+                QCoreApplication::translate(
+                    "Fora.Deck", "Find identical files in one folder and its subfolders. Nothing will be deleted."),
+                QCoreApplication::translate("Fora.Deck", "Folder to search"),
+                QCoreApplication::translate("Fora.Deck", "Choose a folder to search"),
+                {},
+                {},
+                QCoreApplication::translate("Fora.Deck", "Find duplicates")};
+    case task::backup:
+        return {QCoreApplication::translate("Fora.Deck", "Create a backup"),
+                QCoreApplication::translate(
+                    "Fora.Deck", "Save a copy of your files to an empty folder, preferably on another drive."),
+                QCoreApplication::translate("Fora.Deck", "What to back up"),
+                QCoreApplication::translate("Fora.Deck", "Choose the folder with your files"),
+                QCoreApplication::translate("Fora.Deck", "Where to save the backup"),
+                QCoreApplication::translate("Fora.Deck", "Choose an empty folder"),
+                QCoreApplication::translate("Fora.Deck", "Review files")};
+    case task::verify:
+        return {
+            QCoreApplication::translate("Fora.Deck", "Check a backup"),
+            QCoreApplication::translate("Fora.Deck", "Find missing or changed files without needing the originals."),
+            backup,
+            backup_hint,
+            {},
+            {},
+            QCoreApplication::translate("Fora.Deck", "Check backup")};
+    case task::restore:
+        return {QCoreApplication::translate("Fora.Deck", "Restore files"),
+                QCoreApplication::translate("Fora.Deck",
+                                            "Choose files from a verified backup and restore them to an empty folder."),
+                backup,
+                backup_hint,
+                QCoreApplication::translate("Fora.Deck", "Where to restore files"),
+                QCoreApplication::translate("Fora.Deck", "Choose an empty folder"),
+                QCoreApplication::translate("Fora.Deck", "Check files to restore")};
+    case task::resume:
+        return {QCoreApplication::translate("Fora.Deck", "Resume a backup"),
+                QCoreApplication::translate("Fora.Deck", "Finish an interrupted backup using the original files."),
+                originals,
+                QCoreApplication::translate("Fora.Deck", "Choose the same folder you backed up before"),
+                QCoreApplication::translate("Fora.Deck", "Incomplete backup"),
+                backup_hint,
+                QCoreApplication::translate("Fora.Deck", "Check remaining files")};
     }
     return {};
 }
@@ -129,14 +175,16 @@ QString report_text(const archive::report &report) {
             .arg(report.count(status::copied));
     auto message = date_text(report.checked);
     if (report.operation == task::compare || report.operation == task::duplicates) {
-        message += QCoreApplication::translate("Fora.Deck", " · Exact copies: %1 · Hard links: %2")
-                       .arg(report.count(status::exact))
-                       .arg(report.count(status::hard_link));
-        if (report.operation == task::compare)
-            message += QCoreApplication::translate("Fora.Deck", " · Review: %1 · Not found: %2 · Conflicts: %3")
-                           .arg(report.count(status::similar) + report.count(status::edition))
-                           .arg(report.count(status::missing))
-                           .arg(report.count(status::conflict));
+        if (report.entries.isEmpty() && !report.partial) {
+            message += " · " + (report.operation == task::duplicates
+                                    ? QCoreApplication::translate("Fora.Deck", "No duplicates found.")
+                                    : QCoreApplication::translate("Fora.Deck", "No files in the original folder."));
+        } else {
+            for (const auto state : {status::missing, status::exact, status::similar, status::edition, status::conflict,
+                                     status::hard_link})
+                if (const auto count = report.count(state))
+                    message += " · " + text_for(state) + ": " + QString::number(count);
+        }
         const auto review =
             std::find_if(report.entries.cbegin(), report.entries.cend(),
                          [](const archive::entry &item) { return item.review_album && item.can_copy(); });
@@ -168,7 +216,8 @@ QString report_text(const archive::report &report) {
     if (archive::needs_target(report.operation))
         message += "\n" + drive_text(report.drives);
     if (report.history.checked.isValid()) {
-        message += "\n" + protection_text(report.history);
+        if (report.history.changed || report.history.unchecked || report.previous_check.isValid())
+            message += "\n" + protection_text(report.history);
         if (report.history.limited)
             message += "\n" + QCoreApplication::translate("Fora.Deck",
                                                           "Change tracking is limited to 10,000 files per folder.");
@@ -323,8 +372,15 @@ protected:
 public:
     enum { all = -1, single = -2, changed = -3, updates = -4 };
     void choose(int state) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+        beginFilterChange();
+#endif
         selected = state;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+        endFilterChange(Direction::Rows);
+#else
         invalidateFilter();
+#endif
     }
 };
 
@@ -385,8 +441,25 @@ struct job_state {
 
 class ArchiveView final : public QWidget {
     DesktopService &service;
-    QVBoxLayout *column = new QVBoxLayout(this);
-    QComboBox *mode;
+    QWidget *tasks = new QWidget;
+    QWidget *form = new QWidget;
+    QVBoxLayout *column = new QVBoxLayout(form);
+    QList<QBoxLayout *> task_rows;
+    QHash<task, QPushButton *> choices;
+    task current = task::compare;
+    QPushButton *back;
+    QWidget *inputs = new QWidget;
+    QPushButton *adjust;
+    QPushButton *recheck;
+    QLabel *heading;
+    QLabel *purpose;
+    QLabel *read_scope;
+    QLabel *next_step;
+    QPushButton *remember;
+    QPushButton *resume;
+    QString last_original;
+    QString last_backup;
+    QString last_comparison;
     QComboBox *source;
     QLineEdit *target;
     QLabel *source_title;
@@ -428,13 +501,14 @@ class ArchiveView final : public QWidget {
     Results results;
     StatusFilter filtered;
 
-    task operation() const { return static_cast<task>(mode->currentData().toInt()); }
+    task operation() const { return current; }
     QString source_path() const { return QDir::fromNativeSeparators(source->currentText()); }
     QString target_path() const { return QDir::fromNativeSeparators(target->text()); }
     int selected_row() const { return filtered.mapToSource(table->currentIndex()).row(); }
 
     void reset() {
         show_updates = false;
+        adjust->setChecked(false);
         if (operation() != task::compare || source_path() != album_source.path || target_path() != album_target.path) {
             album_source = {};
             album_target = {};
@@ -442,13 +516,12 @@ class ArchiveView final : public QWidget {
         const QSignalBlocker blocked(consent);
         consent->setChecked(false);
         results.replace({});
-        auto note = explanation(operation());
+        QString note;
         if (operation() == task::compare &&
             normalized_path(target_path()) == normalized_path(archive::reference_folder(service.settings))) {
             const auto prior = archive::last_check(service.settings, source_path());
             if (prior.checked.isValid())
-                note +=
-                    "\n" +
+                note =
                     QCoreApplication::translate("Fora.Deck", "Last check on %1. Current files have not been checked.")
                         .arg(date_text(prior.checked)) +
                     " " + protection_text(prior);
@@ -461,23 +534,9 @@ class ArchiveView final : public QWidget {
 
     void sync_controls() {
         const bool with_target = archive::needs_target(operation());
-        const bool from_backup = operation() == task::restore || operation() == task::verify;
-        const bool empty_destination = operation() == task::backup || operation() == task::restore;
-        source_title->setText(from_backup ? QCoreApplication::translate("Fora.Deck", "Backup")
-                                          : QCoreApplication::translate("Fora.Deck", "Source"));
-        target_title->setText(empty_destination ? QCoreApplication::translate("Fora.Deck", "Empty folder")
-                                                : QCoreApplication::translate("Fora.Deck", "Archive"));
-        source->setAccessibleName(source_title->text());
-        target->setAccessibleName(target_title->text());
-        source_picker->setAccessibleName(from_backup
-                                             ? QCoreApplication::translate("Fora.Deck", "Choose the backup folder")
-                                             : QCoreApplication::translate("Fora.Deck", "Choose the source folder"));
-        target_picker->setAccessibleName(empty_destination
-                                             ? QCoreApplication::translate("Fora.Deck", "Choose an empty folder")
-                                             : QCoreApplication::translate("Fora.Deck", "Choose the archive folder"));
         const bool comparing = operation() == task::compare;
         const bool idle = !active && !service.profile_busy() && !service.restart_required();
-        mode->setEnabled(idle);
+        back->setEnabled(!active);
         source->setEnabled(idle);
         source_picker->setEnabled(idle);
         preferences->setEnabled(idle);
@@ -493,11 +552,40 @@ class ArchiveView final : public QWidget {
         consent->setEnabled(idle);
         pictures->setVisible(comparing);
         pictures->setEnabled(idle);
-        check->setEnabled(idle && consent->isChecked() && !source_path().isEmpty() &&
-                          (!with_target || !target_path().isEmpty()));
+        QString hint;
+        if (!idle)
+            hint = service.restart_required()
+                       ? QCoreApplication::translate("Fora.Deck", "Restart Fora.Deck to continue.")
+                       : QCoreApplication::translate("Fora.Deck", "Wait for the current operation to finish.");
+        else if (source_path().trimmed().isEmpty() || (with_target && target_path().trimmed().isEmpty())) {
+            const auto field = source_path().trimmed().isEmpty() ? source_title : target_title;
+            hint = QCoreApplication::translate("Fora.Deck", "Use Browse to fill in “%1”.").arg(field->text());
+        } else if (with_target && normalized_path(source_path()) == normalized_path(target_path()))
+            hint = QCoreApplication::translate("Fora.Deck", "Choose two different folders.");
+        else if (!consent->isChecked())
+            hint = QCoreApplication::translate("Fora.Deck", "Allow reading to start the check.");
+        next_step->setText(hint);
+        next_step->setVisible(!active && !hint.isEmpty());
+        check->setEnabled(hint.isEmpty());
+        check->setVisible(!active);
         cancel->setVisible(bool(active));
         progress->setVisible(bool(active));
         const auto &report = results.result;
+        const bool ready = !active && report.ready();
+        inputs->setVisible(!active && (!ready || adjust->isChecked()));
+        adjust->setVisible(ready);
+        recheck->setVisible(ready && !adjust->isChecked());
+        recheck->setEnabled(check->isEnabled());
+        purpose->setVisible(!ready);
+        summary->setVisible(active || !summary->text().isEmpty());
+        remember->setVisible(ready && comparing && !saved_pair());
+        remember->setEnabled(idle && !service.settings.property("profile_locked").toBool());
+        const bool missing = ready && (operation() == task::verify || operation() == task::restore) &&
+                             (report.count(status::incomplete) || report.recreate_folders);
+        const bool interrupted = operation() == task::backup && !report.manifest_digest.isEmpty() &&
+                                 (report.cancelled || !report.error.isEmpty() || report.count(status::failed));
+        resume->setVisible(!active && (report.existing_backup || missing || interrupted));
+        resume->setEnabled(idle);
         const bool actions = with_target && !active && report.ready() &&
                              std::any_of(report.entries.cbegin(), report.entries.cend(),
                                          [](const archive::entry &item) { return item.can_copy(); });
@@ -549,19 +637,19 @@ class ArchiveView final : public QWidget {
         compare_pictures->setVisible(!active && item.state == status::similar && results.result.ready());
     }
 
-    void populate_paths() {
-        const auto current = source_path();
-        const QSignalBlocker blocker(source);
-        source->clear();
-        for (const auto &path : archive::important_folders(service.settings))
-            source->addItem(QDir::toNativeSeparators(path));
-        if (!current.isEmpty())
-            source->setEditText(QDir::toNativeSeparators(current));
-        target->setText(QDir::toNativeSeparators(archive::reference_folder(service.settings)));
-        reset();
+    void build_tasks();
+    void open_task(task kind);
+    void all_tasks();
+    bool saved_pair() const;
+    void folders_saved(bool remember_pair);
+    void edit_folders(bool remember_pair = false);
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        const auto direction =
+            width() >= appearance::scaled(service.settings, 760) ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
+        for (auto *row : task_rows)
+            row->setDirection(direction);
     }
-
-    void edit_folders();
     void look_for_reference();
     void review_reference();
     void confirm_copy();
@@ -593,39 +681,196 @@ public:
     }
 };
 
-void ArchiveView::edit_folders() {
+void ArchiveView::build_tasks() {
+    auto *layout = new QVBoxLayout(tasks);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(10);
+    auto *title = new AdaptiveToolbar;
+    title->addWidget(label(QCoreApplication::translate("Fora.Deck", "What would you like to do?"), "heading"), 1);
+    preferences = button(QCoreApplication::translate("Fora.Deck", "Folder protection"), "quiet", "lock");
+    preferences->setObjectName("archive_preferences");
+    title->addWidget(preferences);
+    layout->addLayout(title);
+
+    const auto row = [&] {
+        auto *line = new QBoxLayout(QBoxLayout::TopToBottom);
+        line->setSpacing(10);
+        layout->addLayout(line);
+        task_rows.append(line);
+    };
+    const auto add = [&](task kind, const QString &id, const QString &icon) {
+        const auto info = describe(kind);
+        auto *choice = button({});
+        choice->setObjectName("archive_task_" + id);
+        choice->setAccessibleName(info.name);
+        choice->setAccessibleDescription(info.purpose);
+        choice->setCursor(Qt::PointingHandCursor);
+        choice->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Minimum);
+        auto *line = new QHBoxLayout(choice);
+        line->setContentsMargins(16, 14, 14, 14);
+        line->setSpacing(12);
+        line->addWidget(icon_badge(icon, appearance::scaled(service.settings, 40)));
+        auto *text = new QVBoxLayout;
+        text->setSpacing(4);
+        text->addWidget(label(info.name, "subheading"));
+        text->addWidget(label(info.purpose, "muted"));
+        line->addLayout(text, 1);
+        auto *arrow = new QLabel;
+        const int size = appearance::scaled(service.settings, 18);
+        arrow->setProperty("accent_icon", "chevron_right");
+        arrow->setPixmap(appearance::icon("chevron_right", palette().color(QPalette::Link)).pixmap(size, size));
+        line->addWidget(arrow);
+        for (auto *part : choice->findChildren<QLabel *>())
+            part->setAttribute(Qt::WA_TransparentForMouseEvents);
+        task_rows.last()->addWidget(choice, 1);
+        choices.insert(kind, choice);
+        connect(choice, &QPushButton::clicked, this, [this, kind] { open_task(kind); });
+    };
+    layout->addWidget(label(QCoreApplication::translate("Fora.Deck", "Ordinary folders"), "muted"));
+    row();
+    add(task::compare, "compare", "folder");
+    add(task::duplicates, "duplicates", "search");
+    layout->addSpacing(8);
+    layout->addWidget(label(QCoreApplication::translate("Fora.Deck", "Fora.Deck backups"), "muted"));
+    row();
+    add(task::backup, "backup", "save");
+    add(task::verify, "verify", "scan");
+    row();
+    add(task::restore, "restore", "undo");
+    add(task::resume, "resume", "play");
+    layout->addStretch(1);
+}
+
+void ArchiveView::all_tasks() {
+    if (active)
+        return;
+    if (operation() == task::verify || operation() == task::restore)
+        last_backup = source_path();
+    else {
+        last_original = source_path();
+        if (operation() == task::compare)
+            last_comparison = target_path();
+        if (operation() == task::resume || (operation() == task::backup && (results.result.existing_backup ||
+                                                                            !results.result.manifest_digest.isEmpty())))
+            last_backup = target_path();
+    }
+    reset();
+    form->hide();
+    tasks->show();
+    choices.value(operation())->setFocus(Qt::BacktabFocusReason);
+}
+
+void ArchiveView::open_task(task kind) {
+    if (active)
+        return;
+    current = kind;
+    const auto info = describe(kind);
+    heading->setText(info.name);
+    purpose->setText(info.purpose);
+    check->setText(info.action);
+    source_title->setText(info.source);
+    source->setAccessibleName(info.source);
+    source_picker->setAccessibleName(info.source);
+    source->lineEdit()->setPlaceholderText(info.source_hint);
+    target_title->setText(info.target);
+    target->setAccessibleName(info.target);
+    target_picker->setAccessibleName(info.target);
+    target->setPlaceholderText(info.target_hint);
+    const bool from_backup = kind == task::verify || kind == task::restore;
+    const QSignalBlocker first(source);
+    const QSignalBlocker second(target);
+    source->clear();
+    if (!from_backup)
+        for (const auto &path : archive::important_folders(service.settings))
+            source->addItem(QDir::toNativeSeparators(path));
+    if (from_backup || !last_original.isEmpty() || kind != task::compare)
+        source->setEditText(QDir::toNativeSeparators(from_backup ? last_backup : last_original));
+    if (kind == task::compare)
+        target->setText(QDir::toNativeSeparators(last_comparison.isEmpty() ? archive::reference_folder(service.settings)
+                                                                           : last_comparison));
+    else if (kind == task::resume)
+        target->setText(QDir::toNativeSeparators(last_backup));
+    else
+        target->clear();
+    read_scope->setText(
+        from_backup ? QCoreApplication::translate(
+                          "Fora.Deck", "Only files listed in the backup will be checked. Nothing will be replaced.")
+        : kind == task::resume
+            ? QCoreApplication::translate(
+                  "Fora.Deck",
+                  "Only missing files with unchanged originals can be added. Existing files stay in place.")
+            : QCoreApplication::translate(
+                  "Fora.Deck",
+                  "The check includes hidden files. ZIP and other archives stay closed. No files will be changed."));
+    reset();
+    tasks->hide();
+    form->show();
+    source->setFocus(Qt::TabFocusReason);
+}
+
+bool ArchiveView::saved_pair() const {
+    const auto paths = archive::important_folders(service.settings);
+    return archive::storage::same_location(archive::reference_location(service.settings), results.result.target) &&
+           std::any_of(paths.cbegin(), paths.cend(), [this](const auto &path) {
+               return normalized_path(path) == normalized_path(results.result.source.path);
+           });
+}
+
+void ArchiveView::folders_saved(bool remember_pair) {
+    if (!remember_pair) {
+        last_original.clear();
+        last_comparison.clear();
+    } else if (results.result.ready() && saved_pair()) {
+        archive::remember_check(service.settings, results.result);
+        service.notify(QCoreApplication::translate("Fora.Deck", "Folders saved. Cleanup will skip both folders."));
+    }
+    sync_controls();
+}
+
+void ArchiveView::edit_folders(bool remember_pair) {
     auto *dialog = new QDialog(this);
     dialog->setObjectName("archive_folders");
-    dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "Protected folders"));
+    dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "Folder protection"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    prepare_dialog(dialog, context_for(service, this), {780, 650}, {420, 400});
+    prepare_dialog(dialog, context_for(service, this), {720, 550}, {400, 320});
     auto *layout = new QVBoxLayout(dialog);
     auto *page = new QWidget;
     auto *contents = new QVBoxLayout(page);
-    contents->addWidget(
-        label(QCoreApplication::translate("Fora.Deck", "Cleanup skips important folders, the reference archive and "
-                                                       "your exclusions. Nothing is scanned or copied automatically."),
-              "muted"));
-    const auto list = [&](const QString &title, const QStringList &folders, const QString &name) {
-        auto *items = new QListWidget;
-        items->setObjectName(name);
-        items->setAccessibleName(title);
-        items->setMinimumHeight(appearance::scaled(service.settings, 80));
-        items->setMaximumHeight(appearance::scaled(service.settings, 100));
-        items->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        items->setTextElideMode(Qt::ElideMiddle);
+    contents->addWidget(label(QCoreApplication::translate(
+        "Fora.Deck",
+        "Fora.Deck skips all folders listed here during cleanup. You decide when to check or copy files.")));
+    const auto section = [&](const QString &title, QWidget *control, QPushButton *action, QPushButton *remove) {
+        contents->addSpacing(4);
+        auto *divider = new QFrame;
+        divider->setObjectName("settings_divider");
+        divider->setFixedHeight(1);
+        contents->addWidget(divider);
         auto *header = new AdaptiveToolbar;
         auto *caption = label(title, "subheading");
-        caption->setBuddy(items);
+        caption->setBuddy(control);
+        control->setAccessibleName(title);
         header->addWidget(caption, 1);
-        auto *add = button(QCoreApplication::translate("Fora.Deck", "Add folder…"), "quiet", "folder");
-        auto *remove = button(QCoreApplication::translate("Fora.Deck", "Remove from list"), "quiet");
-        remove->setEnabled(false);
-        header->addWidget(add);
+        header->addWidget(action);
         header->addWidget(remove);
         contents->addLayout(header);
+    };
+    const auto list = [&](const QString &title, const QStringList &folders, const QString &name, const QString &hint) {
+        auto *items = new QListWidget;
+        items->setObjectName(name);
+        items->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        items->setTextElideMode(Qt::ElideMiddle);
+        auto *add = button(QCoreApplication::translate("Fora.Deck", "Add folder…"), "quiet", "folder");
+        auto *remove = button(QCoreApplication::translate("Fora.Deck", "Remove from list"), "quiet");
+        add->setObjectName(name + "_add");
+        remove->setObjectName(name + "_remove");
+        add->setAccessibleDescription(title);
+        remove->setAccessibleDescription(title);
+        section(title, items, add, remove);
+        auto *empty = label(hint, "muted");
+        empty->setObjectName(name + "_empty");
+        contents->addWidget(empty);
         contents->addWidget(items);
-        auto append = [items](const QString &path) {
+        const auto append = [items](const QString &path) {
             if (path.isEmpty())
                 return;
             for (int i = 0; i < items->count(); ++i)
@@ -636,43 +881,119 @@ void ArchiveView::edit_folders() {
         };
         for (const auto &path : folders)
             append(path);
-        connect(items, &QListWidget::currentRowChanged, dialog, [remove](int row) { remove->setEnabled(row >= 0); });
+        const auto refresh_list = [=] {
+            const int count = items->count();
+            empty->setVisible(!count);
+            remove->setVisible(count > 0);
+            items->setVisible(count > 0);
+            if (count)
+                items->setFixedHeight(qMin(count, 3) * items->sizeHintForRow(0) + 2 * items->frameWidth());
+        };
+        refresh_list();
+        // The layout is destroyed before the controls. The list model also resets during teardown.
+        connect(items->model(), &QAbstractItemModel::rowsInserted, contents, refresh_list);
+        connect(items->model(), &QAbstractItemModel::rowsRemoved, contents, refresh_list);
+        connect(items->model(), &QAbstractItemModel::modelReset, contents, refresh_list);
+        remove->setEnabled(false);
+        connect(items, &QListWidget::currentRowChanged, remove, [remove](int row) { remove->setEnabled(row >= 0); });
         connect(add, &QPushButton::clicked, dialog, [=] { append(QFileDialog::getExistingDirectory(dialog, title)); });
         connect(remove, &QPushButton::clicked, dialog, [=] { delete items->takeItem(items->currentRow()); });
         return items;
     };
+    const auto originals = archive::important_folders(service.settings);
+    auto *important =
+        list(QCoreApplication::translate("Fora.Deck", "Original folders"),
+             remember_pair ? QStringList{source_path()} + originals : originals, "archive_important",
+             QCoreApplication::translate("Fora.Deck", "Add folders you compare regularly, such as Pictures."));
+    if (remember_pair && important->count())
+        important->setCurrentRow(0);
     contents->addWidget(label(
-        QCoreApplication::translate("Fora.Deck",
-                                    "Comparing an important folder with the reference archive saves the last check and "
-                                    "local fingerprints. Removing the folder from this list clears its record."),
+        QCoreApplication::translate("Fora.Deck", "After comparison with the folder below, this device keeps the last "
+                                                 "result and checksums for each original folder."),
         "muted"));
-    auto *important = list(QCoreApplication::translate("Fora.Deck", "Important folders"),
-                           archive::important_folders(service.settings), "archive_important");
-    auto *excluded = list(QCoreApplication::translate("Fora.Deck", "Other cleanup exclusions"),
-                          service.settings.value("archive/excluded").toStringList(), "archive_exclusions");
-    auto *reference = new QLineEdit(QDir::toNativeSeparators(archive::reference_folder(service.settings)));
+
+    const auto previous = archive::reference_location(service.settings);
+    const auto remembered = std::make_shared<archive::folder>(remember_pair ? results.result.target : previous);
+    auto *reference = new QLineEdit;
     reference->setReadOnly(true);
     reference->setObjectName("archive_reference");
-    field(contents, QCoreApplication::translate("Fora.Deck", "Reference archive"), reference);
-    auto *choose = button(QCoreApplication::translate("Fora.Deck", "Choose archive…"), nullptr, "folder");
-    auto *forget = button(QCoreApplication::translate("Fora.Deck", "Forget archive"));
-    auto *error = label({}, "muted");
-    const auto remembered = std::make_shared<archive::folder>(archive::reference_location(service.settings));
-    auto *reminder =
-        new QCheckBox(QCoreApplication::translate("Fora.Deck", "Offer a check when the archive reconnects"));
+    auto *choose = button({}, "quiet", "folder");
+    auto *forget = button(QCoreApplication::translate("Fora.Deck", "Unlink folder"), "quiet");
+    choose->setObjectName("archive_choose_reference");
+    forget->setObjectName("archive_forget_reference");
+    section(QCoreApplication::translate("Fora.Deck", "Folder with copies"), reference, choose, forget);
+    auto *reference_hint =
+        label(QCoreApplication::translate("Fora.Deck", "Choose a folder to use by default when comparing originals."),
+              "muted");
+    contents->addWidget(reference_hint);
+    contents->addWidget(reference);
+    auto *reminder = new QCheckBox(QCoreApplication::translate("Fora.Deck", "Remind me when the drive reconnects"));
     reminder->setObjectName("archive_reconnect");
+    contents->addWidget(reminder);
+    auto *reminder_hint = label({}, "muted");
+    contents->addWidget(reminder_hint);
+    auto *excluded = list(QCoreApplication::translate("Fora.Deck", "Skip during cleanup only"),
+                          service.settings.value("archive/excluded").toStringList(), "archive_exclusions",
+                          QCoreApplication::translate("Fora.Deck", "Add folders to protect without tracking checks."));
+    contents->addStretch();
+    layout->addWidget(ui_helpers::scroll(page), 1);
+    auto *warning = label({});
+    warning->setObjectName("archive_history_warning");
+    warning->setProperty("status_kind", "warning");
+    layout->addWidget(warning);
+    auto *error = label({});
+    error->setProperty("status_kind", "warning");
+    error->hide();
+    layout->addWidget(error);
+    const auto collect = [](QListWidget *items) {
+        QStringList folders;
+        for (int i = 0; i < items->count(); ++i)
+            folders.append(QDir::fromNativeSeparators(items->item(i)->text()));
+        return folders;
+    };
+    const auto update_warning = [=] {
+        if (!previous.path.isEmpty() && !archive::storage::same_location(previous, *remembered)) {
+            warning->setText(QCoreApplication::translate(
+                "Fora.Deck", "Saving will unlink the previous folder with copies and clear check history for all "
+                             "originals. Files will stay in place."));
+            warning->show();
+            return;
+        }
+        const auto current = collect(important);
+        const bool removed = std::any_of(originals.cbegin(), originals.cend(), [&](const QString &path) {
+            return !current.contains(path, path_case_sensitivity);
+        });
+        warning->setText(QCoreApplication::translate(
+            "Fora.Deck", "Saving clears the check history of removed folders. Files will stay in place."));
+        warning->setVisible(removed);
+    };
+    connect(important->model(), &QAbstractItemModel::rowsInserted, contents, update_warning);
+    connect(important->model(), &QAbstractItemModel::rowsRemoved, contents, update_warning);
+    connect(important->model(), &QAbstractItemModel::modelReset, contents, update_warning);
+    const bool remind = archive::reconnect_reminder(service.settings).enabled();
     const auto refresh = [=] {
+        const bool chosen = !remembered->path.isEmpty();
         const bool reliable = archive::supports_reminders(*remembered);
+        reference->setText(QDir::toNativeSeparators(remembered->path));
+        reference->setVisible(chosen);
+        reference_hint->setVisible(!chosen);
+        choose->setText(chosen ? QCoreApplication::translate("Fora.Deck", "Change folder…")
+                               : QCoreApplication::translate("Fora.Deck", "Choose folder…"));
+        forget->setVisible(chosen);
+        reminder->setVisible(reliable);
         reminder->setEnabled(reliable);
-        reminder->setChecked(false);
-        error->setText(remembered->valid() && !reliable
-                           ? QCoreApplication::translate(
-                                 "Fora.Deck",
-                                 "No stable volume ID is available. Select this drive manually after reconnecting it.")
-                           : QString{});
+        reminder->setChecked(remind && archive::storage::same_location(previous, *remembered));
+        reminder_hint->setVisible(chosen);
+        reminder_hint->setText(
+            reliable
+                ? QCoreApplication::translate("Fora.Deck", "While running, Fora.Deck checks only the drive and folder "
+                                                           "IDs for this reminder.")
+                : QCoreApplication::translate("Fora.Deck", "This drive cannot be identified reliably. Select the "
+                                                           "folder manually after reconnecting."));
+        error->hide();
+        update_warning();
     };
     refresh();
-    reminder->setChecked(archive::reconnect_reminder(service.settings).enabled());
     connect(choose, &QPushButton::clicked, dialog, [=] {
         const auto location = QFileDialog::getExistingDirectory(dialog, reference->accessibleName());
         if (location.isEmpty())
@@ -681,55 +1002,50 @@ void ArchiveView::edit_folders() {
         if (!selected.valid()) {
             error->setText(
                 QCoreApplication::translate("Fora.Deck", "Choose an accessible local folder without links."));
+            error->show();
             return;
         }
-        error->clear();
         *remembered = selected;
-        reference->setText(QDir::toNativeSeparators(selected.path));
         refresh();
     });
     connect(forget, &QPushButton::clicked, dialog, [=] {
         *remembered = {};
-        reference->clear();
         refresh();
     });
-    settings_actions(contents, {choose, forget});
-    contents->addWidget(reminder);
-    contents->addWidget(label(
-        QCoreApplication::translate("Fora.Deck", "While the app is running it checks the volume and folder IDs only. "
-                                                 "Reading files and adding copies require your confirmation."),
-        "muted"));
-    contents->addWidget(error);
-    layout->addWidget(ui_helpers::scroll(page), 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Save)->setText(QCoreApplication::translate("Fora.Deck", "Save"));
     buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("Fora.Deck", "Cancel"));
     buttons->button(QDialogButtonBox::Save)->setProperty("primary", true);
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-    connect(buttons, &QDialogButtonBox::accepted, dialog, [=, this] {
+    connect(buttons, &QDialogButtonBox::accepted, dialog, [=, this, checked = results.result.checked] {
         if (service.profile_busy() || service.restart_required())
             return;
-        const auto collect = [](QListWidget *items) {
-            QStringList folders;
-            for (int i = 0; i < items->count(); ++i)
-                folders.append(QDir::fromNativeSeparators(items->item(i)->text()));
-            return folders;
-        };
+        const auto &report = results.result;
+        if (remember_pair && (!report.ready() || report.checked != checked || !archive::available(report.source) ||
+                              !archive::available(report.target))) {
+            error->setText(QCoreApplication::translate(
+                "Fora.Deck",
+                "One of the checked folders is no longer available. Close this window and compare the folders again."));
+            error->show();
+            return;
+        }
         const auto saved = archive::storage::save_protection(service.settings, collect(important), *remembered,
                                                              collect(excluded), reminder->isChecked());
         if (saved == archive::storage::save_result::unavailable) {
             error->setText(
-                QCoreApplication::translate("Fora.Deck", "Connect the original archive or turn off the reminder."));
+                QCoreApplication::translate("Fora.Deck", "Connect the drive with copies or turn off the reminder."));
+            error->show();
             return;
         }
         if (saved != archive::storage::save_result::saved) {
             error->setText(QCoreApplication::translate("Fora.Deck", "Cannot save protected folders."));
+            error->show();
             return;
         }
         offered = {};
         was_offline = false;
-        populate_paths();
+        folders_saved(remember_pair);
         dialog->accept();
         look_for_reference();
     });
@@ -750,16 +1066,16 @@ void ArchiveView::review_reference() {
     auto *dialog = new QDialog(this);
     dialog->setObjectName("archive_reconnect_review");
     dialog->setProperty("foradeckPluginProtected", true);
-    dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "Review the reconnected archive"));
+    dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "Check the reconnected drive"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     prepare_dialog(dialog, context_for(service, this), {680, 380}, {400, 280});
     auto *layout = new QVBoxLayout(dialog);
     const auto previous = archive::reference_folder(service.settings);
     if (normalized_path(previous) != normalized_path(offered.path))
-        layout->addWidget(label(QCoreApplication::translate("Fora.Deck", "Previous archive path: %1")
-                                    .arg(QDir::toNativeSeparators(previous)),
-                                "muted"));
-    layout->addWidget(label(QCoreApplication::translate("Fora.Deck", "Use this reference archive: %1")
+        layout->addWidget(label(
+            QCoreApplication::translate("Fora.Deck", "Previous folder: %1").arg(QDir::toNativeSeparators(previous)),
+            "muted"));
+    layout->addWidget(label(QCoreApplication::translate("Fora.Deck", "Folder with copies: %1")
                                 .arg(QDir::toNativeSeparators(offered.path))));
     auto *originals = new QComboBox;
     originals->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -769,13 +1085,11 @@ void ArchiveView::review_reference() {
         originals->addItem(QDir::toNativeSeparators(path));
     if (!source_path().isEmpty() && operation() == task::compare)
         originals->setEditText(source->currentText());
-    field(layout, QCoreApplication::translate("Fora.Deck", "Source"), originals);
-    layout->addWidget(
-        label(QCoreApplication::translate(
-                  "Fora.Deck",
-                  "Confirm the reference location, then start a new check. New or edited files will be highlighted "
-                  "when a previous check is available. Nothing will be copied or removed automatically."),
-              "muted"));
+    field(layout, QCoreApplication::translate("Fora.Deck", "Original folder"), originals);
+    layout->addWidget(label(
+        QCoreApplication::translate("Fora.Deck", "Confirm the folder and start a new check to see changes since the "
+                                                 "last comparison. Nothing will be copied or deleted automatically."),
+        "muted"));
     layout->addStretch();
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("Fora.Deck", "Cancel"));
@@ -787,12 +1101,12 @@ void ArchiveView::review_reference() {
     connect(buttons, &QDialogButtonBox::accepted, dialog, [this, dialog, originals, location = offered] {
         if (active || service.profile_busy() || service.restart_required() || offered != location ||
             !archive::accept_reference(service.settings, location)) {
-            service.notify(QCoreApplication::translate("Fora.Deck", "The selected archive is no longer available."));
+            service.notify(QCoreApplication::translate("Fora.Deck", "The folder with copies is no longer available."));
             dialog->reject();
             return;
         }
         service.settings.sync();
-        mode->setCurrentIndex(mode->findData(int(task::compare)));
+        open_task(task::compare);
         offered = {};
         source->setEditText(originals->currentText());
         target->setText(QDir::toNativeSeparators(location.path));
@@ -830,8 +1144,14 @@ void ArchiveView::begin_check() {
             return archive::plan_resume(first, resolve(b), job);
         case task::compare: {
             const bool selected_album = album.valid() && b == album.path && original.valid() && a == original.path;
-            return archive::compare(first, selected_album ? album : resolve(b), similarities, job, history,
-                                    selected_album);
+            const auto destination = selected_album ? album : resolve(b);
+            // Keep the first comparison in memory in case the user saves this pair after reviewing it.
+            auto tracking = history;
+            if (!archive::storage::same_location(tracking.target, destination)) {
+                tracking = {};
+                tracking.target = destination;
+            }
+            return archive::compare(first, destination, similarities, job, tracking, selected_album);
         }
         }
         return archive::report{};
@@ -960,6 +1280,7 @@ void ArchiveView::confirm_copy() {
 void ArchiveView::completed() {
     ticker.stop();
     active.reset();
+    adjust->setChecked(false);
     results.replace(worker.result());
     const auto &report = results.result;
     filter->clear();
@@ -1013,55 +1334,63 @@ void ArchiveView::update_availability() {
 }
 
 ArchiveView::ArchiveView(DesktopService &service, QWidget *parent) : QWidget(parent), service(service) {
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(2, 4, 2, 8);
+    review_updates = button(QCoreApplication::translate("Fora.Deck", "Drive reconnected · Review changes…"));
+    review_updates->setObjectName("archive_review_updates");
+    outer->addWidget(review_updates, 0, Qt::AlignLeft);
+    build_tasks();
+    outer->addWidget(tasks, 1);
+    outer->addWidget(form, 1);
+    form->hide();
     auto *layout = column;
-    layout->setContentsMargins(2, 4, 2, 8);
+    layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
     auto *header = new AdaptiveToolbar;
-    mode = new QComboBox;
-    mode->setObjectName("archive_mode");
-    mode->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Archive operation"));
-    mode->addItem(QCoreApplication::translate("Fora.Deck", "Compare folders"), int(task::compare));
-    mode->addItem(QCoreApplication::translate("Fora.Deck", "Find duplicates"), int(task::duplicates));
-    mode->addItem(QCoreApplication::translate("Fora.Deck", "Back up or transfer"), int(task::backup));
-    mode->addItem(QCoreApplication::translate("Fora.Deck", "Check a backup"), int(task::verify));
-    mode->addItem(QCoreApplication::translate("Fora.Deck", "Restore to an empty folder"), int(task::restore));
-    mode->addItem(QCoreApplication::translate("Fora.Deck", "Resume a backup"), int(task::resume));
-    header->addWidget(mode);
-    preferences = button(QCoreApplication::translate("Fora.Deck", "Protected folders…"), "quiet", "lock");
-    preferences->setObjectName("archive_preferences");
-    header->addWidget(preferences);
+    back = button(QCoreApplication::translate("Fora.Deck", "All tasks"), "quiet", "chevron_left");
+    back->setObjectName("archive_back");
+    header->addWidget(back);
+    heading = label({}, "subheading");
+    header->addWidget(heading, 1);
+    adjust = button(QCoreApplication::translate("Fora.Deck", "Folders and options"), "quiet", "settings");
+    adjust->setObjectName("archive_options");
+    adjust->setCheckable(true);
+    header->addWidget(adjust);
+    recheck = button(QCoreApplication::translate("Fora.Deck", "Check again"), "quiet", "refresh");
+    recheck->setObjectName("archive_recheck");
+    header->addWidget(recheck);
     layout->addLayout(header);
-    review_updates = button(QCoreApplication::translate("Fora.Deck", "Archive reconnected · Review updates…"));
-    review_updates->setObjectName("archive_review_updates");
-    layout->addWidget(review_updates, 0, Qt::AlignLeft);
+    auto *setup = new QVBoxLayout(inputs);
+    setup->setContentsMargins(0, 0, 0, 0);
+    setup->setSpacing(8);
+    layout->addWidget(inputs);
+    purpose = label({});
+    setup->addWidget(purpose);
 
     auto *locations = new QGridLayout;
-    source_title = label(QCoreApplication::translate("Fora.Deck", "Source"), "muted");
+    locations->setVerticalSpacing(6);
+    source_title = label({}, "muted");
     source = new QComboBox;
     source->setEditable(true);
     source->setInsertPolicy(QComboBox::NoInsert);
     source->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    source->setMinimumContentsLength(8);
+    source->setMinimumContentsLength(6);
     source->setObjectName("archive_source");
-    source->setAccessibleName(source_title->text());
     source_title->setBuddy(source);
     source_picker = button(QCoreApplication::translate("Fora.Deck", "Browse…"), nullptr, "folder");
-    source_picker->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Choose the source folder"));
-    locations->addWidget(source_title, 0, 0);
-    locations->addWidget(source, 0, 1);
-    locations->addWidget(source_picker, 0, 2);
-    target_title = label(QCoreApplication::translate("Fora.Deck", "Archive"), "muted");
+    locations->addWidget(source_title, 0, 0, 1, 2);
+    locations->addWidget(source, 1, 0);
+    locations->addWidget(source_picker, 1, 1);
+    target_title = label({}, "muted");
     target = new QLineEdit;
     target->setObjectName("archive_target");
-    target->setAccessibleName(target_title->text());
     target_title->setBuddy(target);
     target_picker = button(QCoreApplication::translate("Fora.Deck", "Browse…"), nullptr, "folder");
-    target_picker->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Choose the archive folder"));
-    locations->addWidget(target_title, 1, 0);
-    locations->addWidget(target, 1, 1);
-    locations->addWidget(target_picker, 1, 2);
-    locations->setColumnStretch(1, 1);
-    layout->addLayout(locations);
+    locations->addWidget(target_title, 2, 0, 1, 2);
+    locations->addWidget(target, 3, 0);
+    locations->addWidget(target_picker, 3, 1);
+    locations->setColumnStretch(0, 1);
+    setup->addLayout(locations);
 
     description = new QLineEdit;
     description->setObjectName("archive_description");
@@ -1069,27 +1398,36 @@ ArchiveView::ArchiveView(DesktopService &service, QWidget *parent) : QWidget(par
     description->setPlaceholderText(
         QCoreApplication::translate("Fora.Deck", "Optional description saved with the files"));
     description->setAccessibleName(description->placeholderText());
-    layout->addWidget(description);
+    setup->addWidget(description);
 
-    auto *options = new AdaptiveToolbar;
+    pictures = new QCheckBox(QCoreApplication::translate("Fora.Deck", "Compare pictures visually"));
+    pictures->setObjectName("archive_pictures_option");
+    pictures->setChecked(true);
+    setup->addWidget(pictures);
+    read_scope = label({}, "muted");
+    setup->addWidget(read_scope);
     consent = new QCheckBox(QCoreApplication::translate("Fora.Deck", "Read files for this check"));
     consent->setObjectName("archive_consent");
     consent->setProperty("foradeckPluginProtected", true);
-    pictures = new QCheckBox(QCoreApplication::translate("Fora.Deck", "Compare pictures visually"));
-    pictures->setChecked(true);
-    options->addWidget(consent);
-    options->addWidget(pictures);
-    check = button(QCoreApplication::translate("Fora.Deck", "Check"), "primary");
+    setup->addWidget(consent);
+    auto *options = new AdaptiveToolbar;
+    check = button({}, "primary");
     check->setObjectName("archive_check");
     cancel = button(QCoreApplication::translate("Fora.Deck", "Stop"));
     cancel->setObjectName("archive_stop");
     options->addWidget(check);
-    options->addWidget(cancel);
-    layout->addLayout(options);
+    next_step = label({}, "muted");
+    next_step->setObjectName("archive_next_step");
+    options->addWidget(next_step, 1);
+    setup->addLayout(options);
+    layout->addWidget(cancel, 0, Qt::AlignLeft);
     summary = label({}, "muted");
     summary->setObjectName("archive_summary");
     summary->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     layout->addWidget(summary);
+    resume = button(QCoreApplication::translate("Fora.Deck", "Resume this backup"), nullptr, "play");
+    resume->setObjectName("archive_resume_offer");
+    layout->addWidget(resume, 0, Qt::AlignLeft);
     progress = new QProgressBar;
     progress->setRange(0, 0);
     progress->setTextVisible(false);
@@ -1156,24 +1494,24 @@ ArchiveView::ArchiveView(DesktopService &service, QWidget *parent) : QWidget(par
     relocate_files = button(QCoreApplication::translate("Fora.Deck", "Review My files links…"));
     relocate_files->setObjectName("archive_relocate_files");
     actions->addWidget(relocate_files);
+    remember = button(QCoreApplication::translate("Fora.Deck", "Remember these folders…"), "quiet", "lock");
+    remember->setObjectName("archive_remember");
+    actions->addWidget(remember);
     layout->addLayout(actions);
     layout->addStretch();
 
-    connect(preferences, &QPushButton::clicked, this, &ArchiveView::edit_folders);
-    connect(review_updates, &QPushButton::clicked, this, &ArchiveView::review_reference);
-    connect(mode, &QComboBox::currentIndexChanged, this, [this] {
-        const auto &last = results.result;
-        if ((operation() == task::verify || operation() == task::restore) &&
-            (last.operation == task::backup || last.operation == task::resume) && last.target.valid()) {
-            const auto previous = last.target.path;
-            source->setEditText(QDir::toNativeSeparators(previous));
-        }
-        if (operation() == task::restore || operation() == task::backup)
-            target->clear();
-        else if (operation() == task::compare)
-            target->setText(QDir::toNativeSeparators(archive::reference_folder(this->service.settings)));
-        reset();
+    connect(preferences, &QPushButton::clicked, this, [this] { edit_folders(); });
+    connect(remember, &QPushButton::clicked, this, [this] { edit_folders(true); });
+    connect(resume, &QPushButton::clicked, this, [this] {
+        const bool from_backup = operation() == task::verify || operation() == task::restore;
+        last_backup = from_backup ? source_path() : target_path();
+        last_original = from_backup ? QString{} : source_path();
+        open_task(task::resume);
     });
+    connect(back, &QPushButton::clicked, this, &ArchiveView::all_tasks);
+    connect(adjust, &QPushButton::clicked, this, &ArchiveView::sync_controls);
+    connect(recheck, &QPushButton::clicked, check, &QPushButton::click);
+    connect(review_updates, &QPushButton::clicked, this, &ArchiveView::review_reference);
     connect(source, &QComboBox::currentTextChanged, this, &ArchiveView::reset);
     connect(target, &QLineEdit::textChanged, this, &ArchiveView::reset);
     connect(source_picker, &QPushButton::clicked, this, [this] {
@@ -1224,7 +1562,7 @@ ArchiveView::ArchiveView(DesktopService &service, QWidget *parent) : QWidget(par
         } else if (was_offline || candidate != discovering.reference) {
             if (offered != candidate && !isVisible())
                 this->service.notify(QCoreApplication::translate(
-                    "Fora.Deck", "Reference archive reconnected. Open Archives to check for changes."));
+                    "Fora.Deck", "Drive reconnected. Open Backup and restore to check for changes."));
             offered = candidate;
             was_offline = false;
         }
@@ -1238,6 +1576,7 @@ ArchiveView::ArchiveView(DesktopService &service, QWidget *parent) : QWidget(par
             return;
         reset();
         summary->setText(QCoreApplication::translate("Fora.Deck", "Not checked. Reconnect the drive and check again."));
+        summary->show();
     });
     connect(filter, &QComboBox::currentIndexChanged, this, [this] {
         const int state = filter->currentData().toInt();
@@ -1267,6 +1606,7 @@ ArchiveView::ArchiveView(DesktopService &service, QWidget *parent) : QWidget(par
                 summary->setText(QCoreApplication::translate(
                     "Fora.Deck",
                     "Album selected for this comparison only. Confirm the folders and check again before copying."));
+                summary->show();
             });
     });
     connect(relocate, &QPushButton::clicked, this,
@@ -1296,7 +1636,7 @@ ArchiveView::ArchiveView(DesktopService &service, QWidget *parent) : QWidget(par
         layout->addWidget(close, 0, Qt::AlignRight);
         dialog->open();
     });
-    populate_paths();
+    sync_controls();
 }
 }
 

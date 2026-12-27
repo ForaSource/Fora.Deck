@@ -3624,7 +3624,10 @@ private slots:
         for (int i = 0; i < files->count(); ++i) {
             QVERIFY(!files->tabIcon(i).isNull());
             QVERIFY(!files->tabText(i).isEmpty());
-            QCOMPARE(files->tabToolTip(i), files->tabText(i));
+            const auto full_name = files->tabData(i) == "archive"
+                                       ? QCoreApplication::translate("Fora.Deck", "Backup and restore")
+                                       : files->tabText(i);
+            QCOMPARE(files->tabToolTip(i), full_name);
         }
         QVERIFY(!files->isVisible() && !projects->isVisible() && search->isVisible());
         QVERIFY(!window->findChild<QWidget *>("tool_page_storage"));
@@ -3650,6 +3653,8 @@ private slots:
                 capture_widget(window, name + "-" + QString::number(width) + ".png");
             };
             capture("saved");
+            QCOMPARE(files->tabText(3),
+                     width == 1920 ? files->tabToolTip(3) : QCoreApplication::translate("Fora.Deck", "Backups"));
             capture_widget(saved->parentWidget(), "files-page-" + QString::number(width) + ".png");
             const auto tab_center = files->mapTo(window, files->tabRect(0).center());
             const auto add_rect = QRect(saved->mapTo(window, QPoint{}), saved->size());
@@ -3689,13 +3694,23 @@ private slots:
                 QVERIFY(!saved->isVisible());
                 capture(route);
                 QCOMPARE(files->size(), bar_size);
+                if (width == 1920) {
+                    QVERIFY(files->rect().contains(files->tabRect(0)));
+                    QVERIFY(files->rect().contains(files->tabRect(files->count() - 1)));
+                }
                 QVERIFY(!files->tabIcon(files->currentIndex()).isNull());
             }
+            auto *compare = window->findChild<QPushButton *>("archive_task_compare");
+            auto *back = window->findChild<QPushButton *>("archive_back");
             auto *source = window->findChild<QComboBox *>("archive_source");
-            auto *mode = window->findChild<QComboBox *>("archive_mode");
-            QVERIFY(source && mode);
+            auto *target = window->findChild<QLineEdit *>("archive_target");
+            QVERIFY(compare && back && source && target);
+            QVERIFY(compare->isVisible() && !source->isVisible());
+            compare->click();
+            QVERIFY(back->isVisible() && source->isVisible() && target->isVisible());
+            capture("archive-compare");
             if (width == 1920)
-                QTRY_VERIFY(gap(mode, source) <= mode->fontMetrics().height() * 2);
+                QTRY_VERIFY(gap(source, target) >= 0 && gap(source, target) <= source->fontMetrics().height() * 2);
             source->setEditText("example-folder");
             service.navigate("workspaces");
             QVERIFY(active("workspaces") && projects->isVisible() && !files->isVisible());
@@ -3708,6 +3723,8 @@ private slots:
             QCOMPARE(files->currentIndex(), 3);
             QVERIFY(source->isVisible() && active("files"));
             QCOMPARE(source->currentText(), "example-folder");
+            back->click();
+            QVERIFY(compare->isVisible() && !source->isVisible());
         }
         service.navigate("library");
         auto *favorite = window->findChild<QAction *>("library_favorites_only");

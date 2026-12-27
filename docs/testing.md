@@ -230,16 +230,22 @@ Use a disposable profile and a small folder of documents, images, unsupported ex
 
 ## Folder comparisons and recovery
 
-Use disposable files and a separate temporary profile. Confirm that quitting a wizard, declining a read
-or cancelling a copy leaves the originals and existing destination files intact.
+Use disposable files and a separate temporary profile. Open **My files → Backup and restore** and try
+each task. Check that the form asks only for the folders it needs. Change a path or use **All tasks**
+to switch tasks and confirm that read permission resets. Declining a read or cancelling a copy must
+leave the originals and existing destination files intact.
 
 1. Compare 120 pictures with 84 byte-identical copies under different names, 11 resized candidates and
    25 missing files. Inspect the proposed paths and size. Only missing files should be selected automatically.
+   Choose **Remember these folders…**. Check both paths, cancel and confirm that protection settings
+   are unchanged. Repeat with **Save** and verify both paths under **Folder protection**.
 2. Disconnect the destination, replace its mount with another volume and reconnect the original. Check
    that no old report confirms a live copy. Repeat with low space, a name conflict and a concurrent edit.
 3. Make a folder backup on a second physical device. On another computer with an empty profile,
    disconnect the source, verify the backup and restore to an empty folder. Compare every byte, including
    zero-length files. Check that an absent empty directory or modified file prevents a complete result.
+   Interrupt a separate backup after the description is written. Check the incomplete backup and use
+   **Resume this backup**. Confirm that only missing files with unchanged originals are offered.
 4. Measure an isolated tree before and after controlled growth, a rename and a move. Compare allocated
    space with the operating system. Confirm that inaccessible data stays separate and that protected
    paths cannot enter the trash review. Use a disposable user and an isolated trash directory for any

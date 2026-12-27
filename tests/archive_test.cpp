@@ -476,7 +476,11 @@ private slots:
         const auto expected = read(tree.target + "/Fora.Deck.json");
         QVERIFY(!expected.contains(tree.source.toUtf8()));
         QVERIFY(expected.contains("SHA-256"));
-        QVERIFY(!plan_backup(source, backup).ready());
+        const auto repeated = plan_backup(source, backup);
+        QVERIFY(!repeated.ready());
+        QVERIFY(repeated.existing_backup);
+        QVERIFY(repeated.entries.isEmpty());
+        QCOMPARE(read(tree.target + "/Fora.Deck.json"), expected);
         QVERIFY(QDir().rename(tree.source, tree.source + "-offline"));
         QVERIFY(!available(source));
         // Simulate recovery with just a JSON reader, checksum tool and file manager.
@@ -759,6 +763,7 @@ private slots:
         QVERIFY(checked.ready());
         QVERIFY(checked.partial);
         QVERIFY(checked.warnings.contains(directory));
+        QVERIFY(checked.recreate_folders);
         QCOMPARE(checked.count(status::verified), 1);
         const auto resume = plan_resume(source, backup);
         QVERIFY(resume.ready() && resume.folders_only());
