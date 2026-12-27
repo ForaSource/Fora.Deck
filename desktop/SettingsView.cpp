@@ -30,7 +30,6 @@
 #include <QTreeWidget>
 #include <QUrl>
 
-#include "ai_service.h"
 #include "ApplicationPaths.h"
 #include "ContentModels.h"
 #include "ContentOcr.h"
@@ -1400,7 +1399,6 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         {QCoreApplication::translate("Fora.Deck", "File search"), "settings_files"},
         {QCoreApplication::translate("Fora.Deck", "Smart search"), "settings_smart_search"},
         {QCoreApplication::translate("Fora.Deck", "Update"), "settings_update"},
-        {AiService::tr("Artificial intelligence"), "settings_ai"},
         {QCoreApplication::translate("Fora.Deck", "Quick help"), "settings_help"},
         {QCoreApplication::translate("Fora.Deck", "About"), "settings_about"}};
     const auto search_permissions = std::make_shared<QVariantMap>();
@@ -1428,11 +1426,6 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                 follow_mode();
             }
         }
-        if (id == "settings_ai") {
-            if (auto *tabs = page->findChild<QTabBar *>("application_options_tabs"))
-                QObject::connect(tabs, &QTabBar::currentChanged, page,
-                                 [page] { page->verticalScrollBar()->setValue(0); });
-        }
         if (auto *details = page->findChild<QPlainTextEdit *>("file_index_diagnostics")) {
             // The default focus scroll exposes only the first line of this nested read-only view.
             QObject::connect(qApp, &QApplication::focusChanged, details, [page, details](QWidget *, QWidget *now) {
@@ -1456,7 +1449,7 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             {"settings_general", "settings"}, {"settings_appearance", "palette"},  {"settings_hotkeys", "keyboard"},
             {"settings_library", "library"},  {"settings_profile", "profile"},     {"settings_storage", "database"},
             {"settings_files", "file"},       {"settings_smart_search", "search"}, {"settings_update", "refresh"},
-            {"settings_ai", "plugin"},        {"settings_help", "help"},           {"settings_about", "info"}};
+            {"settings_help", "help"},        {"settings_about", "info"}};
         item->setIcon(appearance::icon(icons.value(section.second), item->palette().color(QPalette::ButtonText)));
         item->setProperty("appearance_icon", icons.value(section.second));
         item->setIconSize({icon_size, icon_size});
@@ -1669,15 +1662,6 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             }
             values.insert("files/mode", "selected");
         }
-        QVariantMap ai_changes;
-        if (auto *ai = dialog->findChild<QWidget *>("settings_ai")) {
-            if (ai->property("ai_invalid").toBool()) {
-                show_error(AiService::tr("Choose a model on the Provider tab."));
-                return;
-            }
-            ai_changes = ai->property("ai_changes").toMap();
-            values.insert(ai_changes);
-        }
         QString shortcut_error;
         if (!service->validate_shortcuts(values, shortcut_error)) {
             show_error(shortcut_error);
@@ -1771,9 +1755,6 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                  previous.value("files/hidden_recent") != values.value("files/hidden_recent"))
             service->files->set_recent_filter(values.value("files/hidden_recent").toStringList(),
                                               service->recent_cutoff());
-        if (!ai_changes.isEmpty())
-            if (auto *ai = context.window->findChild<AiService *>(QString{}, Qt::FindDirectChildrenOnly))
-                ai->reload();
         emit service->appearance_changed();
         dialog->accept();
     });
@@ -1793,7 +1774,6 @@ void register_settings_views(UiRegistry &registry) {
     registry.add_default("settings_smart_search", smart_search_settings);
     registry.add_default("settings_plugins", plugins);
     registry.add_default("settings_update", update_page);
-    registry.add_default("settings_ai", AiService::settings_page);
     registry.add_default("settings_about", about);
     registry.add_default("settings_help", help_page);
 }

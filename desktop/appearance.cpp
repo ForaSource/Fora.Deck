@@ -140,6 +140,16 @@ QIcon appearance::icon(const QString &name, const QColor &requested_color, const
         painter.drawRoundedRect(QRectF(8, 9, 13, 12), 2, 2);
         painter.setBrush(color);
         painter.drawEllipse(QPointF(18, 18), 1, 1);
+    } else if (name == "ai") {
+        QPainterPath sparkle;
+        sparkle.moveTo(10, 5);
+        sparkle.cubicTo(11, 10.5, 12.5, 12, 18, 13);
+        sparkle.cubicTo(12.5, 14, 11, 15.5, 10, 21);
+        sparkle.cubicTo(9, 15.5, 7.5, 14, 2, 13);
+        sparkle.cubicTo(7.5, 12, 9, 10.5, 10, 5);
+        painter.drawPath(sparkle);
+        painter.drawLine(QPointF(18.5, 2.5), QPointF(18.5, 8.5));
+        painter.drawLine(QPointF(15.5, 5.5), QPointF(21.5, 5.5));
     } else if (name == "favorite" || name == "favorite_filled") {
         if (name == "favorite_filled")
             painter.setBrush(color);
@@ -636,8 +646,10 @@ void appearance::apply(const QSettings &settings) {
         QWidget#plugins_page QLabel#plugin_origin { background: %5; color: %1; border-radius: 7px; padding: 5px 9px; font-size: %14px; font-weight: 600; }
         QFrame#settings_surface { background: %2; border: none; }
         QFrame#settings_divider { background: %6; border: none; }
-        QFrame#settings_surface QPlainTextEdit[rounded_surface="true"], QListWidget#file_search_roots, QListWidget#file_search_exclusions { background: %3; border: 1px solid %6; border-radius: 8px; padding: 6px; }
-        QFrame#settings_surface QPlainTextEdit[rounded_surface="true"]:focus, QListWidget#file_search_roots:focus, QListWidget#file_search_exclusions:focus { border-color: %16; }
+        QFrame#settings_surface QPlainTextEdit[rounded_surface="true"], QFrame#ai_controls QPlainTextEdit, QTextEdit#ai_result,
+        QListWidget#file_search_roots, QListWidget#file_search_exclusions { background: %3; border: 1px solid %6; border-radius: 8px; padding: 6px; }
+        QFrame#settings_surface QPlainTextEdit[rounded_surface="true"]:focus, QFrame#ai_controls QPlainTextEdit:focus, QTextEdit#ai_result:focus,
+        QListWidget#file_search_roots:focus, QListWidget#file_search_exclusions:focus { border-color: %16; }
         QSlider#overlay_rows { min-height: %12px; }
         QSlider#overlay_rows::groove:horizontal { height: 6px; border-radius: 3px; background: %6; }
         QSlider#overlay_rows::sub-page:horizontal { background: %16; border-radius: 3px; }

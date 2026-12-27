@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -10,7 +11,11 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QTemporaryDir>
+#include <QTextBlock>
+#include <QTextEdit>
+#include <QTextTable>
 #include <QTimer>
+#include <QTranslator>
 #include <QTreeWidget>
 #include <QtTest>
 #include <QUuid>
@@ -19,6 +24,7 @@
 #include "ai_review.h"
 #include "ai_service.h"
 #include "Database.h"
+#include "desktop_fixture.h"
 #include "DesktopService.h"
 #include "Manager.h"
 #include "PluginCatalog.h"
@@ -437,6 +443,273 @@ private slots:
         cloud.cancel();
     }
 
+    void cloud_preflight_reports_why_nothing_was_sent() {
+        fixture f;
+        QTRY_VERIFY(f.service.is_ready());
+        auto &cloud = f.assistant.cloud();
+        QSignalSpy finished(&cloud, &AiCloud::finished);
+        const auto rejected = [&](const QString &mode, const QString &task, const QString &reason) {
+            const auto count = finished.count();
+            QVERIFY(!cloud.prepare(mode, task));
+            QCOMPARE(finished.count(), count + 1);
+            QCOMPARE(finished.last().first().toString(), cloud.summary());
+            QVERIFY(cloud.summary().startsWith("Request not sent."));
+            QVERIFY2(cloud.status().contains(reason), qPrintable(cloud.status()));
+            QVERIFY(!cloud.busy());
+            QVERIFY(cloud.last_payload().isEmpty());
+            QCOMPARE(f.service.settings.value("ai/count").toInt(), 0);
+        };
+        f.enable({});
+        rejected("tags", {}, "view applications");
+        rejected("report", {}, "run reports");
+        rejected("usage", {}, "system usage");
+        rejected("question", "   ", "Enter a question");
+        rejected("question", QString(4000, 'a'), "Shorten");
+        rejected("question", "password=do-not-send", "sensitive");
+        QVERIFY(!cloud.status().contains("do-not-send"));
+        f.enable({"apps.read", "reports"});
+        rejected("report", {}, "complete a workspace run");
+        rejected("tags", {}, "Select");
+        QVERIFY(!f.add_fixture().isEmpty());
+        rejected("tags", {}, "manage tags");
+        f.service.settings.setValue("ai/model", "bad model");
+        rejected("test", {}, "model");
+        f.service.settings.setValue("ai/model", fixture_model);
+        f.service.settings.setValue("ai/day", QDate::currentDate().toString(Qt::ISODate));
+        f.service.settings.setValue("ai/count", 20);
+        cloud.ask("test");
+        QVERIFY(cloud.summary().contains("Daily request limit reached."));
+        QCOMPARE(f.service.settings.value("ai/count").toInt(), 20);
+    }
+
+    void cloud_application_names_are_not_credentials() {
+        const ai::policy policy{true, false, {"apps.read", "tags.edit"}};
+        const auto request = [&](const QString &name) {
+            const QJsonObject row{{"id", "42"}, {"name", name}};
+            return ai::cloud_payload("openai", fixture_model, "Suggest tags", {{"applications", QJsonArray{row}}},
+                                     {tag_tool}, policy);
+        };
+        for (const auto &name : {"Kaspersky Password Manager", "KeePass Password Safe", "1Password", "Token"})
+            QVERIFY2(!request(name).isEmpty(), name);
+        for (const auto &name : {"Password Manager --token=do-not-send", "password=do-not-send", "sk-proj-testfixture",
+                                 "https://user:pass@example.invalid", "Editor --password do-not-send"})
+            QVERIFY2(request(name).isEmpty(), name);
+        QVERIFY(ai::contains_secret("password do-not-send"));
+        QVERIFY(ai::contains_secret("password=Manager"));
+        QVERIFY(ai::contains_secret("--password Manager"));
+        QVERIFY(ai::contains_secret(R"({"apiKey":"do-not-send"})"));
+    }
+
+    void large_application_lists_survive_both_provider_adapters() {
+        const ai::policy policy{true, false, {"apps.read", "tags.edit"}};
+        QJsonArray rows;
+        for (auto i = 1; i <= 1500; ++i)
+            rows.append(
+                QJsonObject{{"id", QString::number(i)}, {"name", QString("Password Manager Edition %1").arg(i)}});
+        const QJsonObject context{{"applications", rows}};
+        QVERIFY(encoded(context).size() > 64 * 1024);
+        for (const auto &provider : {"openai", "anthropic"}) {
+            const auto payload =
+                ai::cloud_payload(provider, fixture_model, "Suggest tags", context, {tag_tool}, policy);
+            QVERIFY(!payload.isEmpty());
+            const bool openai = QString(provider) == "openai";
+            const auto input =
+                openai ? payload.value("input") : payload.value("messages").toArray().at(0).toObject().value("content");
+            const auto sent = QJsonDocument::fromJson(input.toString().toUtf8()).object();
+            QCOMPARE(sent.value("context").toObject(), context);
+            QVERIFY(payload.value(openai ? "max_output_tokens" : "max_tokens").toInt() > 2048);
+        }
+    }
+
+    void cloud_sends_and_tags_the_entire_selection() {
+        QTemporaryDir directory;
+        const auto path = directory.filePath("catalog.db");
+        QVector<app_record> apps;
+        for (auto i = 1; i <= 201; ++i) {
+            app_record app;
+            app.name = QString("Editor %1").arg(i);
+            app.target_kind = "steam";
+            app.path = QString::number(20000 + i);
+            apps.append(app);
+        }
+        QCOMPARE(Database(path).import_records(apps).added, 201);
+        DesktopService service(nullptr, directory.path(), path);
+        QWidget window;
+        AiService assistant(service, window);
+        QTRY_VERIFY(service.is_ready());
+        service.settings.setValue("ai/binding", ai::profile_identity(service.settings));
+        service.settings.setValue("ai/enabled", true);
+        service.settings.setValue("ai/cloud", true);
+        service.settings.setValue("ai/provider", "openai");
+        service.settings.setValue("ai/model", fixture_model);
+        service.settings.setValue("ai/automatic", true);
+        service.settings.setValue("ai/cloud_grants", QStringList{"apps.read", "tags.edit"});
+        assistant.reload();
+        QVector<qint64> selected;
+        QJsonArray ids;
+        for (const auto &app : service.catalog().applications) {
+            selected.append(app.id);
+            ids.append(QString::number(app.id));
+        }
+        QCOMPARE(selected.size(), 201);
+        service.select_applications(selected);
+        auto &cloud = assistant.cloud();
+        for (const auto &kind : {"task", "tags"}) {
+            QVERIFY2(cloud.prepare(kind, "Group the applications by purpose"), qPrintable(cloud.summary()));
+            QCOMPARE(cloud.pending->context.value("applications").toArray().size(), 201);
+            QCOMPARE(cloud.pending->selected.size(), 201);
+            cloud.cancel();
+        }
+        service.settings.setValue("ai/events/new_apps", true);
+        cloud.scanned_ids = QSet<qint64>(selected.cbegin(), selected.cend());
+        QVERIFY(cloud.prepare("new_apps", {}));
+        QCOMPARE(cloud.pending->context.value("applications").toArray().size(), 201);
+        cloud.cancel();
+        QVERIFY(cloud.prepare("tags", {}));
+        const QJsonObject arguments{{"ids", ids}, {"tags", QJsonArray{"Tools"}}};
+        cloud.receive(cloud.pending->generation, response("openai", arguments));
+        QTRY_VERIFY_WITH_TIMEOUT(!cloud.busy(), 10000);
+        for (const auto id : selected)
+            QCOMPARE(service.model.find(id)->tags, QStringList{"Tools"});
+        auto renamed = *service.model.find(selected.at(78));
+        renamed.name = "Editor --token=do-not-send";
+        QVERIFY(service.save_application(renamed));
+        QTRY_VERIFY(!service.saving_catalog());
+        service.select_applications(selected);
+        QVERIFY(!cloud.prepare("task", "Group by purpose"));
+        QVERIFY(cloud.summary().contains("79"));
+        QVERIFY(!cloud.summary().contains("do-not-send"));
+        QVERIFY(cloud.last_payload().isEmpty());
+    }
+
+    void cloud_rejects_stale_selection() {
+        fixture f;
+        QTRY_VERIFY(f.service.is_ready());
+        const auto id = f.add_fixture().toLongLong();
+        QVERIFY(id > 0);
+        f.enable({"apps.read", "tags.edit"});
+        auto &cloud = f.assistant.cloud();
+        f.service.select_applications({id});
+        QVERIFY(cloud.prepare("tags", {}));
+        QCOMPARE(cloud.pending->selected.size(), 1);
+        QCOMPARE(cloud.pending->selected.value(QString::number(id)).id, id);
+        QCOMPARE(cloud.pending->context.value("applications").toArray().size(), 1);
+        cloud.cancel();
+        QVERIFY(cloud.summary().contains("not sent"));
+        f.service.select_applications({id, id + 1});
+        QVERIFY(!cloud.prepare("tags", {}));
+        QVERIFY(cloud.summary().contains("selection"));
+        QVERIFY(cloud.last_payload().isEmpty());
+    }
+
+    void cloud_feedback_separates_check_and_answer() {
+        fixture f;
+        QTRY_VERIFY(f.service.is_ready());
+        f.enable({}, false, "anthropic");
+        ui_context context;
+        context.service = &f.service;
+        context.settings = &f.service.settings;
+        context.window = &f.window;
+        std::unique_ptr<QWidget> dialog(AiService::dialog(context, &f.window));
+        dialog->show();
+        auto *banner = dialog->findChild<QWidget *>("ai_banner");
+        auto *output = dialog->findChild<QTextEdit *>("ai_result");
+        QVERIFY(banner && output && output->isVisible());
+        QSignalSpy behind(&f.service, &DesktopService::message);
+        auto &cloud = f.assistant.cloud();
+        QSignalSpy finished(&cloud, &AiCloud::finished);
+        const auto reply = encoded(
+            {{"stop_reason", "end_turn"}, {"content", QJsonArray{QJsonObject{{"type", "text"}, {"text", "Hello"}}}}});
+        QVERIFY(cloud.prepare("test", {}));
+        cloud.send("anthropic", {});
+        QVERIFY(cloud.summary().startsWith("Request not sent."));
+        QVERIFY(cloud.summary().contains("key"));
+        QVERIFY(cloud.prepare("test", {}));
+        cloud.receive(cloud.pending->generation, reply);
+        QCOMPARE(cloud.summary(), QString("Connection successful."));
+        QVERIFY(banner->isVisible());
+        const auto labels = banner->findChildren<QLabel *>();
+        QVERIFY(std::ranges::any_of(labels, [&](const auto *label) { return label->text() == cloud.summary(); }));
+        QCOMPARE(behind.count(), 0);
+        QVERIFY(output->toPlainText().isEmpty());
+        QVERIFY(cloud.prepare("question", "Hi"));
+        cloud.receive(cloud.pending->generation, reply);
+        QCOMPARE(cloud.summary(), QString("Answer received."));
+        QCOMPARE(cloud.status(), QString("Hello"));
+        QCOMPARE(cloud.provider_status(), QString("Connection successful."));
+        QCOMPARE(finished.size(), 3);
+        QCOMPARE(finished.last().first().toString(), cloud.summary());
+        QVERIFY(cloud.prepare("test", {}));
+        cloud.receive(cloud.pending->generation, "{}");
+        QVERIFY(cloud.summary().contains("Connection check failed."));
+        QCOMPARE(cloud.answer(), QString("Hello"));
+        QCOMPARE(output->toPlainText(), QString("Hello"));
+        QCOMPARE(behind.count(), 0);
+        QCOMPARE(finished.size(), 4);
+        QVERIFY(!cloud.busy());
+        cloud.save_key("anthropic", "invalid key");
+        QCOMPARE(finished.size(), 5);
+        QVERIFY(cloud.summary().startsWith("Key not saved."));
+        QVERIFY(!cloud.summary().contains("invalid key"));
+    }
+
+    void cloud_renders_markdown_in_the_answer_only() {
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        service.complete_first_run();
+        service.complete_onboarding();
+        QTRY_VERIFY(!service.saving_catalog());
+        auto *assistant = desktop.window->findChild<AiService *>();
+        QVERIFY(assistant);
+        service.settings.setValue("ai/binding", ai::profile_identity(service.settings));
+        service.settings.setValue("ai/enabled", true);
+        service.settings.setValue("ai/cloud", true);
+        service.settings.setValue("ai/provider", "anthropic");
+        service.settings.setValue("ai/model", fixture_model);
+        assistant->reload();
+        desktop.trigger("ai_settings");
+        auto *output = desktop.window->findChild<QTextEdit *>("ai_result");
+        QVERIFY(output && output->isVisible() && output->isReadOnly());
+        auto &cloud = assistant->cloud();
+        const auto respond = [&](const QString &text) {
+            QVERIFY(cloud.prepare("question", "Suggest categories"));
+            const QJsonObject part{{"type", "text"}, {"text", text}};
+            cloud.receive(cloud.pending->generation,
+                          encoded({{"stop_reason", "end_turn"}, {"content", QJsonArray{part}}}));
+        };
+        respond(QStringLiteral("**Группы** и *теги*\n\n> Можно объединить похожие приложения.\n\n"
+                               "| Приложение | Тег |\n| --- | --- |\n| Editor | Работа |\n| Steam | Игры |"));
+        auto *doc = output->document();
+        QVERIFY(doc->find(QStringLiteral("Группы")).charFormat().fontWeight() >= QFont::Bold);
+        QVERIFY(doc->find(QStringLiteral("теги")).charFormat().fontItalic());
+        QVERIFY(doc->find(QStringLiteral("Можно")).blockFormat().intProperty(QTextFormat::BlockQuoteLevel) > 0);
+        auto *table = doc->find("Editor").currentTable();
+        QVERIFY(table);
+        QCOMPARE(table->columns(), 2);
+        QCOMPARE(table->rows(), 3);
+        QCOMPARE(table->cellAt(0, 0).firstCursorPosition().block().text(), QStringLiteral("Приложение"));
+        QVERIFY(doc->find(QStringLiteral("Приложение")).charFormat().fontWeight() >= QFont::Bold);
+        QCoreApplication::processEvents();
+        capture_widget(output->window(), "ai-markdown.png");
+        respond("![hidden](file:///not-an-image)\n\n<img src='https://example.invalid/image'>\n\n"
+                "[link](https://example.invalid)\n\n```text\n**literal**\n```");
+        QVERIFY(output->toPlainText().contains("**literal**"));
+        for (auto block = output->document()->begin(); block.isValid(); block = block.next())
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                QVERIFY(!it.fragment().charFormat().isImageFormat());
+                QVERIFY(!it.fragment().charFormat().isAnchor());
+            }
+        QVERIFY(!cloud.prepare("question", {}));
+        QCOMPARE(output->toPlainText(), cloud.status());
+        QVERIFY(output->document()->rootFrame()->childFrames().isEmpty());
+    }
+
     void cloud_response() {
         QFETCH(QString, provider);
         fixture f;
@@ -503,8 +776,16 @@ private slots:
             invalid.insert(provider == "openai" ? "status" : "stop_reason", "incomplete");
             QVERIFY(!ai::parse_answer(provider, encoded(invalid), offered, access));
         }
-        QVERIFY(ai::cloud_payload("other", fixture_model, "hello", {}, {}, access).isEmpty());
-        QVERIFY(ai::cloud_payload("openai", fixture_model, "password=do-not-send", {}, {}, access).isEmpty());
+        ai::payload_error error;
+        QVERIFY(ai::cloud_payload("other", fixture_model, "hello", {}, {}, access, &error).isEmpty());
+        QCOMPARE(error, ai::payload_error::invalid);
+        QVERIFY(ai::cloud_payload("openai", fixture_model, "password=do-not-send", {}, {}, access, &error).isEmpty());
+        QCOMPARE(error, ai::payload_error::sensitive_input);
+        const QJsonObject large{{"name", QString(64 * 1024, 'x')}};
+        QVERIFY(ai::cloud_payload("openai", fixture_model, "hello", large, {}, access, &error).isEmpty());
+        QCOMPARE(error, ai::payload_error::input_too_large);
+        QVERIFY(!ai::cloud_payload("openai", fixture_model, QString(4000, 'x'), {}, {}, access, &error).isEmpty());
+        QCOMPARE(error, ai::payload_error::none);
         QVERIFY(!ai::valid_model("model\r\nbogus"));
         QVERIFY(!AiCloud::valid_key("openai", "ghp_fixture"));
         QVERIFY(!AiCloud::valid_key("anthropic", "github_pat_fixture"));
@@ -523,7 +804,7 @@ private slots:
         context.service = &f.service;
         context.settings = &f.service.settings;
         context.window = &f.window;
-        std::unique_ptr<QWidget> page(AiService::settings_page(context, nullptr));
+        std::unique_ptr<QWidget> page(AiService::dialog(context, nullptr));
         auto *model = page->findChild<QLineEdit *>("ai_model");
         auto *global = page->findChild<QComboBox *>("ai_default");
         auto *mode = page->findChild<QComboBox *>("ai_override");
@@ -543,6 +824,13 @@ private slots:
         model->setText("A");
         QCOMPARE(mode->currentData().toString(), "manual");
         QVERIFY(!apply->isEnabled());
+        model->setText("bad model");
+        QVERIFY(!apply->isEnabled());
+        direct->click();
+        QVERIFY(apply->isEnabled());
+        apply->click();
+        QCOMPARE(f.service.settings.value("ai/model").toString(), "A");
+        QVERIFY(!f.service.settings.value("ai/cloud").toBool());
     }
 
     void scenario_rechecks_targets_and_clears_previous_result() {
@@ -666,8 +954,9 @@ private slots:
         context.service = &f.service;
         context.settings = &f.service.settings;
         context.window = &f.window;
-        std::unique_ptr<QWidget> page(AiService::settings_page(context, nullptr));
-        QVERIFY(page->property("foradeckPluginProtected").toBool());
+        std::unique_ptr<QWidget> page(AiService::dialog(context, nullptr));
+        auto *controls = page->findChild<QWidget *>("ai_controls");
+        QVERIFY(controls && controls->property("foradeckPluginProtected").toBool());
         auto *master = page->findChild<QCheckBox *>("ai_enabled");
         auto *external = page->findChild<QCheckBox *>("ai_mcp");
         auto *apply = page->findChild<QPushButton *>("ai_apply");

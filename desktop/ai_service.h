@@ -17,6 +17,7 @@
 
 class AiCloud;
 class DesktopService;
+class NotificationBanner;
 class QDialog;
 class SystemMonitor;
 
@@ -37,7 +38,8 @@ public:
     void disconnect_client();
     void cancel_cloud();
     void request(channel origin, const QString &name, QJsonObject arguments, completion completed);
-    static QWidget *settings_page(const ui_context &context, QWidget *parent);
+    void notify(const QString &message);
+    static QWidget *dialog(const ui_context &context, QWidget *parent);
     static QList<QPair<QString, QString>> permission_labels();
 
 signals:
@@ -66,6 +68,7 @@ private:
     SystemMonitor &monitor;
     PluginCatalog catalog;
     AiCloud *provider = nullptr;
+    QPointer<NotificationBanner> banner;
     QLocalServer server;
     QPointer<QLocalSocket> client;
     QPointer<QDialog> pairing;

@@ -451,6 +451,7 @@ MainWindow::MainWindow(DesktopService &service)
     });
     register_library_views(registry);
     register_settings_views(registry);
+    registry.add_default("ai_dialog", AiService::dialog);
     registry.add_default("shell", shell);
     create_actions();
     plugin_manager = std::make_unique<PluginManager>(service, *this, true);
@@ -593,15 +594,10 @@ void MainWindow::create_actions() {
         service.navigate("system_monitor");
         show_library();
     });
-    add("ai_settings", AiService::tr("Artificial intelligence"), "settings", [this] {
-        if (!isVisible())
+    add("ai_settings", AiService::tr("Artificial intelligence"), "ai", [this] {
+        if (!isVisible() || isMinimized())
             show_library();
-        auto ai_context = context;
-        ai_context.parameters.insert("settings_section", "settings_ai");
-        if (auto *existing = findChild<QWidget *>("settings", Qt::FindDirectChildrenOnly))
-            if (auto *category = existing->findChild<QAbstractButton *>("settings_ai_category"))
-                category->click();
-        open_dialog("settings", ai_context);
+        open_dialog("ai_dialog", context);
     });
     add("settings", QCoreApplication::translate("Fora.Deck", "Settings"), "settings", [this] {
         if (!isVisible())

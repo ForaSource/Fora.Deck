@@ -10,6 +10,7 @@
 #include "ai_review.h"
 #include "ai_service.h"
 #include "DesktopService.h"
+#include "NotificationBanner.h"
 #include "PluginProtocol.h"
 #include "system_monitor.h"
 #include "UiHelpers.h"
@@ -59,6 +60,7 @@ AiService::AiService(DesktopService &service, QWidget &window)
     : QObject(&window), service(service), window(window), monitor(SystemMonitor::for_service(service)),
       catalog(service, &window), file_salt(QUuid::createUuid().toRfc4122()) {
     provider = new AiCloud(*this, service, monitor);
+    connect(provider, &AiCloud::finished, this, &AiService::notify);
     server.setSocketOptions(QLocalServer::UserAccessOption);
     server.setMaxPendingConnections(1);
     connect(&server, &QLocalServer::newConnection, this, &AiService::accept_client);
@@ -146,6 +148,13 @@ QString AiService::source(channel origin) const {
                                                                           : QStringLiteral("Claude");
 }
 
+void AiService::notify(const QString &message) {
+    if (banner && banner->window()->isVisible())
+        banner->show_message(message);
+    else
+        service.notify(message);
+}
+
 void AiService::reload() {
     server.close();
     connection_id.clear();
@@ -161,7 +170,7 @@ void AiService::reload() {
         if (server.listen("foradeck-ai-" + id))
             connection_id = id;
         else
-            service.notify(tr("Could not start the local AI connection."));
+            notify(tr("Could not start the local AI connection."));
     }
     emit changed();
 }

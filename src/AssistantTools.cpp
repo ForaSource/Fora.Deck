@@ -5,6 +5,7 @@
 #include <QSettings>
 
 #include "AssistantTools.h"
+#include "CatalogTypes.h"
 #include "PluginProtocol.h"
 #include "ProfileSettings.h"
 #include "WorkspaceTypes.h"
@@ -27,9 +28,8 @@ QJsonObject schema(const QStringList &arguments) {
         if (key == "draft" || key == "patch" || key == "values") {
             type = {{"type", "object"}};
         } else if (key == "arguments" || key == "ids" || key == "tags" || key == "fields") {
-            type = {{"type", "array"},
-                    {"items", QJsonObject{{"type", "string"}}},
-                    {"maxItems", key == "arguments" ? 256 : 100}};
+            const auto maximum = key == "ids" ? catalog_limits::applications : key == "arguments" ? 256 : 100;
+            type = {{"type", "array"}, {"items", QJsonObject{{"type", "string"}}}, {"maxItems", maximum}};
         } else if (key == "offset" || key == "limit") {
             type = {
                 {"type", "integer"}, {"minimum", key == "limit" ? 1 : 0}, {"maximum", key == "limit" ? 100 : 1000000}};
@@ -224,8 +224,13 @@ bool valid_identifier(const QString &value) {
 }
 
 bool contains_secret(const QString &text) {
+    // A closing JSON quote is not a value separator. Keep explicit assignments and command-line
+    // switches sensitive even when their value happens to be the name of a password tool.
     static const QRegularExpression secret(
-        R"((?:\b(?:sk-[a-zA-Z0-9_-]{10,}|gh[pousr]_[a-zA-Z0-9_]{12,}|github_pat_\w+)|(?:api[_-]?key|password|passwd|secret|access[_-]?token|token|authorization)[\s"'=:]+[^\s&,]+|https?://[^/\s@]+@))",
+        R"(\b(?:sk-[a-zA-Z0-9_-]{10,}|gh[pousr]_[a-zA-Z0-9_]{12,}|github_pat_\w+)|https?://[^/\s@]+@|)"
+        R"((?:api[_-]?key|passwd|secret|access[_-]?token|token|authorization|[-/]password|)"
+        R"(password(?![ \t]+(?:manager|safe|vault|generator)(?=[\s"'),.]|\z)))"
+        R"()(?:["']?\s*[:=]\s*|\s+)["']?[^\s"'&,]+)",
         QRegularExpression::CaseInsensitiveOption);
     return secret.match(text).hasMatch();
 }

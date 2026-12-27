@@ -12,20 +12,132 @@
         <translation>Ключ для %1 удалён.</translation>
     </message>
     <message>
-        <source>Enter a key for the selected provider and wait for outstanding operations.</source>
-        <translation>Укажите ключ выбранного поставщика и дождитесь завершения текущих операций.</translation>
+        <source>Key not saved. Enter a valid key for the selected provider.</source>
+        <translation>Ключ не сохранён. Укажите корректный ключ выбранного поставщика.</translation>
+    </message>
+    <message>
+        <source>The profile is unavailable. The key was not changed.</source>
+        <translation>Профиль недоступен. Ключ остался без изменений.</translation>
+    </message>
+    <message>
+        <source>Saving the key…</source>
+        <translation>Сохранение ключа…</translation>
+    </message>
+    <message>
+        <source>Removing the key…</source>
+        <translation>Удаление ключа…</translation>
     </message>
     <message>
         <source>Request cancelled. Data already sent cannot be recalled.</source>
         <translation>Запрос отменён. Уже отправленные данные отозвать нельзя.</translation>
     </message>
     <message>
+        <source>Request not sent. Cancelled.</source>
+        <translation>Запрос отменён до отправки.</translation>
+    </message>
+    <message>
+        <source>Request not sent. %1</source>
+        <translation>Запрос не отправлен. %1</translation>
+    </message>
+    <message>
+        <source>Connection check failed. %1</source>
+        <translation>Проверка подключения не удалась. %1</translation>
+    </message>
+    <message>
+        <source>Request failed. %1</source>
+        <translation>Ошибка запроса. %1</translation>
+    </message>
+    <message>
+        <source>Restart Fora.Deck to finish updating the profile.</source>
+        <translation>Перезапустите Fora.Deck, чтобы завершить обновление профиля.</translation>
+    </message>
+    <message>
+        <source>Wait for the profile to be ready.</source>
+        <translation>Дождитесь готовности профиля.</translation>
+    </message>
+    <message>
+        <source>Cloud AI is disabled for this profile or session.</source>
+        <translation>Облачный ИИ отключён для этого профиля или сеанса.</translation>
+    </message>
+    <message>
         <source>Daily request limit reached.</source>
         <translation>Достигнут дневной лимит запросов.</translation>
     </message>
     <message>
-        <source>Check the saved model, permissions and selection. Reports must be complete and measurements available. Do not include secrets.</source>
-        <translation>Проверьте выбранную модель, разрешения и выделенные записи. Дождитесь готовности отчёта или показателей. Не указывайте секреты.</translation>
+        <source>Choose a provider and a valid model, then apply the settings.</source>
+        <translation>Выберите поставщика и доступную модель, затем примените настройки.</translation>
+    </message>
+    <message>
+        <source>Allow cloud access to run reports on the Access tab.</source>
+        <translation>На вкладке «Доступ» разрешите облачному ИИ читать отчёты о запусках.</translation>
+    </message>
+    <message>
+        <source>First complete a workspace run.</source>
+        <translation>Сначала запустите пространство и дождитесь завершения запуска.</translation>
+    </message>
+    <message>
+        <source>Allow cloud access to system usage on the Access tab.</source>
+        <translation>На вкладке «Доступ» разрешите облачному ИИ читать показатели нагрузки на систему.</translation>
+    </message>
+    <message>
+        <source>Collecting system measurements. Try again in a few seconds.</source>
+        <translation>Идёт сбор показателей системы. Повторите запрос через несколько секунд.</translation>
+    </message>
+    <message>
+        <source>Allow the cloud provider to view applications on the Access tab.</source>
+        <translation>На вкладке «Доступ» разрешите облачному ИИ просматривать приложения.</translation>
+    </message>
+    <message>
+        <source>The selection changed. Review the selected applications.</source>
+        <translation>Список изменился. Проверьте выбранные приложения.</translation>
+    </message>
+    <message>
+        <source>Select applications in the library first.</source>
+        <translation>Сначала выделите приложения в библиотеке.</translation>
+    </message>
+    <message>
+        <source>Allow the cloud provider to manage tags on the Access tab.</source>
+        <translation>На вкладке «Доступ» разрешите облачному ИИ управлять тегами.</translation>
+    </message>
+    <message>
+        <source>Describe what you want to do.</source>
+        <translation>Опишите задачу.</translation>
+    </message>
+    <message>
+        <source>Enter a question.</source>
+        <translation>Введите вопрос.</translation>
+    </message>
+    <message>
+        <source>Choose a request type.</source>
+        <translation>Выберите тип запроса.</translation>
+    </message>
+    <message>
+        <source>Shorten the request. The limit is 4,000 characters including instructions.</source>
+        <translation>Сократите запрос. Вместе со служебными инструкциями он может содержать до 4000 символов.</translation>
+    </message>
+    <message>
+        <source>The request is too large. Reduce the selection or shorten the request.</source>
+        <translation>Запрос слишком большой. Выберите меньше приложений или сократите текст.</translation>
+    </message>
+    <message>
+        <source>The request text may contain sensitive information. Check for passwords or keys.</source>
+        <translation>Проверьте текст запроса. В нём может быть пароль или ключ.</translation>
+    </message>
+    <message>
+        <source>Check the name of application %1 in the list for a password or key.</source>
+        <translation>Проверьте название приложения под номером %1 в списке. В нём может быть пароль или ключ.</translation>
+    </message>
+    <message>
+        <source>Check the tags of application %1 in the list for a password or key.</source>
+        <translation>Проверьте теги приложения под номером %1 в списке. В них может быть пароль или ключ.</translation>
+    </message>
+    <message>
+        <source>The selected data may contain a password or key. Check it before retrying.</source>
+        <translation>Проверьте выбранные данные перед повторной отправкой. В них может быть пароль или ключ.</translation>
+    </message>
+    <message>
+        <source>The request could not be prepared with the current permissions.</source>
+        <translation>Текущих разрешений недостаточно для подготовки запроса.</translation>
     </message>
     <message>
         <source>Reading the provider key from the system credential store…</source>
@@ -44,6 +156,14 @@
         <translation>Не удалось сохранить счётчик запросов.</translation>
     </message>
     <message>
+        <source>Request sent. Waiting for %1. This request may incur API charges.</source>
+        <translation>Запрос отправлен. Ожидание ответа от %1. Поставщик может списать плату за запрос.</translation>
+    </message>
+    <message>
+        <source>The provider response was too large.</source>
+        <translation>Ответ поставщика слишком большой.</translation>
+    </message>
+    <message>
         <source>The provider rejected the key or model access.</source>
         <translation>Поставщик отклонил ключ или отказал в доступе к модели.</translation>
     </message>
@@ -52,12 +172,20 @@
         <translation>Поставщик ограничил частоту запросов или исчерпана квота аккаунта.</translation>
     </message>
     <message>
-        <source>The provider request failed or timed out. No retry was sent.</source>
-        <translation>Ошибка запроса или истекло время ожидания. Повторный запрос не отправлен.</translation>
+        <source>The provider returned HTTP %1.</source>
+        <translation>Поставщик вернул код HTTP %1.</translation>
     </message>
     <message>
-        <source>Waiting for %1. This request may incur API charges.</source>
-        <translation>Ожидание ответа от %1. Поставщик может списать плату за запрос.</translation>
+        <source>The connection timed out. No retry was sent.</source>
+        <translation>Время ожидания истекло. Повторного запроса не было.</translation>
+    </message>
+    <message>
+        <source>Could not reach the provider. Check your network connection.</source>
+        <translation>Не удалось связаться с поставщиком. Проверьте подключение к сети.</translation>
+    </message>
+    <message>
+        <source>Connecting to %1…</source>
+        <translation>Подключение к %1…</translation>
     </message>
     <message>
         <source>The target or permissions changed. No changes were applied.</source>
@@ -72,12 +200,20 @@
         <translation>В ответе указано приложение, которого нет среди выбранных.</translation>
     </message>
     <message>
+        <source>Connection successful.</source>
+        <translation>Подключение проверено. Модель ответила.</translation>
+    </message>
+    <message>
+        <source>Answer received.</source>
+        <translation>Ответ получен.</translation>
+    </message>
+    <message>
         <source>The model returned no supported tag changes.</source>
         <translation>Модель не предложила поддерживаемых изменений тегов.</translation>
     </message>
     <message>
-        <source>AI request finished. Review the result in AI settings.</source>
-        <translation>Запрос к ИИ завершён. Результат доступен в настройках ИИ.</translation>
+        <source>Answer received. Reviewing proposed actions…</source>
+        <translation>Ответ получен. Идёт проверка предложенных действий…</translation>
     </message>
     <message>
         <source>The remaining actions were stopped because the target or permissions changed.</source>
@@ -567,8 +703,8 @@
         <translation>Запрос</translation>
     </message>
     <message>
-        <source>Send to the selected provider</source>
-        <translation>Отправить выбранному поставщику</translation>
+        <source>Request type</source>
+        <translation>Тип запроса</translation>
     </message>
     <message>
         <source>Suggest tags for selected applications</source>
@@ -643,8 +779,40 @@
         <translation>Действий пока нет.</translation>
     </message>
     <message>
-        <source>Selected applications (%1): %2</source>
-        <translation>Выбрано приложений (%1) — %2</translation>
+        <source>Applications to include in this request</source>
+        <translation>Приложения для этого запроса</translation>
+    </message>
+    <message>
+        <source>Show list</source>
+        <translation>Показать список</translation>
+    </message>
+    <message>
+        <source>Hide list</source>
+        <translation>Скрыть список</translation>
+    </message>
+    <message>
+        <source>Wait for the profile operation to finish or restart Fora.Deck if required.</source>
+        <translation>Дождитесь завершения операции с профилем. Если требуется перезапуск, перезапустите Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>Save or clear the key on the Provider tab before sending a request.</source>
+        <translation>Перед отправкой сохраните ключ или очистите поле на вкладке «Поставщик».</translation>
+    </message>
+    <message>
+        <source>Select applications in the library before asking for tags.</source>
+        <translation>Чтобы предложить теги, сначала выделите приложения в библиотеке.</translation>
+    </message>
+    <message>
+        <source>No applications selected.</source>
+        <translation>Нет выбранных приложений.</translation>
+    </message>
+    <message>
+        <source>Applications in this request (%1) — %2</source>
+        <translation>Приложения в запросе (%1) — %2</translation>
+    </message>
+    <message>
+        <source>Choose how to connect on the Access tab.</source>
+        <translation>Выберите способ подключения на вкладке «Доступ».</translation>
     </message>
     <message>
         <source>The report excludes application names, URLs and window titles.</source>

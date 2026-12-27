@@ -67,6 +67,8 @@
 #include <QUuid>
 #include <QVariantAnimation>
 
+#include "ai_cloud.h"
+#include "ai_service.h"
 #include "appearance.h"
 #include "browser_import.h"
 #include "browser_session_fixture.h"
@@ -76,6 +78,7 @@
 #include "desktop_fixture.h"
 #include "DesktopService.h"
 #include "MainWindow.h"
+#include "NotificationBanner.h"
 #include "PathHelpers.h"
 #include "PlatformIntegration.h"
 #include "PluginPresentation.h"
@@ -3457,6 +3460,10 @@ private slots:
         menu->setFocus(Qt::TabFocusReason);
         QTRY_VERIFY(menu->hasFocus());
         QVERIFY(menu->visibleRegion().contains(menu->rect().center()));
+        auto *ai = desktop.window->findChild<QPushButton *>("library_ai");
+        QVERIFY(ai);
+        ai->setFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(ai->hasFocus() && ai->visibleRegion().contains(ai->rect().center()));
 
         const auto first = desktop.file("layout-1.txt", "one");
         const auto second = desktop.file("layout-2.txt", "two");
@@ -4067,10 +4074,15 @@ private slots:
         service.complete_first_run();
         service.complete_onboarding();
         QTRY_VERIFY(!service.saving_catalog());
-        desktop.trigger("ai_settings");
-        auto *dialog = desktop.window->findChild<QDialog *>("settings");
+        service.navigate("library");
+        auto *ai = desktop.window->findChild<QPushButton *>("library_ai");
+        QVERIFY(ai && ai->isVisible() && !ai->icon().isNull() && !ai->accessibleName().isEmpty());
+        capture_widget(desktop.window.get(), "library-ai.png");
+        QTest::keyClick(ai, Qt::Key_Space);
+        auto *dialog = desktop.window->findChild<QDialog *>("ai_dialog");
         QVERIFY(dialog);
-        auto *page = dialog->findChild<QWidget *>("settings_ai");
+        QVERIFY(!desktop.window->findChild<QDialog *>("settings"));
+        auto *page = dialog->findChild<QWidget *>("ai_controls");
         QVERIFY(page && page->isVisible());
         QVERIFY(page->property("foradeckPluginProtected").toBool());
         auto *master = page->findChild<QCheckBox *>("ai_enabled");
@@ -4083,8 +4095,8 @@ private slots:
         auto *advanced = page->findChild<QPushButton *>("ai_advanced");
         auto *secret = page->findChild<QLineEdit *>("ai_key");
         auto *grants = page->findChild<QTreeWidget *>("ai_permissions");
-        auto *buttons = dialog->findChild<QDialogButtonBox *>("settings_buttons");
-        QVERIFY(master && cloud && external && tabs && model && secret && grants && buttons && models && presets &&
+        auto *apply = page->findChild<QPushButton *>("ai_apply");
+        QVERIFY(master && cloud && external && tabs && model && secret && grants && apply && models && presets &&
                 advanced);
         QVERIFY(!master->isChecked() && !cloud->isChecked());
         QVERIFY(!tabs->isVisible());
@@ -4092,6 +4104,7 @@ private slots:
         QVERIFY(intro && intro->isVisible());
         QCoreApplication::processEvents();
         capture_widget(dialog, "ai-off.png");
+        QVERIFY(dialog->height() < appearance::scaled(service.settings, 300));
         const auto gap = master->geometry().top() - intro->geometry().bottom();
         QVERIFY2(gap > 0 && gap < 3 * master->fontMetrics().height(), qPrintable(QString::number(gap)));
         QCOMPARE(tabs->count(), 6);
@@ -4101,7 +4114,11 @@ private slots:
         QVERIFY(tabs->isVisible() && !tabs->isTabVisible(1));
         QVERIFY(!grants->isVisible() && presets->isVisible());
         presets->setCurrentIndex(1);
-        QCOMPARE(page->property("ai_changes").toMap().value("ai/cloud_grants").toStringList().size(), 2);
+        QSet<QString> selected;
+        for (auto i = 0; i < grants->topLevelItemCount(); ++i)
+            if (const auto *item = grants->topLevelItem(i); item->checkState(2) == Qt::Checked)
+                selected.insert(item->data(0, Qt::UserRole).toString());
+        QCOMPARE(selected, QSet<QString>({"reports", "usage"}));
         presets->setCurrentIndex(0);
         QTest::keyClick(advanced, Qt::Key_Space);
         QVERIFY(grants->isVisible());
@@ -4128,9 +4145,7 @@ private slots:
         auto *endpoint = page->findChild<QLineEdit *>("ai_endpoint");
         QVERIFY(endpoint && !endpoint->isVisible());
         QCoreApplication::processEvents();
-        for (auto *area : dialog->findChildren<QScrollArea *>())
-            if (area->isAncestorOf(tabs))
-                QCOMPARE(area->verticalScrollBar()->value(), 0);
+        QVERIFY(tabs->visibleRegion().contains(tabs->rect().center()));
         capture_widget(dialog, "ai-connection.png");
         tabs->setCurrentIndex(0);
         grants->setCurrentItem(grants->topLevelItem(0), 1);
@@ -4163,19 +4178,21 @@ private slots:
             QCoreApplication::processEvents();
             capture_widget(dialog, QString("ai-settings-%1.png").arg(index));
         }
-        buttons->button(QDialogButtonBox::Save)->click();
-        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
+        QVERIFY(apply->isEnabled());
+        apply->click();
+        dialog->reject();
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("ai_dialog"));
         QVERIFY(service.settings.value("ai/enabled").toBool());
         QCOMPARE(service.settings.value("ai/cloud_grants").toStringList(), QStringList{"apps.read"});
         QVERIFY(service.settings.value("ai/mcp_grants").toStringList().isEmpty());
         desktop.trigger("ai_settings");
-        dialog = desktop.window->findChild<QDialog *>("settings");
+        dialog = desktop.window->findChild<QDialog *>("ai_dialog");
         QVERIFY(dialog);
         auto *enable = dialog->findChild<QCheckBox *>("ai_enabled");
         QVERIFY(enable && enable->isChecked());
         enable->click();
         dialog->reject();
-        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("ai_dialog"));
         QVERIFY(!service.settings.value("ai/enabled").toBool());
         desktop.window->show_overlay();
         QToolButton *monitor = nullptr;
@@ -4189,6 +4206,132 @@ private slots:
         QVERIFY(page_content && !page_content->isWindow() && page_content->isVisible());
     }
 
+    void ai_feedback_and_large_selections_stay_in_the_dialog() {
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        service.complete_first_run();
+        service.complete_onboarding();
+        QTRY_VERIFY(!service.saving_catalog());
+        auto *ai = desktop.window->findChild<AiService *>();
+        QVERIFY(ai);
+        service.settings.setValue("ai/binding", foradeck::ai::profile_identity(service.settings));
+        service.settings.setValue("ai/enabled", true);
+        service.settings.setValue("ai/cloud", true);
+        service.settings.setValue("ai/provider", "openai");
+        service.settings.setValue("ai/model", "test-model");
+        service.settings.setValue("ai/cloud_grants", QStringList{"apps.read", "tags.edit"});
+        // Stop at preflight even for the provider check. This fixture must never read a key or send data.
+        service.settings.setValue("ai/day", QDate::currentDate().toString(Qt::ISODate));
+        service.settings.setValue("ai/count", 20);
+        ai->reload();
+        QVector<qint64> ids;
+        QVector<app_record> apps;
+        for (int i = 1; i <= 201; ++i) {
+            app_record record;
+            record.id = i;
+            record.name = QString("Editor %1").arg(i);
+            ids.append(i);
+            apps.append(record);
+        }
+        service.model.replace(apps);
+        service.select_applications(ids);
+        desktop.trigger("ai_settings");
+        auto *dialog = desktop.window->findChild<QDialog *>("ai_dialog");
+        QVERIFY(dialog);
+        auto *task = dialog->findChild<QComboBox *>("ai_task");
+        auto *selection = dialog->findChild<QLabel *>("ai_selection");
+        auto *send = dialog->findChild<QPushButton *>("ai_send");
+        auto *review = dialog->findChild<QPushButton *>("ai_review_selection");
+        auto *names = dialog->findChild<QPlainTextEdit *>("ai_selected_names");
+        auto *output = dialog->findChild<QTextEdit *>("ai_result");
+        auto *tabs = dialog->findChild<QTabBar *>("application_options_tabs");
+        auto *test = dialog->findChild<QPushButton *>("ai_test");
+        auto *status = dialog->findChild<QLabel *>("ai_provider_status");
+        auto *banner = dialog->findChild<NotificationBanner *>("ai_banner");
+        QVERIFY(task && selection && send && review && names && output && tabs && test && status && banner);
+        QVERIFY(output->isReadOnly() && output->textInteractionFlags().testFlag(Qt::TextSelectableByKeyboard));
+        QVERIFY(!output->textInteractionFlags().testFlag(Qt::LinksAccessibleByMouse));
+        QVERIFY(task->isVisible() && !review->isVisible());
+        task->setCurrentIndex(task->findData("tags"));
+        QVERIFY(send->isEnabled() && review->isVisible() && !names->isVisible());
+        QVERIFY(selection->text().contains("201"));
+        QTRY_VERIFY(send->visibleRegion().contains(send->rect().center()));
+        capture_widget(dialog, "ai-selection.png");
+        review->click();
+        QVERIFY(names->isVisible());
+        QCOMPARE(names->blockCount(), 201);
+        QCOMPARE(names->toPlainText().section('\n', 0, 0), "Editor 1");
+        QCOMPARE(names->toPlainText().section('\n', -1), "Editor 201");
+        task->setCurrentIndex(task->findData("task"));
+        QCOMPARE(names->blockCount(), 201);
+        QCOMPARE(service.selections(), ids);
+        QVERIFY(send->isEnabled());
+        review->click();
+        QSignalSpy behind(&service, &DesktopService::message);
+        tabs->setCurrentIndex(2);
+        QVERIFY(test->isVisible() && test->isEnabled());
+        test->click();
+        QVERIFY(ai->cloud().last_payload().isEmpty());
+        QTRY_VERIFY(banner->isVisible() && banner->height() > 0);
+        QCOMPARE(behind.count(), 0);
+        QVERIFY(status->text().contains(AiCloud::tr("Daily request limit reached.")));
+        QVERIFY(output->toPlainText().isEmpty());
+        capture_widget(dialog, "ai-check.png");
+        auto *dismiss = banner->findChild<QToolButton *>("notification_dismiss");
+        QVERIFY(dismiss);
+        dismiss->click();
+        QTRY_VERIFY(!banner->isVisible());
+        QVERIFY(status->isVisible());
+        QCOMPARE(status->text(), ai->cloud().summary());
+        tabs->setCurrentIndex(4);
+        send->click();
+        QTRY_VERIFY(banner->isVisible());
+        QCOMPARE(output->toPlainText(), ai->cloud().status());
+        QVERIFY(!output->toPlainText().isEmpty());
+        QCOMPARE(behind.count(), 0);
+        auto *presentation = service.findChild<PluginPresentation *>();
+        QVERIFY(presentation);
+        const QJsonObject palette{{"background", "#1c1526"},
+                                  {"surface", "#2d223a"},
+                                  {"text", "#f3ecfa"},
+                                  {"accent", "#bc94eb"},
+                                  {"accentText", "#251535"}};
+        const QJsonObject surfaces{{"popups", QJsonObject{{"palette", palette}}}};
+        QVERIFY(presentation->publish("custom", "ui.themes.publish", {{"theme", QJsonObject{{"surfaces", surfaces}}}})
+                    .contains("result"));
+        presentation->choose_theme("custom");
+        QTRY_COMPARE(dialog->property("foradeckPluginCaptionColor").value<QColor>(), QColor("#1c1526"));
+        QVERIFY(!test->property("foradeckPluginThemeScope").isValid());
+        capture_widget(dialog, "ai-themed.png");
+        presentation->remove("custom");
+        QTRY_VERIFY(!dialog->property("foradeckPluginCaptionColor").isValid());
+        dialog->resize(480, 430);
+        QCoreApplication::processEvents();
+        QVERIFY(banner->visibleRegion().contains(banner->rect().center()));
+        for (auto *area : dialog->findChildren<QScrollArea *>())
+            if (area->isAncestorOf(task))
+                QTRY_COMPARE(area->horizontalScrollBar()->maximum(), 0);
+        capture_widget(dialog, "ai-narrow.png");
+        service.select_applications(ids.mid(1));
+        QVERIFY(selection->text().contains("200") && send->isEnabled());
+        review->click();
+        QCOMPARE(names->blockCount(), 200);
+        QCOMPARE(names->toPlainText().section('\n', 0, 0), "Editor 2");
+        task->setCurrentIndex(task->findData("question"));
+        QVERIFY(!review->isVisible() && !names->isVisible());
+        dialog->reject();
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("ai_dialog"));
+        ai->cloud().ask("test");
+        QCOMPARE(behind.count(), 1);
+        QCOMPARE(behind.first().first().toString(), ai->cloud().summary());
+    }
+
     void settings_build_each_page_on_demand_and_preserve_unvisited_values() {
         TestDesktop desktop;
         auto &service = *desktop.service;
@@ -4199,6 +4342,7 @@ private slots:
         auto *dialog = desktop.window->findChild<QDialog *>("settings");
         QVERIFY(dialog);
         QVERIFY(dialog->findChild<QWidget *>("settings_general"));
+        QVERIFY(!dialog->findChild<QAbstractButton *>("settings_ai_category"));
         QVERIFY(!dialog->findChild<QWidget *>("settings_hotkeys"));
         QVERIFY(!dialog->findChild<QWidget *>("settings_files"));
         auto *appearance = dialog->findChild<QAbstractButton *>("settings_appearance_category");

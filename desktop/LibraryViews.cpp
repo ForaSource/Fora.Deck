@@ -1658,6 +1658,9 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     header->addWidget(title);
     auto *visible_count = label({}, "muted");
     header->addWidget(visible_count, 1);
+    auto *ai = action_button(context.actions.value("ai_settings"), true, QStringLiteral(""));
+    ai->setObjectName("library_ai");
+    header->addWidget(ai);
     auto *sort = new QComboBox;
     sort->addItems({QCoreApplication::translate("Fora.Deck", "By name"),
                     QCoreApplication::translate("Fora.Deck", "Recent launches"),

@@ -561,18 +561,19 @@ void AiService::dispatch(const job &work, const QJsonObject &args) {
             return invalid();
         QVector<qint64> selected;
         QJsonArray names;
-        QVector<app_record> before;
+        QHash<qint64, app_record> before;
+        before.reserve(ids.size());
         for (const auto &key : ids) {
             const auto *app = service.model.find(numeric_id(key));
             if (!app)
                 return stale();
-            if (selected.contains(app->id))
+            if (before.contains(app->id))
                 continue;
             selected.append(app->id);
             work->targets.append(key);
             names.append(
                 QJsonObject{{"id", key}, {"name", app->name}, {"currentTags", QJsonArray::fromStringList(app->tags)}});
-            before.append(*app);
+            before.insert(app->id, *app);
         }
         return confirm(
             work, {{"applications", names}, {"addTags", args.value("tags")}}, [this, work, selected, before, tags] {
@@ -584,12 +585,18 @@ void AiService::dispatch(const job &work, const QJsonObject &args) {
                         };
                         const auto validate = [&](const catalog_snapshot &snapshot) {
                             check_active();
-                            for (const auto &app : before) {
-                                const auto found = std::ranges::find(snapshot.applications, app.id, &app_record::id);
-                                if (found == snapshot.applications.cend() || found->name != app.name ||
-                                    found->tags != app.tags || found->configuration_id != app.configuration_id)
+                            qsizetype matched = 0;
+                            for (const auto &app : snapshot.applications) {
+                                const auto found = before.constFind(app.id);
+                                if (found == before.cend())
+                                    continue;
+                                if (found->name != app.name || found->tags != app.tags ||
+                                    found->configuration_id != app.configuration_id)
                                     throw DiscoveryCancelled();
+                                ++matched;
                             }
+                            if (matched != before.size())
+                                throw DiscoveryCancelled();
                         };
                         manager.update_metadata(selected, tags, {}, -1, {validate, check_active});
                     });
