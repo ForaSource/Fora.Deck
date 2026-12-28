@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <optional>
 #include <QCryptographicHash>
 #include <QDeadlineTimer>
@@ -5,11 +6,11 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QMap>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QNetworkReply>
@@ -330,6 +331,102 @@ QUrl declared_favicon(DevToolsConnection &connection, const QString &target, con
 }
 }
 
+browser_session_detail::devtools_snapshot browser_session_detail::devtools_windows(
+    const QJsonArray &targets, const QJsonArray &discovery, const QString &context, const QString &family,
+    const std::function<int(const QString &)> &window_for_target, const std::stop_token stop) {
+    if (context.isEmpty())
+        return {};
+    // Chromium orders /json/list by last activity. Only use its order and icons for pages independently
+    // verified against the default context. Window IDs and the order of Target.getTargets carry no recency.
+    QHash<QString, qsizetype> ranks;
+    for (qsizetype i = 0; i < discovery.size(); ++i) {
+        if (stop.stop_requested())
+            return {};
+        const auto item = discovery.at(i).toObject();
+        const auto id = item.value("id").toString();
+        if (item.value("type") == "page" && !id.isEmpty())
+            ranks.insert(id, ranks.contains(id) ? discovery.size() : i);
+    }
+    struct page {
+        qsizetype index;
+        qsizetype rank;
+        qsizetype group = -1;
+    };
+    QVector<page> pages;
+    bool complete_order = true;
+    for (qsizetype i = 0; i < targets.size(); ++i) {
+        if (stop.stop_requested())
+            return {};
+        const auto object = targets.at(i).toObject();
+        const auto url = object.value("url").toString();
+        const auto id = object.value("targetId").toString();
+        if (id.isEmpty() || object.value("type") != "page" || !object.value("subtype").toString().isEmpty() ||
+            object.value("browserContextId") != context || !foradeck::valid_workspace_url(url))
+            continue;
+        auto rank = ranks.value(id, discovery.size());
+        if (rank == discovery.size() || discovery.at(rank).toObject().value("url") != url) {
+            rank = discovery.size();
+            complete_order = false;
+        }
+        pages.append({i, rank});
+    }
+    std::stable_sort(pages.begin(), pages.end(), [](const page &a, const page &b) { return a.rank < b.rank; });
+    bool limited = pages.size() > browser_import::result_limit;
+    if (limited)
+        pages.resize(browser_import::result_limit);
+    devtools_snapshot result;
+    QHash<int, qsizetype> groups;
+    for (auto &tab : pages) {
+        if (stop.stop_requested())
+            return {};
+        const auto object = targets.at(tab.index).toObject();
+        const auto number = window_for_target(object.value("targetId").toString());
+        if (number < 0) {
+            limited = true;
+            complete_order = false;
+            continue;
+        }
+        tab.group = groups.value(number, -1);
+        if (tab.group >= 0)
+            continue;
+        if (result.windows.size() == browser_import::window_limit) {
+            limited = true;
+            continue;
+        }
+        tab.group = result.windows.size();
+        groups.insert(number, tab.group);
+        auto &window = result.windows.emplaceBack();
+        window.family = family;
+        window.source = browser_capture_source::devtools;
+        window.window_id = number;
+        window.title = object.value("title").toString().left(256);
+        result.target_ids.emplaceBack();
+    }
+    // Other Chromium-based browsers need not preserve Chrome's discovery ordering.
+    if (!result.windows.isEmpty() && complete_order && family == "chrome")
+        result.windows.front().was_active = true;
+    else if (result.windows.size() > 1)
+        limited = true;
+    // Preserve each window's original tab order, including repeated URLs and their individual icon lookups.
+    std::ranges::sort(pages, {}, &page::index);
+    for (const auto &tab : std::as_const(pages)) {
+        if (stop.stop_requested())
+            return {};
+        if (tab.group < 0)
+            continue;
+        const auto object = targets.at(tab.index).toObject();
+        const auto url = object.value("url").toString();
+        const auto icon =
+            tab.rank < discovery.size() ? discovery.at(tab.rank).toObject().value("faviconUrl").toString() : QString{};
+        auto &window = result.windows[tab.group];
+        window.truncated = limited;
+        window.links.append(
+            {object.value("title").toString().left(256), url, foradeck::browser_favicon_url(icon, url)});
+        result.target_ids[tab.group].append(object.value("targetId").toString());
+    }
+    return result;
+}
+
 QVector<browser_capture_window> foradeck::read_browser_devtools(const QString &connection_file, const QString &family,
                                                                 const std::stop_token stop) {
     const auto endpoint = connection_info(connection_file);
@@ -338,79 +435,38 @@ QVector<browser_capture_window> foradeck::read_browser_devtools(const QString &c
     DevToolsConnection connection(stop);
     if (!connection.open(*endpoint))
         return {};
-
     const auto context = connection.request("Target.getBrowserContexts").value("defaultBrowserContextId").toString();
     if (context.isEmpty())
         return {};
     const auto targets = connection.request("Target.getTargets").value("targetInfos").toArray();
-    struct window_tabs {
-        browser_capture_window window;
-        QStringList ids;
-    };
-    QMap<int, window_tabs> windows;
-    qsizetype captured = 0;
-    for (const auto &target : targets) {
-        if (stop.stop_requested())
-            return {};
-        const auto object = target.toObject();
-        const auto url = object.value("url").toString();
-        const auto id = object.value("targetId").toString();
-        if (id.isEmpty() || object.value("type") != "page" || !object.value("subtype").toString().isEmpty() ||
-            object.value("browserContextId") != context || !valid_workspace_url(url))
-            continue;
-        if (captured == browser_import::result_limit) {
-            for (auto &group : windows)
-                group.window.truncated = true;
-            break;
-        }
-        const auto window_id = connection.request("Browser.getWindowForTarget", {{"targetId", id}}).value("windowId");
-        const auto number = window_id.toInt(-1);
-        if (number < 0 || (windows.size() == browser_import::window_limit && !windows.contains(number)))
-            continue;
-        auto &group = windows[number];
-        auto &window = group.window;
-        window.family = family;
-        window.source = browser_capture_source::devtools;
-        window.window_id = number;
-        const auto title = object.value("title").toString().left(256);
-        if (window.links.isEmpty())
-            window.title = title;
-        window.links.append({title, url, {}});
-        group.ids.append(id);
-        ++captured;
-    }
-    QHash<QString, QJsonObject> discovered;
-    if (!windows.isEmpty())
-        for (const auto &entry : discovery_targets(endpoint->port, stop)) {
-            const auto tab = entry.toObject();
-            if (!tab.value("faviconUrl").toString().isEmpty())
-                discovered.insert(tab.value("id").toString(), tab);
-        }
-    QVector<browser_capture_window> result;
-    QVector<QStringList> ids;
-    auto window = windows.end();
-    while (window != windows.begin()) {
-        --window;
-        for (qsizetype index = 0; index < window->ids.size(); ++index) {
-            auto &link = window->window.links[index];
-            const auto tab = discovered.constFind(window->ids[index]);
-            if (tab != discovered.cend() && tab->value("url") == link.url)
-                link.favicon = browser_favicon_url(tab->value("faviconUrl").toString(), link.url);
-        }
-        ids.append(std::move(window->ids));
-        result.append(std::move(window->window));
-    }
+    if (targets.isEmpty())
+        return {};
+    auto [result, ids] = browser_session_detail::devtools_windows(
+        targets, discovery_targets(endpoint->port, stop), context, family,
+        [&](const QString &id) {
+            return connection.request("Browser.getWindowForTarget", {{"targetId", id}}).value("windowId").toInt(-1);
+        },
+        stop);
+    if (result.isEmpty() || stop.stop_requested())
+        return {};
     const auto profile = chromium_profile_directory(connection_file);
-    if (!profile.isEmpty())
-        load_browser_favicons(profile, family, result);
+    auto remaining = load_browser_favicons(profile, family, result, stop);
     // The preview already has its tabs. Bound optional DOM lookups even when the browser is busy.
     connection.limit_remaining_time(favicon_fallback_budget_ms);
     for (qsizetype index = 0; index < result.size() && connection.can_request(); ++index) {
         auto &group = result[index];
         for (qsizetype tab = 0; tab < group.links.size() && connection.can_request(); ++tab) {
             auto &link = group.links[tab];
-            if (link.favicon.isEmpty() && link.favicon_data.isEmpty())
-                link.favicon = declared_favicon(connection, ids[index][tab], link.url);
+            if (link.favicon.isEmpty() && link.favicon_data.isEmpty()) {
+                auto icon = declared_favicon(connection, ids[index][tab], link.url);
+                if (icon.scheme() == "data") {
+                    const auto size = icon.toEncoded().size();
+                    if (size > remaining)
+                        continue;
+                    remaining -= size;
+                }
+                link.favicon = std::move(icon);
+            }
         }
     }
     return result;

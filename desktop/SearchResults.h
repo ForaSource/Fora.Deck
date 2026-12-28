@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <QCoreApplication>
@@ -69,12 +70,17 @@ bool paint_match(QPainter &painter, const QModelIndex &index, const QRect &area,
 // Bound memory and metadata I/O per keystroke; a final action explains partial results.
 inline constexpr int result_limit = 50;
 inline constexpr int scan_limit = 20000;
+using directory_date_callback =
+    std::function<QHash<QString, qint64>(const QStringList &, const std::function<bool()> &)>;
 
-inline QVector<search_entry> directory_entries(
-    const QString &request, const std::shared_ptr<std::atomic<quint64>> &generation, const quint64 expected,
-    const QHash<QString, usage_record> &usage = {}, const QSet<QString> &saved_paths = {},
-    const bool working_files_only = false, const QVariantMap &metadata = {}, const QStringList &required_tags = {},
-    const bool favorites_only = false, const QHash<QString, qint64> &added_dates = {}, const int sort_mode = 0) {
+inline QVector<search_entry> directory_entries(const QString &request,
+                                               const std::shared_ptr<std::atomic<quint64>> &generation,
+                                               const quint64 expected, const QHash<QString, usage_record> &usage = {},
+                                               const QSet<QString> &saved_paths = {},
+                                               const bool working_files_only = false, const QVariantMap &metadata = {},
+                                               const QStringList &required_tags = {}, const bool favorites_only = false,
+                                               const QHash<QString, qint64> &added_dates = {}, const int sort_mode = 0,
+                                               const directory_date_callback &read_dates = {}) {
     const auto cancelled = [&] { return generation->load() != expected; };
     if (cancelled())
         return {};
@@ -139,6 +145,30 @@ inline QVector<search_entry> directory_entries(
     entries.reserve(result_limit + 1);
     int scanned = 0;
     bool limited = false;
+    const auto consider = [&](search_entry entry) {
+        // Keep the best bounded subset, independent of enumeration order within the scanned portion.
+        const auto position = std::lower_bound(entries.begin(), entries.end(), entry, better);
+        entries.insert(position, std::move(entry));
+        if (entries.size() > result_limit) {
+            entries.removeLast();
+            limited = true;
+        }
+    };
+    // Fetch dates only for matching candidates from this scan, before ranking the bounded subset.
+    constexpr int batch_size = 256;
+    QVector<search_entry> batch;
+    QStringList keys;
+    const auto flush = [&] {
+        if (keys.isEmpty() || cancelled())
+            return;
+        const auto dates = read_dates(keys, cancelled);
+        for (qsizetype i = 0; i < batch.size() && !cancelled(); ++i) {
+            batch[i].added = dates.value(keys.at(i), batch[i].added);
+            consider(std::move(batch[i]));
+        }
+        keys.clear();
+        batch.clear();
+    };
     while (iterator.hasNext()) {
         if (cancelled())
             return {};
@@ -176,14 +206,15 @@ inline QVector<search_entry> directory_entries(
         entry.use_count = history.count;
         entry.last_used = history.last_used;
         entry.rank = pattern || prefix.isEmpty() || name.compare(prefix, Qt::CaseInsensitive) == 0 ? 0 : 1;
-        // Keep the best bounded subset, independent of enumeration order within the scanned portion.
-        const auto position = std::lower_bound(entries.begin(), entries.end(), entry, better);
-        entries.insert(position, std::move(entry));
-        if (entries.size() > result_limit) {
-            entries.removeLast();
-            limited = true;
-        }
+        if (read_dates && !file.isDir()) {
+            keys.append(key);
+            batch.append(std::move(entry));
+            if (keys.size() == batch_size)
+                flush();
+        } else
+            consider(std::move(entry));
     }
+    flush();
     if (cancelled())
         return {};
     if (working_files_only)
@@ -211,7 +242,6 @@ private:
     QFutureWatcher<QVector<search_entry>> path_watcher;
     std::shared_ptr<std::atomic<quint64>> generation = std::make_shared<std::atomic<quint64>>(0);
     QString pending_path;
-    QString active_path;
     quint64 active_generation = 0;
     bool special = false;
     bool files_enabled = false;
@@ -262,6 +292,7 @@ private:
     QAbstractItemView *active_view();
 
 protected:
+    virtual bool open_path(const QString &path);
     bool eventFilter(QObject *object, QEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
 

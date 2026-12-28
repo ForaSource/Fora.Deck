@@ -36,11 +36,15 @@ SelectionButton::SelectionButton(const QString &text, QWidget *const parent)
 void SelectionButton::paintEvent(QPaintEvent *) {
     QStyleOptionButton option;
     initStyleOption(&option);
+    const auto colors = PluginPresentation::widget_palette(*this);
+    const QColor selected(colors.value("accentText").toString(option.palette.color(QPalette::Link).name()));
     const auto icon_name = property("appearance_icon").toString();
-    if (!icon_name.isEmpty())
-        option.icon = appearance::icon(
-            icon_name, option.palette.color(isChecked() ? QPalette::Link : QPalette::PlaceholderText),
-            isChecked() ? appearance::icon_state::navigation_selected : appearance::icon_state::navigation);
+    if (!icon_name.isEmpty()) {
+        const QColor normal(colors.value("text").toString(option.palette.color(QPalette::PlaceholderText).name()));
+        option.icon = appearance::icon(icon_name, isChecked() ? selected : normal,
+                                       isChecked() ? appearance::icon_state::navigation_selected
+                                                   : appearance::icon_state::navigation);
+    }
     // Drawing through QStyle preserves support for plugin-provided styles.
     if (!(option.state & QStyle::State_KeyboardFocusChange))
         option.state &= ~QStyle::State_HasFocus;
@@ -55,8 +59,8 @@ void SelectionButton::paintEvent(QPaintEvent *) {
         painter.drawControl(QStyle::CE_PushButtonBevel, option);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(Qt::NoPen);
-        const QColor marker(PluginPresentation::widget_palette(*this).value("selectionMarker").toString());
-        painter.setBrush(marker.isValid() ? marker : option.palette.color(QPalette::Link));
+        const QColor marker(colors.value("selectionMarker").toString());
+        painter.setBrush(marker.isValid() ? marker : selected);
         const qreal scale = qMax(14, font().pixelSize()) / 14.0;
         const qreal marker_height = qMin(height() - 8.0, 20 * scale);
         painter.drawRoundedRect(QRectF(2, (height() - marker_height) / 2, 3 * scale, marker_height), 1.5 * scale,

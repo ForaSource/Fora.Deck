@@ -32,7 +32,9 @@ public:
     QString answer_markdown() const { return markdown; }
     QString provider_status() const { return provider_feedback; }
     QString status() const { return provider_operation ? provider_feedback : feedback; }
-    QString last_payload() const { return sent; }
+    bool has_payload() const { return !sent.isEmpty(); }
+    quint64 payload_revision() const { return sent_revision; }
+    QString last_payload() const { return QString::fromUtf8(sent); }
 
 signals:
     void changed();
@@ -68,7 +70,8 @@ private:
     QString markdown;
     QString provider_feedback;
     bool provider_operation = false;
-    QString sent;
+    QByteArray sent;
+    quint64 sent_revision = 0;
     quint64 generation = 0;
     quint64 last_run = 0;
     qint64 high_since = 0;

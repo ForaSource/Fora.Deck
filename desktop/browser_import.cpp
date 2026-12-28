@@ -264,11 +264,24 @@ void BrowserCaptureSession::read_client(QLocalSocket &socket) {
         socket.setProperty("capture_family", family);
         const QJsonObject request{{"op", "capture"}, {"code", request_code}};
         socket.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
+        QTimer::singleShot(12000, &socket, [client = &socket] {
+            if (!client->property("capture_received").toBool())
+                client->disconnectFromServer();
+        });
         return;
     }
     const auto window_list = object.value("windows");
-    if (code.isEmpty() || object.value("op") != "capture_snapshot" || object.value("code").toString() != code ||
-        socket.property("capture_family").toString() != family || !window_list.isArray() ||
+    if (code.isEmpty() || object.value("code").toString() != code ||
+        socket.property("capture_family").toString() != family) {
+        socket.disconnectFromServer();
+        return;
+    }
+    if (object.value("op") == "capture_error") {
+        // Keep this subscription idle until the dialog closes. A new capture gets a fresh request.
+        socket.setProperty("capture_received", true);
+        return;
+    }
+    if (object.value("op") != "capture_snapshot" || !window_list.isArray() ||
         window_list.toArray().size() > browser_import::window_limit) {
         socket.disconnectFromServer();
         return;
@@ -511,6 +524,7 @@ QStringList import_browser_links(const ui_context &context, QWidget *parent, con
         update_status();
     };
     bool reading_saved = false;
+    std::stop_source saved_stop;
     const auto show_latest = [&](const QVector<browser_capture_window> &windows) {
         const auto latest = std::ranges::min_element(windows, foradeck::newer_browser_window);
         if (latest == windows.cend())
@@ -524,9 +538,11 @@ QStringList import_browser_links(const ui_context &context, QWidget *parent, con
         links->hide();
         add->setEnabled(false);
         reading_saved = true;
+        saved_stop = std::stop_source{};
         status->setText(tr("Reading saved browser tabs…"));
-        watcher->setFuture(
-            QtConcurrent::run([browser, profile] { return foradeck::saved_browser_windows(browser, profile); }));
+        watcher->setFuture(QtConcurrent::run([browser, profile, stop = saved_stop.get_token()] {
+            return foradeck::saved_browser_windows(browser, profile, stop, true);
+        }));
     });
     QObject::connect(watcher, &QFutureWatcherBase::finished, &dialog, [&] {
         saved_tabs->setEnabled(true);
@@ -545,6 +561,7 @@ QStringList import_browser_links(const ui_context &context, QWidget *parent, con
         auto result = import_live_browser_windows(context, &dialog, browser);
         if (!result.isEmpty()) {
             reading_saved = false;
+            saved_stop.request_stop();
             show_latest(result);
         }
     });
@@ -597,6 +614,7 @@ QStringList import_browser_links(const ui_context &context, QWidget *parent, con
                 respond("{\"status\":\"ok\"}\n");
                 server.close();
                 reading_saved = false;
+                saved_stop.request_stop();
                 connection_panel->hide();
                 instructions->setText(tr("Check the links to add. They will be saved as a snapshot."));
                 show_links(entries, import_source, payload.value("truncated").toBool());
@@ -607,5 +625,7 @@ QStringList import_browser_links(const ui_context &context, QWidget *parent, con
         }
     });
 #endif
-    return dialog.exec() == QDialog::Accepted && add->isEnabled() ? selected_urls() : QStringList{};
+    const auto accepted = dialog.exec() == QDialog::Accepted;
+    saved_stop.request_stop();
+    return accepted && add->isEnabled() ? selected_urls() : QStringList{};
 }

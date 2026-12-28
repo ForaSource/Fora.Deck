@@ -139,6 +139,9 @@ void LibrarySplitter::update_layout(const bool show_details) {
     if (applying_layout || count() != 3)
         return;
     applying_layout = true;
+    const auto handle_width = appearance::scaled(settings, 19);
+    if (handleWidth() != handle_width)
+        setHandleWidth(handle_width);
     // At large text scales the two panes can exceed a small screen. Keep the
     // same controls and focus order, and leave the user's saved widths intact.
     const bool single = parentWidget()->width() < appearance::scaled(settings, 560);

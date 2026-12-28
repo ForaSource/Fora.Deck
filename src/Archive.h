@@ -79,6 +79,8 @@ struct check_summary {
     QByteArray records;
 };
 check_summary last_check(const QSettings &settings, const QString &source);
+// Overview snapshot, in important-folder order. Omits the per-file records used for comparisons.
+QVector<check_summary> last_checks(const QSettings &settings);
 
 enum class task { compare, duplicates, backup, verify, restore, resume };
 inline bool needs_target(task operation) {
@@ -140,6 +142,8 @@ struct report {
     bool partial = false;
     bool recreate_folders = false;
     bool existing_backup = false;
+    qsizetype picture_comparisons = 0;
+    bool pictures_limited = false;
 
     bool ready() const { return checked.isValid() && error.isEmpty() && !cancelled; }
     bool folders_only() const {

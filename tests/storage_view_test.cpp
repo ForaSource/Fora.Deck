@@ -116,6 +116,17 @@ private slots:
             QCOMPARE(folders->topLevelItemCount(), 0);
         }
 #endif
+        // A failed history read must not look like the first visit to an empty profile.
+        const auto history = profile + "/storage-history.sqlite";
+        QVERIFY(write_file(history, 512));
+        auto *clear = window.findChild<QPushButton *>("clear_storage_history");
+        QVERIFY(clear);
+        const auto summary = storage_survey::latest(service.settings);
+        QVERIFY(summary.history_unavailable && !summary.incompatible_history.valid());
+        refresh->click();
+        QTRY_VERIFY(refresh->isEnabled());
+        QVERIFY(!clear->isVisible());
+        QCOMPARE(QFileInfo(history).size(), 512);
     }
 
     void drill_down_beyond_the_first_hundred_folders() {
@@ -148,7 +159,20 @@ private slots:
         QCOMPARE(largest->text(0), QString("largest"));
         QCOMPARE(top->text(3), QString("100%"));
         QVERIFY(largest->data(3, Qt::UserRole).toDouble() > 0);
+        const auto check_page = [top](int visible) {
+            int shown = 0;
+            qint64 bytes = 0;
+            for (int i = 0; i < top->childCount(); ++i) {
+                const auto *row = top->child(i);
+                if (row->data(0, Qt::UserRole).isValid())
+                    ++shown;
+                bytes += QLocale{}.toLongLong(row->toolTip(2));
+            }
+            QCOMPARE(shown, visible);
+            QCOMPARE(bytes, QLocale{}.toLongLong(top->toolTip(2)));
+        };
         for (int first : {100, 200}) {
+            check_page(first);
             auto *more = top->child(first);
             QVERIFY(more && more->text(0).contains("Show more"));
             folders->setCurrentItem(more);
@@ -156,6 +180,7 @@ private slots:
             QVERIFY(top->child(first)->data(0, Qt::UserRole).isValid());
         }
         QVERIFY(top->childCount() >= 206);
+        check_page(206);
         QSet<QString> names;
         for (int i = 0; i < 206; ++i)
             names.insert(top->child(i)->text(0));

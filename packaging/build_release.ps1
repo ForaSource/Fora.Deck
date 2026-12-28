@@ -319,7 +319,7 @@ Keep this folder writable. Move the whole folder to move the program and data.
 The installer uses the Windows user profile and preserves data on uninstall.
 This build has no digital signature. See licenses/, sources/ and THIRD_PARTY_NOTICES.txt.
 "@ | Set-Content -LiteralPath "$package/README.txt" -Encoding utf8
-    & "$repository/.github/scripts/check_package.ps1" -PackagePath $package -Compiler $compiler
+    & "$repository/.github/scripts/check_package.ps1" -PackagePath $package -Compiler $compiler -BuildPath $build
     New-Item -ItemType Directory -Path $output | Out-Null
     if ($Installer) {
         & $InnoCompiler /Qp "/DAppVersion=$version" "/DNumericVersion=$($config.windows_numeric_version)" "/DCompiler=$compiler" "/DPackageDir=$package" "/DOutputDir=$output" "$PSScriptRoot/foradeck.iss"

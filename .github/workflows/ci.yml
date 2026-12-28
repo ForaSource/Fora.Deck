@@ -67,8 +67,8 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -color
 
-      - name: Check packaging Python syntax
-        run: python3 -m compileall -q packaging
+      - name: Check packaging and workflow Python syntax
+        run: python3 -m compileall -q packaging .github/scripts
 
       - name: Validate CMake presets
         run: cmake --list-presets=all
@@ -185,7 +185,7 @@ jobs:
         env:
           BUILD_PRESET: ${{ matrix.preset }}
           QT_QPA_PLATFORM: offscreen
-        run: ctest --test-dir "cmake-build-$BUILD_PRESET" --output-on-failure
+        run: ctest --test-dir "cmake-build-$BUILD_PRESET" --no-tests=error --output-on-failure
 
       - name: Require plugin isolation on the baseline build
         if: matrix.preset == 'linux-debug' && matrix.browser_extension == 'OFF'
@@ -193,7 +193,7 @@ jobs:
           FORADECK_REQUIRE_PLUGIN_SANDBOX: '1'
           QT_QPA_PLATFORM: offscreen
         run: |
-          ctest --test-dir cmake-build-linux-debug -R '^plugin_runner_test$' --output-on-failure
+          ctest --test-dir cmake-build-linux-debug -R '^plugin_runner_test$' --no-tests=error --output-on-failure
           timeout 30s ./cmake-build-linux-debug/foradeck --check-plugin-sandbox
 
       - name: Check startup on X11
@@ -333,8 +333,12 @@ jobs:
               $arguments += @('-G', 'Ninja', "-DCMAKE_BUILD_TYPE=$env:BUILD_CONFIGURATION")
               # Standalone LLVM 20 fixes a Qt QPointer false positive (llvm/llvm-project#85224).
               $tidy = Join-Path $env:ProgramFiles 'LLVM/bin/clang-tidy.exe'
-              & $tidy --version
+              $tidy_version = & $tidy --version
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              Write-Output $tidy_version
+              if (($tidy_version -join "`n") -notmatch '(?m)^\s*LLVM version 20\.\d+\b') {
+                throw 'Expected standalone LLVM 20 clang-tidy.'
+              }
               $arguments += @('-DFORADECK_ENABLE_CLANG_TIDY=ON', "-DFORADECK_CLANG_TIDY=$tidy")
             } else {
               $arguments += @('-G', 'Visual Studio 17 2022', '-A', 'x64')
@@ -359,7 +363,7 @@ jobs:
           BUILD_CONFIGURATION: ${{ matrix.configuration }}
           QT_QPA_PLATFORM: offscreen
         run: |
-          ctest --test-dir build -C $env:BUILD_CONFIGURATION --output-on-failure
+          ctest --test-dir build -C $env:BUILD_CONFIGURATION --no-tests=error --output-on-failure
           if ($LASTEXITCODE -ne 0) {
             $testExit = $LASTEXITCODE
             Get-ChildItem build/tests -Filter '*_test.txt' |
@@ -382,7 +386,7 @@ jobs:
           $install_path = Join-Path $env:RUNNER_TEMP 'Fora.Deck установка с пробелами'
           cmake --install build --config Release --prefix $install_path
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./.github/scripts/check_install.ps1 -InstallPath $install_path
+          ./.github/scripts/check_install.ps1 -InstallPath $install_path -BuildPath build
           $browser_host = Join-Path $install_path 'foradeck-browser-host.exe'
           $extension = Join-Path $install_path 'browser-extension'
           if ($env:BROWSER_EXTENSION -ne 'ON') {
@@ -414,7 +418,7 @@ jobs:
             build/tests/*_test.txt
             build/CMakeCache.txt
             build/CMakeFiles/CMakeConfigureLog.yaml
-            build/install-check/
+            build/install-check/*.log
           if-no-files-found: ignore
           retention-days: 7
 
@@ -472,7 +476,7 @@ jobs:
           path: |
             cmake-build-linux-release/CMakeCache.txt
             cmake-build-linux-release/CMakeFiles/CMakeConfigureLog.yaml
-            cmake-build-linux-release/_CPack_Packages/Linux/DEB/PreinstallOutput.log
+            cmake-build-linux-release/PreinstallOutput.log
           if-no-files-found: ignore
           retention-days: 7
 

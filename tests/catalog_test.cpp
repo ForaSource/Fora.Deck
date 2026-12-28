@@ -1,16 +1,28 @@
 #include <algorithm>
+#include <QDataStream>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <stdexcept>
 
 #include "Manager.h"
+#include "ProfileBackup.h"
 #include "SqliteHelpers.h"
+#ifdef Q_OS_WIN
+#include "Windows/RegistryScan.h"
+#endif
 
 namespace {
+Manager catalog_manager(const QString &path = {}) {
+    return Manager(path, std::make_shared<std::atomic<quint64>>(0),
+                   [](const QVector<app_record> &, bool, bool) { return Heartbeat::process_snapshot{}; });
+}
+
 app_record steam_card(const QString &name, const QString &app_id) {
     app_record record;
     record.name = name;
@@ -23,11 +35,71 @@ bool write_file(const QString &path, const QByteArray &contents) {
     QFile file(path);
     return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size() && file.flush();
 }
+
+qint64 clone_card(Database &db, const app_record &original) {
+    foradeck::SqliteStatement insert(db.get_connection(),
+                                     "INSERT INTO applications(name,configuration_id) VALUES(?,?);");
+    insert.bind(1, original.name);
+    insert.bind(2, original.configuration_id);
+    insert.next();
+    return sqlite3_last_insert_rowid(db.get_connection());
+}
 }
 
 class CatalogTest : public QObject {
     Q_OBJECT
 private slots:
+    void initTestCase() { QCoreApplication::setApplicationVersion("1.0.0"); }
+
+    void polling_failure_is_distinct_from_an_empty_sample() {
+        auto empty = catalog_manager();
+        empty.poll();
+        QCOMPARE(empty.monitor_state, operation_state::ready);
+        Manager failed({}, std::make_shared<std::atomic<quint64>>(0),
+                       [](const QVector<app_record> &, bool, bool) -> Heartbeat::process_snapshot {
+                           throw std::runtime_error("fixture poll failure");
+                       });
+        failed.poll();
+        QCOMPARE(failed.monitor_state, operation_state::error);
+    }
+
+    void steam_appinfo_stops_at_string_table() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        QVERIFY(QDir().mkpath(temporary.filePath("steamapps/common/Game")));
+        QVERIFY(QDir().mkpath(temporary.filePath("appcache")));
+        QVERIFY(write_file(temporary.filePath("steamapps/appmanifest_42.acf"),
+                           R"("AppState" { "appid" "42" "name" "Game" "installdir" "Game" "StateFlags" "4" })"));
+        const auto cache = temporary.filePath("appcache/appinfo.vdf");
+        const std::atomic_bool cancelled{false};
+        const auto check = [&](const QByteArray &entries, const QString &error) {
+            QByteArray data;
+            QDataStream out(&data, QIODevice::WriteOnly);
+            out.setByteOrder(QDataStream::LittleEndian);
+            out << quint32{0x07564429} << quint32{1} << static_cast<quint64>(16 + entries.size());
+            data.append(entries);
+            data.append(QByteArray(4, '\0')); // Empty string table.
+            QVERIFY(write_file(cache, data));
+            QVector<discovery_issue> issues;
+            const auto games = Application::discover_steam({temporary.path()}, issues, cancelled);
+            QCOMPARE(games.size(), 1);
+            QCOMPARE(games.front().path, QString("42"));
+            if (error.isEmpty()) {
+                QVERIFY(issues.isEmpty());
+            } else {
+                QCOMPARE(issues.size(), 1);
+                QCOMPARE(issues.front().source, cache);
+                QCOMPARE(issues.front().reason, error);
+            }
+        };
+        const auto header = QByteArray::fromHex("2a0000003d000000");
+        const auto body = QByteArray(60, '\0') + char(8);
+        check(header + body + QByteArray(4, '\0'), {});
+        for (int length = 1; length < 8; ++length)
+            check(header.left(length), "Truncated Steam appinfo cache");
+        check(header + body.left(60), "Invalid Steam appinfo entry size");
+    }
+
     void discovery_offers_one_launch_configuration_per_target() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
@@ -41,7 +113,7 @@ private slots:
         another.path = temporary.filePath("another.exe");
         QVERIFY(write_file(another.path, {}));
 
-        Manager manager;
+        auto manager = catalog_manager();
         manager.store = std::make_unique<Database>(temporary.filePath("library.db"));
         QSignalSpy previews(&manager, &Manager::inventory_ready);
         const auto control = std::make_shared<discovery_control>();
@@ -149,7 +221,7 @@ private slots:
         saved.tags = {"Work"};
         saved.aliases = {"Edit"};
         QVERIFY(write_file(saved.path, "old"));
-        Manager manager;
+        auto manager = catalog_manager();
         manager.store = std::make_unique<Database>(directory.filePath("profile.db"));
         const auto id = manager.store->save_application(saved);
         manager.store->record_launch(id);
@@ -261,7 +333,7 @@ private slots:
     void scan_rechecks_updates_and_rolls_back_on_cancellation() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
-        Manager manager;
+        auto manager = catalog_manager();
         manager.store = std::make_unique<Database>(directory.filePath("profile.db"));
         app_record saved;
         saved.name = "Editor";
@@ -319,7 +391,7 @@ private slots:
         removed.installation_directory = temporary.filePath("removed");
         auto disconnected = steam_card("Disconnected", "43");
         disconnected.installation_directory = temporary.filePath("disconnected");
-        Manager manager;
+        auto manager = catalog_manager();
         manager.catalog.applications = {removed, disconnected};
         manager.verified_locations.insert(normalized_path(removed.installation_directory), QStringList{root, device});
         manager.verified_locations.insert(normalized_path(disconnected.installation_directory),
@@ -342,7 +414,7 @@ private slots:
         QVERIFY(QDir().mkpath(game.installation_directory));
         QVERIFY(write_file(game.discovery_source, {}));
 
-        Manager manager;
+        auto manager = catalog_manager();
         manager.store = std::make_unique<Database>(temporary.filePath("library.db"));
         manager.store->save_application(game);
         manager.refresh();
@@ -412,20 +484,29 @@ private slots:
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
         auto installed = steam_card("Installed", "42");
-        installed.installation_directory = temporary.filePath("previous-library/game");
-        installed.executable_path = temporary.filePath("previous-library/game/game.exe");
+        installed.installation_directory = temporary.filePath("previous-library/steamapps/common/game");
+        installed.executable_path = installed.installation_directory + "/game.exe";
+        installed.discovery_source = temporary.filePath("previous-library/steamapps/appmanifest_42.acf");
+        QVERIFY(QDir().mkpath(installed.installation_directory));
+        QVERIFY(write_file(installed.discovery_source, {}));
         auto relocated = installed;
-        relocated.installation_directory = temporary.filePath("relocated-library/game");
-        relocated.executable_path = temporary.filePath("relocated-library/game/game.exe");
+        relocated.installation_directory = temporary.filePath("relocated-library/steamapps/common/game");
+        relocated.executable_path = relocated.installation_directory + "/game.exe";
         relocated.discovery_source = temporary.filePath("relocated-library/steamapps/appmanifest_42.acf");
-        const auto stale = steam_card("Stale", "43");
+        app_record stale;
+        stale.name = "Stale";
+        stale.path = temporary.filePath("stale.exe");
         const auto added = steam_card("New", "44");
 
-        Manager manager;
+        auto manager = catalog_manager();
         manager.store = std::make_unique<Database>(temporary.filePath("profile.db"));
         const auto installed_id = manager.store->save_application(installed);
         const auto stale_id = manager.store->save_application(stale);
         manager.refresh();
+        QVERIFY(QDir().rmdir(installed.installation_directory));
+        QVERIFY(QFile::remove(installed.discovery_source));
+        QVERIFY(QDir().mkpath(relocated.installation_directory));
+        QVERIFY(write_file(relocated.discovery_source, {}));
         QSignalSpy previews(&manager, &Manager::inventory_ready);
         const discovery_inventory discovery{{relocated, added}, {}, {}};
         manager.review_inventory(discovery, std::make_shared<discovery_control>(), true);
@@ -478,11 +559,89 @@ private slots:
         QCOMPARE(records.front().installation_directory, relocated.installation_directory);
         QCOMPARE(records.front().executable_path, relocated.executable_path);
         QCOMPARE(records.front().discovery_source, relocated.discovery_source);
+        QCOMPARE(records.front().discovery_sources,
+                 QStringList({installed.discovery_source, relocated.discovery_source}));
         QCOMPARE(records.back().path, added.path);
         QVERIFY(manager.store->can_undo_removal());
+
+        QVERIFY(QDir().rmdir(relocated.installation_directory));
+        previews.clear();
+        for (const bool automatic : {false, true}) {
+            manager.review_inventory({}, std::make_shared<discovery_control>(), automatic);
+            QCOMPARE(previews.size(), 1);
+            const auto preview = previews.takeFirst();
+            QVERIFY(preview.at(2).value<QVector<app_record>>().isEmpty());
+            QVERIFY(preview.at(3).value<QVector<app_record>>().isEmpty());
+        }
+        QVERIFY(QFile::remove(relocated.discovery_source));
+        manager.review_inventory({}, std::make_shared<discovery_control>(), true);
+        const auto pending = previews.takeFirst().at(3).value<QVector<app_record>>();
+        QCOMPARE(pending.size(), 1);
+        QCOMPARE(pending.front().id, installed_id);
+        QVERIFY(write_file(relocated.discovery_source, {}));
+        manager.apply_catalog_preview({}, {}, std::make_shared<discovery_control>(), import_conflict_policy::skip, {},
+                                      true, inventory_choices{{}, {}, pending});
+        QCOMPARE(manager.store->read(false).applications.size(), 2);
+    }
+
+    void manual_steam_id_uses_only_the_configured_library() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto directory = temporary.filePath("steamapps/common/Game");
+        const auto manifest = temporary.filePath("steamapps/appmanifest_42.acf");
+        QVERIFY(QDir().mkpath(directory));
+        QVERIFY(
+            write_file(manifest, R"("AppState" { "appid" "42" "name" "Game" "installdir" "Game" "StateFlags" "4" })"));
+        auto manager = catalog_manager();
+        manager.steam_roots = {temporary.path()};
+        manager.store = std::make_unique<Database>(temporary.filePath("profile.db"));
+        manager.save_application(steam_card("Kept name", "42"));
+        manager.save_application(steam_card("Unknown", "43"));
+        QCOMPARE(manager.catalog.applications.size(), 2);
+        const auto &known = manager.catalog.applications.front();
+        QCOMPARE(known.name, QString("Kept name"));
+        QCOMPARE(known.installation_directory, directory);
+        QCOMPARE(known.discovery_source, manifest);
+        QVERIFY(known.available);
+        QVERIFY(!manager.catalog.applications.back().available);
+        QSignalSpy previews(&manager, &Manager::inventory_ready);
+        manager.review_inventory({}, std::make_shared<discovery_control>(), true);
+        QCOMPARE(previews.size(), 1);
+        QVERIFY(previews.front().at(2).value<QVector<app_record>>().isEmpty());
+        QVERIFY(previews.front().at(3).value<QVector<app_record>>().isEmpty());
     }
 
 #ifdef Q_OS_WIN
+    void discovery_filters_uninstall_commands_by_token() {
+        app_record record;
+        record.path = "C:/Fixture/program.exe";
+        for (const auto *arguments : {"--uninstall", "\"--uninstall\"", "/UNINSTALL", "-uninstallremove",
+                                      "\"/removeonly\"", "--mode \"--start-uninstaller\"", "--un\"install\""}) {
+            record.arguments = arguments;
+            QVERIFY2(foradeck::detail::is_uninstaller(record), arguments);
+        }
+        for (const auto *arguments :
+             {"", "--uninstall-info", "--title \"about --uninstall command\"", "--document=C:/uninstall/example"}) {
+            record.arguments = arguments;
+            QVERIFY2(!foradeck::detail::is_uninstaller(record), arguments);
+        }
+        record.path = "C:/Fixture/unins000.exe";
+        QVERIFY(foradeck::detail::is_uninstaller(record));
+    }
+
+    void registry_targets_preserve_order_and_stop_on_cancellation() {
+        std::atomic_bool cancelled{false};
+        foradeck::detail::RegistryTargets targets(cancelled);
+        QStringList accepted;
+        for (const auto &path : {QString("C:/B.exe"), QString("C:/b.EXE"), QString("C:/A.exe")})
+            if (targets.accept(path.toStdWString()))
+                accepted.append(path);
+        QCOMPARE(accepted, QStringList({"C:/B.exe", "C:/A.exe"}));
+        cancelled.store(true);
+        QVERIFY(targets.cancelled());
+        QVERIFY(!targets.accept(L"C:/C.exe"));
+    }
+
     void missing_shortcut_and_incomplete_registry_do_not_hide_steam_removal() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
@@ -491,7 +650,7 @@ private slots:
         game.discovery_source = temporary.filePath("steamapps/appmanifest_42.acf");
         QVERIFY(QDir().mkpath(game.installation_directory));
         QVERIFY(write_file(game.discovery_source, {}));
-        Manager manager;
+        auto manager = catalog_manager();
         manager.store = std::make_unique<Database>(temporary.filePath("profile.db"));
         const auto id = manager.store->save_application(game);
         manager.refresh();
@@ -533,15 +692,7 @@ private slots:
             original_id = db.save_application(browser);
             db.record_launch(original_id);
             const auto original = db.read().applications.front();
-            const auto clone = [&]() {
-                foradeck::SqliteStatement insert(db.get_connection(),
-                                                 "INSERT INTO applications(name,configuration_id) VALUES(?,?);");
-                insert.bind(1, original.name);
-                insert.bind(2, original.configuration_id);
-                insert.next();
-                return sqlite3_last_insert_rowid(db.get_connection());
-            };
-            duplicate_id = clone();
+            duplicate_id = clone_card(db, original);
             auto duplicate = original;
             duplicate.id = duplicate_id;
             duplicate.name = "Browser from scan";
@@ -553,7 +704,7 @@ private slots:
             db.record_launch(duplicate_id);
             db.save_target_shortcut(false, duplicate_id, "Ctrl+Alt+B");
 
-            other_profile_id = clone();
+            other_profile_id = clone_card(db, original);
             auto private_browser = original;
             private_browser.id = other_profile_id;
             private_browser.default_launch_profile = "private";
@@ -570,7 +721,7 @@ private slots:
             QCOMPARE(db.read().applications.size(), 4);
         }
 
-        Manager manager(profile_path, std::make_shared<std::atomic<quint64>>(0));
+        auto manager = catalog_manager(profile_path);
         manager.initialize(1);
         QVERIFY(manager.store);
         const auto snapshot = manager.store->read();
@@ -604,6 +755,67 @@ private slots:
         manager.initialize(2);
         QVERIFY(manager.store);
         QCOMPARE(manager.store->read().applications.front().launch_count, 3);
+    }
+
+    void replace_selects_the_unique_launch_profile_data() {
+        QTest::addColumn<bool>("private_first");
+        QTest::newRow("normal-first") << false;
+        QTest::newRow("private-first") << true;
+    }
+
+    void replace_selects_the_unique_launch_profile() {
+        QFETCH(bool, private_first);
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto database = temporary.filePath("library.db");
+        app_record normal;
+        normal.name = "Normal";
+        normal.path = temporary.filePath("chrome.exe");
+        normal.tags = {"work"};
+        normal.aliases = {"Web"};
+        auto private_card = normal;
+        private_card.name = "Private";
+        private_card.default_launch_profile = "private";
+        private_card.tags = {"personal"};
+        {
+            Database db(database);
+            auto &first = private_first ? private_card : normal;
+            auto &second = private_first ? normal : private_card;
+            first.id = db.save_application(first);
+            second.id = clone_card(db, db.read(false).applications.front());
+            QCOMPARE(db.save_application(second), second.id);
+            auto imported = private_card;
+            imported.id = 0;
+            imported.name = "Imported";
+            imported.tags = {"changed"};
+            const auto replace = [&](const app_record &card) {
+                return db.import_records({card}, nullptr, {}, nullptr, import_conflict_policy::replace_metadata);
+            };
+            QCOMPARE(replace(imported).updated, 1);
+            imported.default_launch_profile = "profile:Missing";
+            QCOMPARE(replace(imported).duplicates, 1);
+            auto ambiguous = private_card;
+            ambiguous.id = clone_card(db, db.read(false).applications.front());
+            QCOMPARE(db.save_application(ambiguous), ambiguous.id);
+            imported.default_launch_profile = "private";
+            imported.name = "Ambiguous";
+            QCOMPARE(replace(imported).duplicates, 1);
+        }
+        Database reopened(database);
+        const auto records = reopened.read(false).applications;
+        QCOMPARE(records.size(), 3);
+        const auto &kept = records[private_first ? 1 : 0];
+        QCOMPARE(kept.id, normal.id);
+        QCOMPARE(kept.name, normal.name);
+        QCOMPARE(kept.tags, normal.tags);
+        QCOMPARE(kept.aliases, normal.aliases);
+        QVERIFY(kept.default_launch_profile.isEmpty());
+        const auto &changed = records[private_first ? 0 : 1];
+        QCOMPARE(changed.id, private_card.id);
+        QCOMPARE(changed.name, QString("Imported"));
+        QCOMPARE(changed.tags, QStringList{"changed"});
+        QCOMPARE(changed.default_launch_profile, QString("private"));
+        QCOMPARE(records.back().name, private_card.name);
     }
 
     void invalid_json_preserves_catalog_data() {
@@ -655,7 +867,7 @@ private slots:
         QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("catalog.json");
         QVERIFY(write_file(path, contents));
-        Manager manager;
+        auto manager = catalog_manager();
         manager.store = std::make_unique<Database>(temporary.filePath("profile.db"));
         const auto id = manager.store->save_application(steam_card("Existing", "30"));
         QSignalSpy previews(&manager, &Manager::preview_ready);
@@ -677,31 +889,34 @@ private slots:
 
     void exports_preserve_active_profile_files_data() {
         QTest::addColumn<QString>("destination");
-        QTest::addColumn<bool>("diagnostics");
-        QTest::newRow("library") << QString("profile.db") << false;
-        QTest::newRow("settings") << QString("settings.ini") << true;
-        QTest::newRow("file-index") << QString("file-index.sqlite") << false;
-        QTest::newRow("index-journal") << QString("file-index.sqlite-wal") << true;
-        QTest::newRow("plugin-approvals") << QString("plugin-authorizations.ini") << false;
-        QTest::newRow("restore-journal") << QString("profile.db.profile-restore.json") << true;
+        for (const auto *name :
+             {"profile.db", "settings.ini", "settings.ini.lock", "instance.lock", "plugin-authorizations.ini",
+              "plugin-authorizations.ini.lock", "profile.db.profile-restore.json", "profile.db.profile-restore.lock",
+              "activity-example.json", "activity-example.json.lock"})
+            QTest::newRow(name) << QString::fromLatin1(name);
+        for (const auto *base : {"file-index.sqlite", "content-index.sqlite", "storage-history.sqlite"})
+            for (const auto *suffix : {"", "-wal", "-shm", "-journal"}) {
+                const auto name = QString::fromLatin1(base) + QString::fromLatin1(suffix);
+                QTest::newRow(qPrintable(name)) << name;
+            }
     }
 
     void exports_preserve_active_profile_files() {
         QFETCH(QString, destination);
-        QFETCH(bool, diagnostics);
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
         const auto database = temporary.filePath("profile.db");
         const auto path = temporary.filePath(destination);
-        Manager manager;
+        auto manager = catalog_manager();
         manager.store = std::make_unique<Database>(database);
         manager.store->save_application(steam_card("Kept", "10"));
         if (path != database)
             QVERIFY(write_file(path, "keep"));
-        if (diagnostics)
-            QVERIFY_THROWS_EXCEPTION(std::exception, manager.export_diagnostics(path, "{}"));
-        else
-            QVERIFY_THROWS_EXCEPTION(std::exception, manager.export_catalog(path));
+        const auto settings = temporary.filePath("settings.ini");
+        QVERIFY_THROWS_EXCEPTION(std::exception, ProfileBackup::validate_output_path(path, database, settings));
+        QVERIFY_THROWS_EXCEPTION(std::exception, manager.export_diagnostics(path, "{}"));
+        QVERIFY_THROWS_EXCEPTION(std::exception, manager.export_catalog(path));
+        QVERIFY_THROWS_EXCEPTION(std::exception, ProfileBackup::create(path, database, settings));
         if (path != database) {
             QFile file(path);
             QVERIFY(file.open(QIODevice::ReadOnly));
@@ -712,10 +927,22 @@ private slots:
         QCOMPARE(reopened.read().applications.size(), 1);
     }
 
+    void exports_allow_reports_outside_the_profile() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        auto manager = catalog_manager();
+        manager.store = std::make_unique<Database>(temporary.filePath("profile/library.db"));
+        const auto path = temporary.filePath("activity-example.json");
+        manager.export_diagnostics(path, "{}");
+        QVERIFY(QFileInfo(path).isFile());
+        manager.export_catalog(path);
+        QVERIFY(QFileInfo(path).size() > 2);
+    }
+
     void export_and_preview_card_metadata() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
-        Manager manager;
+        auto manager = catalog_manager();
         manager.store = std::make_unique<Database>(temporary.filePath("profile.db"));
         app_record app;
         app.name = "Editor";
@@ -772,7 +999,7 @@ private slots:
         const auto path = temporary.filePath("legacy.json");
         QVERIFY(write_file(path, QJsonDocument(QJsonObject{{"format", 1}, {"applications", QJsonArray{app}}})
                                      .toJson(QJsonDocument::Compact)));
-        Manager manager;
+        auto manager = catalog_manager();
         manager.store = std::make_unique<Database>(temporary.filePath("profile.db"));
         QSignalSpy previews(&manager, &Manager::preview_ready);
         manager.import_catalog(path);
@@ -865,6 +1092,132 @@ private slots:
         QCOMPARE(snapshot.applications.back().tags, QStringList{"added"});
         QVERIFY(!snapshot.applications.back().favorite);
         QVERIFY(!snapshot.tags.contains("lost"));
+    }
+
+    void import_reads_tags_once_and_rolls_back_on_cancellation() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        Database db(directory.filePath("catalog.db"));
+        QVector<app_record> cards;
+        for (int i = 1; i <= 32; ++i) {
+            auto card = steam_card("Game", QString::number(i));
+            card.tags = {i % 2 ? QStringLiteral("Caf\u00e9") : QStringLiteral("CAFE\u0301"), QString("tag%1").arg(i)};
+            cards.append(card);
+        }
+        auto *connection = db.get_connection();
+        int loads = 0;
+        const auto count = [](unsigned, void *context, void *, void *sql) {
+            if (sql && QByteArrayView(static_cast<const char *>(sql)) == "SELECT name FROM tags;")
+                ++*static_cast<int *>(context);
+            return 0;
+        };
+        QCOMPARE(sqlite3_trace_v2(connection, SQLITE_TRACE_STMT, count, &loads), SQLITE_OK);
+        const auto cleanup = qScopeGuard([&] { sqlite3_trace_v2(connection, 0, nullptr, nullptr); });
+        discovery_control control;
+        const auto cancel = [&control](qsizetype done, qsizetype) {
+            if (done == 5)
+                control.phase.store(discovery_phase::cancelling);
+        };
+        QVERIFY_THROWS_EXCEPTION(DiscoveryCancelled, db.import_records(cards, &control, cancel));
+        QCOMPARE(loads, 1);
+        QVERIFY(db.read(false).tags.isEmpty());
+        loads = 0;
+        QCOMPARE(db.import_records(cards).added, cards.size());
+        QCOMPARE(loads, 1);
+        const auto snapshot = db.read(false);
+        QCOMPARE(snapshot.tags.size(), cards.size() + 1);
+        for (const auto &card : snapshot.applications)
+            QVERIFY(card.tags.contains(QStringLiteral("Caf\u00e9")));
+    }
+
+    void failed_restore_invalidates_undo_and_keeps_removed_cards_out_of_backups() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto database_path = directory.filePath("catalog.db");
+        const auto settings = directory.filePath("settings.ini");
+        const auto before = directory.filePath("before.foradeckprofile");
+        const auto after = directory.filePath("after.foradeckprofile");
+        auto manager = catalog_manager(database_path);
+        manager.store = std::make_unique<Database>(database_path);
+        app_record record;
+        record.path = directory.filePath("editor.exe");
+        record.name = "Editor";
+        record.arguments = "--previous";
+        record.discovery_source = directory.filePath("editor.lnk");
+        record.id = manager.store->save_application(record);
+        const auto source = record.discovery_source;
+        record.discovery_source.clear();
+        record.arguments = "--current";
+        manager.store->save_application(record);
+        QCOMPARE(manager.store->read(false).applications.front().discovery_sources, QStringList{source});
+        ProfileBackup::create(before, database_path, settings);
+        const auto preview = ProfileBackup::inspect(before);
+        QCOMPARE(preview.counts.value("launch_configuration", -1), 1);
+        QCOMPARE(preview.counts.value("discovery_source", -1), 1);
+        QSignalSpy undo(&manager, &Manager::undo_changed);
+        QSignalSpy dismissed(&manager, &Manager::discovery_dismissed);
+        manager.remove_applications({record.id}, true);
+        QVERIFY(manager.store->can_undo_removal());
+        QCOMPARE(dismissed.size(), 1);
+        QCOMPARE(dismissed.front().front().toStringList(), QStringList{Application::target_key(record)});
+        ProfileBackup::create(after, database_path, settings);
+        const auto removed = ProfileBackup::inspect(after);
+        for (const auto *table : {"launch_configuration", "launch_target", "discovery_source"})
+            QCOMPARE(removed.counts.value(table, -1), 0);
+        QVERIFY(manager.store->can_undo_removal());
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, manager.restore_profile(after, database_path, settings,
+                                                                             preview.fingerprint, true, 1, false));
+        QVERIFY(manager.store);
+        QCOMPARE(undo.size(), 2);
+        QVERIFY(undo.front().front().toBool());
+        QVERIFY(!undo.back().front().toBool());
+        QVERIFY(!manager.store->can_undo_removal());
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, manager.undo_removal());
+        QVERIFY(manager.store->read(false).applications.isEmpty());
+        {
+            foradeck::SqliteStatement stale(manager.store->get_connection(), "SELECT 1 FROM launch_configuration;");
+            QVERIFY(!stale.next());
+        }
+        record.id = 0;
+        record.discovery_source = source;
+        record.id = manager.store->save_application(record);
+        record.discovery_source.clear();
+        record.path = directory.filePath("different.exe");
+        manager.store->save_application(record);
+        QVERIFY(manager.store->read(false).applications.front().discovery_sources.isEmpty());
+    }
+
+    void pruning_keeps_shared_metadata_and_allows_undo_after_reopen() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("catalog.db");
+        Database db(path);
+        auto game = steam_card("Game", "42");
+        game.discovery_source = directory.filePath("steamapps/appmanifest_42.acf");
+        game.installation_directory = directory.filePath("steamapps/common/Game");
+        const auto original = db.save_application(game);
+        const auto duplicate = clone_card(db, db.read(false).applications.front());
+        db.remove_application(duplicate);
+        {
+            Database another(path);
+            const auto snapshot = another.read(false);
+            QCOMPARE(snapshot.applications.size(), 1);
+            QCOMPARE(snapshot.applications.front().discovery_source, game.discovery_source);
+        }
+        db.undo_removal();
+        db.remove_applications({original, duplicate});
+        {
+            Database another(path);
+            foradeck::SqliteStatement orphan(another.get_connection(), "SELECT 1 FROM discovery_source;");
+            QVERIFY(!orphan.next());
+        }
+        db.undo_removal();
+        const auto restored = db.read(false);
+        QCOMPARE(restored.applications.size(), 2);
+        for (const auto &record : restored.applications) {
+            QCOMPARE(record.discovery_source, game.discovery_source);
+            QCOMPARE(record.installation_directory, game.installation_directory);
+        }
     }
 
     void undo_keeps_intervening_tag_changes() {
@@ -979,6 +1332,47 @@ private slots:
     }
 
 #ifdef Q_OS_WIN
+    void relocation_previews_default_working_directory_merges_data() {
+        QTest::addColumn<bool>("original_first");
+        QTest::newRow("original-first") << true;
+        QTest::newRow("destination-first") << false;
+    }
+
+    void relocation_previews_default_working_directory_merges() {
+        QFETCH(bool, original_first);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto old_root = directory.filePath("old");
+        const auto new_root = directory.filePath("moved");
+        QVERIFY(QDir().mkpath(new_root));
+        Database db(directory.filePath("profile.db"));
+        app_record original;
+        original.name = "Original";
+        original.path = QDir(old_root).filePath("program.cmd");
+        original.tags = {"original"};
+        app_record destination;
+        destination.name = "Destination";
+        destination.path = QDir(new_root).filePath("program.cmd");
+        destination.working_directory = new_root;
+        destination.tags = {"destination"};
+        QVERIFY(write_file(destination.path, "fixture"));
+        const auto first = db.save_application(original_first ? original : destination);
+        const auto second = db.save_application(original_first ? destination : original);
+        const auto preview = db.preview_relocation(old_root, new_root);
+        QCOMPARE(preview.size(), 1);
+        const auto &change = preview.front();
+        QVERIFY(change.issue.isEmpty());
+        QCOMPARE(change.application_id, original_first ? first : second);
+        QCOMPARE(change.existing_application_id, original_first ? second : first);
+        QCOMPARE(change.merged_application_id, first);
+        db.apply_relocation(preview);
+        const auto after = db.read(false).applications;
+        QCOMPARE(after.size(), 1);
+        QCOMPARE(after.front().id, change.merged_application_id);
+        QCOMPARE(after.front().path, destination.path);
+        QVERIFY(after.front().tags.contains("original") && after.front().tags.contains("destination"));
+    }
+
     void windows_launch_validation_accepts_missing_supported_targets_only() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
@@ -1069,6 +1463,142 @@ private slots:
     }
 
 #ifdef Q_OS_LINUX
+    void json_import_recovers_only_missing_local_desktop_metadata() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto editor = directory.filePath("org.example.Editor.desktop");
+        const auto activation = directory.filePath("org.example.Activate.desktop");
+        const auto invalid = directory.filePath("org.example.Invalid.desktop");
+        const auto missing = directory.filePath("org.example.Missing.desktop");
+        const auto program = QCoreApplication::applicationFilePath();
+        const auto header = QByteArray("[Desktop Entry]\nType=Application\nName=Local name\n");
+        const auto portable = QStringLiteral("C:/OtherMachine/editor.exe");
+        const QJsonArray rows{QJsonObject{{"name", "Legacy"}, {"path", editor}},
+                              QJsonObject{{"name", "Custom"},
+                                          {"path", editor},
+                                          {"target_kind", "desktop"},
+                                          {"executable_path", ""},
+                                          {"arguments", "--custom"},
+                                          {"working_directory", directory.path()},
+                                          {"favorite", true},
+                                          {"tags", QJsonArray{"Work"}},
+                                          {"aliases", QJsonArray{"Alias"}}},
+                              QJsonObject{{"name", "Portable"},
+                                          {"path", editor},
+                                          {"target_kind", "desktop"},
+                                          {"executable_path", portable},
+                                          {"arguments", "--portable"}},
+                              QJsonObject{{"name", "Activation"}, {"path", activation}},
+                              QJsonObject{{"name", "Missing"}, {"path", missing}},
+                              QJsonObject{{"name", "Invalid"}, {"path", invalid}}};
+        const auto path = directory.filePath("catalog.json");
+        QVERIFY(write_file(path, QJsonDocument(QJsonObject{{"format", 1}, {"applications", rows}}).toJson()));
+        auto manager = catalog_manager();
+        manager.store = std::make_unique<Database>(directory.filePath("catalog.db"));
+        QSignalSpy previews(&manager, &Manager::preview_ready);
+        manager.import_catalog(path);
+        QCOMPARE(previews.size(), 1);
+        const auto cards = previews.first().at(1).value<QVector<app_record>>();
+        QCOMPARE(cards.size(), rows.size());
+        QVERIFY(manager.store->read(false).applications.isEmpty());
+        // The target becomes available only after the user has reviewed the JSON.
+        QVERIFY(write_file(editor, header + "Exec=\"" + QFile::encodeName(program) + "\"\n"));
+        QVERIFY(write_file(activation, header + "DBusActivatable=true\n"));
+        QVERIFY(
+            write_file(invalid, header + "Exec=\"" + QFile::encodeName(directory.filePath("missing-editor")) + "\"\n"));
+        manager.apply_catalog_preview(cards, {}, std::make_shared<discovery_control>(), import_conflict_policy::skip,
+                                      {}, true);
+        const auto stored = manager.store->read(false).applications;
+        QCOMPARE(stored.size(), rows.size());
+        for (qsizetype i = 0; i < stored.size(); ++i) {
+            const auto &card = stored.at(i);
+            QCOMPARE(card.name, cards.at(i).name);
+            QCOMPARE(card.path, cards.at(i).path);
+            if (card.name == "Legacy" || card.name == "Custom") {
+                QCOMPARE(card.executable_path, program);
+                QCOMPARE(card.discovery_source, editor);
+                if (card.name == "Custom") {
+                    QCOMPARE(card.arguments, "--custom");
+                    QCOMPARE(card.working_directory, directory.path());
+                    QCOMPARE(card.tags, QStringList{"Work"});
+                    QCOMPARE(card.aliases, QStringList{"Alias"});
+                    QVERIFY(card.favorite);
+                }
+            } else if (card.name == "Portable") {
+                QCOMPARE(card.executable_path, portable);
+                QCOMPARE(card.arguments, "--portable");
+            } else {
+                QVERIFY(card.executable_path.isEmpty());
+                if (card.name == "Activation")
+                    QVERIFY(Application::validate_desktop_launch(card).isEmpty());
+            }
+        }
+    }
+
+    void desktop_metadata_survives_manual_add_import_and_relocation() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto old_root = directory.filePath("a");
+        const auto new_root = directory.filePath("b");
+        QVERIFY(QDir().mkpath(old_root));
+        QVERIFY(QDir().mkpath(new_root));
+        const auto old_path = QDir(old_root).filePath("org.example.Editor.desktop");
+        const auto new_path = QDir(new_root).filePath("org.example.Editor.desktop");
+        const auto program = QCoreApplication::applicationFilePath();
+        const auto header = QByteArray("[Desktop Entry]\nType=Application\nName=Editor\n");
+        QVERIFY(write_file(old_path, header + "Exec=\"" + QFile::encodeName(program) + "\"\n"));
+        auto manager = catalog_manager();
+        manager.store = std::make_unique<Database>(directory.filePath("profile.db"));
+        app_record draft;
+        draft.name = "Custom name";
+        draft.path = old_path;
+        draft.arguments = "--custom";
+        draft.working_directory = directory.path();
+        manager.save_application(draft);
+        QCOMPARE(manager.catalog.applications.size(), 1);
+        const auto saved = manager.catalog.applications.front();
+        QCOMPARE(saved.discovery_source, old_path);
+        QCOMPARE(saved.executable_path, program);
+        QCOMPARE(saved.arguments, draft.arguments);
+        QCOMPARE(saved.working_directory, draft.working_directory);
+        Database imported(directory.filePath("import.db"));
+        QCOMPARE(imported.import_records({Application::resolve_application(old_path)}).added, 1);
+        const auto batch = imported.read(false).applications.front();
+        QCOMPARE(batch.executable_path, saved.executable_path);
+        QCOMPARE(batch.discovery_source, saved.discovery_source);
+
+        const auto replacement = directory.filePath("replacement");
+        QVERIFY(write_file(replacement, "fixture"));
+        QVERIFY(QFile::setPermissions(replacement, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        QVERIFY(write_file(new_path, header + "Exec=\"" + QFile::encodeName(replacement) + "\"\n"));
+        QVERIFY(QFile::remove(old_path));
+        const auto changes = manager.store->preview_relocation(old_root, new_root);
+        QCOMPARE(changes.size(), 1);
+        QVERIFY2(changes.front().issue.isEmpty(), qPrintable(changes.front().issue));
+        manager.store->apply_relocation(changes);
+        const auto moved = manager.store->read(false).applications.front();
+        QCOMPARE(moved.id, saved.id);
+        QCOMPARE(moved.name, draft.name);
+        QCOMPARE(moved.path, new_path);
+        QCOMPARE(moved.discovery_source, new_path);
+        QCOMPARE(moved.discovery_sources, QStringList({old_path, new_path}));
+        QCOMPARE(moved.executable_path, replacement);
+        QCOMPARE(moved.arguments, draft.arguments);
+        QCOMPARE(moved.working_directory, draft.working_directory);
+
+        const auto dbus = directory.filePath("org.example.Activate.desktop");
+        QVERIFY(write_file(dbus, header + "DBusActivatable=true\nPath=" + QFile::encodeName(new_root) + "\n"));
+        app_record activation;
+        activation.name = "Activation";
+        activation.path = dbus;
+        manager.save_application(activation);
+        const auto activated = manager.store->read(false).applications.back();
+        QCOMPARE(activated.discovery_source, dbus);
+        QVERIFY(activated.executable_path.isEmpty());
+        QVERIFY(activated.working_directory.isEmpty());
+        QVERIFY(Application::validate_desktop_launch(activated).isEmpty());
+    }
+
     void moved_activation_only_entry_checks_launch_overrides() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());

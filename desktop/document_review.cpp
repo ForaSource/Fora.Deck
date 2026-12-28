@@ -207,7 +207,10 @@ class DocumentReviewDialog final : public QDialog {
                                                          : tr("Text · %1").arg(reporting.evidence);
         evidence->setText(reporting.corrected ? tr("Your correction · %1\n%2").arg(reporting.year).arg(reason)
                                               : reason);
-        if (!limited && document.review_extra_copy(QDate::currentDate().year()))
+        if (document.copy.partial)
+            suggestion->setText(
+                tr("Archive check incomplete. Keep the original until the entire archive can be checked."));
+        else if (!limited && document.review_extra_copy(QDate::currentDate().year()))
             suggestion->setText(tr("Review this extra draft in Downloads. A byte-for-byte copy was checked on another "
                                    "drive. Use My files → Drives to review cleanup."));
         else if (document.copy.state == copy_status::not_found)

@@ -368,7 +368,7 @@ bool document_review::has_reference(const QString &text, const QString &number) 
 
 document_review::request document_review::parse(const QString &text) {
     request item;
-    item.text = text.simplified();
+    item.text = text.trimmed();
     auto line = item.text;
     if ((line.startsWith('"') && line.endsWith('"')) || (line.startsWith(u'«') && line.endsWith(u'»')))
         line = line.mid(1, line.size() - 2);
@@ -378,6 +378,8 @@ document_review::request document_review::parse(const QString &text) {
         item.key = line;
         return item;
     }
+    item.text = item.text.simplified();
+    line = line.simplified();
     const auto company = party_pattern().match(line);
     if (company.hasMatch()) {
         const auto details = read_party(company);
@@ -479,6 +481,8 @@ void document_review::search_reference(const FileManager &files, const QString &
                              return;
                          auto matches = watcher->result();
                          for (auto &file : matches.files) {
+                             file.saved =
+                                 owner->saved_path_keys().contains(FileManager::saved_path_identity(file.path));
                              file.favorite = owner->is_favorite(file.path);
                              file.tags = owner->tags_for(file.path);
                          }
@@ -715,8 +719,11 @@ document_review::period document_review::reporting_period(const QString &name, c
             result.from_name = from_name;
         }
     };
-    for (const auto &line : review_lines(text))
-        consider(line, false);
+    // The title preview truncates long lines. A conflicting period anywhere in the
+    // reviewed fragment must still prevent a cleanup suggestion.
+    static const QRegularExpression line_break(R"([\n\r\f]+)");
+    for (const auto &line : text.left(12000).split(line_break, Qt::SkipEmptyParts))
+        consider(line.simplified(), false);
     consider(name_words(name), true);
     if (result.conflict)
         result.year = 0;
@@ -909,7 +916,7 @@ bool document_review::reviewed_document::review_extra_copy(int current_year) con
     // support a suggestion, which still requires another check in the storage review.
     return file.available && in_downloads && indexed && !protected_location && !file.favorite && !file.saved &&
            workspaces.isEmpty() && !info.sensitive && info.type == kind::report && info.version == edition::draft &&
-           info.reporting.year > 0 && info.reporting.year < current_year && !info.reporting.conflict &&
+           info.reporting.year > 0 && info.reporting.year < current_year && !info.reporting.conflict && !copy.partial &&
            copy.state == copy_status::exact && copy.drives == archive::placement::different_drives;
 }
 
@@ -935,20 +942,20 @@ QVector<document_review::copy_evidence> document_review::check_copies(const QVec
         copy.original = archive::storage::inspect_file(file.path);
         if (!copy.original.valid() || copy.original.size != file.size)
             continue;
-        bool incomplete = inventory.partial;
+        copy.partial = inventory.partial;
         QByteArray fingerprint;
         for (const auto index : sizes.values(file.size)) {
             const auto &peer = inventory.files.at(index);
             if (job.stopped())
                 return QVector<copy_evidence>(documents.size());
             if (peer.original.identity == copy.original.identity) {
-                incomplete = true;
+                copy.partial = true;
                 continue;
             }
             if (fingerprint.isEmpty()) {
                 fingerprint = archive::storage::digest(file.path, copy.original, job);
                 if (fingerprint.isEmpty()) {
-                    incomplete = true;
+                    copy.partial = true;
                     break;
                 }
             }
@@ -956,13 +963,13 @@ QVector<document_review::copy_evidence> document_review::check_copies(const QVec
                 cache.insert(index, archive::storage::digest(peer.path, peer.original, job));
             const auto digest = cache.value(index);
             if (digest.isEmpty()) {
-                incomplete = true;
+                copy.partial = true;
                 continue;
             }
             if (digest != fingerprint)
                 continue;
             if (!archive::storage::identical(file.path, copy.original, peer.path, peer.original, job)) {
-                incomplete = true;
+                copy.partial = true;
                 continue;
             }
             copy.peer = peer.path;
@@ -971,7 +978,7 @@ QVector<document_review::copy_evidence> document_review::check_copies(const QVec
             copy.state = copy_status::exact;
             break;
         }
-        if (copy.state != copy_status::exact && !incomplete)
+        if (copy.state != copy_status::exact && !copy.partial)
             copy.state = copy_status::not_found;
         copy.checked = QDateTime::currentDateTimeUtc();
         if (!unchanged_document(file))

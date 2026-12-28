@@ -112,14 +112,43 @@ sqlite3_int64 foradeck::ensure_launch_configuration(sqlite3 *const connection, c
     create_configuration.bind(5, directory_key);
     create_configuration.bind(6, invocation);
     create_configuration.next();
-    SqliteStatement find_configuration(connection, "SELECT id FROM launch_configuration WHERE target_id=? "
-                                                   "AND invocation_key=? AND arguments=? AND working_directory_key=?;");
+    SqliteStatement find_configuration(connection, "SELECT id,path,working_directory FROM launch_configuration "
+                                                   "WHERE target_id=? AND invocation_key=? AND arguments=? "
+                                                   "AND working_directory_key=?;");
     find_configuration.bind(1, target_id);
     find_configuration.bind(2, invocation);
     find_configuration.bind(3, arguments);
     find_configuration.bind(4, directory_key);
     if (!find_configuration.next())
         throw std::runtime_error("Launch configuration was not saved");
+    const auto id = find_configuration.number(0);
+    const auto stored = effective_working_directory(find_configuration.qtext(1), find_configuration.qtext(2));
+    const auto effective_key = stored.isEmpty() ? std::string{} : path_identity(filesystem_path(stored));
+    if (effective_key == directory_key)
+        return id;
+
+    // A symlink was retargeted after this key was saved. Keep existing references and the original
+    // launch spelling, but release the obsolete key. Another configuration may already own the new key.
+    find_configuration.reset();
+    SqliteStatement rekey(connection, R"(
+        UPDATE launch_configuration SET working_directory_key =
+            CASE WHEN EXISTS(SELECT 1 FROM launch_configuration
+                             WHERE target_id=? AND invocation_key=? AND arguments=? AND working_directory_key=?)
+                 THEN 'retargeted:' || id ELSE ? END
+        WHERE id=? AND working_directory_key=?;
+    )");
+    rekey.bind(1, target_id);
+    rekey.bind(2, invocation);
+    rekey.bind(3, arguments);
+    rekey.bind(4, effective_key);
+    rekey.bind(5, effective_key);
+    rekey.bind(6, id);
+    rekey.bind(7, directory_key);
+    rekey.next();
+    create_configuration.reset();
+    create_configuration.next();
+    if (!find_configuration.next() || find_configuration.text(2) != directory)
+        throw std::runtime_error("Launch configuration changed while saving");
     return find_configuration.number(0);
 }
 

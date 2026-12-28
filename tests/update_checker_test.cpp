@@ -1,22 +1,114 @@
+#include <functional>
 #include <QBuffer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkReply>
+#include <QScopedValueRollback>
+#include <QTemporaryDir>
 #include <QtTest>
 
+#include "GithubTokenStore.h"
+#include "ProfileSettings.h"
 #include "UpdateChecker.h"
 
 // The offline checker test never invokes OS installation. Keep platform side effects outside this target.
 namespace desktop_platform {
-bool installed_for_updates() {
-    return false;
+#ifdef Q_OS_WIN
+struct installer_fixture {
+    bool launch = false;
+    bool locked = true;
+    QString path;
+    bool folder_locked = false;
+    bool file_present = true;
+    QByteArray identity = QByteArray(64, 'f');
+    QByteArray digest;
+    QStringList events;
+};
+static installer_fixture *fixture = nullptr;
+
+QByteArray update_installer_identity(QFile &installer) {
+    if (!fixture || !installer.isOpen())
+        return {};
+    fixture->path = installer.fileName();
+    fixture->events.append(installer.isWritable() ? "verified" : "rechecked");
+    return fixture->identity;
 }
-bool start_update_installer(const QString &, QString &) {
+bool remove_update_installer(const QString &path, const QByteArray &identity, const QByteArray &digest) {
+    if (!fixture)
+        return false;
+    fixture->events.append("retry");
+    if (path != fixture->path || identity.last(32) != fixture->identity.last(32))
+        return false;
+    if (fixture->file_present) {
+        if (identity != fixture->identity || digest != fixture->digest || fixture->locked)
+            return false;
+        fixture->file_present = false;
+        fixture->events.append("file removed");
+    }
+    if (fixture->folder_locked)
+        return false;
+    fixture->events.append("released");
+    return true;
+}
+#endif
+bool installed_for_updates() {
+#ifdef Q_OS_WIN
+    return fixture != nullptr;
+#else
+    return false;
+#endif
+}
+bool start_update_installer(const QString &path, QString &) {
+#ifdef Q_OS_WIN
+    if (fixture && fixture->path == path) {
+        const auto folder = QFileInfo(path).dir();
+        const auto ledger = QFileInfo(folder.absolutePath()).dir().filePath("update-cleanup.ini");
+        QSettings pending(ledger, QSettings::IniFormat);
+        pending.sync();
+        if (!QFileInfo(ledger).isFile() || pending.status() != QSettings::NoError ||
+            pending.value(folder.dirName()).toByteArray() != fixture->identity + fixture->digest)
+            return false;
+        fixture->events.append("handoff");
+        return fixture->launch;
+    }
+#else
+    Q_UNUSED(path)
+#endif
     return false;
 }
 }
 
 namespace {
+class TestCredentials final : public GithubTokenStore {
+public:
+    using GithubTokenStore::GithubTokenStore;
+    QHash<QString, QString> entries;
+    QStringList requests;
+    bool deferred = false;
+    std::function<void(bool)> finish;
+
+private:
+    void dispatch(operation action, const QString &service, const QString &key, const QString &token) override {
+        const auto address = service + "/" + key;
+        requests.append(address);
+        finish = [this, action, address, token](bool success) {
+            if (!success) {
+                complete(outcome::failure);
+            } else if (action == operation::read) {
+                complete(entries.contains(address) ? outcome::success : outcome::missing, entries.value(address));
+            } else {
+                if (action == operation::write)
+                    entries.insert(address, token);
+                else
+                    entries.remove(address);
+                complete(outcome::success);
+            }
+        };
+        if (!deferred)
+            finish(true);
+    }
+};
+
 class ReleaseReply final : public QNetworkReply {
 public:
     ReleaseReply(const QNetworkRequest &request, QObject *parent) : QNetworkReply(parent) {
@@ -71,6 +163,203 @@ QByteArray json(const QJsonArray &releases) {
 class UpdateCheckerTest : public QObject {
     Q_OBJECT
 private slots:
+#ifdef Q_OS_WIN
+    void installer_receipts_survive_locked_files_and_folders() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        ReleaseNetwork network;
+        desktop_platform::installer_fixture current;
+        QScopedValueRollback use_fixture(desktop_platform::fixture, &current);
+        const auto bytes = QByteArray("inert fixture");
+        current.digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+        const auto deliver = [&](bool success) {
+            current.launch = success;
+            current.file_present = true;
+            UpdateChecker checker(nullptr, &network, directory.path());
+            checker.cleanup_job.waitForFinished();
+            checker.installer_url = QUrl("https://example.invalid/fixture");
+            checker.installer_size = bytes.size();
+            checker.installer_digest = current.digest;
+            QSignalSpy ready(&checker, &UpdateChecker::installer_ready);
+            QVERIFY(checker.download());
+            network.requests.last()->finish(200, bytes);
+            QCOMPARE(ready.size(), 1);
+            QString error;
+            QCOMPARE(checker.launch_installer(error), success);
+            checker.cancel();
+            checker.cleanup_job.waitForFinished();
+        };
+        const auto reopen = [&] {
+            UpdateChecker checker(nullptr, &network, directory.path());
+            checker.cleanup_job.waitForFinished();
+        };
+        current.locked = false;
+        deliver(false);
+        reopen();
+        QCOMPARE(current.events,
+                 QStringList({"verified", "rechecked", "handoff", "retry", "file removed", "released"}));
+        current.events.clear();
+        current.locked = true;
+        deliver(true);
+        QCOMPARE(current.events, QStringList({"verified", "rechecked", "handoff"}));
+        reopen();
+        QCOMPARE(current.events.last(), "retry");
+        current.locked = false;
+        current.identity.fill('x');
+        reopen();
+        QCOMPARE(current.events.last(), "retry");
+        current.identity.fill('f');
+        current.folder_locked = true;
+        reopen();
+        QCOMPARE(current.events.last(), "file removed");
+        current.folder_locked = false;
+        current.identity.fill('x');
+        reopen();
+        QCOMPARE(current.events.last(), "retry");
+        current.identity.fill('f');
+        reopen();
+        QCOMPARE(current.events.last(), "released");
+        QCOMPARE(current.events.count("file removed"), 1);
+        current.events.clear();
+        reopen();
+        QVERIFY(current.events.isEmpty());
+    }
+
+    void untracked_or_replaced_download_never_starts_data() {
+        QTest::addColumn<QString>("failure");
+        for (const auto *name : {"no-cache", "invalid-cache", "replaced", "missing-id"})
+            QTest::newRow(name) << QString::fromLatin1(name);
+    }
+
+    void untracked_or_replaced_download_never_starts() {
+        QFETCH(QString, failure);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        ReleaseNetwork network;
+        desktop_platform::installer_fixture current;
+        QScopedValueRollback use_fixture(desktop_platform::fixture, &current);
+        current.launch = true;
+        current.locked = false;
+        const auto bytes = QByteArray("inert fixture");
+        current.digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+        UpdateChecker checker(nullptr, &network, directory.path());
+        checker.installer_url = QUrl("https://example.invalid/fixture");
+        checker.release_url = QUrl("https://github.com/ForaSource/Fora.Deck/releases/tag/v2.0.0");
+        checker.installer_size = bytes.size();
+        checker.installer_digest = current.digest;
+        if (failure == "no-cache")
+            checker.cleanup_file.clear();
+        if (failure == "invalid-cache")
+            checker.cleanup_file = directory.path();
+        if (failure == "missing-id")
+            current.identity.clear();
+        QSignalSpy ready(&checker, &UpdateChecker::installer_ready);
+        QVERIFY(checker.download());
+        network.requests.last()->finish(200, bytes);
+        QCOMPARE(ready.size(), 1);
+        if (failure == "replaced")
+            current.identity.fill('x');
+        QString error;
+        QVERIFY(!checker.launch_installer(error));
+        checker.cancel();
+        checker.cleanup_job.waitForFinished();
+        QVERIFY(!error.isEmpty());
+        QVERIFY(!checker.available_release_url().isEmpty());
+        QVERIFY(!current.events.contains("handoff"));
+        QCOMPARE(current.file_present, failure == "replaced" || failure == "missing-id");
+    }
+#endif
+    void copied_migration_keeps_credentials_local_data() {
+        QTest::addColumn<QString>("current");
+        QTest::addColumn<QString>("previous");
+        QTest::newRow("portable") << "data/settings.ini" << "data/settings.ini";
+        QTest::newRow("installed") << "Fora.Deck/settings.ini" << "XLibrary/settings.ini";
+        QTest::newRow("installed-nested") << "Fora.Deck/settings.ini" << "XLibrary/XLibrary/settings.ini";
+    }
+    void copied_migration_keeps_credentials_local() {
+        QFETCH(QString, current);
+        QFETCH(QString, previous);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QSettings original(directory.filePath("A/" + current), QSettings::IniFormat);
+        original.setValue(profile_settings::token_marker, true);
+        original.setValue(profile_settings::previous_token_profile, directory.filePath("A/" + previous));
+        original.sync();
+        QCOMPARE(original.status(), QSettings::NoError);
+        const auto copy = directory.filePath("B/" + current);
+        QVERIFY(QDir().mkpath(QFileInfo(copy).absolutePath()));
+        QVERIFY(QFile::copy(original.fileName(), copy));
+        QSettings moved(copy, QSettings::IniFormat);
+        QSettings migrated_from(directory.filePath("A/" + previous), QSettings::IniFormat);
+        TestCredentials first(original);
+        TestCredentials second(moved);
+        const auto old_address = "XLibrary/" + GithubTokenStore(migrated_from).credential_key();
+        const auto new_address = "Fora.Deck/" + second.credential_key();
+        QVERIFY(first.has_token());
+        QVERIFY(!second.has_token());
+        QVERIFY(first.credential_key() != second.credential_key());
+        second.entries.insert(old_address, "original");
+        QSignalSpy values(&second, &GithubTokenStore::read_finished);
+        second.read();
+        QCOMPARE(values.size(), 1);
+        QVERIFY(values.takeFirst().first().toString().isEmpty());
+        QVERIFY(second.requests.isEmpty());
+        second.save("replacement");
+        QVERIFY(second.has_token());
+        QVERIFY(!moved.contains(profile_settings::previous_token_profile));
+        second.read();
+        QCOMPARE(values.size(), 1);
+        QCOMPARE(values.takeFirst().first().toString(), QString("replacement"));
+        second.remove();
+        QVERIFY(!second.has_token());
+        QCOMPARE(second.requests, QStringList({new_address, new_address, new_address}));
+        QVERIFY(!second.entries.contains(new_address));
+        first.entries = second.entries;
+        QSignalSpy existing(&first, &GithubTokenStore::read_finished);
+        first.read();
+        QCOMPARE(first.requests, QStringList{old_address});
+        QCOMPARE(existing.size(), 1);
+        QCOMPARE(existing.takeFirst().first().toString(), QString("original"));
+    }
+    void token_change_outlives_page() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
+        QObject service;
+        TestCredentials store(settings, &service);
+        store.deferred = true;
+        const auto reopen = [&] { return GithubTokenStore::for_profile(settings, service); };
+        QSignalSpy errors(&store, &GithubTokenStore::failed);
+        {
+            QObject page;
+            auto *tokens = reopen();
+            QCOMPARE(tokens, static_cast<GithubTokenStore *>(&store));
+            connect(tokens, &GithubTokenStore::changed, &page, [] { QFAIL("Closed page received a result"); });
+            tokens->save("fixture");
+        }
+        QVERIFY(reopen()->is_busy());
+        QVERIFY(!reopen()->pending_message().isEmpty());
+        QVERIFY(GithubTokenStore::pending_changes(settings));
+        reopen()->remove();
+        QCOMPARE(store.requests.size(), 1);
+        store.finish(true);
+        QVERIFY(reopen()->has_token());
+        QVERIFY(!reopen()->is_busy());
+        QVERIFY(!GithubTokenStore::pending_changes(settings));
+        QVERIFY(reopen()->pending_message().isEmpty());
+        reopen()->remove();
+        QVERIFY(reopen()->is_busy());
+        store.finish(false);
+        QCOMPARE(errors.size(), 1);
+        QVERIFY(!reopen()->pending_message().isEmpty());
+        QCOMPARE(reopen()->pending_message(), errors.first().first().toString());
+        QVERIFY(reopen()->has_token());
+        QVERIFY(!GithubTokenStore::pending_changes(settings));
+        reopen()->remove();
+        store.finish(true);
+        QVERIFY(!reopen()->has_token());
+        QVERIFY(reopen()->pending_message().isEmpty());
+    }
     void stable_rate_limit_uses_anonymous_release_redirect() {
         QCoreApplication::setApplicationVersion("1.0.0");
         ReleaseNetwork network;
@@ -120,6 +409,7 @@ private slots:
             <entry><link rel='alternate' href='https://github.com/ForaSource/Fora.Deck/releases/tag/v1.0.0'/></entry>
         </feed>)");
         QCOMPARE(checker.available_version(), "v1.1.0-rc.11");
+        QCOMPARE(checker.response.capacity(), 0);
         QVERIFY(!checker.is_busy());
     }
     void rate_limit_never_downgrades_or_follows_untrusted_redirects() {
@@ -230,12 +520,37 @@ private slots:
         const auto result =
             UpdateChecker::select_release_page(json({release("0.7.0"), release("0.6.9")}), "0.6.0", "stable", first);
         QCOMPARE(result.release, first);
+        QCOMPARE(result.page_size, 2);
         QCOMPARE(UpdateChecker::select_release_page(json({release("0.8.0")}), "0.6.0", "stable", first)
                      .release.value("tag_name")
                      .toString(),
                  "0.8.0");
         // A previous Preview page cannot leak into a Stable selection.
         QVERIFY(UpdateChecker::select_release_page("[]", "0.6.0", "stable", release("0.9.0", true)).release.isEmpty());
+    }
+    void pagination_uses_the_wire_count_and_releases_the_response() {
+        QCoreApplication::setApplicationVersion("1.0.0");
+        ReleaseNetwork network;
+        UpdateChecker checker(nullptr, &network);
+        QSignalSpy updates(&checker, &UpdateChecker::update_available);
+        QJsonArray page;
+        for (int i = 0; i < 99; ++i)
+            page.append(release("v1.0.1"));
+        auto full = page;
+        full.append(release("v1.2.0"));
+        checker.check();
+        QCOMPARE(network.requests.size(), 1);
+        network.requests.first()->finish(200, json(full));
+        QCOMPARE(network.requests.size(), 2);
+        QVERIFY(network.requests.last()->url().query().endsWith("page=2"));
+        QCOMPARE(checker.response.capacity(), 0);
+        QVERIFY(checker.is_busy());
+        network.requests.last()->finish(200, json(page));
+        QCOMPARE(network.requests.size(), 2);
+        QCOMPARE(updates.size(), 1);
+        QCOMPARE(checker.available_version(), "v1.2.0");
+        QCOMPARE(checker.response.capacity(), 0);
+        QVERIFY(!checker.is_busy());
     }
     void drafts_with_no_publication_date_do_not_hide_published_releases() {
         const QJsonObject draft{{"draft", true}, {"published_at", QJsonValue::Null}};

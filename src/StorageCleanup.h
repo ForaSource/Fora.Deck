@@ -70,6 +70,7 @@ struct review {
     issue error = issue::none;
     qint64 root_created = 0;
     QHash<QString, QByteArray> exclusion_ids{};
+    QSet<QString> excluded_mounts{};
     bool ready() const { return root.valid() && measured.isValid() && error == issue::none; }
 };
 
@@ -96,6 +97,10 @@ selection prepare(const review &list, const QSet<int> &rows, const protections &
 outcome move_to_trash(const selection &confirmed, const protections &current, const archive::control &job = {});
 
 namespace detail {
+bool different_volume(const archive::folder &saved, const archive::folder &measured);
+bool installer_executable(const QString &name);
+issue copy_location(const review &list, const item &row, const QString &reference_mount, const QString &file_mount,
+                    archive::placement drives);
 #ifdef Q_OS_LINUX
 bool user_media_root(const QString &account, const QString &mount, const QString &reference,
                      const QByteArray &subvolume);

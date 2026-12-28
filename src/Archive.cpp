@@ -161,20 +161,21 @@ class Pictures {
     };
     std::array<QVector<sample>, 16> bins;
     const QVector<entry> &files;
+    storage::thumbnail_reader read;
     bool indexed = false;
 
 public:
-    explicit Pictures(const QVector<entry> &archive) : files(archive) {}
+    Pictures(const QVector<entry> &archive, storage::thumbnail_reader reader) : files(archive), read(reader) {}
 
-    const entry *closest(const entry &item, const control &job) {
-        const auto image = thumbnail(item);
+    const entry *closest(const entry &item, const control &job, report &result) {
+        const auto image = read(item);
         if (image.isNull())
             return nullptr;
         if (!indexed) {
             for (const auto &file : files) {
                 if (job.stopped())
                     return nullptr;
-                auto cells = thumbnail(file);
+                auto cells = read(file);
                 if (!cells.isNull())
                     bins[brightness(cells) / 16].append({&file, std::move(cells)});
             }
@@ -187,6 +188,11 @@ public:
             for (const auto &candidate : std::as_const(bins[i])) {
                 if (job.stopped())
                     return nullptr;
+                if (result.picture_comparisons >= storage::max_picture_comparisons) {
+                    result.pictures_limited = true;
+                    return match;
+                }
+                ++result.picture_comparisons;
                 int distance = 0;
                 const auto *pixels = candidate.cells.constBits();
                 for (int j = 0; j < 256 && distance < best; ++j)
@@ -279,12 +285,16 @@ QString reference_folder(const QSettings &settings) {
 }
 
 folder reference_location(const QSettings &settings) {
+    return storage::read_reference(settings, nullptr);
+}
+
+folder storage::read_reference(const QSettings &settings, const QStringList *folders) {
     folder result{reference_folder(settings), settings.value("archive/volume").toString(),
                   settings.value("archive/identity").toByteArray(), settings.value("archive/createdNs").toLongLong()};
     if (result.valid() && !settings.contains("archive/createdNs")) {
         result.legacy_check_ms = settings.value("archive/checkedBefore").toLongLong();
         if (!result.legacy_check_ms)
-            result.legacy_check_ms = storage::first_reference_check(settings);
+            result.legacy_check_ms = first_reference_check(settings, folders ? *folders : important_folders(settings));
     }
     return result;
 }
@@ -391,6 +401,17 @@ void storage::finish(report &result, const control &job) {
     }
 }
 
+void storage::match_pictures(report &result, const QVector<entry> &files, const control &job, thumbnail_reader read) {
+    Pictures pictures(files, read);
+    for (auto &item : result.entries) {
+        if (job.stopped() || result.pictures_limited)
+            break;
+        if (item.state == status::missing)
+            if (const auto *picture = pictures.closest(item, job, result))
+                set_match(item, *picture, status::similar);
+    }
+}
+
 report compare(const folder &source, const folder &target, bool similar_pictures, const control &job,
                const check_summary &history, bool selected_album) {
     report result;
@@ -435,8 +456,6 @@ report compare(const folder &source, const folder &target, bool similar_pictures
         }
         candidates[file.digest].append(&file);
     }
-    Pictures pictures(library.files);
-    const ExistingYears years(target, library.directories);
     for (auto &item : result.entries) {
         if (job.stopped())
             break;
@@ -468,9 +487,16 @@ report compare(const folder &source, const folder &target, bool similar_pictures
                 "Fora.Deck", "Destination already exists or is blocked. Nothing will be replaced.");
             continue;
         }
-        if (similar_pictures)
-            if (const auto *picture = pictures.closest(item, job))
-                set_match(item, *picture, status::similar);
+    }
+    // Finish the exact comparisons independently of the optional visual search budget.
+    if (similar_pictures && !job.stopped())
+        storage::match_pictures(result, library.files, job, thumbnail);
+    const ExistingYears years(target, library.directories);
+    for (auto &item : result.entries) {
+        if (job.stopped())
+            break;
+        if (item.state != status::missing && item.state != status::similar)
+            continue;
         if (item.state == status::missing)
             if (const auto *edition = editions.value(edition_key(item.path)))
                 set_match(item, *edition, status::edition);

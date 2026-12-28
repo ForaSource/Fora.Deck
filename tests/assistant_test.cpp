@@ -10,6 +10,7 @@
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
+#include <QTabBar>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextEdit>
@@ -26,9 +27,13 @@
 #include "Database.h"
 #include "desktop_fixture.h"
 #include "DesktopService.h"
+#include "LaunchArguments.h"
 #include "Manager.h"
 #include "PluginCatalog.h"
+#include "PluginManager.h"
+#include "PluginProtocol.h"
 #include "ProfileSettings.h"
+#include "WorkspaceCoordinator.h"
 
 namespace ai = foradeck::ai;
 namespace {
@@ -58,11 +63,16 @@ QByteArray response(const QString &provider, const QJsonObject &args, const QStr
 
 struct fixture {
     QTemporaryDir directory;
-    QString profile = directory.path();
+    QString profile = checked_fixture_path(directory);
     QString database = directory.filePath("library.db");
-    DesktopService service{nullptr, profile, database};
+    DesktopService service;
     QWidget window;
-    AiService assistant{service, window};
+    AiService assistant;
+
+    explicit fixture(desktop_environment environment = fixture_environment(),
+                     const std::function<DesktopService &(DesktopService &)> &install_monitor = {})
+        : service(nullptr, profile, database, nullptr, std::move(environment)),
+          assistant(install_monitor ? install_monitor(service) : install_fixture_monitor(service), window) {}
 
     void enable(const QStringList &grants, bool automatic = true, const QString &provider = "openai") {
         auto &settings = service.settings;
@@ -116,6 +126,7 @@ private slots:
 
     void defaults_binding_and_model_precedence() {
         QTemporaryDir dir;
+        QVERIFY(dir.isValid());
         QSettings settings(dir.filePath("a.ini"), QSettings::IniFormat);
         QVERIFY(!ai::permissions(settings, ai::channel::mcp).enabled);
         settings.setValue("ai/enabled", true);
@@ -224,6 +235,110 @@ private slots:
         QCOMPARE(f.run("undo_removal", {}, "restore", true).value("status"), "applied");
         QCOMPARE(f.service.catalog().applications.size(), 1);
         QVERIFY(QFileInfo::exists(QCoreApplication::applicationFilePath()));
+    }
+
+    void bulk_receipts_evict_details_without_replaying() {
+        fixture f;
+        QTRY_VERIFY(f.service.is_ready());
+        const auto id = f.add_fixture();
+        QVERIFY(!id.isEmpty());
+        f.enable({"apps.read", "tags.edit"});
+        const auto result = f.run("assign_tags", tags(id), "first");
+        QCOMPARE(result.value("status"), "applied");
+        QCOMPARE(result.value("items").toArray().size(), 1);
+        for (int i = 0; i < 6; ++i) {
+            auto work = std::make_shared<AiService::task>();
+            work->origin = ai::channel::mcp;
+            work->outcome = {{"status", "applied"}};
+            work->targets.fill(1, 50000);
+            f.assistant.retain_targets(work);
+            QVERIFY(f.assistant.retained_targets <= AiService::target_budget);
+        }
+        QSignalSpy changes(&f.service, &DesktopService::catalog_changed);
+        const auto old = f.run("request_status", {}, "first");
+        QCOMPARE(old.value("status"), "applied");
+        QCOMPARE(old.value("itemCount"), 1);
+        QVERIFY(old.value("itemsExpired").toBool() && !old.contains("items"));
+        QCOMPARE(f.run("assign_tags", tags(id), "first"), old);
+        QCOMPARE(changes.size(), 0);
+    }
+
+    void cancelling_the_monitor_confirmation_releases_the_next_action() {
+        std::atomic_int terminations{0};
+        const auto install = [&](DesktopService &service) -> DesktopService & {
+            const auto path = QCoreApplication::applicationFilePath();
+            auto backend = std::make_unique<FakeBackend>(workspace_desktop{});
+            backend->windows({{11, 42, 7, path, "Synthetic window", {}}});
+            monitor_environment environment;
+            environment.sample_system = [path](bool, bool) {
+                Heartbeat::system_sample sample;
+                sample.available = true;
+                sample.processes.append({{42, 7, 0, 1000000}, "Fixture", path});
+                return sample;
+            };
+            environment.can_control = [](quint32, quint64, const QString &) { return true; };
+            environment.terminate_one = [&](quint32, quint64, const QString &) {
+                ++terminations;
+                return false;
+            };
+            new SystemMonitor(service, std::move(backend), std::move(environment));
+            return service;
+        };
+        fixture f(fixture_environment(), install);
+        QTRY_VERIFY(f.service.is_ready());
+        f.enable({"processes", "window.terminate"});
+        auto &monitor = f.assistant.monitor;
+        monitor.refresh(true);
+        const auto apps = [&] { return monitor.running(0, 1, true).value("apps").toArray(); };
+        QTRY_VERIFY(!apps().isEmpty() && !apps().first().toObject().value("windows").toArray().isEmpty());
+        const auto id = apps().first().toObject().value("windows").toArray().first().toObject().value("window_id");
+        for (const QString &request : QStringList{"first", "second"}) {
+            int replies = 0;
+            QJsonObject outcome;
+            f.assistant.request(ai::channel::mcp, "foradeck_terminate_window",
+                                {{"windowId", id}, {"requestId", request}}, [&](auto response) {
+                                    ++replies;
+                                    outcome = response;
+                                });
+            auto *dialog = f.window.findChild<QDialog *>("monitor_confirm_termination");
+            QVERIFY(dialog && dialog->isVisible());
+            QVERIFY(!monitor.cancel_action(std::make_shared<std::atomic_bool>(true)));
+            QCOMPARE(f.run("cancel_request", {}, request).value("status"), "cancelled");
+            QCOMPARE(outcome.value("status"), "cancelled");
+            QTRY_VERIFY(!f.window.findChild<QDialog *>("monitor_confirm_termination"));
+            QCOMPARE(replies, 1);
+        }
+        QCOMPARE(terminations.load(), 0);
+    }
+
+    void history_settings_are_applied_only_after_a_durable_write_data() {
+        QTest::addColumn<int>("before");
+        QTest::newRow("start") << 0;
+        QTest::newRow("stop") << 60;
+    }
+
+    void history_settings_are_applied_only_after_a_durable_write() {
+        QFETCH(int, before);
+        fixture f;
+        QTRY_VERIFY(f.service.is_ready());
+        f.enable({"settings.edit"});
+        auto &monitor = f.assistant.monitor;
+        QVERIFY(monitor.set_history_minutes(before));
+        if (before)
+            QTRY_VERIFY(monitor.history(0, 1).value("total").toInt() > 0);
+        const auto saved = f.directory.filePath("original.ini");
+        const auto path = f.service.settings.fileName();
+        QVERIFY(QFile::rename(path, saved));
+        QVERIFY(QDir().mkdir(path));
+        const QJsonObject args{{"values", QJsonObject{{"historyMinutes", 60 - before}}}};
+        QCOMPARE(f.run("set_settings", args, "error").value("code"), "store_error");
+        QCOMPARE(monitor.summary().value("history_minutes"), before);
+        QCOMPARE(monitor.history(0, 1).value("total").toInt() > 0, before > 0);
+        QCOMPARE(f.service.settings.value("monitoring/history_minutes").toInt(), before);
+        QVERIFY(QDir().rmdir(path));
+        QVERIFY(QFile::rename(saved, path));
+        QCOMPARE(f.run("set_settings", args, "retry").value("status"), "applied");
+        QCOMPARE(monitor.summary().value("history_minutes"), 60 - before);
     }
 
     void manual_cancel_revoke_and_settings_boundary() {
@@ -382,13 +497,14 @@ private slots:
         QCOMPARE(saved.value("status"), "applied");
         const auto id = saved.value("id").toString();
         QVERIFY(!id.isEmpty());
-        QCOMPARE(
-            f.run("edit_file", {{"id", id}, {"favorite", true}, {"tags", QJsonArray{"Work"}}}, "edit").value("status"),
-            "applied");
+        QCOMPARE(f.run("edit_file", {{"id", id}, {"favorite", true}, {"tags", QJsonArray{"Work", "WORK"}}}, "edit")
+                     .value("status"),
+                 "applied");
         const auto visible = f.run("list_files", {{"fields", QJsonArray{"tags", "path"}}});
         const auto rows = visible.value("items").toArray();
         QCOMPARE(rows.size(), 1);
         QVERIFY(rows[0].toObject().value("favorite").toBool());
+        QCOMPARE(rows[0].toObject().value("tags").toArray(), QJsonArray{"Work"});
         QVERIFY(!rows[0].toObject().contains("path"));
         QVERIFY(!encoded(visible).contains("private contents"));
         QCOMPARE(f.run("remove_file", {{"id", id}}, "remove", true).value("status"), "applied");
@@ -408,6 +524,46 @@ private slots:
         QCOMPARE(f.run("get_usage_history").value("samples").toArray().size(), 0);
         QCOMPARE(f.run("list_plugins").value("code"), "unavailable");
         QCOMPARE(f.run("install_plugin", {{"id", "test"}}, "no-market").value("code"), "unavailable");
+    }
+
+    void failed_plugin_disable_does_not_claim_success() {
+        fixture f;
+        QTRY_VERIFY(f.service.is_ready());
+        f.enable({"plugins.manage", "plugins.read"});
+        PluginManager manager(f.service, f.window);
+        foradeck::plugin_package package;
+        package.id = "test.package";
+        package.kind = foradeck::plugin_kind::native;
+        package.name = "Fixture";
+        package.digest = "test";
+        manager.packages = {package};
+        manager.attempted_native.insert(package.id);
+        const auto key = manager.setting_key(package, "enabled");
+        QVERIFY(
+            manager.save_approvals({{key, true}, {manager.setting_key(package, "digest"), package.digest.toHex()}}));
+        manager.allow_approval_write = [] { return false; };
+        const QJsonObject args{{"id", package.id}, {"enabled", false}};
+        const auto failed = f.run("set_plugin", args, "failed", true);
+        QCOMPARE(failed.value("code"), "store_error");
+        QVERIFY(!failed.contains("status"));
+        QCOMPARE(failed.value("saved"), false);
+        const auto snapshot = f.directory.filePath("durable.ini");
+        QVERIFY(QFile::copy(manager.approvals.fileName(), snapshot));
+        QVERIFY(QSettings(snapshot, QSettings::IniFormat).value(key).toBool());
+        manager.allow_approval_write = {};
+        const auto saved = f.run("set_plugin", args, "retry", true);
+        QCOMPARE(saved.value("status"), "restart_required");
+        QCOMPARE(saved.value("saved"), true);
+    }
+
+    void usage_does_not_disclose_history_or_launches() {
+        const QJsonObject expected{{"available", true},   {"timestamp_ms", 42},        {"cpu_percent", 0.1},
+                                   {"memory_bytes", 100}, {"total_memory_bytes", 200}, {"process_count", 3},
+                                   {"gap", false}};
+        auto snapshot = expected;
+        snapshot.insert("history_minutes", 60);
+        snapshot.insert("launches", QJsonArray{"workspace"});
+        QCOMPARE(AiService::usage_summary(snapshot), expected);
     }
 
     void event_limits_and_gaps() {
@@ -521,8 +677,39 @@ private slots:
         }
     }
 
+    void bulk_tag_preflight_accounts_for_provider_escaping() {
+        const ai::policy policy{true, false, {"apps.read", "tags.edit"}};
+        QJsonArray rows, ids;
+        const auto preflight = [&](const QString &provider) {
+            ai::payload_error error = ai::payload_error::invalid;
+            ai::cloud_payload(provider, fixture_model, "Suggest tags", {{"applications", rows}}, {tag_tool}, policy,
+                              &error);
+            return error;
+        };
+        const auto answer = [&](const QString &provider) {
+            return response(provider, {{"ids", ids}, {"tags", QJsonArray{"Tools"}}});
+        };
+        constexpr auto max_openai = (plugin_protocol::max_request_size - 4096 - 1) / 11;
+        for (int i = 0; i < 50000; ++i) {
+            const auto id = QString::number(100000 + i);
+            ids.append(id);
+            rows.append(QJsonObject{{"id", id}, {"name", "Editor"}});
+            if (rows.size() == max_openai) {
+                QCOMPARE(preflight("openai"), ai::payload_error::none);
+                QVERIFY(ai::parse_answer("openai", answer("openai"), {tag_tool}, policy));
+            } else if (rows.size() == max_openai + 1) {
+                QCOMPARE(preflight("openai"), ai::payload_error::input_too_large);
+            }
+        }
+        QCOMPARE(preflight("openai"), ai::payload_error::input_too_large);
+        QVERIFY(answer("openai").size() > plugin_protocol::max_request_size);
+        QCOMPARE(preflight("anthropic"), ai::payload_error::none);
+        QVERIFY(ai::parse_answer("anthropic", answer("anthropic"), {tag_tool}, policy));
+    }
+
     void cloud_sends_and_tags_the_entire_selection() {
         QTemporaryDir directory;
+        QVERIFY(directory.isValid());
         const auto path = directory.filePath("catalog.db");
         QVector<app_record> apps;
         for (auto i = 1; i <= 201; ++i) {
@@ -533,7 +720,8 @@ private slots:
             apps.append(app);
         }
         QCOMPARE(Database(path).import_records(apps).added, 201);
-        DesktopService service(nullptr, directory.path(), path);
+        DesktopService service(nullptr, checked_fixture_path(directory), path, nullptr, fixture_environment());
+        install_fixture_monitor(service);
         QWidget window;
         AiService assistant(service, window);
         QTRY_VERIFY(service.is_ready());
@@ -862,6 +1050,128 @@ private slots:
         QCOMPARE(f.run("scenario_status").value("outcome").toInt(), static_cast<int>(operation_state::cancelled));
     }
 
+    void delayed_scenario_stops_after_plugin_changes_its_target() {
+        for (const auto &field : QStringList{"path", "arguments", "defaultLaunchProfile"}) {
+            std::atomic_int launches = 0;
+            auto environment = fixture_environment();
+            environment.launcher = [&](const app_record &, Application::launch_mode) {
+                ++launches;
+                return qint64{0};
+            };
+            fixture f(std::move(environment));
+            QTRY_VERIFY(f.service.is_ready());
+            const auto id = f.add_fixture();
+            QVERIFY(!id.isEmpty());
+            QVERIFY(f.service.save_scenario({0, "Delayed", {{id.toLongLong(), 60000, true, {}}}}));
+            QTRY_VERIFY(!f.service.saving_catalog() && f.service.catalog().scenarios.size() == 1);
+            const auto scenario = f.service.catalog().scenarios.first().id;
+            f.service.run_scenario(scenario);
+            QTRY_COMPARE(f.service.scenario_run_id(), scenario);
+            QCOMPARE(f.service.step_states.value(0), "delaying");
+
+            // A changed target must resolve successfully before the editor can commit the new path.
+            const auto value = field == "path"        ? QString::fromUtf8(FORADECK_BINARY)
+                               : field == "arguments" ? QStringLiteral("--changed")
+                                                      : QStringLiteral("configured");
+            PluginCatalog plugin(f.service, &f.window);
+            const auto result = std::make_shared<QJsonObject>();
+            plugin.call(
+                "catalog.applications.proposeUpdate", {{"target", id}, {"patch", QJsonObject{{field, value}}}},
+                {"catalog.applications.read", "catalog.applications.edit", "catalog.applications.changeTargets"},
+                std::make_shared<std::atomic_bool>(true), [result](const auto &data) { *result = data; });
+            auto *approval = f.window.findChild<QDialog *>();
+            QVERIFY(approval);
+            approval->accept();
+            QTRY_COMPARE(result->value("result").toObject().value("status"), "applied");
+            if (f.service.scenario_timer.isActive())
+                f.service.scenario_timer.start(0);
+            QTRY_VERIFY(!f.service.is_scenario_active());
+            QCOMPARE(launches.load(), 0);
+            QCOMPARE(f.service.catalog().applications.first().launch_count, 0);
+        }
+    }
+
+    void review_distinguishes_names_and_preserves_repeated_urls() {
+        const QJsonArray targets{QJsonObject{{"id", "3"}, {"name", "Editor"}},
+                                 QJsonObject{{"id", "8"}, {"name", "Editor"}}};
+        const auto url = QStringLiteral("https://example.invalid/review");
+        const QJsonArray external{QJsonObject{{"urls", QJsonArray{url, url}}}};
+        const auto summary = ai_review::summary({{"targets", targets}, {"externalResources", external}});
+        QVERIFY(summary.contains("Targets: 4"));
+        QVERIFY(summary.contains("Editor · #3") && summary.contains("Editor · #8"));
+        QCOMPARE(summary.count(url), 2);
+        const QJsonArray hidden{QJsonObject{{"id", "42"}, {"name", QStringLiteral("\u200d")}}};
+        const QJsonArray wrapper{QJsonObject{{"applicationId", "42"}, {"urls", QJsonArray{url}}}};
+        const auto fallback = ai_review::summary({{"targets", hidden}, {"externalResources", wrapper}});
+        QCOMPARE(fallback.count("#42"), 1);
+        QVERIFY(fallback.contains("Targets: 2") && fallback.contains(url));
+    }
+
+    void browser_set_consent_matches_workspace_launch_data() {
+        QTest::addColumn<QString>("card");
+        QTest::addColumn<bool>("private_window");
+        QTest::addColumn<QString>("profile");
+        QTest::newRow("normal set ignores private card") << QString("private") << false << QString{};
+        QTest::newRow("private set ignores normal card") << QString("normal") << true << QString{};
+        QTest::newRow("explicit set profile") << QString("private") << false << QString("profile:Default");
+    }
+
+    void browser_set_consent_matches_workspace_launch() {
+        QFETCH(QString, card);
+        QFETCH(bool, private_window);
+        QFETCH(QString, profile);
+        fixture f;
+        QTRY_VERIFY(f.service.is_ready());
+        app_record browser;
+        browser.name = "Browser";
+#ifdef Q_OS_WIN
+        browser.path = f.directory.filePath("chrome.exe");
+#else
+        browser.path = f.directory.filePath("chrome");
+#endif
+        browser.default_launch_profile = card;
+        // A stored browser card is sufficient. No browser or user profile is opened.
+        browser.id = Database(f.database).save_application(browser);
+        workspace_item item;
+        item.application_id = browser.id;
+        item.reuse_existing = false;
+        item.launch_profile = profile;
+        item.browser_set = workspace_browser_set{private_window, {"https://example.invalid/test"}};
+        f.service.save_workspace({0, "Review", {item}});
+        QTRY_VERIFY(!f.service.saving_catalog() && f.service.catalog().workspaces.size() == 1);
+        const auto space = f.service.catalog().workspaces.first();
+        QCOMPARE(f.service.catalog().applications.first().default_launch_profile, card);
+        f.enable({"workspaces.run", "launch", "urls.open"});
+        QJsonObject outcome;
+        f.assistant.request(ai::channel::mcp, "foradeck_run_workspace",
+                            {{"id", QString::number(space.id)}, {"requestId", "browser"}},
+                            [&](auto reply) { outcome = reply; });
+        auto *dialog = f.window.findChild<QDialog *>("ai_confirm");
+        QVERIFY(dialog && dialog->isVisible());
+        auto *summary = dialog->findChild<QLabel *>("action_summary");
+        auto *details = dialog->findChild<QPlainTextEdit *>("review_details");
+        auto *toggle = dialog->findChild<QPushButton *>("review_details_toggle");
+        QVERIFY(summary && details && toggle);
+        QVERIFY(summary->text().contains(private_window ? "Private window" : "Normal window"));
+        QVERIFY(summary->text().contains(profile.isEmpty() ? QString("Browser default") : profile));
+        QVERIFY(summary->text().contains(item.browser_set->urls.first()));
+        toggle->click();
+        const auto data = QJsonDocument::fromJson(details->toPlainText().toUtf8()).object();
+        const auto target = data.value("targets").toArray().at(0).toObject();
+        QCOMPARE(target.value("profile"), workspace_launch_profile(space.items.first(), browser));
+        QCOMPARE(target.value("profile"), profile);
+        QCOMPARE(target.value("privateWindow"), private_window);
+        QCOMPARE(data.value("externalResources").toArray().at(0).toObject().value("privateWindow"), private_window);
+        if (profile.isEmpty()) {
+            const auto planned = Application::with_workspace_browser_set(browser, target.value("profile").toString(),
+                                                                         *space.items.first().browser_set);
+            QCOMPARE(planned.arguments.contains("--incognito"), private_window);
+        }
+        dialog->reject();
+        QCOMPARE(outcome.value("status"), "cancelled");
+        QVERIFY(!f.service.workspace_runs().active());
+    }
+
     void hidden_profiles_and_external_workspace_consent() {
         fixture f;
         QTRY_VERIFY(f.service.is_ready());
@@ -901,6 +1211,7 @@ private slots:
         auto *summary = dialog->findChild<QLabel *>("action_summary");
         auto *toggle = dialog->findChild<QPushButton *>("review_details_toggle");
         QVERIFY(details && summary && toggle && !details->isVisible());
+        QVERIFY(details->document()->isEmpty());
         QVERIFY(summary->text().contains(page.target));
         QVERIFY(summary->text().contains("Editor"));
         QVERIFY(!summary->text().contains("executable") && !summary->text().contains("private-profile"));
@@ -914,6 +1225,7 @@ private slots:
 
     void discovery_only_reports_committed_new_ids() {
         QTemporaryDir directory;
+        QVERIFY(directory.isValid());
         Manager worker(directory.filePath("fixture.db"), std::make_shared<std::atomic<quint64>>(0));
         worker.initialize(1);
         QVERIFY(worker.store);
@@ -947,6 +1259,43 @@ private slots:
         QCOMPARE(ids.count(), 0);
     }
 
+    void request_preview_is_loaded_only_when_visible() {
+        fixture f;
+        QTRY_VERIFY(f.service.is_ready());
+        f.enable({"apps.read"});
+        auto &cloud = f.assistant.cloud();
+        cloud.sent = QByteArray(256 * 1024, 'x');
+        ++cloud.sent_revision;
+        ui_context context;
+        context.service = &f.service;
+        context.settings = &f.service.settings;
+        context.window = &f.window;
+        std::unique_ptr<QWidget> page(AiService::dialog(context, nullptr));
+        auto *payload = page->findChild<QPlainTextEdit *>("ai_payload");
+        auto *toggle = page->findChild<QPushButton *>("ai_show_payload");
+        auto *tabs = page->findChild<QTabBar *>("application_options_tabs");
+        auto *key = page->findChild<QLineEdit *>("ai_key");
+        QVERIFY(payload && toggle && tabs && key);
+        QVERIFY(payload->document()->isEmpty());
+        tabs->setCurrentIndex(tabs->count() - 1);
+        QVERIFY(payload->document()->isEmpty());
+        toggle->click();
+        QCOMPARE(payload->toPlainText().size(), cloud.sent.size());
+        QSignalSpy changes(payload, &QPlainTextEdit::textChanged);
+        key->setText("test");
+        QCOMPARE(changes.size(), 0);
+        tabs->setCurrentIndex(0);
+        QVERIFY(payload->document()->isEmpty());
+        cloud.sent = "updated";
+        ++cloud.sent_revision;
+        emit cloud.changed();
+        QVERIFY(payload->document()->isEmpty());
+        tabs->setCurrentIndex(tabs->count() - 1);
+        QCOMPARE(payload->toPlainText(), "updated");
+        toggle->click();
+        QVERIFY(payload->document()->isEmpty());
+    }
+
     void settings_controls_expose_all_grants() {
         fixture f;
         QTRY_VERIFY(f.service.is_ready());
@@ -974,6 +1323,10 @@ private slots:
             keys.insert(grant);
             QCOMPARE(item->checkState(1), Qt::Unchecked);
             QCOMPARE(item->checkState(2), Qt::Unchecked);
+            if (grant == "scenarios.edit") {
+                QVERIFY(item->data(1, Qt::CheckStateRole).isValid());
+                QVERIFY(!item->data(2, Qt::CheckStateRole).isValid());
+            }
             if (grant == "reports")
                 item->setCheckState(1, Qt::Checked);
         }
@@ -993,8 +1346,59 @@ private slots:
         QVERIFY(!f.service.settings.value("ai/enabled").toBool());
     }
 
-    void connected_stdio_launch_is_not_replayed() {
+    void disabled_access_survives_write_failure_and_retry() {
         fixture f;
+        QTRY_VERIFY(f.service.is_ready());
+        f.enable({"apps.read"});
+        auto &settings = f.service.settings;
+        settings.sync();
+        QCOMPARE(settings.status(), QSettings::NoError);
+        ui_context context;
+        context.service = &f.service;
+        context.settings = &settings;
+        context.window = &f.window;
+        std::unique_ptr<QWidget> page(AiService::dialog(context, nullptr));
+        auto *master = page->findChild<QCheckBox *>("ai_enabled");
+        QVERIFY(master && master->isChecked());
+        const auto path = settings.fileName();
+        const auto saved = f.directory.filePath("saved.ini");
+        QVERIFY(QFile::rename(path, saved));
+        QVERIFY(QDir().mkdir(path));
+        master->click();
+        QVERIFY(f.assistant.endpoint().isEmpty());
+        QVERIFY(!ai::permissions(settings, ai::channel::mcp).enabled);
+        QVERIFY(!ai::permissions(settings, ai::channel::cloud).enabled);
+        QVERIFY(QSettings(saved, QSettings::IniFormat).value("ai/enabled").toBool());
+        page.reset(AiService::dialog(context, nullptr));
+        master = page->findChild<QCheckBox *>("ai_enabled");
+        auto *retry = page->findChild<QPushButton *>("ai_apply");
+        auto *warning = page->findChild<QLabel *>("ai_status");
+        QVERIFY(master && !master->isChecked());
+        QVERIFY(retry && !retry->isHidden() && retry->isEnabled());
+        QVERIFY(warning && !warning->isHidden() && warning->text().contains("restart"));
+        QVERIFY(QDir().rmdir(path));
+        QVERIFY(QFile::rename(saved, path));
+        retry->click();
+        QVERIFY(retry->isHidden() && warning->isHidden());
+        // Open a separate copy to avoid consulting QSettings' shared in-process cache.
+        const auto verified = f.directory.filePath("verified.ini");
+        QVERIFY(QFile::copy(path, verified));
+        QSettings reopened(verified, QSettings::IniFormat);
+        QVERIFY(!reopened.value("ai/enabled", true).toBool());
+        QCOMPARE(reopened.value("ai/cloud_grants").toStringList(), QStringList{"apps.read"});
+    }
+
+    void connected_stdio_launch_is_not_replayed() {
+        std::atomic_int launches{0};
+        QString received;
+        auto desktop = fixture_environment();
+        desktop.launcher = [&](const app_record &record, Application::launch_mode) {
+            if (launches.load() == 0)
+                received = record.arguments;
+            ++launches;
+            return qint64{123};
+        };
+        fixture f(std::move(desktop));
         QTRY_VERIFY(f.service.is_ready());
         f.enable({"apps.read", "apps.add", "targets.edit", "tags.edit", "launch", "launch.arguments", "reports"});
         QVERIFY(!f.assistant.endpoint().isEmpty());
@@ -1064,12 +1468,16 @@ private slots:
         QCOMPARE(launched.value("status"), "accepted");
         QVERIFY(launched.value("ready").isNull());
         QCOMPARE(call("launch", launch), launched);
-        const auto path = f.directory.filePath("received.jsonl");
-        QTRY_VERIFY(QFileInfo(path).size() > 0);
-        QFile file(path);
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        QCOMPARE(QJsonDocument::fromJson(file.readLine()).array(), arguments);
-        QVERIFY(file.atEnd());
+        QCOMPARE(launches.load(), 1);
+        const auto expected =
+            QStringLiteral("\"--assistant-fixture\" \"Проект с пробелами\" \"a\\\"b\" \"\" \"trailing\\\\\"");
+        QCOMPARE(received, expected);
+#ifdef Q_OS_LINUX
+        QJsonArray parsed;
+        for (const auto &part : foradeck::split_launch_arguments(received.toStdString()))
+            parsed.append(QString::fromStdString(part));
+        QCOMPARE(parsed, arguments);
+#endif
         QTRY_COMPARE(f.service.catalog().applications.first().launch_count, 1);
         QCOMPARE(f.service.catalog().applications.first().arguments, "--saved");
         QCOMPARE(f.service.catalog().applications.first().tags, QStringList{"Tools"});
@@ -1083,18 +1491,5 @@ private slots:
     }
 };
 
-int main(int argc, char **argv) {
-    QApplication application(argc, argv);
-    if (QCoreApplication::arguments().value(1) == "--assistant-fixture") {
-        QFile output("received.jsonl");
-        if (!output.open(QIODevice::Append))
-            return 2;
-        output.write(QJsonDocument(QJsonArray::fromStringList(QCoreApplication::arguments().mid(1)))
-                         .toJson(QJsonDocument::Compact) +
-                     '\n');
-        return 0;
-    }
-    AssistantTest test;
-    return QTest::qExec(&test, argc, argv);
-}
+QTEST_MAIN(AssistantTest)
 #include "assistant_test.moc"

@@ -7,7 +7,7 @@
 
 // Some headless font backends turn QPdfWriter text into outlines. Use the same searchable
 // text layer and page boundaries on all platforms, including Windows without installed fonts.
-inline QByteArray search_test_pdf() {
+inline QByteArray search_test_pdf(const char *cover = "(Cover) Tj") {
     QByteArray pdf = "%PDF-1.4\n";
     QByteArray offsets = "0000000000 65535 f \n";
     int number = 1;
@@ -19,7 +19,7 @@ inline QByteArray search_test_pdf() {
     object("<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R] /Count 3 /MediaBox [0 0 595 842] "
            "/Resources << /Font << /F1 3 0 R >> >> >>");
     object("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
-    for (const QByteArray text : {"(Cover) Tj", "(Red orchard) Tj", "(Green orchard) Tj 0 -60 Td (Lemon orchard) Tj"}) {
+    for (const QByteArray text : {cover, "(Red orchard) Tj", "(Green orchard) Tj 0 -60 Td (Lemon orchard) Tj"}) {
         object("<< /Type /Page /Parent 2 0 R /Contents " + QByteArray::number(number + 1) + " 0 R >>");
         const auto stream = "BT /F1 16 Tf 48 746 Td " + text + " ET\n";
         object("<< /Length " + QByteArray::number(stream.size()) + " >>\nstream\n" + stream + "endstream");

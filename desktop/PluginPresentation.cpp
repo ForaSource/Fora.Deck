@@ -10,6 +10,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QEvent>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHash>
@@ -74,13 +75,18 @@ bool protected_widget(const QWidget &widget) {
     return widget.property(protected_property).toBool() || qobject_cast<const QFileDialog *>(&widget);
 }
 
-bool protected_subtree(const QWidget *widget) {
-    while (widget) {
-        if (protected_widget(*widget))
-            return true;
-        widget = widget->parentWidget();
-    }
-    return false;
+void refresh_accent_icon(QLabel *label) {
+    const auto name = label->property("accent_icon").toString();
+    if (name.isEmpty())
+        return;
+    const auto size = label->pixmap().deviceIndependentSize().toSize();
+    if (size.isEmpty())
+        return;
+    const bool trusted = PluginPresentation::protected_subtree(label);
+    const QColor accent(PluginPresentation::widget_palette(*label).value("accent").toString());
+    const auto color = !trusted && accent.isValid() ? accent : qApp->palette().color(QPalette::Link);
+    const auto state = trusted ? appearance::icon_state::builtin : appearance::icon_state::normal;
+    label->setPixmap(appearance::icon(name, color, state).pixmap(size));
 }
 
 QString popup_surface(const QWidget &window) {
@@ -346,6 +352,7 @@ struct RegionScope {
     QJsonObject active_theme;
     QString original_style;
     QString applied_style;
+    QString chevron;
     bool automatic = false;
 };
 
@@ -563,6 +570,19 @@ struct PluginPresentation::State {
     bool filtering = false;
     bool refreshing = false;
     std::unique_ptr<QTemporaryDir> theme_assets;
+    QSet<QString> chevrons;
+
+    void prune_chevrons() {
+        if (chevrons.isEmpty())
+            return;
+        // A popup can still reference a color that the main window has stopped using.
+        auto unused = chevrons;
+        for (const auto &scope : std::as_const(scopes))
+            unused.remove(scope.chevron);
+        for (const auto &path : std::as_const(unused))
+            if (QFile::remove(path) || !QFileInfo::exists(path))
+                chevrons.remove(path);
+    }
 
     QString combo_chevron(const QJsonObject &theme) {
         const QColor color(theme.value("palette").toObject().value("text").toString());
@@ -572,7 +592,10 @@ struct PluginPresentation::State {
             theme_assets = std::make_unique<QTemporaryDir>(QDir::temp().filePath("foradeck-theme-XXXXXX"));
         if (!theme_assets->isValid())
             return {};
-        const auto path = theme_assets->filePath(color.name().mid(1) + "-chevron.png");
+        const auto path = QDir::fromNativeSeparators(theme_assets->filePath(color.name().mid(1) + "-chevron.png"));
+        // QSS image URLs resolve as local filenames, including under Windows.
+        if (path.contains('"') || path.contains('\n') || path.contains('\r') || path.contains(QChar(0x5c)))
+            return {};
         if (!QFileInfo::exists(path)) {
             QImage arrow(24, 16, QImage::Format_ARGB32_Premultiplied);
             arrow.fill(Qt::transparent);
@@ -585,12 +608,8 @@ struct PluginPresentation::State {
             if (!arrow.save(path))
                 return {};
         }
-        // QSS image URLs resolve as local filenames, including under Windows.
-        const auto local_path = QDir::fromNativeSeparators(path);
-        return local_path.contains('"') || local_path.contains('\n') || local_path.contains('\r') ||
-                       local_path.contains(QChar(0x5c))
-                   ? QString{}
-                   : local_path;
+        chevrons.insert(path);
+        return path;
     }
 
     bool owns(QWidget *widget) const {
@@ -637,9 +656,9 @@ struct PluginPresentation::State {
                 view->viewport()->update();
             }
         }
-        if (view || widget->property("appearance_icon").isValid() || widget->property("navigation").toBool() ||
-            widget->property("plugin_painted_control").toBool() || widget->objectName() == "file_drop_zone" ||
-            widget->objectName() == "inspector_favorite") {
+        if (view || widget->property("appearance_icon").isValid() || widget->property("accent_icon").isValid() ||
+            widget->property("navigation").toBool() || widget->property("plugin_painted_control").toBool() ||
+            widget->objectName() == "file_drop_zone" || widget->objectName() == "inspector_favorite") {
             const auto value = palette.isEmpty() ? QVariant{} : QVariant::fromValue(palette);
             if (widget->property(palette_property) != value) {
                 widget->setProperty(palette_property, value);
@@ -682,16 +701,8 @@ struct PluginPresentation::State {
                 button->setProperty("foradeckOriginalIcon", {});
             }
         }
-        if (auto *label = qobject_cast<QLabel *>(widget); label && label->property("accent_icon").isValid()) {
-            const auto icon_name = label->property("accent_icon").toString();
-            const auto size = label->pixmap().deviceIndependentSize().toSize();
-            if (!size.isEmpty()) {
-                const QColor accent(palette.value("accent").toString());
-                label->setPixmap(
-                    appearance::icon(icon_name, accent.isValid() ? accent : qApp->palette().color(QPalette::Link))
-                        .pixmap(size));
-            }
-        }
+        if (auto *label = qobject_cast<QLabel *>(widget))
+            refresh_accent_icon(label);
         if (auto *notice = qobject_cast<NotificationBanner *>(widget))
             notice->set_theme_text(QColor(palette.value("text").toString()));
     }
@@ -957,6 +968,20 @@ QJsonObject PluginPresentation::widget_palette(const QWidget &widget) {
     return widget.property(palette_property).toJsonObject();
 }
 
+bool PluginPresentation::protected_subtree(const QWidget *widget) {
+    while (widget) {
+        if (protected_widget(*widget))
+            return true;
+        widget = widget->parentWidget();
+    }
+    return false;
+}
+
+void PluginPresentation::refresh_accent_icons(QWidget *root) {
+    for (auto *label : root->findChildren<QLabel *>())
+        refresh_accent_icon(label);
+}
+
 QMap<QString, PluginPresentation::Page> PluginPresentation::pages() const {
     QMap<QString, Page> result;
     for (auto it = state->panels.constBegin(); it != state->panels.constEnd(); ++it) {
@@ -1202,7 +1227,8 @@ void PluginPresentation::apply_region(const QString &region, QWidget *widget, co
         }
         QSet<QLayoutItem *> seen;
         for (const auto &item : items) {
-            if (allowed.contains(item.id) && item.item && !scope.items.contains(item.id) && !seen.contains(item.item)) {
+            if (allowed.contains(item.id) && item.item && box->indexOf(item.item) >= 0 &&
+                !scope.items.contains(item.id) && !seen.contains(item.item)) {
                 scope.items.insert(item.id, item.item);
                 seen.insert(item.item);
             }
@@ -1219,7 +1245,11 @@ void PluginPresentation::register_root(QWidget *widget, const QString &region, c
     scope.id = QString::number(++state->next_id);
     scope.automatic = automatic;
     state->scopes.insert(widget, std::move(scope));
-    connect(widget, &QObject::destroyed, this, [this, widget] { state->scopes.remove(widget); });
+    connect(widget, &QObject::destroyed, this, [this, widget] {
+        state->scopes.remove(widget);
+        if (!state->refreshing)
+            state->prune_chevrons();
+    });
 }
 
 void PluginPresentation::watch_popup(QWidget *widget) {
@@ -1313,15 +1343,17 @@ void PluginPresentation::refresh_theme(QWidget *widget) {
         state->update_widget_theme(child);
         pending.append(child->findChildren<QWidget *>(QString{}, Qt::FindDirectChildrenOnly));
     }
+    scope.chevron = state->combo_chevron(theme);
     if (theme.isEmpty()) {
         widget->setStyleSheet(scope.original_style);
         scope.original_style.clear();
         scope.applied_style.clear();
     } else {
-        scope.applied_style =
-            scope.original_style + '\n' + theme_style(theme, scope.id, scope.region, state->combo_chevron(theme));
+        scope.applied_style = scope.original_style + '\n' + theme_style(theme, scope.id, scope.region, scope.chevron);
         widget->setStyleSheet(scope.applied_style);
     }
+    if (!state->refreshing)
+        state->prune_chevrons();
     if (scope.region == "tooltips")
         widget->adjustSize();
 }
@@ -1345,6 +1377,7 @@ void PluginPresentation::refresh() {
         refresh_layout(scope.value(), state->layouts.value(scope->region).value(owner));
         refresh_theme(widget);
     }
+    state->prune_chevrons();
     if (theme.isEmpty() && state->filtering && qApp) {
         qApp->removeEventFilter(this);
         state->filtering = false;

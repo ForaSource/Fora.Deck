@@ -400,6 +400,7 @@ private slots:
             auto *note = dialog->findChild<QLabel *>("archive_confirmation_note");
             auto *destination = dialog->findChild<QLineEdit *>("archive_confirmation_destination");
             QVERIFY(note && destination && destination->isReadOnly());
+            QCOMPARE(note->text().contains("Family photos"), description->text() == "Family photos");
             QVERIFY(destination->text().contains(QDir::toNativeSeparators(target_field->text())));
             verify_table_navigation(review);
             QTRY_VERIFY(note->height() >= note->heightForWidth(note->width()));
@@ -468,6 +469,21 @@ private slots:
         approve();
         QVERIFY(archive::same_content(output + relative, target + "/Files" + relative));
         QVERIFY(!QFileInfo::exists(output + "/private"));
+
+        back->click();
+        QVERIFY(choose_task(page, "backup"));
+        QVERIFY(description->text().isEmpty());
+        QTemporaryDir next(directory.filePath("another-XXXXXX"));
+        QVERIFY(next.isValid());
+        source_field->setEditText(output);
+        target_field->setText(next.path());
+        consent->click();
+        check->click();
+        QTRY_COMPARE(table->model()->rowCount(), 1);
+        approve();
+        const auto second = archive::verify_backup(archive::inspect_folder(next.path()));
+        QVERIFY(second.ready());
+        QVERIFY(second.description.isEmpty());
     }
 
     void recover_selected_saved_links_without_originals() {

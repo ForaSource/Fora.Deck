@@ -12,6 +12,7 @@
 #include "DesktopService.h"
 #include "localization.h"
 #include "PluginProtocol.h"
+#include "ProfileSettings.h"
 #include "system_monitor.h"
 
 namespace ai = foradeck::ai;
@@ -122,6 +123,7 @@ void AiCloud::configure() {
     high_reported = false;
     scanned_ids.clear();
     sent.clear();
+    ++sent_revision;
     provider_feedback.clear();
     provider_operation = false;
     set_status({});
@@ -277,7 +279,7 @@ bool AiCloud::prepare(const QString &mode, const QString &task) {
             return reject(tr("Allow cloud access to system usage on the Access tab."));
         if (mode == "high_cpu" && !event_enabled(settings, mode))
             return false;
-        const auto usage = monitor.summary();
+        const auto usage = AiService::usage_summary(monitor.summary());
         if (!usage.value("available").toBool()) {
             monitor.refresh();
             return reject(tr("Collecting system measurements. Try again in a few seconds."));
@@ -433,8 +435,7 @@ void AiCloud::send(const QString &provider, const QString &key) {
     const auto count = requests_today(settings);
     settings.setValue("ai/day", QDate::currentDate().toString(Qt::ISODate));
     settings.setValue("ai/count", count + 1);
-    settings.sync();
-    if (settings.status() != QSettings::NoError)
+    if (!profile_settings::sync(settings))
         return fail(tr("The request counter could not be saved."));
     auto *response = network.post(request, pending->payload);
     reply = response;
@@ -443,7 +444,8 @@ void AiCloud::send(const QString &provider, const QString &key) {
         if (!pending || pending->generation != id || pending->submitted)
             return;
         pending->submitted = true;
-        sent = QString::fromUtf8(pending->payload);
+        sent = pending->payload;
+        ++sent_revision;
         set_status(tr("Request sent. Waiting for %1. This request may incur API charges.")
                        .arg(provider == "openai" ? "OpenAI" : "Claude"));
         if (pending && (pending->mode == "high_cpu" || pending->mode == "failure" || pending->mode == "new_apps"))

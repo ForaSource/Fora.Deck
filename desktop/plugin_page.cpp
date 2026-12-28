@@ -119,7 +119,7 @@ class PageMark final : public QLabel {
 
     int symbol_width() const { return shape == mark_shape::pill && !symbol.isEmpty() ? scaled(23) : 0; }
 
-    QColor ink(const QJsonObject &colors, const QColor &surface, const QColor &text) const {
+    QColor ink(const QJsonObject &colors, const QColor &surface, const QColor &text, int fill_alpha) const {
         const bool dark = foradeck::plugin_api::luminance(surface) < 0.4;
         QColor color(colors.value("accent").toString());
         if (tone == "neutral")
@@ -132,11 +132,18 @@ class PageMark final : public QLabel {
             color = QColor(dark ? "#F5CA85" : "#844D0C");
         else if (!color.isValid())
             color = qApp->palette().color(QPalette::Link);
+        const auto contrast = [&] {
+            const auto alpha = fill_alpha / 255.0f;
+            const auto backdrop = QColor::fromRgbF(surface.redF() * (1 - alpha) + color.redF() * alpha,
+                                                   surface.greenF() * (1 - alpha) + color.greenF() * alpha,
+                                                   surface.blueF() * (1 - alpha) + color.blueF() * alpha);
+            return foradeck::plugin_api::contrast(backdrop, color);
+        };
         // Blend weak accents toward the theme text instead of losing the hue on light surfaces.
-        for (int step = 0; step < 8 && foradeck::plugin_api::contrast(surface, color) < 5.5; ++step)
+        for (int step = 0; step < 8 && contrast() < 5.5; ++step)
             color = QColor::fromRgbF((3 * color.redF() + text.redF()) / 4, (3 * color.greenF() + text.greenF()) / 4,
                                      (3 * color.blueF() + text.blueF()) / 4);
-        return color;
+        return fill_alpha && contrast() < 3.0 ? text : color;
     }
 
 public:
@@ -175,13 +182,16 @@ protected:
         }
         const auto colors = PluginPresentation::widget_palette(*this);
         // A transparent label's Base role can be transparent black even on a white page.
-        const QColor surface(colors.value("surface").toString(qApp->palette().color(QPalette::Base).name()));
+        const bool notice = parentWidget()->objectName() == "plugin_notice";
+        const QColor surface(
+            colors.value(notice ? "background" : "surface").toString(qApp->palette().color(QPalette::Base).name()));
         const QColor text_color(colors.value("text").toString(qApp->palette().color(QPalette::Text).name()));
-        const auto color = ink(colors, surface, text_color);
+        const int fill_alpha = tone == "neutral" ? 18 : 32;
+        const auto color = ink(colors, surface, text_color, notice ? fill_alpha : 0);
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         QColor fill = color;
-        fill.setAlpha(tone == "neutral" ? 18 : 32);
+        fill.setAlpha(fill_alpha);
         painter.setBrush(fill);
         painter.setPen(Qt::NoPen);
         const auto radius = scaled(shape == mark_shape::tile ? 10 : 7);

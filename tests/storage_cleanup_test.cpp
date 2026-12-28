@@ -13,6 +13,7 @@
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
+#include <stdexcept>
 
 #include "appearance.h"
 #include "ArchiveStorage.h"
@@ -50,9 +51,8 @@ struct fixture {
     protections rules;
 
     fixture() {
-        QDir().mkpath(downloads);
-        QDir().mkpath(reference);
-        QDir().mkpath(bin);
+        if (!directory.isValid() || !QDir().mkpath(downloads) || !QDir().mkpath(reference) || !QDir().mkpath(bin))
+            throw std::runtime_error("Cannot create the temporary cleanup folders");
         rules.downloads = downloads;
         rules.reference = archive::inspect_folder(reference);
     }
@@ -77,6 +77,14 @@ class StorageCleanupTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void executable_names_do_not_confuse_removers_with_installers() {
+        for (const auto *name : {"Setup.exe", "Fora.Deck-Setup.exe", "AppInstaller.exe", "install-x64.exe"})
+            QVERIFY2(detail::installer_executable(name), name);
+        for (const auto *name : {"Uninstall.exe", "Uninstall-Setup.exe", "unins000.exe", "App-Uninstaller.exe",
+                                 "installed.exe", "reinstall.exe", "un-install.exe", "remove-setup.exe"})
+            QVERIFY2(!detail::installer_executable(name), name);
+    }
+
     void metadata_review_keeps_protected_files_out_and_dates_separate() {
         fixture test;
         QVERIFY(test.directory.isValid());
@@ -308,6 +316,31 @@ private slots:
         QVERIFY(QFileInfo::exists(source));
     }
 
+    void a_nested_archive_requires_a_skipped_mount_and_an_independent_drive() {
+        review list;
+        list.root = {"/", "main", "root"};
+        list.rules.reference = {"/run/media/test/disk/saved", "external", "archive"};
+        const auto mount = QStringLiteral("/run/media/test/disk");
+        item row;
+        row.file.path = "/home/test/downloads/report.pdf";
+        row.archived.path = list.rules.reference.path + "/report.pdf";
+        const auto location = [&](archive::placement drives) {
+            return detail::copy_location(list, row, mount, mount, drives);
+        };
+        QCOMPARE(location(archive::placement::different_drives), issue::outside_archive);
+        list.excluded_mounts = {"/run"};
+        QCOMPARE(location(archive::placement::different_drives), issue::none);
+        QCOMPARE(location(archive::placement::same_drive), issue::unconfirmed_drives);
+        QCOMPARE(location(archive::placement::unknown), issue::unconfirmed_drives);
+        list.excluded_mounts = {mount};
+        QCOMPARE(location(archive::placement::different_drives), issue::none);
+        QCOMPARE(detail::copy_location(list, row, mount, mount + "/other", archive::placement::different_drives),
+                 issue::outside_archive);
+        QVERIFY(!archive::storage::separate(list.root, list.rules.reference));
+        row.file.path = list.rules.reference.path + "/another.pdf";
+        QCOMPARE(location(archive::placement::different_drives), issue::outside_archive);
+    }
+
     void limited_survey_cannot_authorize_a_move() {
         fixture test;
         QVERIFY(write_file(test.installer));
@@ -515,13 +548,20 @@ private slots:
 
     void protected_directory_keeps_its_identity_data() {
         QTest::addColumn<QString>("role");
-        QTest::newRow("reference archive") << QString("reference");
-        QTest::newRow("important folder") << QString("important");
-        QTest::newRow("cleanup exclusion") << QString("excluded");
+        QTest::addColumn<bool>("new_boot");
+        QTest::newRow("reference archive") << QString("reference") << false;
+        QTest::newRow("important folder") << QString("important") << false;
+        QTest::newRow("cleanup exclusion") << QString("excluded") << false;
+#ifdef Q_OS_LINUX
+        QTest::newRow("reference after reboot") << QString("reference") << true;
+        QTest::newRow("important after reboot") << QString("important") << true;
+        QTest::newRow("excluded after reboot") << QString("excluded") << true;
+#endif
     }
 
     void protected_directory_keeps_its_identity() {
         QFETCH(QString, role);
+        QFETCH(bool, new_boot);
         fixture test;
         const auto initial = test.root + "/photos";
         const auto renamed = test.root + "/stock";
@@ -546,9 +586,31 @@ private slots:
         QVERIFY(rows.ready());
         QCOMPARE(rows.files.size(), 1);
         QCOMPARE(rows.files.constFirst().file.path, test.installer);
-        const auto confirmed = prepare(rows, {0}, test.rules);
+        auto confirmed = prepare(rows, {0}, test.rules);
         QVERIFY(confirmed.ready());
         QVERIFY(QDir().rename(initial, renamed));
+        if (new_boot) {
+            // Simulate the old profile even on a CI filesystem with an exposed UUID.
+            auto previous = original;
+            previous.volume = "session:previous-boot:646576:1234:";
+            auto current = previous;
+            current.volume = "session:current-boot:646576:1234:";
+            QVERIFY(!detail::different_volume(previous, current));
+            if (role == "reference") {
+                save(previous);
+            } else {
+                const auto key = normalized_path(initial);
+                auto locations = settings.value("archive/cleanupLocations").toMap();
+                auto binding = locations.value(key).toMap();
+                binding.insert("volume", previous.volume);
+                locations.insert(key, binding);
+                settings.setValue("archive/cleanupLocations", locations);
+                settings.sync();
+            }
+            // Even a selection built with this stale binding must be rejected before the first move.
+            confirmed.approved.rules = test.rules;
+            confirmed.approved.exclusion_ids.clear();
+        }
         int calls = 0;
         const auto stop = [&](const item &) {
             ++calls;
@@ -606,7 +668,14 @@ private slots:
         // A known offline archive on a different volume cannot have been renamed within this one.
         auto other = archive::inspect_folder(test.reference);
         QVERIFY(other.valid());
+#ifdef Q_OS_LINUX
+        other.volume = other.volume.startsWith("session:")
+                           ? other.volume.section(':', 0, 1) + ":646966666572656e74:abcd:"
+                           : QStringLiteral("uuid:00000000-0000-0000-0000-000000000001:");
+#else
         other.volume += "-other";
+#endif
+        QVERIFY(detail::different_volume(other, list.root));
         QVERIFY(QDir().rmdir(test.reference));
         archive::save_folders(settings, {renamed}, other, {});
         settings.sync();

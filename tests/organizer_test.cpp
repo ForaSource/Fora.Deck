@@ -20,6 +20,7 @@
 
 #include "Archive.h"
 #include "attachments.h"
+#include "desktop_fixture.h"
 #include "DesktopService.h"
 #include "DocumentReview.h"
 #include "MainWindow.h"
@@ -42,12 +43,13 @@ void capture(QWidget *widget, const QString &name) {
 
 struct fixture {
     QTemporaryDir directory{QDir::current().filePath("organizer-XXXXXX")};
-    const QString root = directory.filePath("chosen");
+    const QString root = checked_fixture_path(directory) + "/chosen";
     std::unique_ptr<DesktopService> service;
     std::unique_ptr<MainWindow> window;
 
     fixture() {
-        QDir().mkpath(root);
+        if (!QDir().mkpath(root))
+            throw std::runtime_error("Cannot create the temporary organizer root");
         QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
         settings.setValue("onboarding/completed", false);
         settings.setValue("appearance/animations", false);
@@ -60,12 +62,16 @@ struct fixture {
         settings.setValue("files/roots", QStringList{root});
         settings.setValue("content/enabled", false);
         settings.sync();
+        if (settings.status() != QSettings::NoError)
+            throw std::runtime_error("Cannot initialize the temporary organizer profile");
     }
 
     void open() {
         window.reset();
         service.reset();
-        service = std::make_unique<DesktopService>(nullptr, directory.path(), directory.filePath("catalog.db"));
+        service = std::make_unique<DesktopService>(nullptr, checked_fixture_path(directory),
+                                                   directory.filePath("catalog.db"), nullptr, fixture_environment());
+        install_fixture_monitor(*service);
         window = std::make_unique<MainWindow>(*service);
         window->resize(1030, 765);
         window->show();
@@ -151,6 +157,24 @@ private slots:
         QVERIFY(!changes->isVisible());
         archive_link->click();
         QCOMPARE(service.section(), "archive");
+    }
+
+    void reset_withdraws_unchecked_important_folders() {
+        fixture profile;
+        profile.open();
+        auto &service = *profile.service;
+        QTRY_VERIFY(service.is_ready() && !service.files->indexing_names() && !service.profile_busy());
+        service.settings.setValue("archive/important", QStringList{profile.root});
+        service.navigate("overview");
+        auto *checks = profile.window->findChild<QLabel *>("overview_copies");
+        QVERIFY(checks);
+        QTRY_VERIFY(checks->isVisible() && checks->text().contains(QDir::toNativeSeparators(profile.root)));
+        QVERIFY(service.reset_settings());
+        QVERIFY(service.restart_required());
+        QVERIFY(!checks->isVisible());
+        QVERIFY(checks->text().isEmpty());
+        QCoreApplication::processEvents();
+        QVERIFY(!checks->isVisible());
     }
 
     void overview_shows_thumbnails_and_reflows_without_losing_selection() {
@@ -240,6 +264,11 @@ private slots:
         QVERIFY(write_file(profile.root + "/revision-b.txt", "Договор № 119, редакция 2"));
         QVERIFY(write_file(profile.root + "/noise.txt", "Акт № 5268"));
         QVERIFY(write_file(profile.directory.filePath("outside.txt"), "Акт № 526"));
+        // A second invoice numbered 452 would be a legitimate alternative to the content-only match below.
+        for (const auto *name :
+             {"Invoice #713.txt", "Report yesterday final.txt", "Report  final.txt", "Report final.txt"})
+            QVERIFY(write_file(profile.root + '/' + name, "Document"));
+        QVERIFY(write_file(profile.directory.filePath("Invoice #713.txt"), "Outside"));
         profile.open();
         auto &service = *profile.service;
         QTRY_VERIFY(service.is_ready() && service.files->is_enabled());
@@ -248,7 +277,7 @@ private slots:
         selected.features.video = false;
         service.files->configure(file_search_mode::selected, {profile.root}, {}, selected);
         QTRY_VERIFY_WITH_TIMEOUT(!service.files->indexing_names() && !service.files->indexing_contents() &&
-                                     service.files->analysis_progress().ready == 4,
+                                     service.files->analysis_progress().ready == 8,
                                  15000);
         service.navigate("organizer");
         auto *window = profile.window.get();
@@ -297,6 +326,23 @@ private slots:
         search->click();
         QTRY_COMPARE(rows->topLevelItemCount(), 1);
         QCOMPARE(state(0), status::options);
+        input->setPlainText("Invoice #713.txt\nReport yesterday final.txt\n\"Report  final.txt\"");
+        search->click();
+        QTRY_COMPARE(rows->topLevelItemCount(), 3);
+        for (int i = 0; i < 3; ++i) {
+            QCOMPARE(state(i), status::found);
+            QCOMPARE(rows->topLevelItem(i)->childCount(), 1);
+        }
+        rows->setCurrentItem(rows->topLevelItem(2));
+        QVERIFY(evidence->text().contains("Report  final.txt"));
+        auto generation = std::make_shared<std::atomic<quint64>>(1);
+        QVector<file_match> exact;
+        QObject receiver;
+        service.files->search_exact_name(
+            "Report  final.txt", 1, &receiver, [&](quint64, QVector<file_match> hits) { exact = std::move(hits); },
+            generation, {}, 1);
+        QTRY_COMPARE(exact.size(), 1);
+        QCOMPARE(exact.constFirst().name, "Report  final.txt");
         service.files->configure(file_search_mode::off);
         QCOMPARE(rows->topLevelItemCount(), 0);
         QVERIFY(!search->isEnabled() && !add->isEnabled());

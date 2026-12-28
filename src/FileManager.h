@@ -4,7 +4,9 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <QCache>
+#include <QFutureWatcher>
 #include <QObject>
 #include <QSet>
 #include <QStringList>
@@ -21,6 +23,7 @@
 class ContentModels;
 class ContentWorker;
 class FileWatch;
+struct sqlite3;
 
 struct file_match {
     QString path;
@@ -101,6 +104,11 @@ struct file_save_result {
 
 class FileManager : public QObject {
     Q_OBJECT
+    friend class FileManagerFixture;
+    using scan_provider = std::function<QPair<QStringList, QStringList>()>;
+    static thread_local scan_provider scan_sources;
+    scan_provider source_provider = scan_sources;
+    std::function<void(const QString &)> inspect_index_path;
     QString database_path;
     QStringList custom_roots;
     QStringList excluded_paths;
@@ -130,13 +138,15 @@ class FileManager : public QObject {
     void search_names(const search_query::file_period &period, quint64 request, QObject *receiver,
                       file_search_callback completed, std::shared_ptr<std::atomic<quint64>> field_generation,
                       const QHash<QString, usage_record> &usage, const QStringList &tags, bool favorites_only,
-                      int limit, int sort_mode, const file_collection &collection, bool recent);
+                      int limit, int sort_mode, const file_collection &collection, bool recent,
+                      std::optional<QString> exact_name = {});
     file_search_mode mode = file_search_mode::off;
     QString scope;
     QVariantMap metadata;
     QSet<QString> saved_keys;
     QThreadPool scan_pool;
     QThreadPool query_pool;
+    QThreadPool recent_pool;
     // Accessed only by the single query worker; duplicate filenames share prepared search data.
     std::shared_ptr<QCache<QString, SearchQuery::SearchableData>> search_cache =
         std::make_shared<QCache<QString, SearchQuery::SearchableData>>(20000);
@@ -150,11 +160,19 @@ class FileManager : public QObject {
     std::shared_ptr<std::atomic<quint64>> indexed = std::make_shared<std::atomic<quint64>>(0);
     bool scanning = false;
     int pending_saves = 0;
+    QStringList initial_paths;
+    QVariantMap query_volumes;
+    QVariantMap saved_volumes;
+    std::atomic_bool saved_synchronized{false};
+    void synchronize_saved(sqlite3 *db);
     struct save_operation {
         file_save_result outcome;
         QStringList paths;
         QHash<QString, QString> replacements{};
+        QVariantMap volumes{};
     };
+    QList<QFutureWatcher<save_operation> *> pending_writes;
+    void publish_save(const save_operation &result, bool closing = false);
     void queue_save(QObject *receiver, std::function<void(file_save_result)> completed,
                     std::function<save_operation()> write);
     bool rescan_pending = false;
@@ -173,7 +191,7 @@ public:
     static constexpr int max_result_limit = 5000;
 
     explicit FileManager(const QString &profile_directory, const QStringList &saved_paths = {},
-                         QObject *parent = nullptr);
+                         QObject *parent = nullptr, const QVariantMap &volumes = {});
     ~FileManager() override;
     void configure(file_search_mode selected_mode, const QStringList &roots = {}, const QStringList &exclusions = {},
                    content_settings analysis = {});
@@ -202,17 +220,25 @@ public:
     void shutdown();
     QStringList persisted_saved_paths() const;
     const QSet<QString> &saved_path_keys() const { return saved_keys; }
+    const QVariantMap &saved_volume_bindings() const { return saved_volumes; }
+    bool confirm_saved_volume(const QString &path, const std::function<bool(bool)> &confirm);
     void search(const QString &text, quint64 request, QObject *receiver, file_search_callback completed,
                 std::shared_ptr<std::atomic<quint64>> field_generation, const QHash<QString, usage_record> &usage = {},
                 const QStringList &tags = {}, bool favorites_only = false, int limit = 30, int sort_mode = 0,
                 file_search_target target = file_search_target::names, file_search_callback preview = {},
                 image_sample sample = {}, const file_collection &collection = {});
+    void search_exact_name(const QString &name, quint64 request, QObject *receiver, file_search_callback completed,
+                           std::shared_ptr<std::atomic<quint64>> field_generation,
+                           const QHash<QString, usage_record> &usage, int limit);
     static QVector<file_match> filter_matches(const QString &text, QVector<file_match> matches,
                                               const file_collection &collection = {});
     static int compare_file_order(const QString &left_extension, qint64 left_added, const QString &right_extension,
                                   qint64 right_added, int sort_mode);
     void directory_dates(const QString &request, QObject *receiver,
                          std::function<void(QHash<QString, qint64>)> completed);
+    auto directory_date_reader() const
+        -> std::function<QHash<QString, qint64>(const QStringList &, const std::function<bool()> &)>;
+    static bool excludes_path(const QString &path, const QStringList &exclusions);
     void saved_files(QObject *receiver, std::function<void(QVector<file_match>)> completed,
                      const QHash<QString, usage_record> &usage = {});
     void set_saved(const QString &path, bool saved);
@@ -228,6 +254,7 @@ public:
     void restore_metadata(const QVariantMap &values);
     const QVariantMap &metadata_values() const { return metadata; }
     QStringList tags_for(const QString &path) const;
+    static QStringList normalized_tags(const QStringList &tags);
     bool is_favorite(const QString &path) const;
     void update_metadata(const QString &path, const QStringList &tags, bool favorite);
     QStringList tag_names() const;

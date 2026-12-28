@@ -14,6 +14,7 @@
 
 #include "Application.h"
 #include "FileManager.h"
+#include "Heartbeat.h"
 #include "LibraryModel.h"
 #include "OperationTypes.h"
 #include "PlatformIntegration.h"
@@ -25,6 +26,14 @@ class AttachmentSet;
 class Manager;
 class PluginCatalog;
 
+struct desktop_environment {
+    std::function<qint64(const app_record &, Application::launch_mode)> launcher = desktop_platform::launch_application;
+    std::unique_ptr<WorkspaceWindowBackend> window_backend{};
+    decltype(&Heartbeat::sample_processes) process_sampler = &Heartbeat::sample_processes;
+    QStringList steam_roots{};
+    decltype(&desktop_platform::default_file_application) file_handler = &desktop_platform::default_file_application;
+};
+
 class DesktopService : public QObject {
     Q_OBJECT
     Q_PROPERTY(qint64 selection READ selection NOTIFY selection_changed)
@@ -32,11 +41,14 @@ class DesktopService : public QObject {
     Q_PROPERTY(bool ready READ is_ready NOTIFY catalog_changed)
 private:
     friend class PluginCatalog;
+    friend class PluginJavaScriptTest;
+    friend class AssistantTest;
     friend class AiService;
     std::shared_ptr<std::atomic<quint64>> catalog_profile_revision = std::make_shared<std::atomic<quint64>>(0);
     std::shared_ptr<std::atomic<quint64>> request_sequence = std::make_shared<std::atomic<quint64>>(0);
     QThread worker_thread;
     Manager *worker;
+    std::function<qint64(const app_record &, Application::launch_mode)> launch_application;
     QThreadPool discovery_pool;
     QThreadPool launch_profile_pool;
     QHash<QString, QVector<launch_profile>> launch_profile_cache;
@@ -52,6 +64,7 @@ private:
     quint64 login_workspace_run = 0;
     QTimer scenario_timer;
     QVector<scenario_step> pending_steps;
+    QHash<qint64, app_record> scenario_targets;
     QStringList step_states;
     QStringList step_errors;
     qint64 running_scenario_id = 0;
@@ -62,7 +75,7 @@ private:
     QHash<qint64, quint64> scenario_check_requests;
     QHash<qint64, QStringList> scenario_check_results;
     void invalidate_scenario_checks();
-    void start_scenario(qint64 id);
+    void start_scenario(qint64 id, const QVector<app_record> &checked);
     QString scenario_name;
     qsizetype step_index = 0;
     operation_state scenario_status = operation_state::ready;
@@ -147,6 +160,7 @@ private:
     void present_catalog_preview(QVector<app_record> records, QVector<discovery_issue> issues = {});
 
 public:
+    const decltype(&desktop_platform::default_file_application) file_handler;
     LibraryModel model;
     LibraryFilter filter;
     QSettings settings;
@@ -154,7 +168,8 @@ public:
     AttachmentSet *attachments = nullptr;
     UpdateChecker updates;
     explicit DesktopService(QObject *parent = nullptr, const QString &profile_path = {},
-                            const QString &database_path = {}, std::unique_ptr<WorkspaceCoordinator> coordinator = {});
+                            const QString &database_path = {}, std::unique_ptr<WorkspaceCoordinator> coordinator = {},
+                            desktop_environment environment = {});
     ~DesktopService() override;
     void apply_file_settings();
     QStringList approved_content_folders() const;
@@ -192,6 +207,7 @@ public:
     bool profile_busy() const { return profile_status == operation_state::loading || (files && files->is_saving()); }
     bool restart_required() const { return restart_pending; }
     QVector<launch_profile> launch_profiles(const app_record &record);
+    bool launch_profiles_pending(const app_record &record) const;
     bool safe_mode() const;
     QString diagnostics_text() const;
     quint64 backup_profile(const QString &path);
@@ -228,6 +244,9 @@ public:
     qint64 selection() const { return selected_id; }
     const app_record *selected() const { return model.find(selected_id); }
     const QString &selected_file() const { return selected_file_path; }
+    image_sample selected_image() const {
+        return {selected_file_path, selected_match_size, selected_match_modified, false, selected_match_revision};
+    }
     void select_file(const QString &path, const QString &volume_root = {}, const QString &volume_device = {},
                      const QString &match_detail = {}, qint64 size = -1, qint64 modified = 0, qint64 revision = 0);
     const QString &file_match_detail() const { return selected_match_detail; }
@@ -285,7 +304,7 @@ public:
     quint64 capture_workspace();
     quint64 prepare_workspace(qint64 id, qint64 retry_item_id = 0);
     quint64 export_workspace_diagnostics(const QString &path);
-    quint64 save_workspace(workspace_record record);
+    quint64 save_workspace(workspace_record record, std::optional<workspace_record> expected = std::nullopt);
     quint64 remove_workspace(qint64 id);
     Q_INVOKABLE quint64 save_scenario(scenario_record record);
     Q_INVOKABLE void remove_scenario(qint64 id);
@@ -318,6 +337,7 @@ public:
     void notify(const QString &message);
 
 signals:
+    void smart_search_settings_requested();
     void file_target_changed();
     void collection_changed();
     void processes_sampled(qint64 timestamp_ms);

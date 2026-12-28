@@ -2,7 +2,6 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -10,19 +9,11 @@
 #include "ContentIndex.h"
 #include "ContentModels.h"
 #include "ContentWorker.h"
+#include "file_manager_fixture.h"
 #include "FileManager.h"
+#include "SqliteHelpers.h"
 
 namespace {
-QStringList exclusions(const QString &source) {
-    auto paths = FileManager::volume_roots();
-    const auto path = FileManager::saved_path_identity(source);
-    paths.removeIf(
-        [&](const QString &root) { return path == root || path.startsWith(root.endsWith('/') ? root : root + '/'); });
-    for (const auto location :
-         {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
-        paths.append(QStandardPaths::writableLocation(location));
-    return paths;
-}
 
 QVector<float> unit_vector() {
     QVector<float> result(ContentWorker::dimensions);
@@ -33,7 +24,32 @@ QVector<float> unit_vector() {
 
 class ContentSearchTest : public QObject {
     Q_OBJECT
+    FileManagerFixture fixture_sources;
 private slots:
+    void clear_retries_sidecars_after_database_removal() {
+        const QString database = "profile/files.sqlite";
+        const QString base = "profile/content-index.sqlite";
+        QHash<QString, qint64> files{{base, 11}, {base + "-wal", 7}, {base + "-shm", 5}, {base + "-journal", 3}};
+        bool busy = true;
+        const content_index::detail::cache_access cache{
+            [&](const QString &path) { return files.value(path, -1); },
+            [&](const QString &path) { return !(busy && path.endsWith("-wal")) && files.remove(path); }};
+        QCOMPARE(cache.bytes_used(database), 26);
+        QVERIFY(!cache.clear(database));
+        QCOMPARE(files.size(), 1);
+        QVERIFY(files.contains(base + "-wal"));
+        QVERIFY(cache.has_files(database));
+        QCOMPARE(cache.bytes_used(database), 7);
+        busy = false;
+        QVERIFY(cache.clear(database));
+        QVERIFY(!cache.has_files(database));
+        QCOMPARE(cache.bytes_used(database), 0);
+        files.insert(base + "-journal", 0);
+        QVERIFY(cache.has_files(database));
+        QVERIFY(cache.clear(database));
+        QVERIFY(files.isEmpty());
+    }
+
     void protected_installation_paths() {
         for (const auto *path :
              {"C:/Windows/Web/Wallpaper/img.jpg", "C:/Windows/WinSxS/component/license.txt",
@@ -47,6 +63,7 @@ private slots:
 
     void content_requires_explicit_scope() {
         QTemporaryDir directory(QDir::current().filePath("content-scope-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("photos");
         const auto path = root + "/04.png";
         const auto elsewhere = directory.filePath("photos-other/04.png");
@@ -61,9 +78,9 @@ private slots:
         QVERIFY(!files.analysis_scope().allows(path));
         files.configure(file_search_mode::off, {}, {}, {true, {root}});
         QVERIFY(!files.analysis_scope().allows(path));
-        files.configure(file_search_mode::basic, {root}, exclusions(root));
+        files.configure(file_search_mode::basic, {root}, {});
         QVERIFY(!files.analysis_scope().allows(path));
-        files.configure(file_search_mode::basic, {}, exclusions(root) + QStringList{root + "/private"}, {true, {root}});
+        files.configure(file_search_mode::basic, {}, {root + "/private"}, {true, {root}});
         QVERIFY(files.analysis_scope().allows(path));
         auto other_volume = files.analysis_scope();
         other_volume.volumes.insert(FileManager::saved_path_identity(root), "another-drive");
@@ -72,8 +89,7 @@ private slots:
         QVERIFY(!files.analysis_scope().allows(root + "/private/06.png"));
         QVERIFY(!QFileInfo::exists(directory.filePath("profile/content-index.sqlite")));
         const auto key = files.analysis_scope().key;
-        files.configure(file_search_mode::basic, {}, exclusions(root) + QStringList{root + "/private"},
-                        {false, {root}});
+        files.configure(file_search_mode::basic, {}, {root + "/private"}, {false, {root}});
         QVERIFY(!files.analysis_scope().allows(path));
         QCOMPARE(files.analysis_scope().key, key);
     }
@@ -95,7 +111,14 @@ private slots:
         QVERIFY(!FileManager::merge_content({current}, {old}, 1, 0).first().by_content());
     }
 
+    void watches_an_edit_with_the_same_length_and_modification_time_data() {
+        QTest::addColumn<bool>("paused_v1");
+        QTest::newRow("live") << false;
+        QTest::newRow("paused-v1") << true;
+    }
+
     void watches_an_edit_with_the_same_length_and_modification_time() {
+        QFETCH(bool, paused_v1);
         QTemporaryDir directory(QDir::current().filePath("rewrite-XXXXXX"));
         QVERIFY(directory.isValid());
         const auto root = directory.filePath("chosen");
@@ -117,12 +140,29 @@ private slots:
         };
         const auto old = lookup("alpha");
         QCOMPARE(old.size(), 1);
+        if (paused_v1) {
+            files.pause_content(true);
+            // A paused v1 cache has no revision columns, even when the file system exposes a revision.
+            const auto cache = directory.filePath("profile/content-index.sqlite").toUtf8();
+            sqlite3 *raw = nullptr;
+            const auto result = sqlite3_open_v2(cache.constData(), &raw, SQLITE_OPEN_READWRITE, nullptr);
+            const std::unique_ptr<sqlite3, decltype(&sqlite3_close)> database(raw, sqlite3_close);
+            QCOMPARE(result, SQLITE_OK);
+            foradeck::sqlite_execute(raw, "BEGIN; ALTER TABLE items DROP COLUMN revision;"
+                                          "ALTER TABLE resume DROP COLUMN revision; PRAGMA user_version=1; COMMIT;");
+        }
+        if (paused_v1) {
+            QVERIFY(old.first().revision);
+            QVERIFY(lookup("alpha").isEmpty());
+        }
         QVERIFY(write("gamma beta", yesterday));
         QCOMPARE(QFileInfo(path).lastModified().toMSecsSinceEpoch(), old.first().modified);
         QCOMPARE(QFileInfo(path).size(), old.first().size);
         QVERIFY(lookup("alpha").isEmpty());
         QVERIFY(!files.can_open_match(path, old.first().volume_root, old.first().volume_device, true, old.first().size,
                                       old.first().modified, old.first().revision));
+        if (paused_v1)
+            files.pause_content(false);
         QTRY_COMPARE_WITH_TIMEOUT(lookup("gamma").size(), 1, 10000);
         QVERIFY(lookup("alpha").isEmpty());
         QCOMPARE(lookup("gamma").first().added, old.first().added);
@@ -130,6 +170,7 @@ private slots:
 
     void live_updates_honor_content_pauses_and_exclusions() {
         QTemporaryDir directory(QDir::current().filePath("content-live-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("chosen");
         const auto excluded = root + "/private";
         const auto fresh = root + "/new.txt";
@@ -176,12 +217,13 @@ private slots:
 
     void image_search_does_not_substitute_names() {
         QTemporaryDir directory;
+        QVERIFY(directory.isValid());
         const auto path = directory.filePath("mountain.jpg");
         QImage photo(20, 20, QImage::Format_RGB32);
         photo.fill(Qt::red);
         QVERIFY(photo.save(path));
         FileManager files(directory.filePath("profile"), {path});
-        files.configure(file_search_mode::basic, {}, exclusions(directory.path()));
+        files.configure(file_search_mode::basic, {}, {});
         auto generation = std::make_shared<std::atomic<quint64>>(1);
         const auto search = [&](file_search_target target) {
             std::optional<QVector<file_match>> reply;
@@ -200,17 +242,19 @@ private slots:
 #ifndef Q_OS_WIN
     void replacing_an_approved_folder_with_a_link_does_not_extend_access() {
         QTemporaryDir directory;
+        QVERIFY(directory.isValid());
         const auto approved = directory.filePath("approved");
         const auto other = directory.filePath("other");
         QVERIFY(QDir().mkpath(other));
         QVERIFY(QFile::link(other, approved));
         FileManager files(directory.filePath("profile"));
-        files.configure(file_search_mode::basic, {}, exclusions(other), {true, {approved}});
+        files.configure(file_search_mode::basic, {}, {}, {true, {approved}});
         QVERIFY(files.analysis_scope().roots.isEmpty());
     }
 
     void following_file_search_does_not_follow_replaced_roots_or_their_parents() {
         QTemporaryDir directory(QDir::current().filePath("linked-root-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto approved = directory.filePath("chosen");
         const auto other = directory.filePath("other");
         const auto nested = QString("/nested");
@@ -223,8 +267,7 @@ private slots:
         }
         FileManager files(directory.filePath("profile"));
         const auto configure = [&] {
-            files.configure(file_search_mode::basic, {approved + nested}, exclusions(approved),
-                            {true, {}, true, {}, true});
+            files.configure(file_search_mode::basic, {approved + nested}, {}, {true, {}, true, {}, true});
         };
         configure();
         QTRY_VERIFY_WITH_TIMEOUT(!files.indexing_names(), 15000);
@@ -253,7 +296,7 @@ private slots:
             QVERIFY(photo.save(root + '/' + name));
         FileManager manager(temporary.filePath("profile"));
         QSignalSpy indexed(&manager, &FileManager::index_refreshed);
-        manager.configure(file_search_mode::basic, {}, exclusions(root), {true, {root}, true});
+        manager.configure(file_search_mode::basic, {}, {}, {true, {root}, true});
         QTRY_VERIFY_WITH_TIMEOUT(!indexed.isEmpty(), 15000);
         const auto scope = manager.analysis_scope();
         int calls = 0;
@@ -269,6 +312,9 @@ private slots:
         const image_sample sample{FileManager::saved_path_identity(original.filePath()), original.size(),
                                   original.lastModified().toMSecsSinceEpoch()};
         QCOMPARE(content_index::sample_vector(scope, sample), unit_vector());
+        auto stale = sample;
+        stale.revision = -1;
+        QVERIFY(content_index::sample_vector(scope, stale).isEmpty());
         auto restricted = scope;
         restricted.exclusions << sample.path;
         QVERIFY(content_index::sample_vector(restricted, sample).isEmpty());
@@ -344,6 +390,7 @@ private slots:
 
     void image_input_is_bounded() {
         QTemporaryDir dir;
+        QVERIFY(dir.isValid());
         const auto path = dir.filePath("123.png");
         QImage image(31, 57, QImage::Format_ARGB32);
         image.fill(Qt::transparent);
@@ -393,7 +440,7 @@ private slots:
         const auto photos = root + "/photos";
         FileManager files(directory.path());
         QVERIFY(install_test_model(root, files.models()->directory()));
-        files.configure(file_search_mode::basic, {}, exclusions(photos), {true, {photos}});
+        files.configure(file_search_mode::basic, {}, {}, {true, {photos}});
         QTRY_VERIFY_WITH_TIMEOUT(files.analysis_progress().ready >= 4, 45000);
         const auto path = FileManager::saved_path_identity(photos + "/0332.jpg");
         qInfo() << "Cache bytes" << QFileInfo(directory.filePath("content-index.sqlite")).size() << "for"
@@ -434,7 +481,7 @@ private slots:
         QCOMPARE(search("0332.jpg").value(0).path, path);
         QVERIFY(files.is_favorite(path));
         QVERIFY(search("0332.jpg", file_search_target::content).isEmpty());
-        files.configure(file_search_mode::basic, {}, exclusions(photos), {false, {photos}});
+        files.configure(file_search_mode::basic, {}, {}, {false, {photos}});
         QCOMPARE(search("0332.jpg").value(0).path, path);
         QVERIFY(search(query).isEmpty());
     }

@@ -11,6 +11,8 @@
 #include <QStorageInfo>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimeZone>
+#include <stdexcept>
 
 #include "Archive.h"
 #include "ArchiveStorage.h"
@@ -38,8 +40,8 @@ struct folders {
     const QString target = root.filePath("Archive");
 
     folders() {
-        QDir().mkpath(source);
-        QDir().mkpath(target);
+        if (!root.isValid() || !QDir().mkpath(source) || !QDir().mkpath(target))
+            throw std::runtime_error("Cannot create the temporary archive folders");
     }
 
     report check(bool pictures = true, const control &job = {}) const {
@@ -243,6 +245,8 @@ private slots:
             QVERIFY(request_reminder(settings, true));
             const auto request = reconnect_reminder(settings);
             QVERIFY(request.enabled());
+            QCOMPARE(request.reference, reference);
+            QVERIFY(same_reference(reference, inspect_folder(reference.path)));
             QCOMPARE(find_reference(request), reference);
             QVERIFY(!accept_reference(settings, foreign));
             QVERIFY(accept_reference(settings, reference));
@@ -289,6 +293,7 @@ private slots:
 #ifdef Q_OS_LINUX
     void logical_units_do_not_prove_independent_drives() {
         QTemporaryDir directory;
+        QVERIFY(directory.isValid());
         const auto make_disk = [&](const QString &hardware, const QString &name, const QByteArray &id) {
             const auto path = hardware + "/block/" + name;
             if (!QDir().mkpath(path + "/slaves") || !QFile::link(hardware, path + "/device") ||
@@ -388,6 +393,19 @@ private slots:
         QCOMPARE(previous.verified, 3);
         QCOMPARE(previous.checked, copied.checked);
         QVERIFY(!previous.records.isEmpty());
+        const auto unchecked = tree.root.filePath("other");
+        settings.setValue("archive/important", QStringList{unchecked, tree.source, unchecked});
+        const auto overview = last_checks(settings);
+        QCOMPARE(overview.size(), 2);
+        QCOMPARE(overview.first().source.path, unchecked);
+        QVERIFY(!overview.first().checked.isValid());
+        QCOMPARE(overview.last().source, previous.source);
+        QCOMPARE(overview.last().target, previous.target);
+        QCOMPARE(overview.last().verified, previous.verified);
+        QVERIFY(overview.last().records.isEmpty());
+        settings.setValue("archive/important", QStringList{tree.source});
+        QCOMPARE(last_checks(settings).size(), 1);
+        QCOMPARE(overview.size(), 2);
         QVERIFY(QDir().rename(tree.target, tree.target + "-disconnected"));
         const auto disconnected = run();
         QVERIFY(!disconnected.ready());
@@ -431,6 +449,44 @@ private slots:
         const auto third = run();
         QCOMPARE(third.history.changed, 1);
         QCOMPARE(third.entries.first().changed_since, first.checked);
+    }
+
+    void skipped_subtree_keeps_its_verified_copy_until_a_complete_walk() {
+        report result;
+        result.source = {"/source", "a", "source"};
+        result.target = {"/backup", "b", "backup"};
+        result.history.target = result.target;
+        result.checked = QDateTime::fromMSecsSinceEpoch(1000, QTimeZone::utc());
+        entry original;
+        original.relative = "unavailable/report";
+        original.original.identity = "original";
+        original.digest = QByteArray(32, 'a');
+        original.state = status::exact;
+        result.entries = {original};
+        storage::update_history(result);
+        QCOMPARE(result.history.verified, 1);
+        const auto verified = result.checked;
+        auto visible = original;
+        visible.relative = "visible";
+        visible.original.identity = "second";
+        visible.digest = QByteArray(32, 'b');
+        result.entries = {visible};
+        result.partial = true;
+        result.checked = verified.addSecs(1);
+        storage::update_history(result);
+        QVERIFY(result.history.partial);
+        QCOMPARE(result.history.verified, 1);
+        const auto second = result.checked;
+        original.digest = QByteArray(32, 'c');
+        visible.digest = QByteArray(32, 'd');
+        original.state = visible.state = status::missing;
+        result.entries = {original, visible};
+        result.partial = false;
+        result.checked = second.addSecs(1);
+        storage::update_history(result);
+        QCOMPARE(result.history.changed, 2);
+        QCOMPARE(result.entries.first().changed_since, verified);
+        QCOMPARE(result.entries.last().changed_since, second);
     }
 
     void no_single_copy_claim_for_identical_files_or_partial_scan() {
@@ -1092,6 +1148,35 @@ private slots:
         QCOMPARE(QFileInfo(original.fileName()).size(), available + extra);
     }
 #endif
+
+    void visual_comparison_is_bounded_even_in_one_brightness_bin() {
+        const auto read = [](const entry &item) {
+            QImage cells(8, 8, QImage::Format_RGBA8888_Premultiplied);
+            cells.fill(item.relative == "source" ? qRgb(255, 0, 0) : qRgb(0, 255, 0));
+            return cells;
+        };
+        QVector<entry> images(501);
+        report result;
+        for (int i = 0; i < 501; ++i) {
+            images[i].digest = QByteArray::number(i);
+            entry photo;
+            photo.relative = "source";
+            photo.digest = QByteArray::number(i + 1000);
+            photo.state = status::missing;
+            result.entries.append(photo);
+        }
+        result.entries.last().state = status::exact;
+        auto cancelled = result;
+        storage::match_pictures(result, images, {}, read);
+        QCOMPARE(result.picture_comparisons, storage::max_picture_comparisons);
+        QVERIFY(result.pictures_limited);
+        QCOMPARE(result.entries.last().state, status::exact);
+        QCOMPARE(result.count(status::similar), 0);
+        const control stop{[&] { return cancelled.picture_comparisons >= 7; }, {}};
+        storage::match_pictures(cancelled, images, stop, read);
+        QCOMPARE(cancelled.picture_comparisons, 7);
+        QVERIFY(!cancelled.pictures_limited);
+    }
 
     void original_album_with_renamed_and_resized_photos() {
         folders tree;

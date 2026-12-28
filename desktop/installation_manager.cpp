@@ -6,8 +6,11 @@
 #include <QDesktopServices>
 #include <QUrl>
 #else
+#include <exception>
 #include <QProcess>
 #include <QStandardPaths>
+
+#include "Application.h"
 
 namespace {
 struct command {
@@ -47,6 +50,16 @@ bool installation_manager::open() {
     return QDesktopServices::openUrl(QUrl("ms-settings:appsfeatures"));
 #else
     const auto manager = installed_applications();
-    return !manager.executable.isEmpty() && QProcess::startDetached(manager.executable, manager.arguments);
+    if (manager.executable.isEmpty())
+        return false;
+    QProcess process;
+    try {
+        process.setProcessEnvironment(Application::environment());
+    } catch (const std::exception &) {
+        return false;
+    }
+    process.setProgram(manager.executable);
+    process.setArguments(manager.arguments);
+    return process.startDetached();
 #endif
 }

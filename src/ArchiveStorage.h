@@ -7,6 +7,9 @@
 
 namespace archive::storage {
 inline constexpr qsizetype max_entries = 250000;
+inline constexpr qsizetype max_picture_comparisons = 250000;
+using thumbnail_reader = QImage (*)(const entry &item);
+void match_pictures(report &result, const QVector<entry> &files, const control &job, thumbnail_reader read);
 
 struct inventory {
     QVector<entry> files;
@@ -30,7 +33,8 @@ device linux_disk(const QString &disk);
 bool safe_relative(const QString &relative);
 bool same_creation(const folder &expected, const folder &current);
 bool same_location(const folder &expected, const folder &current);
-qint64 first_reference_check(const QSettings &settings);
+folder read_reference(const QSettings &settings, const QStringList *folders);
+qint64 first_reference_check(const QSettings &settings, const QStringList &folders);
 bool separate(const folder &source, const folder &target);
 bool free_path(const folder &target, const QString &relative);
 inventory scan(const folder &root, const control &job);

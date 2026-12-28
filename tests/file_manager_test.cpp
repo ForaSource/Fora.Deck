@@ -1,3 +1,4 @@
+#include <atomic>
 #include <ctime>
 #include <memory>
 #include <optional>
@@ -6,10 +7,10 @@
 #include <QFutureWatcher>
 #include <QSaveFile>
 #include <QSignalSpy>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "file_manager_fixture.h"
 #include "FileManager.h"
 #include "SqliteHelpers.h"
 
@@ -88,6 +89,7 @@ private slots:
 
     void transfer_replaces_only_checked_saved_links_together() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto first = temporary.filePath("offline/draft.txt");
         const auto second = temporary.filePath("local/draft.txt");
         const auto keep = temporary.filePath("local/keep.txt");
@@ -153,6 +155,7 @@ private slots:
 
     void batch_save_reports_each_path_and_keeps_overlapping_writes() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto first = temporary.filePath("one/draft.txt");
         const auto second = temporary.filePath("two/draft.txt");
         const auto third = temporary.filePath("third.txt");
@@ -176,10 +179,23 @@ private slots:
         QCOMPARE(overlap->added.size(), 1);
         QCOMPARE(updated.size(), 2);
         QCOMPARE(manager.persisted_saved_paths().size(), 3);
+        manager.update_saved_files({first, second}, false, nullptr);
+        QTRY_VERIFY(!manager.is_saving());
+        QCOMPARE(manager.persisted_saved_paths(), QStringList{FileManager::saved_path_identity(third)});
+        manager.update_saved_files({first, excluded, second}, true, nullptr);
+        QTRY_VERIFY(!manager.is_saving());
+        QCOMPARE(manager.persisted_saved_paths().size(), 3);
+        QVERIFY(!manager.saved_path_keys().contains(FileManager::saved_path_identity(excluded)));
+        const auto removed = wait_for_result<file_save_result>(
+            [&](QObject *owner, auto done) { manager.update_saved_files({second, first}, false, owner, done); });
+        QVERIFY(removed.error.isEmpty());
+        QCOMPARE(manager.persisted_saved_paths(), QStringList{FileManager::saved_path_identity(third)});
+        QCOMPARE(updated.size(), 5);
     }
 
     void batch_rolls_back_and_can_retry_after_write_error() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto first = temporary.filePath("first.txt");
         const auto blocked = temporary.filePath("blocked.txt");
         const auto vanished = temporary.filePath("vanished.txt");
@@ -218,6 +234,7 @@ private slots:
 
     void closing_receiver_does_not_cancel_confirmed_write() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("notes.txt");
         QVERIFY(write_file(path));
         QStringList paths;
@@ -235,6 +252,95 @@ private slots:
         }
         FileManager restored(temporary.path(), paths);
         QCOMPARE(restored.persisted_saved_paths(), QStringList{FileManager::saved_path_identity(path)});
+    }
+
+    void restored_profile_retries_saved_links_without_importing_the_old_index() {
+        QTemporaryDir temporary(QDir::current().filePath("restore-links-XXXXXX"));
+        QVERIFY(temporary.isValid());
+        const auto root = temporary.filePath("documents");
+        const auto old = FileManager::saved_path_identity(root + "/old.txt");
+        const auto restored = FileManager::saved_path_identity(root + "/restored.txt");
+        const auto added = FileManager::saved_path_identity(temporary.filePath("third.txt"));
+        QVERIFY(write_file(added));
+        QVERIFY(write_file(old, "needle"));
+        QVERIFY(write_file(restored, "needle"));
+        {
+            FileManager previous(temporary.path(), {old});
+            QCOMPARE(previous.persisted_saved_paths().size(), 1);
+            previous.configure(file_search_mode::selected, {root}, {}, {true, {root}});
+            QTRY_COMPARE_WITH_TIMEOUT(previous.analysis_progress().ready, 2, 15000);
+        }
+        sqlite3 *raw = nullptr;
+        QCOMPARE(sqlite3_open(temporary.filePath("file-index.sqlite").toUtf8().constData(), &raw), SQLITE_OK);
+        std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(raw, sqlite3_close);
+        foradeck::sqlite_execute(raw, "CREATE TRIGGER blocked_restore BEFORE INSERT ON saved "
+                                      "WHEN NEW.path LIKE '%/restored.txt' "
+                                      "BEGIN SELECT RAISE(ABORT, 'blocked restore'); END");
+        QStringList persisted;
+        {
+            FileManager manager(temporary.path(), {restored});
+            QVERIFY(manager.status().contains("blocked restore"));
+            QCOMPARE(manager.saved_path_keys(), QSet<QString>{restored});
+            QCOMPARE(manager.persisted_saved_paths(), QStringList{restored});
+            QSignalSpy updates(&manager, &FileManager::saved_paths_changed);
+            manager.configure(file_search_mode::selected, {root}, {}, {true, {root}, true});
+            for (const auto target : {file_search_target::documents, file_search_target::everywhere}) {
+                const auto hits = search_files(manager, "needle", target);
+                QCOMPARE(hits.size(), 2);
+                for (const auto &hit : hits) {
+                    QVERIFY(hit.by_content());
+                    QCOMPARE(hit.saved, hit.path == restored);
+                }
+            }
+            manager.set_saved(added, true);
+            QTRY_VERIFY(!manager.is_saving());
+            QCOMPARE(updates.size(), 0);
+            foradeck::sqlite_execute(raw, "DROP TRIGGER blocked_restore");
+            manager.set_saved(added, true);
+            manager.shutdown();
+            QCOMPARE(updates.size(), 1);
+            persisted = updates.first().first().toStringList();
+            QCOMPARE(persisted, QStringList({restored, added}));
+            QCOMPARE(manager.persisted_saved_paths(), persisted);
+        }
+        FileManager reopened(temporary.path(), persisted);
+        QCOMPARE(reopened.persisted_saved_paths(), QStringList({restored, added}));
+    }
+
+    void shutdown_applies_transfer_once_and_inherits_metadata_after_last_tag_is_removed() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto from = temporary.filePath("old.txt");
+        const auto to = temporary.filePath("new.txt");
+        QVERIFY(write_file(to));
+        QStringList paths;
+        QVariantMap metadata;
+        int publications = 0;
+        {
+            FileManager manager(temporary.path(), {from});
+            manager.update_metadata(from, {"Project"}, true);
+            manager.update_metadata(to, {"Unused"}, false);
+            manager.rename_tag("Unused", {});
+            QVERIFY(!manager.metadata_values().contains(FileManager::saved_path_identity(to)));
+            connect(&manager, &FileManager::saved_paths_changed, this, [&](const QStringList &updated) {
+                paths = updated;
+                metadata = manager.metadata_values();
+                ++publications;
+            });
+            manager.replace_saved_paths(
+                {{from, to}}, [](const QString &) { return true; }, this,
+                [](file_save_result) { QFAIL("UI must not run while closing"); });
+            manager.shutdown();
+            QCOMPARE(publications, 1);
+            QCoreApplication::processEvents();
+            QCOMPARE(publications, 1);
+            QVERIFY(!manager.is_saving());
+        }
+        FileManager reopened(temporary.path(), paths);
+        reopened.restore_metadata(metadata);
+        QCOMPARE(reopened.persisted_saved_paths(), QStringList{FileManager::saved_path_identity(to)});
+        QCOMPARE(reopened.tags_for(to), QStringList{"Project"});
+        QVERIFY(reopened.is_favorite(to));
     }
 
     void saved_paths_survive_restart_independently_of_favorites() {
@@ -284,6 +390,93 @@ private slots:
         QCOMPARE(restored.tags_for(path), QStringList{"Work"});
     }
 
+    void legacy_saved_link_requires_consent_for_the_same_file() {
+        QTemporaryDir directory(QDir::current().filePath("legacy-link-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto path = FileManager::saved_path_identity(directory.filePath("chosen/draft.txt"));
+        QVERIFY(write_file(path));
+        FileManager files(directory.filePath("profile"), {path});
+        QSignalSpy writes(&files, &FileManager::saved_paths_changed);
+        QVERIFY(!files.confirm_saved_volume(path, [](bool) { return false; }));
+        QVERIFY(files.saved_volume_bindings().isEmpty());
+        QCOMPARE(writes.count(), 0);
+        bool removed = false;
+        QVERIFY(!files.confirm_saved_volume(path, [&](bool) {
+            removed = QFile::remove(path);
+            return true;
+        }));
+        QVERIFY(removed);
+        QVERIFY(files.saved_volume_bindings().isEmpty());
+        QCOMPARE(writes.count(), 0);
+        QVERIFY(write_file(path));
+        int questions = 0;
+        const auto approve = [&](bool identifiable) {
+            ++questions;
+            return identifiable;
+        };
+        QVERIFY(files.confirm_saved_volume(path, approve));
+        QCOMPARE(writes.count(), 1);
+        const auto binding = files.saved_volume_bindings().value(path).toStringList();
+        QCOMPARE(binding.size(), 2);
+        QVERIFY(files.confirm_saved_volume(path, approve));
+        QCOMPARE(questions, 1);
+        const auto entries = saved_files(files);
+        QCOMPARE(entries.size(), 1);
+        QVERIFY(entries.front().available);
+        QCOMPARE(entries.front().volume_device, binding.last());
+        files.set_saved(path, false);
+        QTRY_VERIFY(!files.is_saving());
+        QVERIFY(files.saved_volume_bindings().isEmpty());
+        QVERIFY(!files.confirm_saved_volume(path, approve));
+        QCOMPARE(questions, 1);
+    }
+
+    void saved_and_indexed_results_require_the_bound_volume() {
+        QTemporaryDir directory(QDir::current().filePath("bound-link-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("chosen");
+        const auto path = FileManager::saved_path_identity(root + "/draft.txt");
+        QVERIFY(write_file(path));
+        const auto profile = directory.filePath("profile");
+        QStringList binding;
+        {
+            FileManager files(profile);
+            files.configure(file_search_mode::selected, {root});
+            QTRY_VERIFY(!files.indexing_names());
+            const auto entry = search_files(files).value(0);
+            QVERIFY(entry.available && !entry.volume_root.isEmpty() && !entry.volume_device.isEmpty());
+            binding = {entry.volume_root, entry.volume_device};
+            files.set_saved(path, true);
+            QTRY_VERIFY(!files.is_saving());
+            QCOMPARE(files.saved_volume_bindings().value(path).toStringList(), binding);
+        }
+        for (const bool replaced : {true, false}) {
+            auto expected = binding;
+            if (replaced)
+                expected.last() = "different-volume";
+            FileManager files(profile, {path}, nullptr, {{path, expected}});
+            files.configure(file_search_mode::selected, {root});
+            QTRY_VERIFY(!files.indexing_names());
+            QCOMPARE(files.can_open_match(path, {}, {}, false, 0, 0), !replaced);
+            QCOMPARE(files.can_open_match(path, binding.first(), binding.last(), false, 0, 0), !replaced);
+            bool prompted = false;
+            QCOMPARE(files.confirm_saved_volume(path,
+                                                [&](bool) {
+                                                    prompted = true;
+                                                    return true;
+                                                }),
+                     !replaced);
+            QVERIFY(!prompted);
+            for (const auto &entries : {saved_files(files), search_files(files)}) {
+                QCOMPARE(entries.size(), 1);
+                const auto &entry = entries.front();
+                QCOMPARE(entry.volume_device, expected.last());
+                QCOMPARE(entry.available, !replaced);
+                QCOMPARE(FileManager::can_open(entry.path, entry.volume_root, entry.volume_device), !replaced);
+            }
+        }
+    }
+
     void rejected_save_preserves_other_saved_entries() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
@@ -323,14 +516,9 @@ private slots:
         QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("report.md");
         QVERIFY(write_file(path));
+        FileManagerFixture sources({temporary.path()}, {temporary.path()});
         FileManager manager(temporary.filePath("profile"), {path});
-        // Personal folders and TEMP may be redirected to a network share outside the local drives.
-        auto exclusions = FileManager::volume_roots();
-        for (const auto location :
-             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
-            exclusions.append(QStandardPaths::writableLocation(location));
-        exclusions.append(temporary.path());
-        manager.configure(file_search_mode::basic, {temporary.path()}, exclusions);
+        manager.configure(file_search_mode::basic, {temporary.path()}, {temporary.path()});
         const auto entries = wait_for_result<QVector<file_match>>([&](QObject *receiver, auto completed) {
             const quint64 request = 42;
             manager.search(
@@ -350,6 +538,72 @@ private slots:
         QCOMPARE(saved.size(), 1);
         QCOMPARE(QFileInfo(saved.first().path), QFileInfo(path));
         QVERIFY(saved.first().available);
+    }
+
+    void stale_basic_scan_retries_without_scanning_other_sources_on_partial_refresh() {
+        QTemporaryDir directory(QDir::current().filePath("scan-retry-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto first = FileManager::saved_path_identity(directory.filePath("first"));
+        const auto second = FileManager::saved_path_identity(directory.filePath("second"));
+        const auto profile = directory.filePath("profile");
+        QVERIFY(write_file(first + "/one.txt"));
+        QVERIFY(write_file(second + "/two.txt"));
+        FileManagerFixture sources({first, second});
+        std::atomic_int outside{0};
+        std::atomic_int other{0};
+        const auto observe = [&](const QString &path) {
+            if (path == second || path.startsWith(second + '/'))
+                ++other;
+            else if (path != first && !path.startsWith(first + '/'))
+                ++outside;
+        };
+        {
+            FileManager files(profile);
+            FileManagerFixture::inspect(files, observe);
+            files.configure(file_search_mode::basic);
+            QTRY_VERIFY(!files.indexing_names());
+            QCOMPARE(files.sources().size(), 2);
+            QVERIFY(other.load() > 0);
+            other = 0;
+            FileManagerFixture::scan(files, {first});
+            files.set_saved(first + "/one.txt", true);
+            QTRY_VERIFY(!files.indexing_names() && !files.is_saving());
+            QCOMPARE(other.load(), 0);
+            QCOMPARE(files.persisted_saved_paths(), QStringList{first + "/one.txt"});
+            files.rescan();
+            QTRY_VERIFY(!files.indexing_names());
+            QVERIFY(other.load() > 0);
+        }
+        QVERIFY(write_file(second + "/new.txt"));
+        const auto set_age = [&](const char *sql) {
+            sqlite3 *raw = nullptr;
+            const auto opened = sqlite3_open_v2((profile + "/file-index.sqlite").toUtf8().constData(), &raw,
+                                                SQLITE_OPEN_READWRITE, nullptr);
+            std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(raw, sqlite3_close);
+            QCOMPARE(opened, SQLITE_OK);
+            foradeck::sqlite_execute(raw, sql);
+        };
+        set_age("UPDATE scan_state SET completed=0; UPDATE index_sources SET state='needs_refresh'");
+        {
+            FileManager files(profile);
+            FileManagerFixture::inspect(files, observe);
+            QSignalSpy indexed(&files, &FileManager::index_refreshed);
+            files.configure(file_search_mode::basic);
+            QTRY_VERIFY(!files.indexing_names());
+            QVERIFY(indexed.isEmpty());
+        }
+        set_age("UPDATE index_sources SET attempted=1");
+        {
+            FileManager files(profile);
+            FileManagerFixture::inspect(files, observe);
+            QSignalSpy indexed(&files, &FileManager::index_refreshed);
+            files.configure(file_search_mode::basic);
+            QTRY_COMPARE(indexed.size(), 1);
+            QCOMPARE(search_files(files, "new.txt").value(0).name, QString("new.txt"));
+            files.configure(file_search_mode::selected, {first});
+            QTRY_VERIFY(!files.indexing_names());
+        }
+        QCOMPARE(outside.load(), 0);
     }
 
     void selected_folders_are_the_entire_scope_even_after_a_previous_scan() {
@@ -433,6 +687,7 @@ private slots:
 
     void coalesces_writes_and_does_not_index_a_download_in_progress() {
         QTemporaryDir directory(QDir::current().filePath("download-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("chosen");
         QVERIFY(QDir().mkpath(root));
         FileManager files(directory.filePath("profile"));
@@ -621,6 +876,7 @@ private slots:
 
     void watches_rejected_replacements_and_unavailable_saved_links() {
         QTemporaryDir directory(QDir::current().filePath("rejected-watch-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("chosen");
         const auto path = root + "/draft.txt";
         const auto saved = root + "/saved.txt";
@@ -651,6 +907,7 @@ private slots:
 
     void replacing_a_subfolder_with_a_file_does_not_keep_refreshing_recents() {
         QTemporaryDir directory(QDir::current().filePath("changed-kind-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("chosen");
         const auto target = root + "/report.txt";
         QVERIFY(write_file(target + "/old.txt"));
@@ -672,6 +929,7 @@ private slots:
 
     void busy_writes_refresh_recents_only_after_a_quiet_period() {
         QTemporaryDir directory(QDir::current().filePath("busy-writes-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("packed");
         const auto count = qEnvironmentVariableIsSet("FORADECK_TEST_LARGE_WATCH") ? 10000 : 180;
         for (int i = 0; i < count; ++i)
@@ -713,6 +971,7 @@ private slots:
 
     void follows_new_files_in_a_large_tree() {
         QTemporaryDir directory(QDir::current().filePath("many-files-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("chosen");
         const auto count = qEnvironmentVariableIsSet("FORADECK_TEST_LARGE_WATCH") ? 10000 : 160;
         for (int i = 0; i < count; ++i)
@@ -754,6 +1013,7 @@ private slots:
 
     void recent_files_use_discovery_edit_and_open_times_and_respect_privacy() {
         QTemporaryDir directory(QDir::current().filePath("recent-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("chosen");
         const auto image = root + "/private/capture.png";
         const auto invoice = root + "/private-other/invoice.pdf";
@@ -796,6 +1056,7 @@ private slots:
 
     void recent_skips_automatic_matches_under_hidden_directories() {
         QTemporaryDir directory(QDir::current().filePath("hidden-recent-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("chosen");
         const auto hidden = root + "/.cache/temp/new.txt";
         const auto shown = root + "/cache/visible.txt";
@@ -817,6 +1078,7 @@ private slots:
 
     void queued_results_cannot_bypass_new_privacy_settings() {
         QTemporaryDir directory(QDir::current().filePath("queued-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("chosen");
         QVERIFY(write_file(root + "/secret.txt"));
         FileManager files(directory.filePath("profile"));
@@ -846,6 +1108,7 @@ private slots:
 #ifndef Q_OS_WIN
     void detached_root_reappears_after_an_untrusted_link() {
         QTemporaryDir directory(QDir::current().filePath("watch-detached-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("chosen");
         const auto target = directory.filePath("outside");
         QVERIFY(write_file(root + "/documents/first.txt"));
@@ -871,6 +1134,7 @@ private slots:
 
     void replaced_exclusion_protects_the_original_path_and_the_link_target() {
         QTemporaryDir directory(QDir::current().filePath("excluded-alias-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("chosen");
         const auto blocked = root + "/private";
         const auto target = root + "/target";
@@ -892,6 +1156,7 @@ private slots:
 
     void hiding_a_folder_alias_also_hides_its_target_from_recent_files() {
         QTemporaryDir directory(QDir::current().filePath("hidden-alias-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("chosen");
         const auto alias = directory.filePath("alias");
         QVERIFY(write_file(root + "/secret.txt"));
@@ -907,6 +1172,7 @@ private slots:
 
     void date_queries_apply_to_names_text_media_and_cached_previews() {
         QTemporaryDir directory(QDir::current().filePath("dates-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("chosen");
         const auto manual = root + "/manual.txt";
         const auto photo = root + "/123.png";
@@ -949,6 +1215,7 @@ private slots:
 
     void dates_keep_quoted_text_and_filename_masks_intact() {
         QTemporaryDir directory(QDir::current().filePath("dated-quotes-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("chosen");
         const auto one = root + "/PDF report-12.txt";
         const auto two = root + "/PDF report-13.txt";
@@ -997,6 +1264,7 @@ private slots:
 
     void explicit_sources_also_apply_to_masks_periods_tags_and_empty_rules() {
         QTemporaryDir directory(QDir::current().filePath("source-filters-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("chosen");
         const auto path = root + "/report.txt";
         const auto outside = directory.filePath("other/document.txt");
@@ -1024,6 +1292,7 @@ private slots:
 
     void file_type_with_date_does_not_require_a_document_decoder() {
         QTemporaryDir directory(QDir::current().filePath("document-date-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("chosen");
         for (const auto &suffix : {"pdf", "docx", "xlsb", "pages", "png"})
             QVERIFY(write_file(root + "/report." + suffix));
@@ -1037,6 +1306,7 @@ private slots:
 
     void recent_refills_after_unavailable_saved_files_before_applying_a_small_limit() {
         QTemporaryDir directory(QDir::current().filePath("refill-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("chosen");
         const auto first = root + "/first.txt";
         const auto second = root + "/second.txt";
@@ -1052,10 +1322,13 @@ private slots:
             saved.append(gone);
             history.insert(FileManager::saved_path_identity(gone), {1, now + i + 4});
         }
+        std::atomic_int inspected{0};
         FileManager files(directory.filePath("profile"), saved);
         files.configure(file_search_mode::selected, {root});
         QTRY_VERIFY(!files.indexing_names());
+        FileManagerFixture::inspect(files, [&](const QString &) { ++inspected; });
         const auto result = search_files(files, {}, file_search_target::recent, history, 1);
+        QCOMPARE(inspected.load(), saved.size());
         QCOMPARE(result.size(), 1);
         QCOMPARE(result.front().name, QString("first.txt"));
     }
@@ -1067,11 +1340,8 @@ private slots:
         const auto second = temporary.filePath("a-report.txt");
         QVERIFY(write_file(first) && write_file(second));
         FileManager manager(temporary.filePath("profile"), {first, second});
-        QStringList exclusions;
-        for (const auto location :
-             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
-            exclusions.append(QStandardPaths::writableLocation(location));
-        manager.configure(file_search_mode::basic, {}, exclusions);
+        manager.configure(file_search_mode::selected, {temporary.path()}, {}, {false});
+        QTRY_VERIFY(!manager.indexing_names());
         manager.update_metadata(first, {"Alpha", "Fixture"}, false);
         manager.update_metadata(second, {"Zulu", "Fixture"}, true);
         const QHash<QString, usage_record> history{{FileManager::saved_path_identity(second), {1, 200}}};
@@ -1107,11 +1377,8 @@ private slots:
             paths.append(path);
         }
         FileManager manager(temporary.filePath("profile"), paths);
-        QStringList exclusions;
-        for (const auto location :
-             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
-            exclusions.append(QStandardPaths::writableLocation(location));
-        manager.configure(file_search_mode::basic, {}, exclusions);
+        manager.configure(file_search_mode::selected, {temporary.path()}, {}, {false});
+        QTRY_VERIFY(!manager.indexing_names());
         for (const auto &path : paths)
             manager.update_metadata(path, {}, true);
         const auto entries = wait_for_result<QVector<file_match>>([&](QObject *receiver, auto completed) {
@@ -1223,6 +1490,11 @@ private slots:
         QCOMPARE(QFileInfo(dates.constBegin().key()).fileName(), QString("draft.txt"));
         QCOMPARE(dates.constBegin().value(), qint64(1234567));
         QCOMPARE(directory_dates(manager, path), dates);
+        const auto read_dates = manager.directory_date_reader();
+        int polls = 0;
+        QVERIFY(read_dates({path, nested, neighbor}, [&] { return ++polls >= 3; }).isEmpty());
+        QCOMPARE(polls, 3);
+        QCOMPARE(read_dates({path}, {}), dates);
         QVERIFY(write_file(path));
         manager.set_saved(path, true);
         QTRY_VERIFY(!manager.is_saving());

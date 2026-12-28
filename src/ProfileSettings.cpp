@@ -379,6 +379,39 @@ QString profile_settings::profile_identity(const QSettings &settings) {
     return QString::fromLatin1(QCryptographicHash::hash(location, QCryptographicHash::Sha256).toHex());
 }
 
+bool profile_settings::sync(QSettings &settings) {
+    // QSettings remembers the first error for its lifetime. A fresh file-backed instance shares the
+    // pending changes, but reports the result of this attempt after a transient write failure.
+    if (settings.status() == QSettings::AccessError && settings.format() != QSettings::NativeFormat) {
+        QSettings retry(settings.fileName(), settings.format());
+        retry.setFallbacksEnabled(false);
+        retry.sync();
+        return retry.status() == QSettings::NoError;
+    }
+    settings.sync();
+    return settings.status() == QSettings::NoError;
+}
+
+bool profile_settings::apply_changes(QSettings &settings, const values &changes) {
+    values previous;
+    for (auto it = changes.cbegin(); it != changes.cend(); ++it) {
+        if (settings.contains(it.key()))
+            previous.insert(it.key(), settings.value(it.key()));
+        settings.setValue(it.key(), it.value());
+    }
+    if (sync(settings))
+        return true;
+
+    // An absent key and an invalid QVariant are distinct, especially for default-on confirmations.
+    for (auto it = changes.cbegin(); it != changes.cend(); ++it)
+        if (!previous.contains(it.key()))
+            settings.remove(it.key());
+    for (auto it = previous.cbegin(); it != previous.cend(); ++it)
+        settings.setValue(it.key(), it.value());
+    sync(settings);
+    return false;
+}
+
 profile_settings::values profile_settings::read(const QString &path) {
     if (QFileInfo::exists(path) && !QFileInfo(path).isFile())
         throw std::runtime_error("Profile settings are not a regular file");

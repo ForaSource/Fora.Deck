@@ -72,15 +72,32 @@ bool measure(QTextStream &output, int records) {
     parent.resize(960, 720);
     // Each phase includes the regular library heartbeat. Avoid measuring a cold database or a stale panel.
     for (const auto duration : {-1, 0, 5, 60}) {
-        if (!monitor.set_history_minutes(qMax(duration, 0)))
+        if (!monitor.set_history_minutes(0) || (duration > 0 && !monitor.set_history_minutes(duration)))
             return false;
         monitor.set_observing(duration >= 0);
-        wait_for(UsageHistory::interval_ms + 300);
-        const auto start = Heartbeat::sample_system(true, true);
-        const auto before = own_sample(start);
         QElapsedTimer elapsed;
         elapsed.start();
+        qint64 first_paint = -1;
+        qint64 ready = -1;
+        if (duration >= 0) {
+            parent.show();
+            if (!panel->isVisible() || panel->grab().isNull())
+                return false;
+            first_paint = elapsed.elapsed();
+            if (!wait_until([&] { return monitor.running(0, 1, true).value("windows_ready").toBool(); }))
+                return false;
+            ready = elapsed.elapsed();
+        }
+        wait_for(UsageHistory::interval_ms + 300);
+        if (panel->isVisible() != (duration >= 0))
+            return false;
+        int samples = 0;
+        const auto readings = QObject::connect(&monitor, &SystemMonitor::updated, &parent, [&] { ++samples; });
+        const auto start = Heartbeat::sample_system(true, true);
+        const auto before = own_sample(start);
+        elapsed.restart();
         wait_for(5 * UsageHistory::interval_ms);
+        QObject::disconnect(readings);
         const auto end = Heartbeat::sample_system(true, true);
         const auto after = own_sample(end);
         const auto time = elapsed.elapsed();
@@ -90,19 +107,15 @@ bool measure(QTextStream &output, int records) {
             return false;
         const auto cpu = 100.0 * (after.cpu_seconds - before.cpu_seconds) / capacity;
         const auto kept = monitor.history(0, 0).value("total").toInt();
-        elapsed.restart();
-        parent.show();
-        if (!panel->isVisible() || panel->grab().isNull())
+        const bool visible = panel->isVisible();
+        if (visible != (duration >= 0) || (visible && !samples) || (duration > 0 && !kept))
             return false;
-        const auto first_paint = elapsed.elapsed();
-        if (!wait_until([&] { return monitor.running(0, 1, true).value("windows_ready").toBool(); }))
-            return false;
-        const auto ready = elapsed.elapsed();
         parent.hide();
         if (panel->isVisible())
             return false;
         output << records << ',' << duration << ',' << end.processes.size() << ',' << time << ',' << cpu << ','
-               << after.memory_bytes << ',' << kept << ',' << first_paint << ',' << ready << Qt::endl;
+               << after.memory_bytes << ',' << kept << ',' << first_paint << ',' << ready << ',' << int(visible) << ','
+               << samples << Qt::endl;
     }
     return true;
 }
@@ -115,7 +128,7 @@ int main(int argc, char **argv) {
     application.setQuitOnLastWindowClosed(false);
     QTextStream output(stdout);
     output << "records,history_minutes_minus1_idle,processes,interval_ms,own_cpu_percent,own_rss_bytes,"
-              "frames,first_paint_ms,live_rows_ms"
+              "frames,first_paint_ms,live_rows_ms,visible,updates"
            << Qt::endl;
     for (int count : {0, 1000})
         if (!measure(output, count))

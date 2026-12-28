@@ -247,28 +247,42 @@ QString parent_folder(const QString &relative) {
     return relative.contains('/') ? relative.section('/', 0, -2) : QString{};
 }
 
-struct source_data {
+struct branch_data {
     QSet<QString> file_names;
     QSet<QString> events;
+    QHash<QString, int> overlap;
+};
+
+struct source_data {
+    QHash<QString, branch_data> branches;
     QHash<QString, QSet<QString>> folders;
     QHash<int, QSet<QString>> by_year;
-    QHash<QString, int> overlap;
     QMap<int, int> votes;
 
-    void add(const photo &item) {
+    void add(const photo &item, const QString &peer_folder) {
         if (item.suggested_year)
             ++votes[item.suggested_year];
         const auto name = QFileInfo(item.relative);
-        file_names.insert(key(name.fileName()));
-        events.unite(event_words(name.completeBaseName()));
+        const auto file_name = key(name.fileName());
         const auto path = parent_folder(item.relative);
-        events.unite(event_words(path));
+        const auto words = event_words(name.completeBaseName()) | event_words(path);
+        // A photo contributes only to its own branch and its ancestors. An album
+        // without a selected branch is still compared with the whole source.
+        const auto record = [&](const QString &prefix) {
+            auto &branch = branches[prefix];
+            branch.file_names.insert(file_name);
+            branch.events.unite(words);
+            if (!peer_folder.isEmpty())
+                ++branch.overlap[peer_folder];
+        };
         QString prefix;
+        record(prefix);
         const auto parts = path.split('/', Qt::SkipEmptyParts);
         for (const auto &part : parts) {
             if (!prefix.isEmpty())
                 prefix += '/';
             prefix += part;
+            record(prefix);
             folders[key(part)].insert(prefix);
             const auto years = years_in(part);
             for (int year : years)
@@ -279,7 +293,7 @@ struct source_data {
 
 struct examples {
     QStringList names;
-    int matching = 0;
+    QStringList matching;
 };
 
 void find_albums(assessment &result, const archive::report &comparison, const source_data &source,
@@ -287,6 +301,7 @@ void find_albums(assessment &result, const archive::report &comparison, const so
     const auto inventory = archive::storage::scan(comparison.target, job);
     result.limited |= inventory.partial;
     QHash<QString, examples> contents;
+    const auto all_names = source.branches.value(QString{}).file_names;
     for (const auto &file : inventory.files) {
         if (job.stopped())
             return;
@@ -296,8 +311,8 @@ void find_albums(assessment &result, const archive::report &comparison, const so
         const auto name = QFileInfo(file.relative).fileName();
         if (folder.names.size() < 2)
             folder.names.append(name);
-        if (source.file_names.contains(key(name)))
-            ++folder.matching;
+        if (const auto match = all_names.constFind(key(name)); match != all_names.cend())
+            folder.matching.append(*match);
     }
     const auto consider = [&](const QString &directory) {
         const auto path = QDir::cleanPath(QDir(comparison.target.path).filePath(directory));
@@ -305,8 +320,6 @@ void find_albums(assessment &result, const archive::report &comparison, const so
         const auto label = directory.isEmpty() ? leaf : directory;
         album candidate;
         candidate.years = years_in(label);
-        candidate.events = (event_words(label) & source.events).values();
-        candidate.events.sort();
         auto branches = source.folders.value(key(leaf));
         candidate.matching_folder =
             !branches.isEmpty() || key(leaf) == key(QFileInfo(comparison.source.path).fileName());
@@ -318,11 +331,19 @@ void find_albums(assessment &result, const archive::report &comparison, const so
             result.limited = true;
             return;
         }
-        candidate.shared_files = source.overlap.value(normalized_path(path));
+        const auto branch = branches.isEmpty() ? QString{} : *branches.cbegin();
+        const auto evidence = source.branches.constFind(branch);
+        if (evidence == source.branches.cend())
+            return;
+        candidate.events = (event_words(label) & evidence->events).values();
+        candidate.events.sort();
+        candidate.shared_files = evidence->overlap.value(normalized_path(path));
         const auto examples = contents.constFind(directory);
         if (examples != contents.cend()) {
             candidate.examples = examples->names;
-            candidate.matching_names = examples->matching;
+            for (const auto &name : examples->matching)
+                if (evidence->file_names.contains(name))
+                    ++candidate.matching_names;
         }
         if (!candidate.matching_folder && !candidate.shared_files && !candidate.matching_names &&
             candidate.years.isEmpty() && candidate.events.isEmpty())
@@ -331,9 +352,8 @@ void find_albums(assessment &result, const archive::report &comparison, const so
             result.limited = true;
             return;
         }
-        candidate.source = branches.isEmpty()
-                               ? comparison.source
-                               : archive::inspect_folder(QDir(comparison.source.path).filePath(*branches.cbegin()));
+        candidate.source = branch.isEmpty() ? comparison.source
+                                            : archive::inspect_folder(QDir(comparison.source.path).filePath(branch));
         candidate.destination = archive::inspect_folder(path);
         if (candidate.source.volume != comparison.source.volume ||
             candidate.destination.volume != comparison.target.volume ||
@@ -386,7 +406,7 @@ assessment inspect(const archive::report &comparison, const content_scope *ocr, 
     const auto stamps = ocr ? content_index::image_stamp_text(*ocr, paths, job.cancelled) : QHash<QString, QString>{};
     source_data source;
     const auto name = QFileInfo(comparison.source.path).fileName();
-    source.events = event_words(name);
+    source.branches[QString{}].events = event_words(name);
     for (const auto *item : std::as_const(selected)) {
         if (job.stopped())
             return {};
@@ -399,13 +419,14 @@ assessment inspect(const archive::report &comparison, const content_scope *ocr, 
         }
         if (!stamps.value(item->path).isEmpty())
             ++result.recognized;
+        QString peer_folder;
         if (item->state == archive::status::exact || item->state == archive::status::copied) {
             if (item->other.valid() && archive::storage::inspect_file(item->peer) == item->other)
-                ++source.overlap[normalized_path(QFileInfo(item->peer).absolutePath())];
+                peer_folder = normalized_path(QFileInfo(item->peer).absolutePath());
             else
                 result.limited = true;
         }
-        source.add(*found);
+        source.add(*found, peer_folder);
         result.photos.append(*found);
     }
     int votes = 0;

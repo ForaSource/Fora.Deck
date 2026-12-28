@@ -34,6 +34,23 @@ QJsonObject cloud_payload(const QString &provider, const QString &model, const Q
     const auto byte_limit = applications.isArray() ? catalog_limits::json_bytes : 64 * 1024;
     if (bytes.size() > byte_limit)
         return reject(payload_error::input_too_large);
+    const auto tagging = actions.contains("foradeck_assign_tags");
+    const auto rows = applications.toArray();
+    if (tagging) {
+        // Budget a single pass over the selection, with room for tool envelopes, call IDs and short tags.
+        // Responses embeds the JSON arguments in a string. Claude embeds the array directly.
+        constexpr qsizetype response_overhead = 4096;
+        qsizetype remaining = plugin_protocol::max_request_size - response_overhead - 1;
+        for (const auto &row : rows) {
+            const auto id = row.toObject().value("id").toString();
+            const auto number = id.toLongLong();
+            if (number <= 0 || QString::number(number) != id)
+                return reject(payload_error::invalid);
+            remaining -= id.size() + (openai ? 5 : 3);
+            if (remaining < 0)
+                return reject(payload_error::input_too_large);
+        }
+    }
     const auto input = QString::fromUtf8(bytes);
     if (contains_secret(task) || contains_secret(input))
         return reject(payload_error::sensitive_input);
@@ -56,7 +73,7 @@ QJsonObject cloud_payload(const QString &provider, const QString &model, const Q
     if (!definitions.isEmpty())
         request.insert("tools", definitions);
     // Leave room for the model to return the selected IDs in tag assignments.
-    const qint64 count = actions.contains("foradeck_assign_tags") ? applications.toArray().size() : 0;
+    const qint64 count = tagging ? rows.size() : 0;
     const auto output_tokens = qMax<qint64>(2048, 512 + 6 * count);
     if (openai) {
         request.insert("instructions", instruction);

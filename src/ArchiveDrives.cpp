@@ -286,6 +286,11 @@ folder find_reference(const reminder &request) {
         (request.relative != "." && !storage::safe_relative(request.relative)))
         return {};
     folder found;
+    // A directly accessible filesystem can be omitted from Qt's mount inventory.
+    // Validate the saved path as a candidate, then still reject ambiguous matches.
+    const auto selected = inspect_folder(request.reference.path);
+    if (same_reference(request.reference, selected) && relative_location(selected) == request.relative)
+        found = selected;
     const auto volumes = QStorageInfo::mountedVolumes();
     for (const auto &volume : volumes) {
         const auto root = volume.rootPath();
@@ -294,8 +299,16 @@ folder find_reference(const reminder &request) {
         const auto location = inspect_folder(QDir::cleanPath(QDir(root).filePath(request.relative)));
         if (!same_reference(request.reference, location) || relative_location(location) != request.relative)
             continue;
-        if (found.valid() && found != location)
+        if (found.valid() && found != location) {
+#ifdef Q_OS_LINUX
+            // A bind mount can expose the same live directory twice. Prefer the verified original path only
+            // when both the device and inode match, not just the filesystem UUID and relative name.
+            if (found.path == request.reference.path && found.identity == location.identity &&
+                found.created_ns == location.created_ns)
+                continue;
+#endif
             return {};
+        }
         found = location;
     }
     return found;

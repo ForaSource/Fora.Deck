@@ -10,6 +10,7 @@
 #include <QLocalSocket>
 #include <QObject>
 #include <QPointer>
+#include <QQueue>
 
 #include "AssistantTools.h"
 #include "PluginCatalog.h"
@@ -46,6 +47,8 @@ signals:
     void changed();
 
 private:
+    friend class AiCloud;
+    friend class AssistantTest;
     struct task {
         const foradeck::ai::tool *entry;
         channel origin;
@@ -57,7 +60,7 @@ private:
         std::shared_ptr<std::atomic_bool> active = std::make_shared<std::atomic_bool>(true);
         QJsonObject outcome;
         QString interruption;
-        QJsonArray targets;
+        QVector<qint64> targets;
         QPointer<QDialog> dialog;
         completion completed;
     };
@@ -77,6 +80,10 @@ private:
     bool reading = false;
     QStringList entries;
     QHash<QString, job> receipts;
+    // Keep deduplication and terminal status until reload, evict only bulk details in completion order.
+    static constexpr qsizetype target_budget = 2 * 1024 * 1024 / sizeof(qint64);
+    QQueue<job> detailed_receipts;
+    qsizetype retained_targets = 0;
     QHash<quint64, job> worker_requests;
     QList<QJsonObject> reports;
     quint64 ai_run = 0;
@@ -94,6 +101,9 @@ private:
     void cancel(const job &work, const QString &reason);
     bool current(const job &work) const;
     void finish(const job &work, QJsonObject data);
+    void retain_targets(const job &work);
+    static QJsonObject receipt(const job &work);
+    static QJsonObject usage_summary(const QJsonObject &snapshot);
     void confirm(const job &work, const QJsonObject &details, std::function<void()> apply);
     void dispatch(const job &work, const QJsonObject &args);
     void collection_request(const job &work, QJsonObject args);

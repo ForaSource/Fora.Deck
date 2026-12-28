@@ -28,14 +28,16 @@ class Manager : public QObject {
     static constexpr qint64 availability_interval_ms = 10000;
     static constexpr qsizetype availability_watch_limit = 128;
     std::shared_ptr<std::atomic<quint64>> request_sequence = std::make_shared<std::atomic<quint64>>(0);
+    decltype(&Heartbeat::sample_processes) process_sampler = &Heartbeat::sample_processes;
     bool monitor_memory = true;
     bool monitor_cpu = true;
     Heartbeat::process_snapshot previous_processes;
     QElapsedTimer process_age;
 
 public:
-    Manager(const QString &database_path, std::shared_ptr<std::atomic<quint64>> request_sequence)
-        : database_path(database_path), request_sequence(std::move(request_sequence)) {}
+    Manager(const QString &database_path, std::shared_ptr<std::atomic<quint64>> request_sequence,
+            decltype(&Heartbeat::sample_processes) sampler = &Heartbeat::sample_processes)
+        : database_path(database_path), request_sequence(std::move(request_sequence)), process_sampler(sampler) {}
     std::unique_ptr<Database> store;
     catalog_snapshot catalog;
     QTimer *monitor = nullptr;
@@ -43,6 +45,7 @@ public:
     QSet<QString> last_unavailable;
     QSet<QString> last_missing_volumes;
     QStringList known_volume_roots;
+    QStringList steam_roots;
     QVariantMap verified_locations;
     operation_state monitor_state = operation_state::ready;
     quint64 monitor_request_id = 0;

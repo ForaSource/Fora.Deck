@@ -370,9 +370,9 @@ public:
         if (index.isValid() && index.flags() == Qt::NoItemFlags && parent()->property("file_workspace").toBool())
             return index.data(Qt::SizeHintRole).toSize();
         if (const auto *cards = qobject_cast<QListView *>(parent()); cards && cards->property("cards").toBool()) {
-            // IconMode reserves the scrollbar even when hidden and wraps past the last pixel.
+            // IconMode reserves a scrollbar gutter while laying out the current viewport, including after a resize.
             const int available =
-                qMax(1, cards->maximumViewportSize().width() - cards->verticalScrollBar()->sizeHint().width() - 1);
+                qMax(1, cards->viewport()->width() - cards->verticalScrollBar()->sizeHint().width() - 1);
             const int columns = qMax(1, available / scaled_size(option, 208));
             return {available / columns, scaled_size(option, 184)};
         }
@@ -1044,6 +1044,14 @@ protected:
     }
 };
 
+bool saved_file_available(const FileManager &files, const QString &path) {
+    const auto key = FileManager::saved_path_identity(path);
+    if (!files.saved_path_keys().contains(key))
+        return false;
+    const auto binding = files.saved_volume_bindings().value(key).toStringList();
+    return FileManager::can_open(path, binding.value(0), binding.value(1));
+}
+
 QWidget *my_files(const ui_context &context, QWidget *const parent) {
     auto *service = static_cast<DesktopService *>(context.service);
     auto *widget = new QWidget(parent);
@@ -1065,10 +1073,15 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
         const auto *item = list->selectedItems().value(0);
         return item ? item->data(0, Qt::UserRole).toString() : QString{};
     };
-    QObject::connect(list, &QTreeWidget::itemSelectionChanged, widget, [=] {
-        if (service->section() == "files")
-            service->select_file(selected_file());
-    });
+    const auto select_saved_file = [=] {
+        if (service->section() != "files")
+            return;
+        const auto *item = list->selectedItems().value(0);
+        const auto entry = item ? item->data(0, LibraryModel::record_role).value<file_match>() : file_match{};
+        service->select_file(entry.path, entry.volume_root, entry.volume_device, {}, entry.size, entry.modified,
+                             entry.revision);
+    };
+    QObject::connect(list, &QTreeWidget::itemSelectionChanged, widget, select_saved_file);
     auto *empty = empty_card(
         QCoreApplication::translate("Fora.Deck", "No saved files yet"),
         QCoreApplication::translate(
@@ -1091,6 +1104,7 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
             tools_panel->setVisible(!entries.isEmpty());
             const auto selected_path = selected_file();
             const auto update_status = [list](QTreeWidgetItem *item, const file_match &entry) {
+                item->setData(0, LibraryModel::record_role, QVariant::fromValue(entry));
                 item->setData(0, LibraryModel::available_role, entry.available);
                 if (entry.available) {
                     item->setText(0, entry.name);
@@ -1107,11 +1121,10 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
                 // A background refresh must not reset selection or scroll when just availability changes.
                 for (int i = 0; i < list->topLevelItemCount(); ++i) {
                     auto *item = list->topLevelItem(i);
-                    if (item->data(0, LibraryModel::available_role).toBool() != entries[i].available)
-                        update_status(item, entries[i]);
+                    update_status(item, entries[i]);
                 }
                 if (!selected_path.isEmpty())
-                    service->select_file(selected_path);
+                    select_saved_file();
                 return;
             }
             list->clear();
@@ -1161,14 +1174,20 @@ QWidget *my_files(const ui_context &context, QWidget *const parent) {
         });
     };
     const auto open = [=](const QString &path) {
-        if (!FileManager::accepts_file(path) || !desktop_platform::open_url(QUrl::fromLocalFile(path)))
+        if (!search_preview::confirm_saved_drive(*service, path, widget))
+            return;
+        if (!saved_file_available(*service->files, path) || !desktop_platform::open_url(QUrl::fromLocalFile(path)))
             service->notify(QCoreApplication::translate("Fora.Deck", "Could not open the file."));
         else
             service->record_file_use(path);
     };
     action(QCoreApplication::translate("Fora.Deck", "Open"), open);
-    action(QCoreApplication::translate("Fora.Deck", "Open folder"), [](const QString &path) {
-        desktop_platform::open_url(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+    action(QCoreApplication::translate("Fora.Deck", "Open folder"), [=](const QString &path) {
+        if (!search_preview::confirm_saved_drive(*service, path, widget))
+            return;
+        if (!saved_file_available(*service->files, path) ||
+            !desktop_platform::open_url(QUrl::fromLocalFile(QFileInfo(path).absolutePath())))
+            service->notify(QCoreApplication::translate("Fora.Deck", "Could not open the folder."));
     });
     action(QCoreApplication::translate("Fora.Deck", "Copy path"),
            [](const QString &path) { QApplication::clipboard()->setText(QDir::toNativeSeparators(path)); });
@@ -2274,8 +2293,7 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
         }
     });
     root->addLayout(identity);
-    auto *launch = action_button(context.actions.value("launch"));
-    launch->setProperty("primary", true);
+    auto *launch = action_button(context.actions.value("launch"), false, {}, true);
     root->addWidget(launch);
     auto *terminate = action_button(context.actions.value("terminate"));
     terminate->setProperty("danger", true);
@@ -2493,10 +2511,20 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
     auto *similar = button(QCoreApplication::translate("Fora.Deck", "Find similar"), nullptr, "image");
     similar->setObjectName("similar_from_details");
     file_layout->addWidget(similar);
+    const auto selected_available = [=] {
+        return service->selected_file_available() &&
+               (service->section() != "files" || saved_file_available(*service->files, service->selected_file()));
+    };
     QObject::connect(similar, &QPushButton::clicked, file_contents, [=] {
-        if (service->selected_file_available())
-            if (auto *view = file_contents->window()->findChild<SearchResults *>("file_list"))
-                view->find_similar(service->selected_file());
+        auto *view = file_contents->window()->findChild<SearchResults *>("file_list");
+        if (!view || !selected_available() || service->profile_busy() || service->restart_required())
+            return;
+        // Navigation clears the selection. Carry the exact revision the user chose into the file workspace.
+        const auto sample = service->selected_image();
+        const auto query = view->query_without_sample();
+        service->set_searching_files(true);
+        if (service->file_search_active())
+            view->set_file_query(query, sample);
     });
     const auto selected_file_field = [=](const QString &caption) {
         file_layout->addWidget(label(caption, "muted"));
@@ -2566,8 +2594,7 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
             return;
         }
         association->setProperty("file_path", requested_path);
-        association->setFuture(
-            QtConcurrent::run([requested_path] { return desktop_platform::default_file_application(requested_path); }));
+        association->setFuture(QtConcurrent::run(service->file_handler, requested_path));
     };
     QObject::connect(association, &QFutureWatcher<desktop_platform::file_association>::finished, file_contents,
                      [=] { load_association(); });
@@ -2575,7 +2602,10 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
         const auto selected_path = service->selected_file();
         if (selected_path.isEmpty() || service->profile_busy() || service->restart_required())
             return;
-        if (!service->selected_file_available() || !desktop_platform::open_url(QUrl::fromLocalFile(selected_path)))
+        if (!search_preview::confirm_saved_drive(*service, selected_path, file_contents) ||
+            selected_path != service->selected_file())
+            return;
+        if (!selected_available() || !desktop_platform::open_url(QUrl::fromLocalFile(selected_path)))
             service->notify(QCoreApplication::translate("Fora.Deck", "Could not open the file."));
         else
             service->record_file_use(selected_path);
@@ -2584,7 +2614,11 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
                      [=] { QApplication::clipboard()->setText(QDir::toNativeSeparators(service->selected_file())); });
     QObject::connect(file_folder, &QPushButton::clicked, file_contents, [=] {
         const auto selected_path = service->selected_file();
-        if (!selected_path.isEmpty() &&
+        if (selected_path.isEmpty() || service->profile_busy() || service->restart_required() ||
+            !search_preview::confirm_saved_drive(*service, selected_path, file_contents) ||
+            selected_path != service->selected_file())
+            return;
+        if (!selected_available() ||
             !desktop_platform::open_url(QUrl::fromLocalFile(QFileInfo(selected_path).absolutePath())))
             service->notify(QCoreApplication::translate("Fora.Deck", "Could not open the folder."));
     });
@@ -2667,7 +2701,7 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
                                 service->files->analysis_scope().features.photos &&
                                 service->files->analysis_scope().allows(selected_path));
             file_copy->setEnabled(enabled);
-            file_folder->setEnabled(enabled);
+            file_folder->setEnabled(enabled && (service->section() != "files" || details.available));
         }
         name->setText(record ? record->name : QCoreApplication::translate("Fora.Deck", "Select an application"));
         terminate->setVisible(record && record->running);
@@ -2729,17 +2763,7 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
                                : QString{});
         arguments->setVisible(!arguments->text().isEmpty());
         copy_arguments->setVisible(!arguments->text().isEmpty());
-        QIcon image = appearance::icon("app");
-        if (record)
-            for (int row = 0; row < service->model.rowCount(); ++row) {
-                const auto index = service->model.index(row, 0);
-                if (index.data(LibraryModel::id_role).toLongLong() == record->id) {
-                    const auto cached = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
-                    if (!cached.isNull())
-                        image = cached;
-                    break;
-                }
-            }
+        const auto image = record ? service->model.application_icon(*record) : appearance::icon("app");
         const auto icon_size = appearance::scaled(service->settings, 56);
         icon->setFixedSize(icon_size, icon_size);
         icon->setPixmap(image.pixmap(icon_size, icon_size));
@@ -2775,13 +2799,29 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
         });
     QObject::connect(service->files, &FileManager::index_refreshed, contents, refresh_file);
     QObject::connect(service->files, &FileManager::metadata_changed, contents, update);
-    QObject::connect(&service->model, &LibraryModel::icon_ready, contents, update);
+    QObject::connect(&service->model, &LibraryModel::icon_ready, contents, [=] {
+        // Applications publish row-specific dataChanged. File thumbnails have no model row.
+        if (pages->currentWidget() == file_contents)
+            update();
+    });
     QObject::connect(service, &DesktopService::appearance_changed, contents, update, Qt::QueuedConnection);
     QObject::connect(service, &DesktopService::navigation_changed, contents, update);
     QObject::connect(service, &DesktopService::profile_state_changed, contents, update);
     QObject::connect(service, &DesktopService::discovery_changed, contents, update);
     QObject::connect(service, &DesktopService::scenario_changed, contents, [=] { update(); });
-    QObject::connect(&service->model, &QAbstractItemModel::dataChanged, contents, [=] { update(); });
+    QObject::connect(&service->model, &QAbstractItemModel::dataChanged, contents,
+                     [=](const QModelIndex &first, const QModelIndex &last, const QList<int> &roles) {
+                         const auto row = service->model.row_for_id(service->selection());
+                         if (row < first.row() || row > last.row() || pages->currentWidget() != contents)
+                             return;
+                         if (roles.size() == 1 && roles.front() == Qt::DecorationRole) {
+                             const auto size = appearance::scaled(service->settings, 56);
+                             icon->setPixmap(
+                                 service->model.application_icon(service->model.at(row)).pixmap(size, size));
+                             return;
+                         }
+                         update();
+                     });
     update();
     auto *result = scroll(container);
     result->setObjectName("details");
@@ -2799,8 +2839,10 @@ QWidget *details(const ui_context &context, QWidget *const parent) {
 
 QWidget *application_menu(const ui_context &context, QWidget *const parent) {
     auto *menu = new QMenu(parent);
-    for (const auto &id : {"launch", "new_instance", "terminate", "open_folder", "copy_path", "copy_arguments"})
-        menu->addAction(context.actions.value(id));
+    for (const auto &id :
+         {"launch", "switch_to_window", "new_instance", "terminate", "open_folder", "copy_path", "copy_arguments"})
+        if (auto *action = context.actions.value(id))
+            menu->addAction(action);
     auto *service = static_cast<DesktopService *>(context.service);
     const auto ids = service->selections();
     const auto selected = service->selection();

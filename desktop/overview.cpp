@@ -28,7 +28,6 @@ struct inventory {
 };
 
 struct protection {
-    QString path;
     archive::check_summary history;
     bool connected = false;
 };
@@ -276,26 +275,26 @@ class Overview final : public QWidget {
     void check_drives() {
         // Only check the identities of previously selected directories. Never re-read their files here.
         QVector<protection> folders;
-        for (const auto &path : archive::important_folders(service.settings)) {
-            auto summary = archive::last_check(service.settings, path);
-            summary.records.clear();
-            folders.append({path, summary});
-        }
+        if (!service.restart_required())
+            for (auto &summary : archive::last_checks(service.settings))
+                folders.append({std::move(summary)});
         if (folders.isEmpty()) {
+            verify.stop();
+            checks->clear();
             archives->hide();
             return;
         }
         auto *work = new QFutureWatcher<QVector<protection>>(this);
         connect(work, &QFutureWatcherBase::finished, this, [this, work, expected = visit] {
             work->deleteLater();
-            if (expected != visit)
+            if (expected != visit || service.restart_required())
                 return;
             QStringList statuses;
             const auto result = work->result();
             bool another_check = false;
             for (const auto &folder : result) {
-                auto text = QDir::toNativeSeparators(folder.path) + " · ";
                 const auto &last = folder.history;
+                auto text = QDir::toNativeSeparators(last.source.path) + " · ";
                 another_check |= last.checked.isValid();
                 if (!last.checked.isValid())
                     text += tr("No comparison yet");
@@ -409,6 +408,10 @@ public:
         verify.setInterval(3000);
         verify.setSingleShot(true);
         connect(&verify, &QTimer::timeout, this, &Overview::check_drives);
+        connect(&owner, &DesktopService::profile_state_changed, this, [this] {
+            if (service.restart_required())
+                check_drives();
+        });
         update_files.setInterval(150);
         update_files.setSingleShot(true);
         connect(&update_files, &QTimer::timeout, this, &Overview::list_files);

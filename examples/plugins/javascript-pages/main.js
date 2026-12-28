@@ -1,6 +1,20 @@
-foradeck.describe().then(info => {
-    if (!info.features.includes("ui.pages"))
-        return;
+function requirePages(info) {
+    const ru = info && info.language === "ru";
+    return foradeck.ui.panels.publish({
+        title: ru ? "Счётчик" : "Counter",
+        elements: [{type: "label", text: ru ? "Обновите Fora.Deck до версии с поддержкой страниц (ui.pages)."
+                                            : "Update Fora.Deck to a version with sidebar pages (ui.pages)."}]
+    });
+}
+
+if (typeof foradeck.describe === "function")
+    foradeck.describe().then(startCounter, () => requirePages());
+else
+    requirePages();
+
+function startCounter(info) {
+    if (!Array.isArray(info.features) || !info.features.includes("ui.pages") || !foradeck.ui.pages)
+        return requirePages(info);
 
     const ru = info.language === "ru";
     const hasLayout = info.features.includes("ui.pages.layout");
@@ -40,7 +54,7 @@ foradeck.describe().then(info => {
         ];
     }
     return pages.publish("counter", page);
-});
+}
 
 function counterIcon() {
     return "data:image/png;base64," +

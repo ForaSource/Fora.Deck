@@ -1,6 +1,7 @@
 #ifndef FORADECK_PLUGIN_RUNNER_H
 #define FORADECK_PLUGIN_RUNNER_H
 
+#include <functional>
 #include <memory>
 #include <QByteArray>
 #include <QElapsedTimer>
@@ -28,8 +29,11 @@ signals:
 
 private:
 #ifdef Q_OS_LINUX
+    friend class PluginJavaScriptTest;
     friend class PluginRunnerTest;
     PluginRunner(QStringList sandbox_launchers, QObject *parent);
+    static QStringList launcher_paths(const QString &configured);
+    QString sandbox_launcher(const std::function<QString(const QString &)> &resolve = {}) const;
     QStringList sandbox_launchers;
 #endif
     struct platform_state;

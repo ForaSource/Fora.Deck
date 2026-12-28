@@ -195,6 +195,12 @@ Click a file's star or use its context menu to change its favorite status. **Edi
 File favorites and tags are saved in the profile and included in complete profile backups.
 **Save to My files** remains a separate action; removing a favorite does not remove a saved file.
 
+If a saved link has no recorded drive, Fora.Deck asks before opening it. Confirm only when the file and
+drive match the original. A different drive at a known location cannot replace the saved one automatically.
+On Linux, if the drive has only a session identifier, the confirmation lasts until Fora.Deck closes.
+If the drive cannot be identified at all, confirmation applies once. Open an unverified link locally before
+requesting it through the assistant.
+
 Search supports filenames, layout correction, typo suggestions, and extension filters such as `.pdf` or `report.pdf`.
 Filename masks use `*` for any number of characters and `?` for one: `*.pdf`, `report-??.txt`.
 Other mask characters are literal. Matching files show their folder to distinguish identical names.

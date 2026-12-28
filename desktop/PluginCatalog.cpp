@@ -4,11 +4,11 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QMessageAuthenticationCode>
-#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QUuid>
 #include <QVBoxLayout>
@@ -290,6 +290,10 @@ QJsonObject project(const record &value, const bool sensitive) {
 // Keep selectors out of the v1 plugin read API. Local previews and transaction guards need the full rule.
 QJsonObject review_record(const record &value) {
     auto fields = project(value, true);
+    if (const auto *filter = std::get_if<saved_filter>(&value); filter && filter->collection) {
+        const auto &rule = *filter->collection;
+        fields.insert("smartFolder", QJsonObject{{"paused", rule.paused}, {"excludedCount", rule.excluded.size()}});
+    }
     if (const auto *workspace = std::get_if<workspace_record>(&value)) {
         auto items = fields.value("items").toArray();
         for (qsizetype i = 0; i < items.size(); ++i) {
@@ -572,12 +576,26 @@ saved_filter filter_draft(saved_filter item, const QJsonObject &patch) {
     return item;
 }
 
-const app_record *require_application(const catalog_snapshot &snapshot, const qint64 id) {
-    const auto found = std::ranges::find(snapshot.applications, id, &app_record::id);
-    if (found == snapshot.applications.end())
-        throw api_error("stale_target");
-    return &*found;
-}
+// A draft and its preview share one immutable snapshot. The transaction gets its own index.
+class ApplicationIndex {
+    const QVector<app_record> &applications;
+    QHash<qint64, const app_record *> by_id;
+
+public:
+    explicit ApplicationIndex(const catalog_snapshot &snapshot) : applications(snapshot.applications) {}
+
+    const app_record &require(const qint64 id) {
+        if (by_id.isEmpty()) {
+            by_id.reserve(applications.size());
+            for (const auto &app : applications)
+                by_id.insert(app.id, &app);
+        }
+        const auto *app = by_id.value(id);
+        if (!app)
+            throw api_error("stale_target");
+        return *app;
+    }
+};
 
 workspace_item workspace_item_draft(const QJsonObject &draft, const workspace_record &previous) {
     check_keys(draft,
@@ -634,7 +652,7 @@ workspace_item workspace_item_draft(const QJsonObject &draft, const workspace_re
     return item;
 }
 
-workspace_record workspace_draft(workspace_record item, const QJsonObject &patch, const catalog_snapshot &snapshot) {
+workspace_record workspace_draft(workspace_record item, const QJsonObject &patch, ApplicationIndex &applications) {
     check_keys(patch, {"name"_L1, "items"_L1});
     read_string(patch, "name", item.name, 128);
     item.name = item.name.trimmed();
@@ -646,7 +664,7 @@ workspace_record workspace_draft(workspace_record item, const QJsonObject &patch
     }
     for (auto &entry : item.items) {
         if (entry.application_id && (!entry.browser_set || entry.display_name.isEmpty())) {
-            entry.display_name = require_application(snapshot, entry.application_id)->name.left(256);
+            entry.display_name = applications.require(entry.application_id).name.left(256);
             entry.display_name.removeIf(
                 [](const QChar character) { return character.category() == QChar::Other_Control; });
         }
@@ -656,7 +674,7 @@ workspace_record workspace_draft(workspace_record item, const QJsonObject &patch
     return item;
 }
 
-scenario_record scenario_draft(scenario_record item, const QJsonObject &patch, const catalog_snapshot &snapshot) {
+scenario_record scenario_draft(scenario_record item, const QJsonObject &patch, ApplicationIndex &applications) {
     check_keys(patch, {"name"_L1, "steps"_L1});
     read_string(patch, "name", item.name, 128);
     if (patch.contains("steps")) {
@@ -666,7 +684,7 @@ scenario_record scenario_draft(scenario_record item, const QJsonObject &patch, c
             check_keys(step, {"applicationId"_L1, "delayMs"_L1, "enabled"_L1, "launchProfile"_L1});
             scenario_step parsed;
             parsed.application_id = numeric_id(string_value(step.value("applicationId"), 32));
-            require_application(snapshot, parsed.application_id);
+            applications.require(parsed.application_id);
             if (step.contains("delayMs"))
                 parsed.delay_ms = int_value(step.value("delayMs"), 0, 3600000);
             read_bool(step, "enabled", parsed.enabled);
@@ -686,8 +704,8 @@ template <typename T> T existing_or_new(const record &item) {
     return value ? *value : T{};
 }
 
-record prepare_draft(const catalog_snapshot &snapshot, const collection kind, const record &before,
-                     const QJsonObject &draft) {
+record prepare_draft(const catalog_snapshot &snapshot, ApplicationIndex &applications, const collection kind,
+                     const record &before, const QJsonObject &draft) {
     switch (kind) {
     case collection::applications:
         return application_draft(existing_or_new<app_record>(before), draft, snapshot.tags);
@@ -696,9 +714,9 @@ record prepare_draft(const catalog_snapshot &snapshot, const collection kind, co
     case collection::filters:
         return filter_draft(existing_or_new<saved_filter>(before), draft);
     case collection::workspaces:
-        return workspace_draft(existing_or_new<workspace_record>(before), draft, snapshot);
+        return workspace_draft(existing_or_new<workspace_record>(before), draft, applications);
     case collection::scenarios:
-        return scenario_draft(existing_or_new<scenario_record>(before), draft, snapshot);
+        return scenario_draft(existing_or_new<scenario_record>(before), draft, applications);
     }
     throw api_error("unknown_method");
 }
@@ -783,8 +801,8 @@ QJsonArray tag_links(const catalog_snapshot &snapshot, const QString &old_name, 
     return links;
 }
 
-QJsonArray impacted_records(const catalog_snapshot &snapshot, const record &before, const record &after,
-                            const action operation, const bool launch_targets) {
+QJsonArray impacted_records(const catalog_snapshot &snapshot, ApplicationIndex &applications, const record &before,
+                            const record &after, const action operation, const bool launch_targets) {
     QJsonArray links;
     if (const auto *app = std::get_if<app_record>(&before)) {
         if (launch_targets || operation == action::remove)
@@ -792,13 +810,16 @@ QJsonArray impacted_records(const catalog_snapshot &snapshot, const record &befo
     }
     if (const auto *tag = std::get_if<QString>(&before))
         links = tag_links(snapshot, *tag, existing_or_new<QString>(after));
-    if (operation == action::remove) {
+    if (operation == action::remove || launch_targets) {
         const auto *app = std::get_if<app_record>(&before);
         const auto *scenario = std::get_if<scenario_record>(&before);
         for (const auto &shortcut : snapshot.target_shortcuts) {
             if ((app && !shortcut.scenario && shortcut.target_id == app->id) ||
-                (scenario && shortcut.scenario && shortcut.target_id == scenario->id))
-                links.append(QJsonObject{{"shortcut", shortcut.sequence}, {"after", QJsonValue::Null}});
+                (scenario && shortcut.scenario && shortcut.target_id == scenario->id)) {
+                const auto next =
+                    operation == action::remove ? QJsonValue(QJsonValue::Null) : QJsonValue(shortcut.sequence);
+                links.append(QJsonObject{{"shortcut", shortcut.sequence}, {"after", next}});
+            }
         }
     }
     QSet<qint64> references;
@@ -812,7 +833,7 @@ QJsonArray impacted_records(const catalog_snapshot &snapshot, const record &befo
     auto sorted = references.values();
     std::ranges::sort(sorted);
     for (const auto id : sorted)
-        links.append(QJsonObject{{"linkedApplication", project(*require_application(snapshot, id), true)}});
+        links.append(QJsonObject{{"linkedApplication", project(applications.require(id), true)}});
 
     return links;
 }
@@ -841,23 +862,6 @@ void apply(Manager &manager, const record &before, const record &after, const ca
         manager.save_workspace(*workspace, check);
     else if (const auto *scenario = std::get_if<scenario_record>(&after))
         manager.save_scenario(*scenario, check);
-}
-
-QString escape_format_controls(const QString &text) {
-    QString display;
-    display.reserve(text.size());
-    for (const auto c : text) {
-        if (c.category() == QChar::Other_Format || c.category() == QChar::Separator_Line ||
-            c.category() == QChar::Separator_Paragraph)
-            display.append(QString("\\u%1").arg(static_cast<unsigned>(c.unicode()), 4, 16, QLatin1Char('0')));
-        else
-            display.append(c);
-    }
-    return display;
-}
-
-QString plain_json(const QJsonObject &value) {
-    return escape_format_controls(QString::fromUtf8(QJsonDocument(value).toJson(QJsonDocument::Indented)));
 }
 
 template <typename T, typename Equals>
@@ -1028,7 +1032,9 @@ void PluginCatalog::submit(const QString &method, const QJsonObject &params, con
         if (!target.revision.isEmpty() &&
             (!read || target.revision != revision(project(before, sensitive), kind, profile, revision_key)))
             throw api_error("stale_target");
-        const auto after = operation == action::remove ? record{} : prepare_draft(snapshot, kind, before, draft);
+        ApplicationIndex applications(snapshot);
+        const auto after =
+            operation == action::remove ? record{} : prepare_draft(snapshot, applications, kind, before, draft);
         const auto automated = [](const record &value) {
             const auto *space = std::get_if<workspace_record>(&value);
             return space && std::ranges::any_of(space->items,
@@ -1036,7 +1042,7 @@ void PluginCatalog::submit(const QString &method, const QJsonObject &params, con
         };
         if (approval == review::plugin && draft.contains("items") && (automated(before) || automated(after)))
             throw api_error("permission_denied");
-        const auto links = impacted_records(snapshot, before, after, operation, launch_targets);
+        const auto links = impacted_records(snapshot, applications, before, after, operation, launch_targets);
         const auto new_tags = created_tags(snapshot, after);
 
         auto preview = update_preview(review_record(before), review_record(after));
@@ -1084,10 +1090,13 @@ void PluginCatalog::submit(const QString &method, const QJsonObject &params, con
                             if (exact_record(fresh) != exact_record(before))
                                 throw api_error("stale_target");
                             try {
+                                ApplicationIndex current_apps(current);
                                 if (operation != action::remove &&
-                                    review_record(prepare_draft(current, kind, fresh, draft)) != review_record(after))
+                                    review_record(prepare_draft(current, current_apps, kind, fresh, draft)) !=
+                                        review_record(after))
                                     throw api_error("stale_target");
-                                if (impacted_records(current, fresh, after, operation, launch_targets) != links ||
+                                if (impacted_records(current, current_apps, fresh, after, operation, launch_targets) !=
+                                        links ||
                                     created_tags(current, after) != new_tags)
                                     throw api_error("stale_target");
                             } catch (const api_error &) {
@@ -1143,15 +1152,15 @@ void PluginCatalog::submit(const QString &method, const QJsonObject &params, con
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->setWindowTitle(approval == review::plugin ? tr("Plugin catalog proposal") : tr("Review AI changes"));
         auto *layout = new QVBoxLayout(dialog);
-        auto *label = new QLabel((approval == review::plugin ? tr("Review the catalog change requested by %1.")
-                                                             : tr("Review the change requested by %1."))
-                                     .arg(source.isEmpty() ? tr("a loaded plugin") : escape_format_controls(source)),
-                                 dialog);
+        auto *label =
+            new QLabel((approval == review::plugin ? tr("Review the catalog change requested by %1.")
+                                                   : tr("Review the change requested by %1."))
+                           .arg(source.isEmpty() ? tr("a loaded plugin") : ai_review::escape_format_controls(source)),
+                       dialog);
         label->setTextFormat(Qt::PlainText);
         label->setWordWrap(true);
         layout->addWidget(label);
-        ai_review::add_summary(layout, ai_review::catalog_summary(preview), plain_json(preview),
-                               tr("Proposed catalog changes"));
+        ai_review::add_summary(layout, ai_review::catalog_summary(preview), preview, tr("Proposed catalog changes"));
         if (kind == collection::applications && operation == action::remove) {
             auto *exclusions =
                 new QLabel(tr("Removal also excludes this launch target from future discovery."), dialog);

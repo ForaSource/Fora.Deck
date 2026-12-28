@@ -35,6 +35,10 @@ jobs:
           test "${#packages[@]}" -eq 1
           apt-get update
           apt-get install -y --no-install-recommends "${packages[0]}"
+          # The packager checked the extracted libraries against CMake's hashes. Also verify the
+          # installed files, including optional runtimes and notices that startup never opens.
+          dpkg-deb --extract "${packages[0]}" ../extracted
+          (cd ../extracted && find . -type f -print0 | xargs -0 sha256sum) | (cd / && sha256sum --quiet --check)
           QT_QPA_PLATFORM=offscreen timeout 45s /usr/bin/foradeck --check-startup
 
       - name: Check X11 and Wayland

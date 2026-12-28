@@ -1,3 +1,4 @@
+#include <atomic>
 #include <QAccessible>
 #include <QAction>
 #include <QApplication>
@@ -5,6 +6,7 @@
 #include <QClipboard>
 #include <QDialog>
 #include <QFile>
+#include <QFutureWatcher>
 #include <QLineEdit>
 #include <QMimeData>
 #include <QPushButton>
@@ -12,6 +14,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 #include <QTreeWidget>
 
 #ifdef FORADECK_TEST_ZIP
@@ -94,6 +97,47 @@ private slots:
             QVERIFY(temporary.endsWith(".png"));
             set.remove(1);
             QCOMPARE(set.size(), 2);
+            set.clear();
+            errors.clear();
+            QSignalSpy changes(&set, &AttachmentSet::changed);
+            QSignalSpy rebuilds(list->model(), &QAbstractItemModel::modelReset);
+            const auto reads = std::make_shared<std::atomic<int>>(0);
+            const auto gui_read = std::make_shared<std::atomic_bool>(false);
+            const auto inspect = [reads, gui_read, gui = QThread::currentThread()](const QString &path) {
+                if (QThread::currentThread() == gui)
+                    *gui_read = true;
+                ++*reads;
+                if (path.endsWith("missing.txt"))
+                    return attachment_export::selection{};
+                return attachment_export::selection{path, {"id", "time", 1}, "volume"};
+            };
+            QStringList candidates;
+            for (int i = 0; i < 257; ++i)
+                candidates.append(directory.filePath(QString::number(i) + ".txt"));
+            set.add_files(candidates, inspect);
+            QTRY_COMPARE(changes.size(), 1);
+            QCOMPARE(rebuilds.size(), 1);
+            QCOMPARE(list->topLevelItemCount(), 256);
+            QCOMPARE(set.paths(), candidates.mid(0, 256));
+            QCOMPARE(reads->load(), 256);
+            QVERIFY(!gui_read->load());
+            QCOMPARE(errors.size(), 1);
+            QVERIFY(!set.add_files({first}, inspect));
+            QCOMPARE(reads->load(), 256);
+            set.clear();
+            changes.clear();
+            errors.clear();
+            set.add_files({first, first, directory.filePath("missing.txt"), second}, inspect);
+            QTRY_COMPARE(changes.size(), 1);
+            QCOMPARE(set.paths(), QStringList({first, second}));
+            QCOMPARE(reads->load(), 259);
+            QCOMPARE(errors.size(), 1);
+            auto *pending = set.add_files({candidates.first()}, inspect);
+            QVERIFY(pending);
+            QSignalSpy finished(pending, &QFutureWatcherBase::finished);
+            set.clear();
+            QTRY_COMPARE(finished.size(), 1);
+            QCOMPARE(set.size(), 0);
             dialog->accept();
             set.clear();
             QVERIFY(!set.file_data());
@@ -309,8 +353,9 @@ private slots:
 
     void revoke_export_during_copy() {
         QTemporaryDir directory(QDir::current().filePath("export-test-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto source = directory.filePath("first.txt");
-        QVERIFY(directory.isValid() && write_file(source, "original"));
+        QVERIFY(write_file(source, "original"));
         DesktopService service(nullptr, directory.path(), directory.filePath("catalog.db"));
         QTRY_VERIFY(service.is_ready());
         QWidget parent;
@@ -339,6 +384,7 @@ private slots:
 
     void reject_changed_export_and_cancel() {
         QTemporaryDir directory(QDir::current().filePath("export-test-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto first = directory.filePath("first.txt");
         QVERIFY(write_file(first, "safe"));
         const QVector<attachment_export::selection> selection{
@@ -402,6 +448,7 @@ private slots:
 #ifdef FORADECK_TEST_ZIP
         QVERIFY(attachment_export::zip_available());
         QTemporaryDir directory(QDir::current().filePath("export-test-XXXXXX"));
+        QVERIFY(directory.isValid());
         QVERIFY(QDir().mkdir(directory.filePath("other")));
         const auto first = directory.filePath("Résumé.txt");
         const auto second = directory.filePath("other/Résumé.txt");

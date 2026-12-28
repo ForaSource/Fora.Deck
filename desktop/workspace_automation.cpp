@@ -7,6 +7,7 @@
 #include <QSysInfo>
 #include <QUrl>
 
+#include "Application.h"
 #include "DesktopService.h"
 #include "UiHelpers.h"
 #include "workspace_automation.h"
@@ -26,12 +27,16 @@ const workspace_record *find_workspace(const DesktopService &service, const qint
     return found == records.cend() ? nullptr : &*found;
 }
 
-QByteArray fingerprint(const DesktopService &service, const workspace_record &workspace) {
+QByteArray fingerprint(const DesktopService &service, const workspace_record &workspace,
+                       [[maybe_unused]] const WorkspaceCoordinator *prepared = nullptr) {
     QByteArray data;
     QDataStream out(&data, QIODevice::WriteOnly);
     out.setVersion(QDataStream::Qt_6_5);
     out << service.settings.fileName() << workspace.id << workspace.name;
     const auto &apps = service.catalog().applications;
+#ifdef Q_OS_LINUX
+    QHash<QString, QByteArray> digests;
+#endif
     for (const auto &item : workspace.items) {
         out << item.id << static_cast<int>(item.kind) << item.application_id << item.target << item.display_name
             << item.launch_profile << item.enabled << item.reuse_existing << item.requires_ready
@@ -51,17 +56,42 @@ QByteArray fingerprint(const DesktopService &service, const workspace_record &wo
             }
             out << app->configuration_id << app->target_id << app->name << app->path << app->target_kind
                 << app->executable_path << app->working_directory << app->arguments << app->default_launch_profile;
+#ifdef Q_OS_LINUX
+            if (item.enabled && QFileInfo(app->path).suffix() == "desktop") {
+                auto &digest = digests[app->path];
+                try {
+                    if (digest.isEmpty())
+                        digest = Application::desktop_digest(app->path);
+                } catch (const std::exception &) {
+                    return {};
+                }
+                if (digest.isEmpty() || (prepared && !prepared->matches_desktop_digest(app->id, digest)))
+                    return {};
+                out << digest;
+            }
+#endif
         }
     }
     return QCryptographicHash::hash(data, QCryptographicHash::Sha256);
 }
 
-QByteArray local_consent(const DesktopService &service, const workspace_record &workspace) {
+QByteArray local_consent(const DesktopService &service, const workspace_record &workspace,
+                         const WorkspaceCoordinator *prepared = nullptr) {
     const auto machine = QSysInfo::machineUniqueId();
-    const auto key = fingerprint(service, workspace);
+    const auto key = fingerprint(service, workspace, prepared);
     if (machine.isEmpty() || key.isEmpty())
         return {};
     return QCryptographicHash::hash(machine + key, QCryptographicHash::Sha256);
+}
+
+qint64 approved_login_workspace(const DesktopService &service, const WorkspaceCoordinator *prepared) {
+    if (!service.is_ready() || service.restart_required() || !service.settings.value("behavior/autostart").toBool())
+        return 0;
+    const auto *record = find_workspace(service, service.settings.value(selected_key).toLongLong());
+    if (!record)
+        return 0;
+    const auto key = local_consent(service, *record, prepared);
+    return !key.isEmpty() && service.settings.value(consent_key).toByteArray() == key ? record->id : 0;
 }
 
 QByteArray login_session() {
@@ -156,8 +186,18 @@ QString details_for(const DesktopService &service, const workspace_record &works
         details.append((workspace_item_label(item, apps) + "  " + workspace_action_label(item)).trimmed());
         const auto app = std::ranges::find(apps, item.application_id, &app_record::id);
         if (app != apps.cend()) {
-            details << app->path << app->arguments << app->working_directory
-                    << (item.launch_profile.isEmpty() ? app->default_launch_profile : item.launch_profile);
+            details << app->path << app->arguments << app->working_directory;
+            const auto profile = workspace_launch_profile(item, *app);
+            if (item.browser_set) {
+                details << QCoreApplication::translate("BrowserSet", "Launch profile") + " · " +
+                               (profile.isEmpty() ? QCoreApplication::translate("BrowserSet", "Browser default")
+                                                  : profile)
+                        << (item.browser_set->private_window
+                                ? QCoreApplication::translate("BrowserSet", "Private window")
+                                : QCoreApplication::translate("BrowserSet", "Normal window"));
+            } else if (profile != "configured") {
+                details << profile;
+            }
         } else {
             details << item.target;
         }
@@ -182,13 +222,7 @@ QString workspace_action_label(const workspace_item &item) {
 }
 
 qint64 login_workspace_id(const DesktopService &service) {
-    if (!service.is_ready() || service.restart_required() || !service.settings.value("behavior/autostart").toBool())
-        return 0;
-    const auto *record = find_workspace(service, service.settings.value(selected_key).toLongLong());
-    if (!record)
-        return 0;
-    const auto key = local_consent(service, *record);
-    return !key.isEmpty() && service.settings.value(consent_key).toByteArray() == key ? record->id : 0;
+    return approved_login_workspace(service, nullptr);
 }
 
 bool set_login_workspace(DesktopService &service, QWidget *parent, const qint64 workspace_id,
@@ -299,17 +333,24 @@ bool confirm_workspace_automation(DesktopService &service, QWidget *parent, cons
     auto &runs = service.workspace_runs();
     if (run_id != runs.run_id() || !runs.awaiting_confirmation())
         return false;
+    if (service.login_run() == run_id) {
+        if (runs.workspace_id() && approved_login_workspace(service, &runs) == runs.workspace_id())
+            return true;
+        service.notify(QCoreApplication::translate(
+            "Automation", "Login workspace changed. Review it and approve automatic runs again."));
+        return false;
+    }
     if (!runs.automation_record())
         return true;
     const auto record = *runs.automation_record();
-    if (service.login_run() == run_id && record.id && login_workspace_id(service) == record.id)
-        return true;
-    const auto key = fingerprint(service, record);
+    const auto key = fingerprint(service, record, &runs);
+    if (key.isEmpty())
+        return false;
     if (!consent(parent, QCoreApplication::translate("Automation", "Check before running"),
                  action_summary(service, record), details_for(service, record),
                  QCoreApplication::translate("Automation", "Run once")))
         return false;
-    return run_id == runs.run_id() && runs.awaiting_confirmation() && key == fingerprint(service, record);
+    return run_id == runs.run_id() && runs.awaiting_confirmation() && key == fingerprint(service, record, &runs);
 }
 
 void request_workspace_readiness(DesktopService &service, QWidget *parent, const quint64 run_id, const QString &client,

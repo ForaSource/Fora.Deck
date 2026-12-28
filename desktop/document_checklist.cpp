@@ -183,22 +183,24 @@ class DocumentChecklist final : public QDialog {
         const auto expected = revision->load();
         const bool incomplete = partial_index(*service.files, !item.file_name);
         // Keep only one request in the search queue so that an interactive query can run between items.
-        service.files->search(
-            item.file_name ? item.key : name_query(item.key), expected, this,
-            [this, item, incomplete](quint64 id, QVector<file_match> names) {
-                if (id != revision->load())
-                    return;
-                if (item.file_name || !service.files->content_available()) {
-                    finish_item(
-                        evaluate(item, names, {}, incomplete || partial_index(*service.files, !item.file_name)));
-                    return;
-                }
-                search_reference(*service.files, item.key, this, revision, true, max_hits,
-                                 [this, item, names = std::move(names), incomplete](indexed_matches contents) mutable {
-                                     compare_candidates(item, std::move(names), std::move(contents), incomplete);
-                                 });
-            },
-            revision, service.catalog().file_usage, {}, false, max_hits, 0, file_search_target::names);
+        const auto completed = [this, item, incomplete](quint64 id, QVector<file_match> names) {
+            if (id != revision->load())
+                return;
+            if (item.file_name || !service.files->content_available()) {
+                finish_item(evaluate(item, names, {}, incomplete || partial_index(*service.files, !item.file_name)));
+                return;
+            }
+            search_reference(*service.files, item.key, this, revision, true, max_hits,
+                             [this, item, names = std::move(names), incomplete](indexed_matches contents) mutable {
+                                 compare_candidates(item, std::move(names), std::move(contents), incomplete);
+                             });
+        };
+        if (item.file_name)
+            service.files->search_exact_name(item.key, expected, this, completed, revision,
+                                             service.catalog().file_usage, max_hits);
+        else
+            service.files->search(name_query(item.key), expected, this, completed, revision,
+                                  service.catalog().file_usage, {}, false, max_hits, 0, file_search_target::names);
     }
 
     void start() {

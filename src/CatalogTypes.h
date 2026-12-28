@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <optional>
+#include <QByteArray>
 #include <QHash>
 #include <QMetaType>
 #include <QSet>
@@ -70,6 +71,8 @@ struct app_record {
     qint64 launch_count = 0;
     // Transient inventory evidence; never persisted as application metadata.
     QString removal_reason;
+    // Valid only for the approved launch, never part of the stored card.
+    QByteArray approved_desktop_digest{};
 };
 
 struct usage_record {
@@ -109,6 +112,25 @@ struct catalog_import_result {
 };
 
 enum class import_conflict_policy { skip, replace_metadata };
+
+struct import_match {
+    qint64 first_id = 0;
+    qsizetype count = 0;
+    QHash<QString, qint64> by_profile;
+
+    void add(qint64 id, const QString &profile) {
+        if (count == 0)
+            first_id = id;
+        ++count;
+        auto it = by_profile.find(profile);
+        if (it == by_profile.end())
+            by_profile.insert(profile, id);
+        else
+            it.value() = 0;
+    }
+
+    qint64 replacement_id(const QString &profile) const { return count == 1 ? first_id : by_profile.value(profile); }
+};
 
 enum class discovery_phase { running, cancelling, committing };
 
@@ -185,6 +207,8 @@ struct path_relocation {
     QString old_root{};
     QString new_root{};
     QStringList new_sources{};
+    qint64 existing_application_id = 0;
+    qint64 merged_application_id = 0;
 };
 
 struct inventory_choices {

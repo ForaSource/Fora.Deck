@@ -1,6 +1,7 @@
 #ifndef FORADECK_CONTENT_WORKER_H
 #define FORADECK_CONTENT_WORKER_H
 
+#include <functional>
 #include <memory>
 #include <QString>
 #include <QVector>
@@ -19,7 +20,9 @@ public:
     static bool available();
     static bool supports_image(const QString &format);
     static QImage read_image(const QString &path, int maximum_side = 0);
+    static QImage read_image(const QString &path, int maximum_side, const std::function<bool()> &cancelled);
     static QImage read_image(QFile &file, int maximum_side = 0);
+    static QImage read_image(QFile &file, int maximum_side, const std::function<bool()> &cancelled);
     static QVector<float> pixels(const QString &path);
     QVector<float> image(const QString &path);
     QVector<float> frame(const QImage &image);

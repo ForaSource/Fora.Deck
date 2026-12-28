@@ -14,15 +14,19 @@ class QPushButton;
 class PreviewImage;
 
 namespace search_preview {
+using image_decoder = std::function<QImage(const QString &, const content_index::cancellation &)>;
+using frame_decoder = std::function<QImage(const QString &, qint64, const content_index::cancellation &)>;
 QString media_time(qint64 milliseconds);
 QString play_label(qint64 milliseconds);
 void play_at(DesktopService &service, const search_entry &entry, qint64 milliseconds);
 void copy_time(DesktopService &service, const search_entry &entry, qint64 milliseconds);
 void attach(DesktopService &service, const search_entry &entry);
+bool confirm_saved_drive(DesktopService &service, const QString &path, QWidget *parent);
 bool current(DesktopService &service, const search_entry &entry, bool report = true);
 QMimeData *file_data(DesktopService &service, const search_entry &entry);
 void copy_file(DesktopService &service, const search_entry &entry);
 void copy_image(DesktopService &service, const search_entry &entry, bool from_menu = false);
+void copy_image(DesktopService &service, const search_entry &entry, bool from_menu, image_decoder decode);
 void copy_excerpt(DesktopService &service, const search_entry &entry, bool include_source = false,
                   const QString &selection = {});
 void reveal(DesktopService &service, const search_entry &entry);
@@ -33,6 +37,8 @@ QDialog *open(DesktopService &service, const search_entry &entry, QWidget *owner
 class SearchPreview final : public QWidget {
     DesktopService &service;
     const bool enlarged;
+    const search_preview::frame_decoder read_frame;
+    const std::function<bool()> can_seek;
     search_entry item;
     PreviewImage *image;
     QLabel *status;
@@ -65,6 +71,8 @@ class SearchPreview final : public QWidget {
 
 public:
     SearchPreview(DesktopService &service, bool enlarged, QWidget *parent, QWidget *fixed_actions = nullptr);
+    SearchPreview(DesktopService &service, bool enlarged, QWidget *parent, QWidget *fixed_actions,
+                  search_preview::frame_decoder read_frame, std::function<bool()> can_seek);
     ~SearchPreview() override;
     void set_entry(const search_entry &entry);
 };

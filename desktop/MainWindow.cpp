@@ -114,7 +114,7 @@ class MyFilesPage final : public QWidget {
 
 public:
     MyFilesPage(DesktopService &service, QAction *add_items)
-        : settings(service.settings), add_files(action_button(add_items)) {
+        : settings(service.settings), add_files(action_button(add_items, false, {}, true)) {
         const auto title = QCoreApplication::translate("Fora.Deck", "My files");
         auto *layout = page_column(this, service, title);
         auto *toolbar = new QHBoxLayout;
@@ -144,8 +144,6 @@ public:
         add("storage", QCoreApplication::translate("Fora.Deck", "Drives"), "drive");
         archive_tab = add("archive", QCoreApplication::translate("Fora.Deck", "Backup and restore"), "archive");
         add_files->setObjectName("saved_files_add");
-        add_files->setProperty("primary", true);
-        add_files->setProperty("appearance_icon", add_items->property("appearance_icon"));
         // Keep the tab positions and available width stable when leaving Saved.
         auto policy = add_files->sizePolicy();
         policy.setRetainSizeWhenHidden(true);
@@ -461,6 +459,8 @@ MainWindow::MainWindow(DesktopService &service)
         refresh_actions();
     });
     appearance::apply(service.settings);
+    // Components created below read the global motion setting from their appearance_changed slots.
+    connect(&service, &DesktopService::appearance_changed, this, [this] { appearance::apply(this->service.settings); });
     overlay = std::make_unique<SearchOverlay>(service);
     setCentralWidget(registry.create("shell", context, this));
     auto &monitor = SystemMonitor::for_service(service);
@@ -535,10 +535,7 @@ MainWindow::MainWindow(DesktopService &service)
     connect(&service, &DesktopService::navigation_changed, this, &MainWindow::refresh_actions);
     connect(&service, &DesktopService::navigation_changed, this, &MainWindow::offer_catalog_review,
             Qt::QueuedConnection);
-    connect(&service, &DesktopService::appearance_changed, this, [this] {
-        appearance::apply(this->service.settings);
-        apply_settings();
-    });
+    connect(&service, &DesktopService::appearance_changed, this, &MainWindow::apply_settings);
     connect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
         if (this->service.settings.value("appearance/theme").toString() == "system")
             emit this->service.appearance_changed();
@@ -583,6 +580,10 @@ void MainWindow::create_actions() {
         if (service.selection())
             service.launch(service.selection());
     });
+    add("switch_to_window", QCoreApplication::translate("Fora.Deck", "Switch to window"), "app", [this] {
+        if (service.selection())
+            service.request_launch_mode(service.selection(), Application::launch_mode::activate_only);
+    });
     add("new_instance", QCoreApplication::translate("Fora.Deck", "New instance"), "new_instance", [this] {
         if (service.selection())
             service.launch(service.selection(), true);
@@ -614,15 +615,22 @@ void MainWindow::create_actions() {
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->show();
     });
-    add("update_settings", QCoreApplication::translate("Fora.Deck", "Update"), "refresh", [this] {
-        if (!isVisible())
+    const auto open_settings_section = [this](const QString &section) {
+        if (!isVisible() || isMinimized())
             show_library();
-        auto update_context = context;
-        update_context.parameters.insert("settings_section", "settings_update");
+        auto section_context = context;
+        section_context.parameters.insert("settings_section", section);
         if (auto *existing = findChild<QWidget *>("settings", Qt::FindDirectChildrenOnly))
-            if (auto *category = existing->findChild<QAbstractButton *>("settings_update_category"))
+            if (auto *category = existing->findChild<QAbstractButton *>(section + "_category"))
                 category->click();
-        open_dialog("settings", update_context);
+        open_dialog("settings", section_context);
+    };
+    add("update_settings", QCoreApplication::translate("Fora.Deck", "Update"), "refresh",
+        [open_settings_section] { open_settings_section("settings_update"); });
+    connect(&service, &DesktopService::smart_search_settings_requested, this, [this, open_settings_section] {
+        if (overlay)
+            overlay->hide();
+        open_settings_section("settings_smart_search");
     });
     add("add_application", QCoreApplication::translate("Fora.Deck", "Add application"), "add",
         [this] { open_dialog("application_editor", context); });
@@ -769,10 +777,12 @@ void MainWindow::refresh_actions() {
         ->setText(service.is_discovering() ? QCoreApplication::translate("Fora.Deck", "Cancel discovery")
                                            : QCoreApplication::translate("Fora.Deck", "Find installed applications"));
     context.actions.value("discover")->setIcon(appearance::icon(service.is_discovering() ? "stop" : "scan"));
-    context.actions.value("launch")->setText(
-        record && record->running && service.settings.value("behavior/relaunch", "activate").toString() == "activate"
-            ? QCoreApplication::translate("Fora.Deck", "Switch to window")
-            : QCoreApplication::translate("Fora.Deck", "Launch"));
+    auto *activate = context.actions.value("switch_to_window");
+    const bool can_activate = applications_visible && record && record->running &&
+                              !Application::process_path(*record).isEmpty() &&
+                              desktop_platform::window_activation_supported();
+    activate->setVisible(can_activate);
+    activate->setEnabled(can_activate && profile_available);
     context.actions.value("favorite")
         ->setText(record && record->favorite ? QCoreApplication::translate("Fora.Deck", "Remove from favorites")
                                              : QCoreApplication::translate("Fora.Deck", "Add to favorites"));
@@ -792,12 +802,23 @@ void MainWindow::refresh_icons() {
     const auto icons = service.findChild<PluginPresentation *>()->image_theme().value("icons").toObject();
     const QColor icon_color(icons.value("color").toString());
     for (auto *action : findChildren<QAction *>())
-        if (const auto icon_name = action->property("appearance_icon").toString(); !icon_name.isEmpty())
-            action->setIcon(appearance::icon(icon_name));
+        if (const auto icon_name = action->property("appearance_icon").toString(); !icon_name.isEmpty()) {
+            const auto *owner = qobject_cast<QWidget *>(action->parent());
+            if (PluginPresentation::protected_subtree(owner))
+                action->setIcon(appearance::icon(icon_name, owner->palette().color(QPalette::PlaceholderText),
+                                                 appearance::icon_state::builtin));
+            else
+                action->setIcon(appearance::icon(icon_name));
+        }
     for (auto *control : findChildren<QAbstractButton *>()) {
         const auto icon_name = control->property("appearance_icon").toString();
         if (!icon_name.isEmpty()) {
             const auto primary = control->property("primary").toBool();
+            if (PluginPresentation::protected_subtree(control)) {
+                const auto color = primary ? QColor("#181A1D") : control->palette().color(QPalette::PlaceholderText);
+                control->setIcon(appearance::icon(icon_name, color, appearance::icon_state::builtin));
+                continue;
+            }
             const auto palette = PluginPresentation::widget_palette(*control);
             const QColor themed(palette.value(primary ? "accentText" : "text").toString());
             const auto color = themed.isValid() && (!primary && icon_color.isValid()) ? icon_color
@@ -807,6 +828,7 @@ void MainWindow::refresh_icons() {
             control->setIcon(appearance::icon(icon_name, color));
         }
     }
+    PluginPresentation::refresh_accent_icons(this);
 }
 
 void MainWindow::apply_theme_images() {
@@ -847,13 +869,13 @@ void MainWindow::apply_settings() {
             control->setFixedWidth(appearance::scaled(service.settings, 44));
     }
     QString error;
-    if (!hotkey.set_sequence(
+    if (!hotkey.refresh_sequence(
             QKeySequence::fromString(
                 service.settings.value("shortcuts/global", desktop_platform::default_global_shortcut()).toString(),
                 QKeySequence::PortableText),
             error))
         service.notify(error);
-    if (!overlay_hotkey.set_sequence(
+    if (!overlay_hotkey.refresh_sequence(
             QKeySequence::fromString(
                 service.settings.value("shortcuts/overlay", desktop_platform::default_overlay_shortcut()).toString(),
                 QKeySequence::PortableText),
@@ -1011,7 +1033,7 @@ void MainWindow::start(const QByteArray &activation_token, const QDeadlineTimer 
         check_startup_theme();
     if (!startup_check) {
         QTimer::singleShot(0, this, [this] {
-            if (service.updates.is_busy())
+            if (service.updates.is_busy() || GithubTokenStore::for_profile(service.settings, service)->is_busy())
                 return;
             auto *tokens = new GithubTokenStore(service.settings, &service);
             connect(tokens, &GithubTokenStore::read_finished, &service.updates, &UpdateChecker::check);

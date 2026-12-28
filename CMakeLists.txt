@@ -401,7 +401,7 @@ if(WIN32)
     configure_file(packaging/build_config.json.in packaging-config.json @ONLY)
 endif()
 
-set(foradeck_targets foradeck foradeck_desktop foradeck_core)
+set(foradeck_targets foradeck foradeck_desktop foradeck_core foradeck-plugin-host)
 if(FORADECK_ENABLE_BROWSER_EXTENSION)
     list(APPEND foradeck_targets foradeck-browser-host)
 endif()
@@ -426,8 +426,8 @@ if(FORADECK_ENABLE_CLANG_TIDY)
         # clang-tidy's tooling driver drops the exception mode from MSVC commands.
         list(APPEND foradeck_tidy_command "--extra-arg-before=--driver-mode=cl" "--extra-arg=/EHsc")
     endif()
-    # Анализируем только собственные цели; Qt помечает RCC-файлы свойством SKIP_LINTING.
-    foreach(foradeck_target IN ITEMS foradeck foradeck_desktop foradeck_core)
+    # Qt marks RCC sources with SKIP_LINTING. Exclude generated MOC units for each target too.
+    foreach(foradeck_target IN LISTS foradeck_targets)
         set_property(TARGET ${foradeck_target} PROPERTY CXX_CLANG_TIDY "${foradeck_tidy_command}")
         get_target_property(foradeck_sources ${foradeck_target} SOURCES)
         foreach(foradeck_source IN LISTS foradeck_sources)
@@ -435,13 +435,15 @@ if(FORADECK_ENABLE_CLANG_TIDY)
                 set_property(SOURCE "${foradeck_source}" PROPERTY SKIP_LINTING ON)
             endif()
         endforeach()
-    endforeach()
-    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/foradeck_desktop_autogen/mocs_compilation.cpp"
-            PROPERTIES SKIP_LINTING ON)
-    foreach(foradeck_configuration IN LISTS CMAKE_CONFIGURATION_TYPES)
-        set_source_files_properties(
-                "${CMAKE_CURRENT_BINARY_DIR}/foradeck_desktop_autogen/mocs_compilation_${foradeck_configuration}.cpp"
-                PROPERTIES SKIP_LINTING ON)
+        get_target_property(foradeck_automoc ${foradeck_target} AUTOMOC)
+        if(foradeck_automoc)
+            set(foradeck_moc_base "${CMAKE_CURRENT_BINARY_DIR}/${foradeck_target}_autogen/mocs_compilation")
+            set_source_files_properties("${foradeck_moc_base}.cpp" PROPERTIES SKIP_LINTING ON)
+            foreach(foradeck_configuration IN LISTS CMAKE_CONFIGURATION_TYPES)
+                set_source_files_properties("${foradeck_moc_base}_${foradeck_configuration}.cpp"
+                        PROPERTIES SKIP_LINTING ON)
+            endforeach()
+        endif()
     endforeach()
 endif()
 

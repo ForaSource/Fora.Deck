@@ -19,10 +19,29 @@ QString worker_path() {
     return QDir(QCoreApplication::applicationDirPath()).filePath(filename);
 }
 
-bool namespace_available() {
+} // namespace
+
+class PluginRunnerTest final : public QObject {
+    Q_OBJECT
+    static bool namespace_available();
+
+private slots:
+    void worker_rejects_an_unsandboxed_launch();
 #ifdef Q_OS_LINUX
+    void trusted_launcher_selection();
+    void missing_bubblewrap_prevents_script_start();
+#endif
+    void request_response_and_events();
+    void interrupts_a_hung_event_handler();
+};
+
+bool PluginRunnerTest::namespace_available() {
+#ifdef Q_OS_LINUX
+    const auto launcher = PluginRunner().sandbox_launcher();
+    if (launcher.isEmpty())
+        return false;
     QProcess probe;
-    probe.start("/usr/bin/bwrap",
+    probe.start(launcher,
                 {"--unshare-all", "--unshare-user", "--disable-userns", "--as-pid-1", "--die-with-parent",
                  "--new-session", "--uid", "65534", "--gid", "65534", "--ro-bind", "/", "/", "--", "/usr/bin/true"});
     return probe.waitForFinished(3000) && probe.exitStatus() == QProcess::NormalExit && probe.exitCode() == 0;
@@ -30,20 +49,6 @@ bool namespace_available() {
     return true;
 #endif
 }
-
-} // namespace
-
-class PluginRunnerTest final : public QObject {
-    Q_OBJECT
-
-private slots:
-    void worker_rejects_an_unsandboxed_launch();
-#ifdef Q_OS_LINUX
-    void missing_bubblewrap_prevents_script_start();
-#endif
-    void request_response_and_events();
-    void interrupts_a_hung_event_handler();
-};
 
 void PluginRunnerTest::worker_rejects_an_unsandboxed_launch() {
     QProcess worker;
@@ -55,6 +60,23 @@ void PluginRunnerTest::worker_rejects_an_unsandboxed_launch() {
 }
 
 #ifdef Q_OS_LINUX
+void PluginRunnerTest::trusted_launcher_selection() {
+    const QString primary = "/usr/bin/bwrap";
+    const QString secondary = "/bin/bwrap";
+    const QString custom = "/opt/tools/bwrap";
+    const auto choose = [](const QString &configured, const QStringList &available) {
+        const PluginRunner runner(PluginRunner::launcher_paths(configured), nullptr);
+        return runner.sandbox_launcher(
+            [&](const QString &path) { return available.contains(path) ? path : QString{}; });
+    };
+    QCOMPARE(choose({}, {primary, secondary}), primary);
+    QCOMPARE(choose({}, {secondary}), secondary);
+    QCOMPARE(choose(custom, {primary, custom}), custom);
+    QVERIFY(choose(custom, {primary}).isEmpty());
+    QVERIFY(choose({}, {custom}).isEmpty());
+    QVERIFY(choose({}, {}).isEmpty());
+}
+
 void PluginRunnerTest::missing_bubblewrap_prevents_script_start() {
     const QTemporaryDir directory;
     QVERIFY(directory.isValid());

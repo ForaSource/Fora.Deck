@@ -25,6 +25,7 @@
 #include "appearance.h"
 #include "localization.h"
 #include "PlatformIntegration.h"
+#include "PluginPresentation.h"
 #include "UiRegistry.h"
 
 namespace ui_helpers {
@@ -492,29 +493,34 @@ inline QPushButton *button(const QString &text, const char *const property = nul
     }
     return result;
 }
-inline QPushButton *action_button(QAction *const action, const bool quiet = false, const QString &text = {}) {
+inline QPushButton *action_button(QAction *const action, const bool quiet = false, const QString &text = {},
+                                  const bool primary = false) {
     auto *result = button(text.isNull() ? action->text() : text, quiet ? "quiet" : nullptr);
-    result->setIcon(action->icon());
-    result->setEnabled(action->isEnabled());
-    result->setToolTip(action->toolTip());
+    if (primary)
+        result->setProperty("primary", true);
     result->setProperty("icon_only", !text.isNull() && text.isEmpty());
-    if (result->property("icon_only").toBool()) {
+    if (result->property("icon_only").toBool())
         result->setFixedWidth(qRound(qMax(14, result->font().pixelSize()) * 44 / 14.0));
-        result->setAccessibleName(action->text());
-    }
     result->setIconSize(QSize(qRound(qMax(14, result->font().pixelSize()) * 20 / 14.0),
                               qRound(qMax(14, result->font().pixelSize()) * 20 / 14.0)));
     QObject::connect(result, &QPushButton::clicked, action, &QAction::trigger);
-    QObject::connect(action, &QAction::changed, result, [action, result, text] {
+    const auto refresh = [action, result, text] {
         result->setText(text.isNull() ? action->text() : text);
         result->setEnabled(action->isEnabled());
-        result->setIcon(result->property("primary").toBool()
-                            ? appearance::icon(action->property("appearance_icon").toString(), QColor("#181A1D"))
-                            : action->icon());
+        const auto icon_name = action->property("appearance_icon");
+        if (result->property("primary").toBool() && !icon_name.toString().isEmpty()) {
+            result->setProperty("appearance_icon", icon_name);
+            const QColor themed(PluginPresentation::widget_palette(*result).value("accentText").toString());
+            result->setIcon(appearance::icon(icon_name.toString(), themed.isValid() ? themed : QColor("#181A1D")));
+        } else {
+            result->setIcon(action->icon());
+        }
         result->setToolTip(action->toolTip());
         if (result->property("icon_only").toBool())
             result->setAccessibleName(action->text());
-    });
+    };
+    refresh();
+    QObject::connect(action, &QAction::changed, result, refresh);
     return result;
 }
 inline QScrollArea *scroll(QWidget *const contents) {
@@ -568,14 +574,15 @@ inline void open_dialog(const QString &id, const ui_context &context) {
     if (auto *dialog = qobject_cast<QDialog *>(widget)) {
         if (!dialog->property("fit_content").toBool()) {
             // This limit also applies to dialogs replaced by plugins.
-            const auto available = dialog->screen()->availableGeometry().size() - QSize(32, 64);
+            const auto available = (dialog->screen()->availableGeometry().size() - QSize(32, 64)).expandedTo({1, 1});
             const auto size_key = "dialogs/" + id + "/size";
-            const auto saved = context.settings->value(size_key).toSize();
+            const auto saved = context.settings->value(size_key).toSize().boundedTo(available);
+            auto size = dialog->size();
             if (saved.isValid() && !saved.isEmpty())
-                dialog->resize(appearance::scaled(*context.settings, saved.width()),
-                               appearance::scaled(*context.settings, saved.height()));
+                size = QSize(appearance::scaled(*context.settings, saved.width()),
+                             appearance::scaled(*context.settings, saved.height()));
             dialog->setMinimumSize(dialog->minimumSize().boundedTo(available));
-            dialog->resize(dialog->size().boundedTo(available));
+            dialog->resize(size.boundedTo(available));
             dialog->setSizeGripEnabled(true);
             QObject::connect(dialog, &QDialog::finished, dialog, [dialog, settings = context.settings, size_key] {
                 if (settings->property("profile_locked").toBool())

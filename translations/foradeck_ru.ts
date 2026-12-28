@@ -443,10 +443,6 @@
         <translation>Открывать файлы и папки</translation>
     </message>
     <message>
-        <source>Read current CPU and memory usage</source>
-        <translation>Читать текущую нагрузку на ЦП и память</translation>
-    </message>
-    <message>
         <source>View running apps and their windows</source>
         <translation>Видеть запущенные приложения и их окна</translation>
     </message>
@@ -833,6 +829,18 @@
     <message>
         <source>AI settings applied.</source>
         <translation>Настройки ИИ применены.</translation>
+    </message>
+    <message>
+        <source>AI is off for this session. Retry saving to keep it off after a restart.</source>
+        <translation>ИИ выключен до конца сеанса. Повторите сохранение, чтобы он оставался выключенным после перезапуска.</translation>
+    </message>
+    <message>
+        <source>Read current CPU and memory usage and process count</source>
+        <translation>Читать текущую нагрузку на ЦП, использование памяти и число процессов</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Повторить</translation>
     </message>
 </context>
 <context>
@@ -1448,6 +1456,18 @@
         <source>Details</source>
         <translation>Подробнее</translation>
     </message>
+    <message>
+        <source>Paused</source>
+        <translation>Приостановлено</translation>
+    </message>
+    <message>
+        <source>Remove the smart folder rule and %1 exclusions. Files will be kept.</source>
+        <translation>Удалить правило умной папки и исключения (%1). Файлы сохранятся.</translation>
+    </message>
+    <message>
+        <source>Targets: %1</source>
+        <translation>Количество целей — %1</translation>
+    </message>
 </context>
 <context>
     <name>Automation</name>
@@ -1832,6 +1852,10 @@
     <message>
         <source>Move the connection application before all items that should wait for it.</source>
         <translation>Переместите приложение для подключения выше всех пунктов, которые должны его ждать.</translation>
+    </message>
+    <message>
+        <source>The client changed. Record its actions again before running this workspace.</source>
+        <translation>Клиент изменился. Перед запуском этого рабочего пространства запишите его действия заново.</translation>
     </message>
 </context>
 <context>
@@ -4710,10 +4734,6 @@ Technical reason: %3</source>
         <translation>Предварительная проверка новых путей</translation>
     </message>
     <message>
-        <source>Select the valid replacements to apply. Application IDs, arguments, tags, favorites and history are preserved.</source>
-        <translation>Выберите найденные пути, которые нужно применить. Идентификаторы приложений, аргументы, теги, избранное и история сохранятся.</translation>
-    </message>
-    <message>
         <source>Checking replacement paths…</source>
         <translation>Проверка новых путей…</translation>
     </message>
@@ -4844,10 +4864,6 @@ Technical reason: %3</source>
     <message>
         <source>Settings cannot be saved while a profile operation is running or a restart is required.</source>
         <translation>Нельзя сохранить настройки, пока выполняется операция с профилем или требуется перезапуск.</translation>
-    </message>
-    <message>
-        <source>Uses existing launch configuration</source>
-        <translation>Использует существующую конфигурацию запуска</translation>
     </message>
     <message>
         <source>Ready</source>
@@ -8349,6 +8365,110 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <source>Remove %1 applications from the library? Application files will be kept.</source>
         <translation>Удалить приложения из библиотеки (%1)? Файлы приложений сохранятся.</translation>
     </message>
+    <message>
+        <source>Backup description: %1</source>
+        <translation>Описание копии — %1</translation>
+    </message>
+    <message>
+        <source>Could not restore autostart. %1</source>
+        <translation>Не удалось восстановить автозапуск. %1</translation>
+    </message>
+    <message>
+        <source>Could not restore the shortcut for “%1”. %2</source>
+        <translation>Не удалось восстановить сочетание клавиш для действия «%1». %2</translation>
+    </message>
+    <message>
+        <source>Keep both cards #%1 and #%2</source>
+        <translation>Сохранить обе карточки №%1 и №%2</translation>
+    </message>
+    <message>
+        <source>Measurement history needs recovery.</source>
+        <translation>Необходимо восстановить историю замеров.</translation>
+    </message>
+    <message>
+        <source>Merge #%1 and #%2 into #%3</source>
+        <translation>Объединить №%1 и №%2 в карточку №%3</translation>
+    </message>
+    <message>
+        <source>No unique matching launch profile. Card skipped.</source>
+        <translation>Не удалось однозначно определить профиль запуска. Карточка пропущена.</translation>
+    </message>
+    <message>
+        <source>PID %1: process identity could not be verified.</source>
+        <translation>Для процесса с PID %1 не удалось подтвердить, что это тот же процесс.</translation>
+    </message>
+    <message>
+        <source>PID %1: the process is protected, unavailable or changed.</source>
+        <translation>Процесс с PID %1 защищён, недоступен или изменился.</translation>
+    </message>
+    <message>
+        <source>Replacement skips ambiguous matches.</source>
+        <translation>Неоднозначные совпадения будут пропущены при замене.</translation>
+    </message>
+    <message>
+        <source>Review the merges before selecting them. Workspaces, scenarios and shortcuts use the remaining ID. Update external --launch-id links that use the removed ID.</source>
+        <translation>Проверьте карточки перед объединением. Рабочие пространства, сценарии и сочетания клавиш будут использовать оставшийся ID. Обновите внешние ссылки --launch-id с ID удалённой карточки.</translation>
+    </message>
+    <message>
+        <source>Select the valid replacements to apply. Arguments, tags, favorites and history are preserved.</source>
+        <translation>Выберите подходящие замены. Аргументы, теги, избранное и история сохранятся.</translation>
+    </message>
+    <message>
+        <source>Several cards match. No unique profile was found, so replacement will be skipped.</source>
+        <translation>Подходят несколько карточек. Однозначно определить профиль не удалось, поэтому замена будет пропущена.</translation>
+    </message>
+    <message>
+        <source>The game can launch once Fora.Deck finds it in a local Steam library.</source>
+        <translation>Игру можно будет запустить, когда Fora.Deck найдёт её в локальной библиотеке Steam.</translation>
+    </message>
+    <message>
+        <source>The previous browser profile is unavailable for this target. Save again to use the configured arguments.</source>
+        <translation>Прежний профиль браузера недоступен для этой программы. Сохраните ещё раз, чтобы использовать заданные аргументы.</translation>
+    </message>
+    <message>
+        <source>The setting “%1” changed in another window. Save again to apply your edit.</source>
+        <translation>Настройка «%1» изменилась в другом окне. Чтобы применить свою правку, нажмите «Сохранить» ещё раз.</translation>
+    </message>
+    <message>
+        <source>There is no application removal to undo.</source>
+        <translation>Нет удалённых приложений для восстановления.</translation>
+    </message>
+    <message>
+        <source>This is a full profile backup. Use profile restore instead.</source>
+        <translation>Это полная резервная копия профиля. Используйте восстановление профиля.</translation>
+    </message>
+    <message>
+        <source>This measurement exceeds the history size limit. Choose a smaller folder.</source>
+        <translation>Замер превышает допустимый размер истории. Выберите папку поменьше.</translation>
+    </message>
+    <message>
+        <source>Visual comparison reached its limit. Some pictures were not compared.</source>
+        <translation>Достигнут предел визуального сравнения. Часть изображений осталась без сравнения.</translation>
+    </message>
+    <message>
+        <source>Confirm saved file</source>
+        <translation>Подтверждение сохранённого файла</translation>
+    </message>
+    <message>
+        <source>The original drive for this saved file is unknown. Use the file on the current drive and remember this drive while it can be identified?
+
+%1</source>
+        <translation>Исходный диск этого файла неизвестен. Использовать файл с текущего диска и запомнить привязку, пока диск можно опознать?
+
+%1</translation>
+    </message>
+    <message>
+        <source>This drive cannot be identified. Use this file just once?
+
+%1</source>
+        <translation>Не удаётся определить диск. Использовать файл только в этот раз?
+
+%1</translation>
+    </message>
+    <message>
+        <source>Use this file</source>
+        <translation>Использовать файл</translation>
+    </message>
 </context>
 <context>
     <name>MarketDescriptions</name>
@@ -9769,6 +9889,14 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <source>Saved window placements (%1)</source>
         <translation>Сохранённые положения окон (%1)</translation>
     </message>
+    <message>
+        <source>The workspace was renamed from “%1” to “%2”.</source>
+        <translation>Рабочее пространство «%1» переименовано в «%2».</translation>
+    </message>
+    <message>
+        <source>Use the new name to save your changes to the resources.</source>
+        <translation>Чтобы сохранить изменения ресурсов, используйте новое имя.</translation>
+    </message>
 </context>
   <context>
     <name>PluginRunner</name>
@@ -10495,6 +10623,10 @@ References · %2   %3</source>
     <message>
         <source>Choose a folder with copies in Backup and restore → Folder protection.</source>
         <translation>Выберите папку с копиями в разделе «Копии и восстановление» → «Защита папок».</translation>
+    </message>
+    <message>
+        <source>Archive check incomplete. Keep the original until the entire archive can be checked.</source>
+        <translation>Проверка архива не завершена. Сохраните оригинал, пока не удастся проверить весь архив.</translation>
     </message>
 </context>
 <context>
@@ -11239,6 +11371,30 @@ References · %2   %3</source>
     <message>
         <source>%1 available to this account</source>
         <translation>Доступно для этой учётной записи · %1</translation>
+    </message>
+    <message>
+        <source>Could not recover measurement history.</source>
+        <translation>Не удалось восстановить историю замеров.</translation>
+    </message>
+    <message>
+        <source>Previous history kept separately.</source>
+        <translation>Прежняя история сохранена отдельно.</translation>
+    </message>
+    <message>
+        <source>Recover history</source>
+        <translation>Восстановить историю</translation>
+    </message>
+    <message>
+        <source>Recover measurement history?</source>
+        <translation>Восстановить историю замеров?</translation>
+    </message>
+    <message>
+        <source>This history is incomplete or belongs to a different profile. Keep the old file separately and start a new history the next time you save a measurement?</source>
+        <translation>История неполная или принадлежит другому профилю. Сохранить старый файл отдельно и начать новую историю при следующем сохранении замера?</translation>
+    </message>
+    <message>
+        <source>Measurement history is unavailable. Check the profile folder and try again.</source>
+        <translation>История замеров недоступна. Проверьте папку профиля и повторите попытку.</translation>
     </message>
 </context>
 <context>

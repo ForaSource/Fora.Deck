@@ -188,6 +188,34 @@ private slots:
         QVERIFY(workspace_capture({}, {test_app}).isEmpty());
     }
 
+#ifdef Q_OS_LINUX
+    void capture_does_not_assign_a_shared_interpreter() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QFile runtime(directory.filePath("python3"));
+        QVERIFY(runtime.open(QIODevice::WriteOnly));
+        runtime.close();
+        QVERIFY(runtime.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+        QFile entry(directory.filePath("first.desktop"));
+        QVERIFY(entry.open(QIODevice::WriteOnly));
+        QVERIFY(entry.write(QString("[Desktop Entry]\nType=Application\nName=First\nExec=\"%1\" first.py\n")
+                                .arg(runtime.fileName())
+                                .toUtf8()) > 0);
+        entry.close();
+        auto app = Application::resolve_application(entry.fileName());
+        app.id = 1;
+        auto other = window();
+        other.executable = QFileInfo(runtime).canonicalFilePath();
+        other.title = "second.py";
+        const auto candidates = workspace_capture(desktop_with_windows({other}), {app});
+        QCOMPARE(candidates.size(), 1);
+        QVERIFY(!candidates.front().item);
+        QVERIFY(candidates.front().launch_options.isEmpty());
+        QCOMPARE(candidates.front().window.executable, other.executable);
+        QVERIFY(candidates.front().window_placement);
+    }
+#endif
+
     void client_layout_requires_an_unchanged_choice() {
         auto backend = std::make_unique<FakeBackend>(desktop_with_windows({window()}));
         auto *controlled = backend.get();
@@ -302,6 +330,24 @@ private slots:
         QTRY_COMPARE(runs.outcome(), workspace_outcome::failed);
         QCOMPARE(runs.report().front().state, workspace_step_state::skipped);
         QCOMPARE(launches, 0);
+    }
+
+    void automatic_selection_skips_many_identical_windows() {
+        QVector<workspace_window> windows;
+        for (quintptr handle = 1; handle <= 1024; ++handle)
+            windows.append(window(handle));
+        auto backend = std::make_unique<FakeBackend>(desktop_with_windows(std::move(windows)));
+        auto *controlled = backend.get();
+        WorkspaceCoordinator runs(
+            std::move(backend), [](const auto &...) { return 0; }, [](const auto &) { return false; });
+        const auto id = runs.prepare({1, "Work", {app_item()}}, {application()});
+        QTRY_VERIFY(runs.awaiting_confirmation());
+        QVERIFY(runs.choose_windows_automatically(id));
+        QCOMPARE(runs.report().front().state, workspace_step_state::skipped);
+        QVERIFY(runs.start(id));
+        QTRY_COMPARE(runs.outcome(), workspace_outcome::failed);
+        QCOMPARE(controlled->activation_count.load(), 0);
+        QCOMPARE(controlled->placement_count.load(), 0);
     }
 
     void corrects_only_the_initial_dpi_resize_data() {
@@ -461,7 +507,59 @@ private slots:
         QVERIFY(!runs.can_retry(workspace, two.id));
     }
 
-    void move_during_positioning_is_preserved() {
+    void x11_placement_restores_only_the_unchanged_window_data() {
+        QTest::addColumn<QString>("mode");
+        QTest::addColumn<QString>("events");
+        QTest::newRow("refused initially") << QString("denied") << QString();
+        QTest::newRow("invalid initial size") << QString("size") << QString();
+        QTest::newRow("resize refused") << QString("resize") << QString("UM");
+        QTest::newRow("normal borders too large") << QString("borders") << QString("UM");
+        QTest::newRow("move refused") << QString("refused") << QString("UPM");
+        QTest::newRow("user moved") << QString("moved") << QString("UP");
+        QTest::newRow("new window") << QString("replaced") << QString("UP");
+        QTest::newRow("accepted") << QString("accepted") << QString("UP");
+    }
+
+    void x11_placement_restores_only_the_unchanged_window() {
+        QFETCH(QString, mode);
+        QFETCH(QString, events);
+        workspace_detail::x11_window original{window(), {}, true, true};
+        original.window.maximized = true;
+        if (mode == "size")
+            original.decorations = {500, 0, 0, 0};
+        workspace_detail::x11_window normal{window(), {}};
+        if (mode == "borders")
+            normal.decorations = {500, 0, 0, 0};
+        QString observed;
+        const auto allowed = [&](bool restoring) { return mode != "denied" && (restoring || mode != "resize"); };
+        const auto state = [&](bool add, bool horizontal, bool vertical) {
+            observed += add ? 'M' : 'U';
+            return horizontal && vertical;
+        };
+        const auto inspect = [&](bool) { return std::optional{normal}; };
+        const auto place = [&](const auto &, const auto &) {
+            observed += 'P';
+            if (mode == "moved")
+                normal.window.frame.translate(30, 30);
+            if (mode == "replaced")
+                ++normal.window.process_birth;
+            return mode == "accepted";
+        };
+        QCOMPARE(workspace_detail::place_x11_window(original, {0, 0, 500, 500}, false, allowed, state, inspect, place),
+                 mode == "accepted");
+        QCOMPARE(observed, events);
+    }
+
+    void changed_window_during_positioning_data() {
+        QTest::addColumn<QString>("change");
+        QTest::newRow("user moved") << QString("move");
+        QTest::newRow("title changed") << QString("title");
+        QTest::newRow("second match") << QString("second");
+        QTest::newRow("second match after activation") << QString("activation");
+    }
+
+    void changed_window_during_positioning() {
+        QFETCH(QString, change);
         auto original = window();
         auto backend = std::make_unique<FakeBackend>(desktop_with_windows({original}));
         auto *controlled = backend.get();
@@ -472,15 +570,25 @@ private slots:
         item.placement = workspace_placement{"primary", {0.0, 0.0, 0.5, 1.0}};
         const auto id = runs.prepare({1, "Layouts", {item}}, {application()});
         QTRY_VERIFY(runs.awaiting_confirmation());
-        QVERIFY(runs.choose_window(id, 0, 2));
-        original.frame.translate(-10, 10);
+        QVERIFY(runs.choose_windows_automatically(id));
+        if (change == "move")
+            original.frame.translate(-10, 10);
+        if (change == "title")
+            original.title += " changed";
+        const bool activated = change == "activation";
+        if (activated)
+            controlled->appearing_on_activation = window(2);
         connect(&runs, &WorkspaceCoordinator::changed, &runs, [&] {
             if (runs.report().front().state == workspace_step_state::positioning)
-                controlled->windows({original});
+                controlled->windows(change == "second" ? QVector<workspace_window>{original, window(2)}
+                                                       : QVector<workspace_window>{original});
         });
         QVERIFY(runs.start(id));
-        QTRY_COMPARE(runs.outcome(), workspace_outcome::partial);
+        QTRY_COMPARE(runs.outcome(), activated ? workspace_outcome::partial : workspace_outcome::failed);
+        QCOMPARE(runs.report().front().state, activated ? workspace_step_state::reused : workspace_step_state::skipped);
         QVERIFY(!runs.report().front().placement_attempted);
+        QCOMPARE(controlled->activation_count.load(), activated ? 1 : 0);
+        QCOMPARE(controlled->placement_count.load(), 0);
         QCOMPARE(controlled->snapshot().windows.front().frame, original.frame);
     }
 
@@ -564,6 +672,7 @@ private slots:
     void firefox_application_launch() {
         QFETCH(QString, mode);
         QTemporaryDir directory;
+        QVERIFY(directory.isValid());
         auto browser = application();
 #ifdef Q_OS_WIN
         browser.path = directory.filePath("firefox.exe");
@@ -677,6 +786,7 @@ private slots:
 
     void uses_explicit_browser_profile_and_launches_on_wayland() {
         QTemporaryDir temp;
+        QVERIFY(temp.isValid());
         auto browser = application();
 #ifdef Q_OS_WIN
         browser.path = temp.filePath("chrome.exe");
@@ -992,6 +1102,8 @@ private slots:
         QTest::newRow("incomplete-duplicates") << QString("chrome") << QString("duplicate");
         QTest::newRow("complete-duplicates") << QString("chrome") << QString("complete-duplicate");
         QTest::newRow("torn-session") << QString("chrome") << QString("torn");
+        QTest::newRow("short-selection") << QString("chrome") << QString("short-selection");
+        QTest::newRow("short-navigation") << QString("chrome") << QString("short-navigation");
         QTest::newRow("ambiguous-profile") << QString("chrome") << QString("ambiguous");
         QTest::newRow("explicit-profile") << QString("chrome") << QString("explicit");
         QTest::newRow("popup-not-normal") << QString("chrome") << QString("popup");
@@ -1177,6 +1289,11 @@ private slots:
             fresh += chromium_window_fixture(3, 30, {b}).mid(8);
         if (mode == "torn")
             fresh.append(char{12});
+        // Complete outer frames, but missing selection index or navigation strings.
+        if (mode == "short-selection")
+            fresh += QByteArray::fromHex("05000714000000");
+        if (mode == "short-navigation")
+            fresh += QByteArray::fromHex("0d0006080000001400000000000000");
         if (mode == "encrypted")
             QVERIFY(save("Session_200", QByteArray::fromHex("534e5353050000000102")));
         if (mode != "stale")
@@ -1204,6 +1321,7 @@ private slots:
 
     void firefox_requires_fresh_complete_unambiguous_evidence() {
         QTemporaryDir directory;
+        QVERIFY(directory.isValid());
         QVERIFY(QDir().mkpath(directory.filePath("sessionstore-backups")));
         const QString a = "https://example.org/a?q=1";
         const QString b = "https://example.org/b#top";
@@ -1248,6 +1366,7 @@ private slots:
 
     void typed_resource_open() {
         QTemporaryDir temp;
+        QVERIFY(temp.isValid());
         QList<QUrl> urls;
         auto backend = std::make_unique<FakeBackend>(workspace_desktop{});
         WorkspaceCoordinator runs(std::move(backend), {}, [&](const QUrl &url) {

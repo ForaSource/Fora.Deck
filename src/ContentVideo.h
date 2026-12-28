@@ -7,6 +7,7 @@ class ContentWorker;
 class QImage;
 class QProcess;
 namespace content_video {
+inline constexpr int frame_limit = 1440;
 QString demuxer(const QString &extension);
 QString media_demuxer(const QString &extension);
 QString local_file(const QString &path);

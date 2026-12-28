@@ -72,8 +72,10 @@ void change_collection(Manager &manager, qint64 id, auto change) {
 }
 
 DesktopService::DesktopService(QObject *const parent, const QString &profile_path, const QString &database_path,
-                               std::unique_ptr<WorkspaceCoordinator> coordinator)
-    : QObject(parent), worker(new Manager(database_path, request_sequence)), model(this), filter(this),
+                               std::unique_ptr<WorkspaceCoordinator> coordinator, desktop_environment environment)
+    : QObject(parent), worker(new Manager(database_path, request_sequence, environment.process_sampler)),
+      launch_application(std::move(environment.launcher)), file_handler(environment.file_handler), model(this),
+      filter(this),
       settings(
           (profile_path.isEmpty() ? QFileInfo(path_text(Database::get_database_path())).absolutePath() : profile_path) +
               "/settings.ini",
@@ -82,16 +84,16 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
     if (!settings.contains("onboarding/completed") &&
         (QFileInfo(settings.fileName()).isFile() || (!database_path.isEmpty() && QFileInfo(database_path).isFile())))
         settings.setValue("onboarding/completed", true);
+    connect(GithubTokenStore::for_profile(settings, *this), &GithubTokenStore::failed, this, &DesktopService::notify);
     files = new FileManager(QFileInfo(settings.fileName()).absolutePath(), settings.value("files/saved").toStringList(),
-                            this);
+                            this, settings.value("files/saved_volumes").toMap());
     attachments = new AttachmentSet(*this);
     files->restore_metadata(settings.value("files/metadata").toMap());
     connect(files, &FileManager::metadata_changed, this, [this] {
         if (searching_files())
             refresh_tag_filter();
         settings.setValue("files/metadata", files->metadata_values());
-        settings.sync();
-        if (settings.status() != QSettings::NoError)
+        if (!profile_settings::sync(settings))
             notify(QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
     });
     connect(files, &FileManager::error, this, &DesktopService::notify);
@@ -109,15 +111,22 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
             set_searching_files(false);
     });
     connect(files, &FileManager::saved_paths_changed, this, [this](const QStringList &paths) {
+        if (restart_pending)
+            return;
         settings.setValue("files/saved", paths);
-        settings.sync();
-        if (settings.status() != QSettings::NoError)
+        auto bindings = files->saved_volume_bindings();
+#ifdef Q_OS_LINUX
+        // Check a device without a UUID while the app runs, but never persist a boot ID in a portable profile.
+        bindings.removeIf([](auto it) { return it.value().toStringList().value(1).startsWith("session:"); });
+#endif
+        settings.setValue("files/saved_volumes", bindings);
+        settings.setValue("files/metadata", files->metadata_values());
+        if (!profile_settings::sync(settings))
             notify(QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
     });
     connect(files, &FileManager::content_pause_changed, this, [this](bool paused) {
         settings.setValue("content/paused", paused);
-        settings.sync();
-        if (settings.status() != QSettings::NoError)
+        if (!profile_settings::sync(settings))
             notify(QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
     });
     auto *activity = new QTimer(this);
@@ -153,8 +162,10 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
     if (coordinator) {
         workspaces = std::move(coordinator);
     } else {
+        if (!environment.window_backend)
+            environment.window_backend = make_workspace_window_backend(QGuiApplication::platformName());
         workspaces = std::make_unique<WorkspaceCoordinator>(
-            make_workspace_window_backend(QGuiApplication::platformName()),
+            std::move(environment.window_backend),
             [this](const app_record &app, const QString &selected, const bool fresh, const quint64 generation,
                    const WorkspaceCoordinator::launch_token &token,
                    const std::optional<workspace_browser_set> &browser_set) {
@@ -165,6 +176,7 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
                     "workspace_launch",
                     [id = app.id, context = launch_context{launch_origin::workspace, generation, app.configuration_id},
                      token, profile = selected, browser_set, check = workspaces->readiness_guard(),
+                     digest = app.approved_desktop_digest, launcher = launch_application,
                      mode = fresh && Application::file_target(app)
                                 ? Application::launch_mode::new_instance
                                 : Application::launch_mode::launch](Manager &manager) {
@@ -175,7 +187,11 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
                                     QCoreApplication::translate("Automation",
                                                                 "Readiness was lost. The application was not launched.")
                                         .toStdString());
-                            return desktop_platform::launch_application(record, effective_mode);
+                            if (digest.isEmpty())
+                                return launcher(record, effective_mode);
+                            auto approved = record;
+                            approved.approved_desktop_digest = digest;
+                            return launcher(approved, effective_mode);
                         };
                         manager.launch_record(id, mode, context, token, launch, profile, browser_set);
                     },
@@ -232,6 +248,7 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
     });
     library_request_id = begin_operation("library");
     worker->known_volume_roots = settings.value("availability/volume_roots").toStringList();
+    worker->steam_roots = std::move(environment.steam_roots);
     worker->verified_locations = settings.value("availability/verified_locations").toMap();
     filter.setSourceModel(&model);
     launch_profile_pool.setMaxThreadCount(1);
@@ -297,8 +314,7 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
         if (last_removal_exclusions.isEmpty())
             return;
         settings.setValue("sources/dismissed_targets", targets);
-        settings.sync();
-        if (settings.status() != QSettings::NoError)
+        if (!profile_settings::sync(settings))
             notify(QCoreApplication::translate("Fora.Deck", "Could not save discovery exclusions."));
     });
     connect(worker, &Manager::applications_discovered, this, &DesktopService::applications_discovered);
@@ -524,16 +540,8 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
 DesktopService::~DesktopService() {
     worker_thread.requestInterruption();
     ++*catalog_profile_revision;
+    // Drain committed saves via saved_paths_changed. A failed initialization may leave the old index on disk.
     files->shutdown();
-    // Only undelivered saves need flushing. The index may still belong to a profile just replaced on disk.
-    if (!restart_pending && files->is_saving()) {
-        try {
-            settings.setValue("files/saved", files->persisted_saved_paths());
-            settings.sync();
-        } catch (const std::exception &e) {
-            qWarning("Cannot flush saved file paths: %s", e.what());
-        }
-    }
     workspaces.reset();
     ++*scenario_generation;
     auto expected = discovery_phase::running;
@@ -612,8 +620,7 @@ void DesktopService::publish_result(const operation_result &result) {
             targets.removeAll(target);
         last_removal_exclusions.clear();
         settings.setValue("sources/dismissed_targets", targets);
-        settings.sync();
-        if (settings.status() != QSettings::NoError)
+        if (!profile_settings::sync(settings))
             notify(QCoreApplication::translate("Fora.Deck", "Could not save discovery exclusions."));
     }
     if (pending_exclusions_request_id != 0 && result.id == pending_exclusions_request_id &&
@@ -626,8 +633,7 @@ void DesktopService::publish_result(const operation_result &result) {
             exclusions.append(settings.value("sources/excluded_configurations").toStringList());
             exclusions.removeDuplicates();
             settings.setValue("sources/excluded_configurations", exclusions);
-            settings.sync();
-            if (settings.status() != QSettings::NoError) {
+            if (!profile_settings::sync(settings)) {
                 last_failure = {QCoreApplication::translate(
                                     "Fora.Deck", "Import completed, but discovery exclusions could not be saved."),
                                 "QSettings sync failed for discovery exclusions", operation_error_source::filesystem};
@@ -793,11 +799,10 @@ void DesktopService::clear_recent() {
     if (profile_busy() || restart_required())
         return;
     settings.setValue("files/recent_since", QDateTime::currentMSecsSinceEpoch());
-    settings.sync();
+    const auto saved = profile_settings::sync(settings);
     files->set_recent_filter(settings.value("files/hidden_recent").toStringList(), recent_cutoff());
-    notify(settings.status() == QSettings::NoError
-               ? QCoreApplication::translate("Fora.Deck", "Recent items cleared.")
-               : QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
+    notify(saved ? QCoreApplication::translate("Fora.Deck", "Recent items cleared.")
+                 : QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
 }
 
 void DesktopService::set_file_target(file_search_target target) {
@@ -948,6 +953,8 @@ void DesktopService::remove_applications(const QVector<qint64> &ids) {
 }
 
 void DesktopService::undo_removal() {
+    if (!undo_available || !is_ready())
+        return;
     if (workspaces->active() || workspaces->capturing()) {
         notify(QCoreApplication::translate("Workspaces", "Finish the workspace operation first."));
         return;
@@ -1110,9 +1117,19 @@ quint64 DesktopService::export_workspace_diagnostics(const QString &path) {
         operation_error_source::filesystem);
 }
 
-quint64 DesktopService::save_workspace(workspace_record record) {
-    return enqueue("save_workspace",
-                   [record = std::move(record)](Manager &manager) { manager.save_workspace(record); });
+quint64 DesktopService::save_workspace(workspace_record record, std::optional<workspace_record> expected) {
+    return enqueue("save_workspace", [record = std::move(record), expected = std::move(expected)](Manager &manager) {
+        catalog_write_check check;
+        if (expected) {
+            check.validate = [id = record.id, &expected](const catalog_snapshot &current) {
+                const auto found = std::ranges::find(current.workspaces, id, &workspace_record::id);
+                if (found == current.workspaces.cend() || *found != *expected)
+                    throw std::invalid_argument(
+                        QCoreApplication::translate("Workspaces", "The resource list has changed.").toStdString());
+            };
+        }
+        manager.save_workspace(record, check);
+    });
 }
 
 quint64 DesktopService::remove_workspace(const qint64 id) {
@@ -1156,19 +1173,21 @@ quint64 DesktopService::request_launch_mode(const qint64 id, const Application::
         return 0;
     }
     auto checked = once;
-    if (scenario && scenario_authority) {
-        const auto *selected = model.find(id);
-        if (!selected || !scenario_authority->load())
+    if (scenario) {
+        const auto selected = scenario_targets.constFind(id);
+        if (selected == scenario_targets.cend() || (scenario_authority && !scenario_authority->load()))
             return 0;
-        checked = one_shot_launch{*selected, {}, scenario_authority};
+        checked = one_shot_launch{
+            *selected, {}, scenario_authority ? scenario_authority : std::make_shared<std::atomic_bool>(true)};
     }
     launching.insert(id);
     const auto generation = scenario ? scenario_generation->load() : 0;
     return enqueue(
         "launch",
-        [id, mode, generation, token = scenario_generation, profile, once = std::move(checked)](Manager &worker) {
+        [id, mode, generation, token = scenario_generation, profile, once = std::move(checked),
+         launcher = launch_application](Manager &worker) {
             const launch_context context{generation ? launch_origin::scenario : launch_origin::manual, generation};
-            worker.launch_record(id, mode, context, token, desktop_platform::launch_application, profile, {}, once);
+            worker.launch_record(id, mode, context, token, launcher, profile, {}, once);
         },
         operation_error_source::platform);
 }
@@ -1230,7 +1249,7 @@ void DesktopService::run_scenario(const qint64 id) {
     check_scenario(id, true);
 }
 
-void DesktopService::start_scenario(const qint64 id) {
+void DesktopService::start_scenario(const qint64 id, const QVector<app_record> &checked) {
     if (!is_ready() || profile_busy() || restart_pending)
         return;
     for (const auto &record : snapshot.scenarios) {
@@ -1241,6 +1260,15 @@ void DesktopService::start_scenario(const qint64 id) {
                 return;
             }
             pending_steps = record.steps;
+            // The UI can receive a different catalog while a step waits. Keep only the preflight targets.
+            QSet<qint64> targets;
+            for (const auto &step : std::as_const(pending_steps))
+                if (step.enabled)
+                    targets.insert(step.application_id);
+            scenario_targets.clear();
+            for (const auto &app : checked)
+                if (targets.contains(app.id))
+                    scenario_targets.insert(app.id, app);
             step_states.clear();
             step_errors.clear();
             for (const auto &step : pending_steps) {
@@ -1282,7 +1310,8 @@ void DesktopService::check_scenario(const qint64 id, const bool force) {
     scenario_check_results.remove(id);
     scenario_check_requests.insert(id, request);
     auto *watcher = new QFutureWatcher<QStringList>(this);
-    connect(watcher, &QFutureWatcher<QStringList>::finished, this, [this, watcher, id, request] {
+    const auto applications = snapshot.applications;
+    connect(watcher, &QFutureWatcher<QStringList>::finished, this, [this, watcher, id, request, applications] {
         watcher->deleteLater();
         if (scenario_check_requests.value(id) != request)
             return;
@@ -1307,9 +1336,9 @@ void DesktopService::check_scenario(const qint64 id, const bool force) {
                    issues.first());
             return;
         }
-        start_scenario(id);
+        start_scenario(id, applications);
     });
-    watcher->setFuture(QtConcurrent::run(&launch_profile_pool, [record, applications = snapshot.applications] {
+    watcher->setFuture(QtConcurrent::run(&launch_profile_pool, [record, applications] {
         if (!record.id)
             return QStringList{QCoreApplication::translate("Fora.Deck", "The scenario was not found.")};
         return Manager::scenario_issues(record, applications);
@@ -1349,6 +1378,7 @@ void DesktopService::cancel_scenario() {
 void DesktopService::finish_scenario(const operation_state state, const operation_error &error) {
     ++*scenario_generation;
     scenario_status = state;
+    scenario_targets.clear();
     scenario_timer.stop();
     for (auto &step_state : step_states)
         if (step_state == "waiting" || step_state == "waiting_files" || step_state == "delaying")
@@ -1460,7 +1490,9 @@ void DesktopService::present_catalog_preview(QVector<app_record> records, QVecto
     reviewing = true;
     if (!missing_records.isEmpty()) {
         reviewing_missing = true;
-        if (!settings.value("sources/confirm_removal", true).toBool()) {
+        // A missing or invalid value from an older failed save must keep confirmation enabled.
+        const auto confirmation = settings.value("sources/confirm_removal", true);
+        if (confirmation.isValid() && !confirmation.isNull() && !confirmation.toBool()) {
             // Let an uninstaller/updater finish before the independent check at commit time.
             QTimer::singleShot(1500, this, [this, cancelled = discovery_cancelled] {
                 if (cancelled != discovery_cancelled || cancelled->requested.load() || !reviewing_missing)
@@ -1511,10 +1543,10 @@ void DesktopService::clear_discovery_exclusions() {
             previous.insert(key, settings.value(key));
         settings.remove(key);
     }
-    settings.sync();
-    if (settings.status() != QSettings::NoError) {
+    if (!profile_settings::sync(settings)) {
         for (auto it = previous.cbegin(); it != previous.cend(); ++it)
             settings.setValue(it.key(), it.value());
+        profile_settings::sync(settings);
         notify(QCoreApplication::translate("Fora.Deck", "Could not save discovery exclusions."));
         return;
     }
@@ -1786,8 +1818,7 @@ quint64 DesktopService::backup_profile(const QString &path) {
             "Fora.Deck", "Wait for the current profile operation or stop the scan and scenario first."));
         return 0;
     }
-    settings.sync();
-    const auto settings_ok = settings.status() == QSettings::NoError;
+    const auto settings_ok = profile_settings::sync(settings);
     return enqueue(
         "profile_backup",
         [path, database_path = library_file, settings_path = settings.fileName(), settings_ok](Manager &worker) {
@@ -1824,8 +1855,8 @@ quint64 DesktopService::restore_profile(const QString &path, const QByteArray &f
             "Fora.Deck", "Wait for the current profile operation or stop the scan and scenario first."));
         return 0;
     }
-    settings.sync();
-    const auto settings_ok = settings.status() != QSettings::AccessError;
+    // A restore may repair malformed preferences, but needs a writable destination.
+    const auto settings_ok = profile_settings::sync(settings) || settings.status() == QSettings::FormatError;
     const auto library_id = begin_operation("library");
     const auto db_path = library_file;
     files->models()->cancel();
@@ -1905,8 +1936,7 @@ bool DesktopService::reset_settings() {
         notify(QCoreApplication::translate("Fora.Deck", "Finish current operations before resetting settings."));
         return false;
     }
-    settings.sync();
-    if (settings.status() != QSettings::NoError) {
+    if (!profile_settings::sync(settings)) {
         notify(QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
         return false;
     }
@@ -1927,16 +1957,14 @@ bool DesktopService::reset_settings() {
     }
     settings.setValue("onboarding/completed", true);
     settings.setValue(profile_settings::plugin_cleanup_pending, true);
-    if (previous.contains("files/saved"))
-        settings.setValue("files/saved", previous.value("files/saved"));
-    if (previous.contains("files/metadata"))
-        settings.setValue("files/metadata", previous.value("files/metadata"));
-    settings.sync();
-    if (settings.status() != QSettings::NoError) {
+    for (const auto *key : {"files/saved", "files/saved_volumes", "files/metadata"})
+        if (previous.contains(key))
+            settings.setValue(key, previous.value(key));
+    if (!profile_settings::sync(settings)) {
         settings.clear();
         for (auto it = previous.cbegin(); it != previous.cend(); ++it)
             settings.setValue(it.key(), it.value());
-        settings.sync();
+        profile_settings::sync(settings);
         if (autostart && !desktop_platform::set_autostart(true, error))
             notify(error);
         notify(QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
@@ -2221,6 +2249,8 @@ void DesktopService::sync_target_hotkeys() {
         // Catalog/theme refreshes must not reopen compositor permission dialogs.
         if (refused_target_shortcuts.contains(key) && refused_target_shortcuts.value(key) == sequence)
             continue;
+        if (refused_target_shortcuts.remove(key))
+            target_shortcut_errors.remove(key);
         if (target_hotkeys.contains(key) && target_hotkeys.at(key) &&
             registered_target_shortcuts.value(key) == sequence)
             continue;
@@ -2259,6 +2289,7 @@ void DesktopService::sync_target_hotkeys() {
             registered_target_shortcuts.insert(key, sequence);
             target_shortcut_errors.remove(key);
         } else {
+            refused_target_shortcuts.insert(key, sequence);
             report_error(error);
         }
     }
@@ -2281,6 +2312,11 @@ QVector<launch_profile> DesktopService::launch_profiles(const app_record &record
         return *found;
     queue_launch_profiles(record, true);
     return modes;
+}
+
+bool DesktopService::launch_profiles_pending(const app_record &record) const {
+    const auto key = launch_profile_key(record);
+    return active_launch_profile == key || pending_launch_profiles.contains(key);
 }
 
 void DesktopService::queue_launch_profiles(const app_record &record, const bool priority) {

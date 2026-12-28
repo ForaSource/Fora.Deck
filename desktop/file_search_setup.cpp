@@ -40,18 +40,6 @@ QStringList suggested_folders() {
     return folders;
 }
 
-bool excluded(const QString &path, const QStringList &exclusions) {
-    const auto key = normalized_path(path);
-    for (const auto &entry : exclusions) {
-        if (!QDir::isAbsolutePath(entry))
-            continue;
-        const auto root = normalized_path(entry);
-        if (key == root || key.startsWith(root.endsWith('/') ? root : root + '/'))
-            return true;
-    }
-    return false;
-}
-
 bool single_folder(const QSettings &settings) {
     const auto roots = settings.value("files/roots").toStringList();
     const auto content_roots = settings.value("content/roots").toStringList();
@@ -318,7 +306,7 @@ void DesktopService::setup_file_search(QWidget *parent, const bool request_ocr) 
                 QCoreApplication::translate("Fora.Deck", "Select the original folder instead of a link."));
             return;
         }
-        if (excluded(root, settings.value("files/exclusions").toStringList())) {
+        if (FileManager::excludes_path(root, settings.value("files/exclusions").toStringList())) {
             notice->show_message(
                 QCoreApplication::translate("Fora.Deck", "This folder is excluded in File search settings."));
             return;

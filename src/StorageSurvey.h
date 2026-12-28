@@ -53,6 +53,7 @@ struct snapshot {
     // Keep unsafe subtrees separate from the bounded diagnostic list of skipped paths.
     QStringList incomplete_directories;
     qint64 root_created = 0;
+    QSet<QString> excluded_mounts{};
 
     bool ready() const { return root.valid() && measured.isValid() && error.isEmpty() && !cancelled; }
     qint64 unchecked() const { return qMax<qint64>(0, total - free - allocated); }
@@ -69,6 +70,8 @@ struct summary {
     qint64 free = 0;
     qint64 skipped_count = 0;
     QVector<QPair<QString, qint64>> growth;
+    archive::revision incompatible_history{};
+    bool history_unavailable = false;
 };
 
 struct comparison {
@@ -82,11 +85,19 @@ struct comparison {
     qint64 previous_skips = 0;
     bool saved = false;
     QString error;
+    archive::revision incompatible_history{};
+    bool history_unavailable = false;
 };
 
 comparison compare(const snapshot &previous, const snapshot &current, const archive::control &job = {});
 comparison review(const QString &settings_file, const snapshot &current, bool save, const archive::control &job = {});
 summary latest(const QSettings &settings);
 bool clear_history(const QString &settings_file);
+bool recover_history(const QString &settings_file, const archive::revision &expected);
+
+namespace detail {
+comparison review_with_page_limit(const QString &settings_file, const snapshot &current, bool save,
+                                  const archive::control &job, int maximum_pages);
+}
 }
 #endif

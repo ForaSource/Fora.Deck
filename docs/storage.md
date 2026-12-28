@@ -48,9 +48,20 @@ It cannot predict how much space an operation will free.
 Select **Save this measurement for comparison** before starting a measurement to keep a local
 baseline. The choice applies to one run. The profile keeps up to 32 measurements across all folders
 in a separate local history database. This includes paths, file and directory identifiers, sizes
-and timestamps.
+and timestamps. When the database reaches its size limit, older measurements make room for a new
+one. If the new measurement alone is too large, the previous history stays intact.
 **Clear history** removes the saved measurements from the current profile and leaves original files
 in place.
+
+After moving a profile or interrupting the creation of a history file, **Recover history** may
+appear in place of **Clear history**. Confirm to keep the previous file separately in the profile
+folder under a name starting with `storage-history.sqlite.previous-`. The next measurement you
+choose to save starts a new history. Recovery does not import the previous measurements.
+Fora.Deck can set aside a zero-length file or a recognized history with a missing or mismatched
+owner. Recovery stops if the file changed or exclusive access is unavailable. A database with an
+unknown format or version, a link, a damaged file or a pending SQLite journal can make history
+unavailable. The **Drives** page reports this separately from an empty history. Close other users
+of the profile and choose **Refresh** to check again. You can still measure without saving.
 
 Measure the same folder again to see **Changes**, even if you leave saving off this time. The
 comparison requires the same folder path, directory identity and volume identity. When the

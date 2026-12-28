@@ -34,6 +34,7 @@
 #include "PathHelpers.h"
 #include "PlatformIntegration.h"
 #include "PluginPresentation.h"
+#include "ProfileSettings.h"
 #include "SelectionButton.h"
 #include "system_monitor.h"
 #include "UiHelpers.h"
@@ -63,16 +64,34 @@ bool matches(const workspace_window &selected, const workspace_window &current) 
     return same_workspace_window(selected, current) && selected.title == current.title;
 }
 
-bool manageable(const workspace_window &window) {
+bool manageable(const workspace_window &window, const monitor_environment &environment) {
     return window.handle && window.pid > 0 && window.pid <= std::numeric_limits<quint32>::max() &&
-           !window.title.isEmpty() &&
-           Heartbeat::can_control(static_cast<quint32>(window.pid), window.process_birth, window.executable);
+           window.process_birth && !window.executable.isEmpty() && !window.title.isEmpty() &&
+           environment.can_control(static_cast<quint32>(window.pid), window.process_birth, window.executable);
+}
+
+void verify_windows(QVector<workspace_window> &windows, const Heartbeat::system_sample &sample,
+                    const monitor_environment &environment) {
+    // exec can change the image without changing either PID or birth time between the two snapshots.
+    QHash<qint64, const Heartbeat::system_process *> processes;
+    processes.reserve(sample.processes.size());
+    for (const auto &process : sample.processes) {
+        const auto pid = process.sample.pid;
+        processes.insert(pid, processes.contains(pid) ? nullptr : &process);
+    }
+    windows.removeIf([&](const auto &window) {
+        const auto *process = processes.value(window.pid);
+        return !process || process->sample.start_time != window.process_birth || process->executable.isEmpty() ||
+               normalized_path(process->executable) != normalized_path(window.executable) ||
+               !manageable(window, environment);
+    });
 }
 
 struct reading {
     Heartbeat::system_sample sample;
     qint64 timestamp_ms = 0;
     qint64 monotonic_ms = 0;
+    QString library_binding;
     QVector<workspace_window> windows;
 };
 
@@ -254,11 +273,13 @@ public:
     SystemMonitor &owner;
     DesktopService &service;
     std::unique_ptr<WorkspaceWindowBackend> backend;
+    const monitor_environment environment;
     QPointer<QWidget> panel;
     bool viewing = false;
     bool showing_applications = false;
     QHash<size_t, QString> live_paths;
     QTimer timer;
+    QTimer demand;
     QElapsedTimer clock;
     QThreadPool pool;
     UsageHistory buffer;
@@ -269,6 +290,12 @@ public:
         QString path;
     };
     QHash<QString, QVector<shortcut>> history_catalog;
+    struct observation_index {
+        ActivityHistory::Catalog catalog;
+        QHash<QString, QVector<shortcut>> shortcuts;
+    };
+    QFutureWatcher<observation_index> *indexing = nullptr;
+    bool indexed = false;
     quint64 catalog_revision = 0;
     quint64 history_generation = 0;
     bool showing_history = false;
@@ -276,25 +303,35 @@ public:
     QVector<monitored_window> windows;
     QStringList launches;
     std::shared_ptr<std::atomic_bool> action_pending;
+    QPointer<QMessageBox> confirmation;
+    std::shared_ptr<std::atomic_bool> confirmation_owner;
     bool observing = false;
     bool sampling = false;
     bool windows_ready = false;
     bool cpu = true;
     bool memory = true;
     quint64 generation = 0;
+    quint64 windows_generation = 0;
     qint64 requested_until = 0;
     qint64 windows_until = 0;
 
-    State(SystemMonitor &owner, DesktopService &service, std::unique_ptr<WorkspaceWindowBackend> backend)
-        : owner(owner), service(service), backend(std::move(backend)) {
+    State(SystemMonitor &owner, DesktopService &service, std::unique_ptr<WorkspaceWindowBackend> backend,
+          monitor_environment environment)
+        : owner(owner), service(service), backend(std::move(backend)), environment(std::move(environment)) {
         clock.start();
         pool.setMaxThreadCount(1);
+        timer.setParent(&owner);
+        timer.setObjectName("monitor_poll");
         timer.setInterval(UsageHistory::interval_ms);
+        demand.setSingleShot(true);
+        demand.setTimerType(Qt::PreciseTimer);
     }
+
+    qint64 elapsed_ms() const { return environment.elapsed_ms ? environment.elapsed_ms() : clock.elapsed(); }
 
     bool active() const {
         return !service.restart_required() &&
-               (viewing || observing || buffer.retention() || clock.elapsed() < requested_until);
+               (viewing || observing || buffer.retention() || elapsed_ms() < requested_until);
     }
 
     bool writable() const {
@@ -306,26 +343,54 @@ public:
         return writable() && !revoke_inherited_consent && history->status() == ActivityHistory::mode::recording;
     }
 
+    void prepare_observations() {
+        if (indexing || !history || (!showing_history && !recording()))
+            return;
+        indexing = new QFutureWatcher<observation_index>(&owner);
+        QObject::connect(indexing, &QFutureWatcher<observation_index>::finished, &owner,
+                         [this, revision = catalog_revision] {
+                             auto *completed = std::exchange(indexing, nullptr);
+                             completed->deleteLater();
+                             if (revision != catalog_revision) {
+                                 // Coalesce catalog changes while a slow shortcut is resolving.
+                                 prepare_observations();
+                                 return;
+                             }
+                             if (!history || (!showing_history && !recording()))
+                                 return;
+                             auto result = completed->result();
+                             history->apply_catalog(std::move(result.catalog));
+                             history_catalog = std::move(result.shortcuts);
+                             indexed = true;
+                             ++catalog_revision;
+                             update_timer();
+                             emit owner.updated();
+                         });
+        // Keep slow files off both the GUI thread and the serial window-control executor.
+        indexing->setFuture(
+            QtConcurrent::run([records = service.model.applications(), resolve = environment.observation_path,
+                               catalog = history->prepare_catalog()]() mutable {
+                observation_index result{std::move(catalog), {}};
+                for (const auto &record : std::as_const(records)) {
+#ifdef Q_OS_LINUX
+                    const auto path = resolve ? resolve(record) : Application::observation_path(record);
+#else
+                    const auto path = resolve ? resolve(record) : monitored_path(record);
+#endif
+                    if (!path.isEmpty())
+                        result.shortcuts[result.catalog.add(path)].append(
+                            {record.name.isEmpty() ? QFileInfo(path).fileName() : record.name, path});
+                }
+                return result;
+            }));
+    }
+
     void index_observations() {
         history_catalog.clear();
+        indexed = false;
         ++catalog_revision;
-        if (!history || (!showing_history && !recording()))
-            return;
-        QStringList paths, names;
-        for (const auto &record : service.model.applications()) {
-#ifdef Q_OS_LINUX
-            const auto path = Application::observation_path(record);
-#else
-            const auto path = monitored_path(record);
-#endif
-            if (path.isEmpty())
-                continue;
-            paths.append(path);
-            names.append(record.name.isEmpty() ? QFileInfo(path).fileName() : record.name);
-        }
-        const auto identities = history->set_catalog(paths);
-        for (qsizetype i = 0; i < identities.size(); ++i)
-            history_catalog[identities[i]].append({names[i], paths[i]});
+        ++history_generation;
+        prepare_observations();
     }
 
     void sync_observations(bool catalog_changed) {
@@ -351,13 +416,17 @@ public:
             ++history_generation;
             history->suspend();
         }
-        if (catalog_changed || (recording() && history_catalog.isEmpty()))
+        if (catalog_changed)
             index_observations();
+        else if (recording() && !indexed)
+            prepare_observations();
         update_timer();
         emit owner.updated();
     }
 
-    bool need_windows() const { return viewing || clock.elapsed() < windows_until; }
+    bool need_windows() const { return viewing || elapsed_ms() < windows_until; }
+
+    bool live_windows() const { return windows_ready && need_windows() && fresh(); }
 
     bool fresh() const {
         const auto elapsed = QDateTime::currentMSecsSinceEpoch() - buffer.current().timestamp_ms;
@@ -389,28 +458,46 @@ public:
         emit owner.updated();
     }
 
-    void invalidate() {
-        ++generation;
-        live_paths.clear();
+    void clear_windows() {
+        ++windows_generation;
         windows.clear();
-        launches.clear();
         windows_ready = false;
         if (action_pending)
             action_pending->store(false);
+        if (confirmation)
+            confirmation->reject();
+    }
+
+    void invalidate() {
+        ++generation;
+        live_paths.clear();
+        launches.clear();
+        clear_windows();
+    }
+
+    void update_demand() {
+        const auto now = elapsed_ms();
+        if (now >= windows_until) {
+            windows_until = 0;
+            if (!viewing)
+                clear_windows();
+        }
+        const auto next = windows_until ? windows_until : requested_until;
+        if (now < next)
+            demand.start(static_cast<int>(qMin<qint64>(demand_ms, next - now)));
+        else
+            demand.stop();
     }
 
     void update_timer() {
         if (!viewing)
             live_paths.clear();
-        if (!need_windows()) {
-            windows.clear();
-            windows_ready = false;
-        }
+        update_demand();
         if (!active() && !buffer.retention()) {
             buffer = {};
             invalidate();
         }
-        if (!active() && !recording()) {
+        if (!active() && !(recording() && indexed)) {
             timer.stop();
             return;
         }
@@ -422,7 +509,7 @@ public:
     }
 
     void poll() {
-        if (!active() && !recording()) {
+        if (!active() && !(recording() && indexed)) {
             update_timer();
             return;
         }
@@ -434,20 +521,20 @@ public:
         sampling = true;
         const auto live = active();
         const auto collect_windows = live && need_windows();
+        const auto record = recording() && indexed;
         const auto pending_events = std::exchange(launches, {});
         auto *watcher = new QFutureWatcher<reading>(&owner);
         QObject::connect(
             watcher, &QFutureWatcher<reading>::finished, &owner,
-            [this, watcher, current = generation, collect_windows, pending_events, live, record = recording(),
-             selected_history = history_generation] {
+            [this, watcher, current = generation, collect_windows, pending_events, live, record,
+             selected_history = history_generation, selected_windows = windows_generation] {
                 watcher->deleteLater();
                 sampling = false;
                 const auto result = watcher->result();
                 if (record && selected_history == history_generation && recording())
-                    history->append(result.sample, result.timestamp_ms, result.monotonic_ms);
+                    history->append(result.sample, result.timestamp_ms, result.monotonic_ms, result.library_binding);
                 if (!live || current != generation || !active()) {
-                    if (active() || !recording())
-                        update_timer();
+                    update_timer();
                     emit owner.updated();
                     return;
                 }
@@ -457,7 +544,7 @@ public:
                     for (const auto &process : result.sample.processes)
                         if (!process.executable.isEmpty())
                             live_paths.insert(qHash(normalized_path(process.executable)), process.executable);
-                windows_ready = collect_windows && need_windows() && fresh();
+                windows_ready = collect_windows && selected_windows == windows_generation && need_windows() && fresh();
                 QVector<monitored_window> next;
                 if (windows_ready) {
                     for (const auto &window : result.windows) {
@@ -472,15 +559,18 @@ public:
                 emit owner.updated();
             });
         watcher->setFuture(
-            QtConcurrent::run(&pool, [this, collect_windows, with_memory = live && memory, with_cpu = live && cpu] {
+            QtConcurrent::run(&pool, [this, collect_windows, with_memory = live && memory, with_cpu = live && cpu,
+                                      library = record ? history_library : QString{}] {
                 reading result;
                 result.timestamp_ms = QDateTime::currentMSecsSinceEpoch();
-                result.monotonic_ms = clock.elapsed();
-                result.sample = Heartbeat::sample_system(with_memory, with_cpu);
+                result.monotonic_ms = elapsed_ms();
+                result.sample = environment.sample_system(with_memory, with_cpu);
                 if (collect_windows && result.sample.available) {
                     result.windows = backend->monitor_windows();
-                    result.windows.removeIf([](const auto &window) { return !manageable(window); });
+                    verify_windows(result.windows, result.sample, environment);
                 }
+                if (!library.isEmpty())
+                    result.library_binding = ActivityHistory::library_binding(library);
                 return result;
             }));
     }
@@ -502,9 +592,14 @@ SystemMonitor &SystemMonitor::for_service(DesktopService &service) {
     return *new SystemMonitor(service, make_workspace_window_backend(QGuiApplication::platformName()));
 }
 
-SystemMonitor::SystemMonitor(DesktopService &service, std::unique_ptr<WorkspaceWindowBackend> backend)
-    : QObject(&service), state(std::make_unique<State>(*this, service, std::move(backend))) {
+SystemMonitor::SystemMonitor(DesktopService &service, std::unique_ptr<WorkspaceWindowBackend> backend,
+                             monitor_environment environment)
+    : QObject(&service), state(std::make_unique<State>(*this, service, std::move(backend), std::move(environment))) {
     connect(&state->timer, &QTimer::timeout, this, [this] { state->poll(); });
+    connect(&state->demand, &QTimer::timeout, this, [this] {
+        state->update_timer();
+        emit updated();
+    });
     connect(&service, &DesktopService::appearance_changed, this, [this] { state->sync_settings(); });
     connect(&service, &DesktopService::profile_state_changed, this, [this] {
         state->sync_observations(false);
@@ -536,6 +631,10 @@ SystemMonitor::~SystemMonitor() {
         state->action_pending->store(false);
         state->action_pending.reset();
     }
+    if (state->confirmation) {
+        disconnect(state->confirmation, nullptr, this, nullptr);
+        state->confirmation->reject();
+    }
     state->pool.waitForDone();
     if (state->panel) {
         disconnect(state->panel, nullptr, this, nullptr);
@@ -546,13 +645,13 @@ SystemMonitor::~SystemMonitor() {
 bool SystemMonitor::set_history_minutes(int minutes) {
     auto &service = state->service;
     if (service.restart_required() || service.profile_busy() || service.settings.property("profile_locked").toBool() ||
-        !state->buffer.set_retention(minutes))
+        !UsageHistory::valid_retention(minutes) ||
+        !profile_settings::apply_changes(service.settings, {{retention_key, minutes}}))
         return false;
-    service.settings.setValue(retention_key, minutes);
-    service.settings.sync();
+    state->buffer.set_retention(minutes);
     state->update_timer();
     emit updated();
-    return service.settings.status() == QSettings::NoError;
+    return true;
 }
 
 void SystemMonitor::set_observing(bool enabled) {
@@ -561,7 +660,9 @@ void SystemMonitor::set_observing(bool enabled) {
 }
 
 void SystemMonitor::refresh(bool include_windows) {
-    state->requested_until = state->clock.elapsed() + demand_ms;
+    // Drop an expired snapshot before extending the demand, even if its timeout is still queued.
+    state->update_demand();
+    state->requested_until = state->elapsed_ms() + demand_ms;
     if (include_windows)
         state->windows_until = state->requested_until;
     state->update_timer();
@@ -581,7 +682,7 @@ QJsonObject SystemMonitor::running(int offset, int limit, bool include_windows, 
     const auto count = ready ? current.apps.size() : 0;
     const auto first = std::clamp(qsizetype(offset), qsizetype(0), count);
     const auto last = qMin(count, first + qBound(0, limit, 100));
-    const auto show_windows = include_windows && ready && state->windows_ready;
+    const auto show_windows = include_windows && ready && state->live_windows();
     if (include_windows)
         result.insert("windows_ready", show_windows);
     for (qsizetype index = first; index < last; ++index) {
@@ -608,7 +709,7 @@ QJsonObject SystemMonitor::running(int offset, int limit, bool include_windows, 
 }
 
 QJsonObject SystemMonitor::window_preview(const QString &window_id) const {
-    if (!state->fresh() || !state->windows_ready)
+    if (!state->live_windows())
         return {};
     const auto entry = std::ranges::find(std::as_const(state->windows), window_id, &monitored_window::id);
     if (entry == state->windows.cend())
@@ -635,10 +736,17 @@ QJsonObject SystemMonitor::history(int offset, int limit, bool include_names) co
     return {{"history_minutes", state->buffer.retention()}, {"total", size}, {"offset", first}, {"samples", samples}};
 }
 
+bool SystemMonitor::cancel_action(const std::shared_ptr<std::atomic_bool> &authorized) {
+    if (!authorized || authorized != state->confirmation_owner || !state->confirmation)
+        return false;
+    state->confirmation->reject();
+    return true;
+}
+
 bool SystemMonitor::request_action(QString window_id, QString action, QWidget *parent,
                                    std::function<bool()> still_allowed, std::function<void(QJsonObject)> completed,
                                    std::shared_ptr<std::atomic_bool> authorized) {
-    if (!parent || !completed || !still_allowed || !still_allowed() || !state->fresh() || !state->windows_ready ||
+    if (!parent || !completed || !still_allowed || !still_allowed() || !state->live_windows() ||
         state->action_pending || state->service.profile_busy() ||
         (action != "activate" && action != "close" && action != "terminate"))
         return false;
@@ -657,6 +765,8 @@ bool SystemMonitor::request_action(QString window_id, QString action, QWidget *p
             return;
         current->store(false);
         state->action_pending.reset();
+        state->confirmation.clear();
+        state->confirmation_owner.reset();
         extra.insert("status", status);
         extra.insert("action", action);
         extra.insert("window_id", window_id);
@@ -664,7 +774,7 @@ bool SystemMonitor::request_action(QString window_id, QString action, QWidget *p
         completed(extra);
     };
     const auto allowed = [this, current, parent = QPointer<QWidget>(parent), still_allowed, window_id] {
-        return current->load() && parent && state->fresh() && !state->service.profile_busy() &&
+        return current->load() && parent && state->live_windows() && !state->service.profile_busy() &&
                std::ranges::find(state->windows, window_id, &monitored_window::id) != state->windows.cend() &&
                still_allowed();
     };
@@ -695,7 +805,7 @@ bool SystemMonitor::request_action(QString window_id, QString action, QWidget *p
                                             return same_workspace_window(target, value);
                                         })}};
                     if (action == "terminate") {
-                        const auto snapshot = Heartbeat::sample_system(false, false);
+                        const auto snapshot = state->environment.sample_system(false, false);
                         if (snapshot.available)
                             result.insert(
                                 "process_still_running", std::ranges::any_of(snapshot.processes, [&](const auto &item) {
@@ -709,7 +819,7 @@ bool SystemMonitor::request_action(QString window_id, QString action, QWidget *p
         });
         watcher->setFuture(QtConcurrent::run(
             &state->pool, [this, current, allowed, target, action, affected, authorized]() -> QString {
-                if (!current->load() || !manageable(target))
+                if (!current->load() || !manageable(target, state->environment))
                     return "stale";
                 const auto unchanged = [&] {
                     const auto visible = state->backend->monitor_windows();
@@ -752,8 +862,8 @@ bool SystemMonitor::request_action(QString window_id, QString action, QWidget *p
                     return "stale";
                 if (authorized && !authorized->load())
                     return "denied";
-                return Heartbeat::terminate_one(static_cast<quint32>(target.pid), target.process_birth,
-                                                target.executable)
+                return state->environment.terminate_one(static_cast<quint32>(target.pid), target.process_birth,
+                                                        target.executable)
                            ? "accepted"
                            : "failed";
             }));
@@ -777,9 +887,13 @@ bool SystemMonitor::request_action(QString window_id, QString action, QWidget *p
     prompt->button(QMessageBox::Cancel)->setText(message("Cancel"));
     prompt->setDefaultButton(QMessageBox::Cancel);
     prompt->setEscapeButton(QMessageBox::Cancel);
+    state->confirmation = prompt;
+    state->confirmation_owner = std::move(authorized);
     const auto answered = std::make_shared<bool>(false);
-    connect(prompt, &QDialog::finished, this, [dispatch, finish, answered](int choice) {
+    connect(prompt, &QDialog::finished, this, [this, dispatch, finish, answered](int choice) {
         *answered = true;
+        state->confirmation.clear();
+        state->confirmation_owner.reset();
         if (choice == QMessageBox::Yes)
             dispatch();
         else
@@ -1190,15 +1304,19 @@ class SystemMonitor::State::Panel final : public QWidget {
             filter->setFocus();
     }
 
-    void hideEvent(QHideEvent *event) override {
-        model.viewing = false;
+    void clear_readings() {
         show_applications(false);
-        model.update_timer();
         table->clear();
         applications->clear();
         selected_time = 0;
         if (!model.buffer.retention())
             visuals.clear();
+    }
+
+    void hideEvent(QHideEvent *event) override {
+        model.viewing = false;
+        clear_readings();
+        model.update_timer();
         QWidget::hideEvent(event);
     }
 
@@ -1460,7 +1578,7 @@ public:
         connect(observations, &QPushButton::toggled, this, [this, pages](bool show) {
             model.viewing = isVisible() && !show;
             if (show)
-                show_applications(false);
+                clear_readings();
             retention->setVisible(!show);
             count->setVisible(!show);
             observations->setText(show ? message("Back to live readings") : message("Observed starts"));

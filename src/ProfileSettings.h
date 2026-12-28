@@ -16,6 +16,8 @@ inline constexpr auto previous_token_profile = "updates/previous_credential_prof
 QString profile_identity(const QSettings &settings);
 values read(const QString &path);
 void write(const QString &path, const values &settings);
+bool sync(QSettings &settings);
+bool apply_changes(QSettings &settings, const values &changes);
 QByteArray encode(const QVariant &value);
 QVariant decode(const QByteArray &json);
 void validate_keys(const values &settings);

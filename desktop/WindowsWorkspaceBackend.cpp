@@ -226,7 +226,8 @@ public:
         const auto window = reinterpret_cast<HWND>(expected.handle);
         const auto owner = owner_of(window);
         const auto process = verified_process(expected, owner);
-        return process && owner_of(window) == owner && eligible_window(window, owner) &&
+        return process && unchanged_workspace_window(expected, workspace_action_window(expected.handle)) &&
+               owner_of(window) == owner && eligible_window(window, owner) &&
                (GetForegroundWindow() == window || SetForegroundWindow(window));
     }
 
@@ -249,8 +250,9 @@ public:
         const auto process = verified_process(expected, owner);
         WINDOWPLACEMENT placement{};
         placement.length = sizeof(placement);
-        if (!process || !GetWindowPlacement(window, &placement) || owner_of(window) != owner ||
-            !eligible_window(window, owner)) {
+        if (!process || !GetWindowPlacement(window, &placement) ||
+            !unchanged_workspace_window(expected, workspace_action_window(expected.handle)) ||
+            owner_of(window) != owner || !eligible_window(window, owner)) {
             return false;
         }
 

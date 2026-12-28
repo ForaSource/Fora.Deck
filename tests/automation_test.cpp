@@ -5,13 +5,14 @@
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QSpinBox>
-#include <QtConcurrentRun>
 #include <QTemporaryDir>
 #include <QTreeWidget>
 #include <QtTest>
 
 #include "appearance.h"
+#include "Application.h"
 #include "Database.h"
+#include "desktop_fixture.h"
 #include "DesktopService.h"
 #include "PluginPresentation.h"
 #include "ProfileBackup.h"
@@ -61,12 +62,29 @@ std::unique_ptr<FakeBackend> desktop_with_client() {
 }
 
 auto no_launch = [](const auto &...) { return quint64{0}; };
+
+bool approve_login(DesktopService &service, QString &details) {
+    QWidget owner;
+    QTimer::singleShot(0, &owner, [&] {
+        auto *box = owner.findChild<QMessageBox *>("workspace_consent");
+        QVERIFY(box);
+        details = box->detailedText();
+        box->button(QMessageBox::Yes)->click();
+    });
+    return set_login_workspace(service, &owner, 1);
+}
 }
 
 class AutomationTest : public QObject {
     Q_OBJECT
+public:
+    static void initMain() { qputenv("QT_QPA_PLATFORM", "offscreen"); }
+
 private slots:
-    void initTestCase() { QCoreApplication::setApplicationVersion("1.0.0"); }
+    void initTestCase() {
+        QCOMPARE(QGuiApplication::platformName(), QString("offscreen"));
+        QCoreApplication::setApplicationVersion("1.0.0");
+    }
 
     void condition_contract() {
         auto rule = automatic_condition();
@@ -98,8 +116,93 @@ private slots:
         QVERIFY(!foradeck::workspace_record_issue(workspace).isEmpty());
     }
 
+    void workspace_dependencies_are_loaded_with_their_items() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        Database database(directory.filePath("profile.db"));
+        auto app = client();
+        app.id = 0;
+        QCOMPARE(database.save_application(app), 1);
+        auto record = morning(automatic_condition());
+        while (record.items.size() < foradeck::workspace_item_limit) {
+            workspace_item item;
+            item.kind = workspace_item_kind::url;
+            item.target = QString("https://example.org/%1").arg(record.items.size());
+            record.items.append(item);
+        }
+        workspace_item browser;
+        browser.application_id = 1;
+        browser.reuse_existing = false;
+        browser.browser_set = workspace_browser_set{true, {"https://example.org/first", "https://example.org/last"}};
+        record.items[16] = browser;
+        QCOMPARE(database.save_workspace(record), 1);
+        auto *connection = database.get_connection();
+        int statements = 0;
+        const auto count = [](unsigned, void *context, void *, void *) {
+            ++*static_cast<int *>(context);
+            return 0;
+        };
+        QCOMPARE(sqlite3_trace_v2(connection, SQLITE_TRACE_STMT, count, &statements), SQLITE_OK);
+        const auto cleanup = qScopeGuard([&] { sqlite3_trace_v2(connection, 0, nullptr, nullptr); });
+        const auto loaded = foradeck::read_workspaces(connection);
+        QCOMPARE(statements, 2);
+        QCOMPARE(loaded.size(), 1);
+        QCOMPARE(loaded.front().items.size(), record.items.size());
+        for (qsizetype index = 0; index < record.items.size(); ++index) {
+            const auto &item = loaded.front().items[index];
+            const auto &source = record.items[index];
+            QCOMPARE(item.target, source.target);
+            QCOMPARE(item.condition, source.condition);
+            QCOMPARE(item.requires_ready, source.requires_ready);
+            QCOMPARE(item.browser_set, source.browser_set);
+        }
+        foradeck::sqlite_execute(connection, "DROP TABLE workspace_condition; DROP TABLE workspace_browser_set;");
+        const auto old = foradeck::read_workspaces(connection, false, false);
+        QCOMPARE(old.size(), 1);
+        QCOMPARE(old.front().items.size(), record.items.size());
+        QVERIFY(!old.front().items.front().condition);
+        QVERIFY(!old.front().items[1].requires_ready);
+        QVERIFY(!old.front().items[16].browser_set);
+    }
+
+    void stale_workspace_edit_cannot_undo_a_rename() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("profile.db");
+        {
+            Database database(path);
+            workspace_item item;
+            item.kind = workspace_item_kind::url;
+            item.target = "https://example.org/old";
+            QCOMPARE(database.save_workspace({0, "Original", {item}}), 1);
+        }
+        operation_result result;
+        DesktopService service(nullptr, checked_fixture_path(directory), path, {}, fixture_environment());
+        QTRY_VERIFY(service.is_ready());
+        QCOMPARE(service.catalog().workspaces.size(), 1);
+        const auto original = service.catalog().workspaces.front();
+        auto renamed = original;
+        renamed.name = "Renamed";
+        QVERIFY(service.save_workspace(renamed));
+        QTRY_COMPARE(service.catalog().workspaces.front(), renamed);
+        auto draft = original;
+        draft.items.front().target = "https://example.org/new";
+        connect(&service, &DesktopService::operation_changed, &service, [&](const operation_result &update) {
+            if (update.operation == "save_workspace")
+                result = update;
+        });
+        const auto request = service.save_workspace(draft, original);
+        QVERIFY(request);
+        QTRY_VERIFY(result.id == request && result.state == operation_state::error);
+        QCOMPARE(service.catalog().workspaces.front(), renamed);
+        draft.name = renamed.name;
+        QVERIFY(service.save_workspace(draft, renamed));
+        QTRY_COMPARE(service.catalog().workspaces.front(), draft);
+    }
+
     void migrate_backup_restore() {
         QTemporaryDir directory;
+        QVERIFY(directory.isValid());
         const auto db_path = directory.filePath("profile.db");
         const auto archive = directory.filePath("morning.foradeckprofile");
         const auto settings = directory.filePath("settings.ini");
@@ -289,6 +392,7 @@ private slots:
     void recording_controls() {
         QFETCH(QString, theme);
         QTemporaryDir directory;
+        QVERIFY(directory.isValid());
         const auto path = directory.filePath("profile.db");
         QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
         settings.setValue("appearance/theme", theme);
@@ -301,7 +405,7 @@ private slots:
             app.id = 0;
             QCOMPARE(database.save_application(app), 1);
         }
-        DesktopService service(nullptr, directory.path(), path);
+        DesktopService service(nullptr, checked_fixture_path(directory), path, {}, fixture_environment());
         QTRY_VERIFY(service.is_ready());
         QWidget owner;
         owner.show();
@@ -394,8 +498,176 @@ private slots:
         QVERIFY(service.catalog().workspaces.isEmpty());
     }
 
+    void browser_set_consent_data() {
+        QTest::addColumn<QString>("card");
+        QTest::addColumn<bool>("private_window");
+        QTest::addColumn<bool>("explicit_profile");
+        QTest::newRow("normal set ignores private card") << QString("private") << false << false;
+        QTest::newRow("private set ignores normal card") << QString("normal") << true << false;
+        QTest::newRow("explicit profile and private window") << QString("normal") << true << true;
+    }
+
+    void browser_set_consent() {
+        QFETCH(QString, card);
+        QFETCH(bool, private_window);
+        QFETCH(bool, explicit_profile);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+#ifdef Q_OS_WIN
+        const char *variable = "APPDATA";
+        const auto root = directory.filePath("Mozilla/Firefox");
+        const auto path = directory.filePath("firefox.exe");
+#else
+        const char *variable = "HOME";
+        const auto root = directory.filePath(".mozilla/firefox");
+        const auto path = directory.filePath("firefox");
+#endif
+        const auto original = qgetenv(variable);
+        const auto restore = qScopeGuard([&] {
+            if (original.isNull())
+                qunsetenv(variable);
+            else
+                qputenv(variable, original);
+        });
+        QVERIFY(qputenv(variable, QFile::encodeName(directory.path())));
+        // Only a file name and a disposable profile are needed. No browser process exists.
+        QFile placeholder(path);
+        QVERIFY(placeholder.open(QIODevice::WriteOnly));
+        placeholder.close();
+#ifdef Q_OS_LINUX
+        QVERIFY(placeholder.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+#endif
+        QVERIFY(QDir().mkpath(root + "/main"));
+        QFile config(root + "/profiles.ini");
+        QVERIFY(config.open(QIODevice::WriteOnly));
+        QVERIFY(config.write("[Profile0]\nName=main\nPath=main\n") > 0);
+        config.close();
+        const auto database_path = directory.filePath("profile.db");
+        QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
+        settings.setValue("onboarding/completed", false);
+        settings.setValue("behavior/autostart", true);
+        settings.sync();
+        workspace_item item;
+        item.reuse_existing = false;
+        item.browser_set = workspace_browser_set{private_window, {"https://example.invalid/test"}};
+        if (explicit_profile)
+            item.launch_profile = "profile:" + root + "/main";
+        {
+            Database database(database_path);
+            auto browser = client(path);
+            browser.id = 0;
+            browser.default_launch_profile = card;
+            item.application_id = database.save_application(browser);
+            QCOMPARE(database.save_workspace({0, "Browser", {item}}), 1);
+        }
+        std::optional<workspace_browser_set> launched;
+        QString profile;
+        auto coordinator = std::make_unique<WorkspaceCoordinator>(
+            std::make_unique<FakeBackend>(workspace_desktop{}),
+            [&](const auto &, const QString &selected, bool, quint64, const auto &, const auto &set) {
+                profile = selected;
+                launched = set;
+                return 1;
+            },
+            [](const auto &) { return false; });
+        DesktopService service(nullptr, checked_fixture_path(directory), database_path, std::move(coordinator),
+                               fixture_environment());
+        QTRY_VERIFY(service.is_ready());
+        QString details;
+        QVERIFY(approve_login(service, details));
+        auto &runs = service.workspace_runs();
+        schedule_login_workspace(service);
+        QTRY_VERIFY(runs.awaiting_confirmation());
+        QVERIFY(confirm_workspace_automation(service, nullptr, runs.run_id()));
+        QVERIFY(runs.start(runs.run_id()));
+        QTRY_VERIFY(launched.has_value());
+        QCOMPARE(launched, item.browser_set);
+        QCOMPARE(profile, item.launch_profile);
+        const auto lines = details.split('\n');
+        QVERIFY(lines.contains("Launch profile · " + (profile.isEmpty() ? QString("Browser default") : profile)));
+        QVERIFY(lines.contains(launched->private_window ? "Private window" : "Normal window"));
+        QVERIFY(!lines.contains(card));
+        runs.launch_finished({1, "workspace_launch", operation_state::completed, {}});
+    }
+
+#ifdef Q_OS_LINUX
+    void desktop_consent_data() {
+        QTest::addColumn<QString>("changed");
+        QTest::newRow("arguments") << QString("Exec");
+        QTest::newRow("working directory") << QString("Path");
+        QTest::newRow("terminal") << QString("Terminal");
+    }
+
+    void desktop_consent() {
+        QFETCH(QString, changed);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("client.desktop");
+        const auto save_entry = [&](const QString &change) {
+            QFile file(path);
+            if (!file.open(QIODevice::WriteOnly))
+                return false;
+            const auto body = QString("[Desktop Entry]\nType=Application\nName=Client\n"
+                                      "Exec=\"%1\" %2\nPath=%3\nTerminal=%4\n")
+                                  .arg(client().path, change == "Exec" ? "--new" : "--old",
+                                       change == "Path" ? directory.path() : QDir::tempPath(),
+                                       change == "Terminal" ? "true" : "false")
+                                  .toUtf8();
+            return file.write(body) == body.size();
+        };
+        QVERIFY(save_entry({}));
+        const auto database_path = directory.filePath("profile.db");
+        QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
+        settings.setValue("onboarding/completed", false);
+        settings.setValue("behavior/autostart", true);
+        settings.sync();
+        {
+            Database database(database_path);
+            workspace_item item;
+            item.application_id = database.save_application(Application::resolve_application(path));
+            QCOMPARE(database.save_workspace({0, "Login", { item }}), 1);
+        }
+        int launches = 0;
+        QByteArray approved;
+        auto coordinator = std::make_unique<WorkspaceCoordinator>(
+            std::make_unique<FakeBackend>(workspace_desktop{}),
+            [&](const app_record &app, const auto &...) {
+                approved = app.approved_desktop_digest;
+                return ++launches;
+            },
+            [](const auto &) { return false; });
+        DesktopService service(nullptr, checked_fixture_path(directory), database_path, std::move(coordinator),
+                               fixture_environment());
+        QTRY_VERIFY(service.is_ready());
+        QString details;
+        QVERIFY(approve_login(service, details));
+        QCOMPARE(login_workspace_id(service), 1);
+        QVERIFY(save_entry(changed));
+        QCOMPARE(login_workspace_id(service), 0);
+        QVERIFY(save_entry({}));
+        auto &runs = service.workspace_runs();
+        schedule_login_workspace(service);
+        QTRY_VERIFY(runs.awaiting_confirmation());
+        QVERIFY(confirm_workspace_automation(service, nullptr, runs.run_id()));
+        QVERIFY(save_entry(changed));
+        QVERIFY(runs.start(runs.run_id()));
+        QTRY_VERIFY(!runs.active());
+        QCOMPARE(launches, 0);
+        QCOMPARE(runs.report().front().state, workspace_step_state::skipped);
+        QVERIFY(approve_login(service, details));
+        QCOMPARE(login_workspace_id(service), 1);
+        const auto next = service.prepare_workspace(1);
+        QTRY_VERIFY(runs.awaiting_confirmation());
+        QVERIFY(runs.start(next));
+        QTRY_COMPARE(launches, 1);
+        QCOMPARE(approved, Application::desktop_digest(path));
+        runs.launch_finished({1, "workspace_launch", operation_state::completed, {}});
+    }
+#endif
+
     void login_consent_is_local_and_single_use() {
         QTemporaryDir directory;
+        QVERIFY(directory.isValid());
         const auto path = directory.filePath("profile.db");
         QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
         settings.setValue("onboarding/completed", false);
@@ -414,7 +686,8 @@ private slots:
             ++requests;
             return true;
         });
-        DesktopService service(nullptr, directory.path(), path, std::move(coordinator));
+        DesktopService service(nullptr, checked_fixture_path(directory), path, std::move(coordinator),
+                               fixture_environment());
         QTRY_VERIFY(service.is_ready());
         auto &runs = service.workspace_runs();
         QCOMPARE(login_workspace_id(service), 0);
@@ -462,109 +735,121 @@ private slots:
         QCOMPARE(requests, 1);
     }
 
-#ifdef Q_OS_WIN
-    void windows_client_data() {
-        QTest::addColumn<QString>("program");
+    void recorded_client_data() {
         QTest::addColumn<QString>("action");
         QTest::addColumn<QString>("idle");
         QTest::addColumn<QString>("ready");
-        QTest::newRow("session client") << QString(CLIENT_A) << "Connect" << "Disconnected" << "Connected";
-        QTest::newRow("tunnel client") << QString(CLIENT_B) << "Join" << "Offline" << "Online";
+        QTest::newRow("session client") << QString("Connect") << QString("Disconnected") << QString("Connected");
+        QTest::newRow("tunnel client") << QString("Join") << QString("Offline") << QString("Online");
     }
 
-    void windows_client() {
-        QFETCH(QString, program);
+    void recorded_client() {
         QFETCH(QString, action);
         QFETCH(QString, idle);
         QFETCH(QString, ready);
-        QProcess process;
-        const auto close = qScopeGuard([&] {
-            if (process.state() == QProcess::Running) {
-                process.terminate();
-                process.waitForFinished(3000);
-            }
-        });
-        process.start(program, {});
-        QVERIFY2(process.waitForStarted(), qPrintable(process.errorString()));
-        QTRY_VERIFY(process.canReadLine());
-        const auto fields = process.readLine().trimmed().split(' ');
-        QCOMPARE(fields.size(), 5);
-        const auto executable = QFileInfo(program).canonicalFilePath();
-        const QPoint button_point(fields[1].toInt(), fields[2].toInt());
-        const QPoint status_point(fields[3].toInt(), fields[4].toInt());
-        const auto window = workspace_action_window(fields.first().toULongLong());
-        QCOMPARE(window.pid, process.processId());
-        QVERIFY(valid_workspace_action_window(window));
-        QCOMPARE(workspace_application_key(window.executable), workspace_application_key(executable));
-        // Waiting on result() immediately can run the selection on the GUI thread's STA instead of an MTA worker.
-        const auto pick = [executable](bool button, QPoint point) {
-            return QtConcurrent::run([executable, button, point] {
-                QString issue;
-                auto selection = pick_workspace_control(executable, button, point, &issue);
-                return std::pair{std::move(selection), std::move(issue)};
-            });
-        };
-        const auto button_request = pick(true, button_point);
-        QTRY_VERIFY(button_request.isFinished());
-        const auto [button, button_issue] = button_request.result();
-        QVERIFY2(button, qPrintable(button_issue));
-        const auto status_request = pick(false, status_point);
-        QTRY_VERIFY(status_request.isFinished());
-        const auto [status, status_issue] = status_request.result();
-        QVERIFY2(status, qPrintable(status_issue));
-        QVERIFY(same_workspace_window(button->window, status->window));
-        QCOMPARE(button->window.pid, process.processId());
-        QCOMPARE(button->control.label, action);
-        QCOMPARE(status->control.label, idle);
-        workspace_condition rule{false,
-                                 6,
-                                 workspace_application_key(executable),
-                                 button->window_class,
-                                 button->window_id,
-                                 button->control,
-                                 status->control,
-                                 ready};
+        auto rule = automatic_condition();
+        rule.button.label = action;
+        rule.status.label = idle;
+        rule.ready_text = ready;
         QVERIFY(foradeck::valid_workspace_condition(rule));
-        process.terminate();
-        QVERIFY(process.waitForFinished(3000));
-        auto backend = std::make_unique<FakeBackend>(workspace_desktop{true, false, {}, {}, {}});
+        auto backend = desktop_with_client();
         auto *controlled = backend.get();
+        auto relocated = controlled->snapshot().windows.front();
+        relocated.frame.translate(160, 200);
+        controlled->windows({});
         int launches = 0;
         int openings = 0;
+        std::atomic_int presses = 0;
+        std::atomic_int checks = 0;
         WorkspaceCoordinator runs(
             std::move(backend), [&](const auto &...) { return ++launches; },
             [&](const auto &) {
                 ++openings;
                 return true;
             });
-        runs.set_condition_probe(inspect_workspace_condition);
+        runs.set_condition_probe([&](const auto &window, const auto &condition, bool allow_press, const auto &current) {
+            if (!current() || !same_workspace_window(window, relocated) || window.frame != relocated.frame ||
+                condition != rule)
+                return workspace_observation::failed;
+            ++checks;
+            if (!presses.load() && allow_press) {
+                ++presses;
+                return workspace_observation::invoked;
+            }
+            return workspace_observation::ready;
+        });
         for (const bool warm : {false, true}) {
-            const auto id = runs.prepare(morning(rule), {client(executable)});
+            const auto id = runs.prepare(morning(rule), {client()});
             QTRY_VERIFY(runs.awaiting_confirmation());
             QVERIFY(runs.start(id));
             if (!warm) {
                 QTRY_COMPARE(launches, 1);
-                process.start(program, {"moved"});
-                QVERIFY2(process.waitForStarted(), qPrintable(process.errorString()));
-                QTRY_VERIFY(process.canReadLine());
-                const auto moved = process.readLine().trimmed().split(' ');
-                const auto relocated = workspace_action_window(moved.first().toULongLong());
-                QCOMPARE(relocated.pid, process.processId());
-                QVERIFY(relocated.frame != button->window.frame);
                 controlled->windows({relocated});
                 runs.launch_finished({1, "workspace_launch", operation_state::completed, {}}, relocated.pid);
                 QTRY_VERIFY(runs.report().front().condition_invoked);
                 QCOMPARE(openings, 0);
             }
-            QTRY_VERIFY_WITH_TIMEOUT(!runs.active(), 8500);
-            QCOMPARE(runs.report().front().condition_confirmed, true);
+            QTRY_VERIFY(!runs.active());
+            QVERIFY(runs.report().front().condition_confirmed);
             QCOMPARE(runs.report().front().condition_invoked, !warm);
             QCOMPARE(launches, 1);
             QCOMPARE(openings, warm ? 2 : 1);
+            QCOMPARE(presses.load(), 1);
+            QCOMPARE(checks.load(), warm ? 5 : 3);
         }
-        QCOMPARE(process.readAllStandardOutput().trimmed(), QByteArray("invoked"));
     }
-#endif
+
+    void changed_client_requires_new_recording() {
+        auto backend = desktop_with_client();
+        auto *controlled = backend.get();
+        int launches = 0;
+        int openings = 0;
+        std::atomic_int probes = 0;
+        WorkspaceCoordinator runs(
+            std::move(backend), [&](const auto &...) { return ++launches; },
+            [&](const auto &) {
+                ++openings;
+                return true;
+            });
+        runs.set_condition_probe([&](const auto &...) {
+            ++probes;
+            return workspace_observation::ready;
+        });
+        auto old_client = client();
+        old_client.path += ".old";
+        auto replacement = client();
+        replacement.id = 2;
+        auto record = morning(automatic_condition());
+        auto &source = record.items.front();
+        source.condition->application_key = workspace_application_key(old_client.path);
+        source.application_id = replacement.id;
+        source.placement = workspace_placement{"primary", {0, 0, 0.5, 1}};
+        const QVector<app_record> apps{old_client, replacement};
+        const auto initial = controlled->snapshot().windows;
+        for (const bool running : {false, true}) {
+            controlled->windows(running ? initial : QVector<workspace_window>{});
+            QVERIFY(!WorkspaceCoordinator::check_resources(record, apps, controlled->snapshot())["canRun"].toBool());
+            const auto id = runs.prepare(record, apps);
+            QTRY_VERIFY(runs.awaiting_confirmation());
+            QVERIFY(runs.window_choices().isEmpty());
+            QVERIFY(runs.start(id));
+            QTRY_VERIFY(!runs.active());
+            QCOMPARE(runs.report()[0].state, workspace_step_state::skipped);
+            QCOMPARE(runs.report()[1].state, workspace_step_state::skipped);
+            QCOMPARE(controlled->activation_count.load(), 0);
+            QCOMPARE(controlled->placement_count.load(), 0);
+            QCOMPARE(launches, 0);
+            QCOMPARE(openings, 0);
+            QCOMPARE(probes.load(), 0);
+        }
+        source.condition = automatic_condition();
+        source.placement.reset();
+        const auto id = runs.prepare(record, apps);
+        QTRY_VERIFY(runs.awaiting_confirmation());
+        QVERIFY(runs.start(id));
+        QTRY_VERIFY(!runs.active());
+        QCOMPARE(openings, 1);
+    }
 };
 
 QTEST_MAIN(AutomationTest)

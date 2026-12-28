@@ -271,6 +271,7 @@ private slots:
 
     void history_without_directory_birth_stamps() {
         QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("survey");
         const auto settings = directory.filePath("settings.ini");
         const auto history = directory.filePath("storage-history.sqlite");
@@ -312,6 +313,167 @@ private slots:
         QCOMPARE(review(settings, later, false).previous, now.measured);
     }
 
+    void recovery_preserves_the_previous_file_and_requires_the_same_revision() {
+        QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("chosen");
+        const auto profile = directory.filePath("settings.ini");
+        const auto path = directory.filePath("storage-history.sqlite");
+        QSettings settings(profile, QSettings::IniFormat);
+        QVERIFY(QDir().mkdir(root));
+        auto current = measure(archive::inspect_folder(root));
+        QVERIFY(current.ready());
+        QVERIFY(create_file(path, 0));
+        const auto empty = latest(settings).incompatible_history;
+        QVERIFY(empty.valid() && !empty.size);
+        QVERIFY(!clear_history(profile));
+        QVERIFY(!review(profile, current, true).saved);
+        QVERIFY(recover_history(profile, empty));
+        QVERIFY(!QFileInfo::exists(path));
+        QVERIFY(review(profile, current, true).saved);
+        QVERIFY(!recover_history(profile, empty));
+        const auto moved = directory.filePath("moved");
+        QVERIFY(QDir().mkdir(moved));
+        const auto moved_path = moved + "/storage-history.sqlite";
+        const auto moved_profile = moved + "/settings.ini";
+        QVERIFY(QFile::copy(path, moved_path));
+        QSettings other(moved_profile, QSettings::IniFormat);
+        const auto foreign = latest(other).incompatible_history;
+        QVERIFY(foreign.valid() && foreign.size > 0);
+        QVERIFY(!recover_history(moved_profile, empty));
+        QCOMPARE(review(moved_profile, current, true).incompatible_history, foreign);
+        {
+            sqlite3 *db = nullptr;
+            QCOMPARE(sqlite3_open(moved_path.toUtf8().constData(), &db), SQLITE_OK);
+            const auto close = qScopeGuard([&] { sqlite3_close(db); });
+            QVERIFY(!recover_history(moved_profile, foreign));
+            foradeck::sqlite_execute(db, "BEGIN IMMEDIATE");
+            QVERIFY(!recover_history(moved_profile, foreign));
+        }
+        QVERIFY(recover_history(moved_profile, foreign));
+        const auto preserved = QDir(moved).entryList({"storage-history.sqlite.previous-*"}, QDir::Files);
+        QCOMPARE(preserved.size(), 1);
+        QVERIFY(archive::same_content(path, QDir(moved).filePath(preserved.first())));
+        auto next = current;
+        next.measured = current.measured.addSecs(1);
+        const auto saved = review(moved_profile, next, true);
+        QVERIFY(saved.saved && !saved.previous.isValid());
+        QCOMPARE(latest(other).measured, next.measured);
+        QCOMPARE(latest(settings).measured, current.measured);
+        const auto active = archive::storage::inspect_file(moved_path);
+        QVERIFY(create_file(moved_path + "-wal", 0));
+        QVERIFY(!recover_history(moved_profile, active));
+        QCOMPARE(archive::storage::inspect_file(moved_path), active);
+    }
+
+    void recovery_requires_a_recognized_history_data() {
+        QTest::addColumn<QByteArray>("alteration");
+        QTest::addColumn<bool>("recoverable");
+        QTest::newRow("missing-owner-table") << QByteArray("DROP TABLE owner") << true;
+        QTest::newRow("missing-owner-row") << QByteArray("DELETE FROM owner") << true;
+        QTest::newRow("original-schema") << QByteArray("DROP TABLE folders; DROP TABLE owner") << true;
+        QTest::newRow("newer-version") << QByteArray("UPDATE owner SET version=2") << false;
+        QTest::newRow("malformed-owner") << QByteArray("UPDATE owner SET profile='invalid'") << false;
+        QTest::newRow("unexpected-table") << QByteArray("DROP TABLE owner; CREATE TABLE personal(text TEXT)") << false;
+        QTest::newRow("incomplete-schema") << QByteArray("DROP TABLE growth; DROP TABLE owner") << false;
+        QTest::newRow("foreign-database")
+            << QByteArray("CREATE TABLE owner(profile TEXT PRIMARY KEY, version INTEGER NOT NULL);"
+                          "INSERT INTO owner VALUES(lower(hex(zeroblob(32))),1);CREATE TABLE personal(value TEXT)")
+            << false;
+        QTest::newRow("damaged") << QByteArray{} << false;
+        QTest::newRow("pending-journal") << QByteArray("DELETE FROM owner") << false;
+    }
+
+    void recovery_requires_a_recognized_history() {
+        QFETCH(QByteArray, alteration);
+        QFETCH(bool, recoverable);
+        QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("chosen");
+        const auto profile = directory.filePath("settings.ini");
+        const auto path = directory.filePath("storage-history.sqlite");
+        QSettings settings(profile, QSettings::IniFormat);
+        QVERIFY(QDir().mkdir(root));
+        const auto current = measure(archive::inspect_folder(root));
+        QVERIFY(current.ready());
+        if (alteration.isEmpty()) {
+            QVERIFY(create_file(path, 512));
+        } else {
+            if (!alteration.startsWith("CREATE TABLE owner"))
+                QVERIFY(review(profile, current, true).saved);
+            sqlite3 *db = nullptr;
+            QCOMPARE(sqlite3_open(path.toUtf8().constData(), &db), SQLITE_OK);
+            const auto close = qScopeGuard([&] { sqlite3_close(db); });
+            foradeck::sqlite_execute(db, alteration.constData());
+        }
+        const bool journal = QByteArray(QTest::currentDataTag()) == "pending-journal";
+        if (journal)
+            QVERIFY(create_file(path + "-journal", 64));
+        const auto before = archive::storage::inspect_file(path);
+        QVERIFY(before.valid() && before.size > 0);
+        const auto prior = latest(settings);
+        QVERIFY(!prior.measured.isValid());
+        QCOMPARE(prior.history_unavailable, !recoverable);
+        QCOMPARE(prior.incompatible_history.valid(), recoverable);
+        QVERIFY(!clear_history(profile));
+        const auto attempted = review(profile, current, true);
+        QVERIFY(!attempted.saved && !attempted.error.isEmpty());
+        QCOMPARE(attempted.incompatible_history, prior.incompatible_history);
+        QCOMPARE(attempted.history_unavailable, !recoverable);
+        QCOMPARE(archive::storage::inspect_file(path), before);
+        QCOMPARE(recover_history(profile, before), recoverable);
+        const auto preserved = QDir(directory.path()).entryList({"storage-history.sqlite.previous-*"}, QDir::Files);
+        if (recoverable) {
+            QCOMPARE(preserved.size(), 1);
+            const auto kept = archive::storage::inspect_file(directory.filePath(preserved.first()));
+            QCOMPARE(kept.identity, before.identity);
+            QCOMPARE(kept.size, before.size);
+            QVERIFY(!QFileInfo::exists(path));
+            QVERIFY(review(profile, current, true).saved);
+        } else {
+            QVERIFY(preserved.isEmpty());
+            QCOMPARE(archive::storage::inspect_file(path), before);
+            if (journal)
+                QCOMPARE(QFileInfo(path + "-journal").size(), 64);
+        }
+    }
+
+    void page_limit_rotates_old_snapshots_and_rolls_back_an_oversized_one() {
+        QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto root = directory.filePath("chosen");
+        const auto profile = directory.filePath("settings.ini");
+        QSettings settings(profile, QSettings::IniFormat);
+        QVERIFY(QDir().mkdir(root));
+        auto current = measure(archive::inspect_folder(root));
+        QVERIFY(current.ready());
+        const auto save = [&](int count) {
+            current.measured = current.measured.addDays(1);
+            current.files.clear();
+            current.allocated = count;
+            for (int i = 0; i < count; ++i) {
+                file row;
+                row.path = root + '/' + QString(155, 'a') + QString::number(i);
+                row.revision.identity = QByteArray::number(i);
+                row.links = row.allocated = 1;
+                current.files.append(row);
+            }
+            return detail::review_with_page_limit(profile, current, true, {}, 40);
+        };
+        for (int i = 0; i < 6; ++i) {
+            const auto change = save(200);
+            QVERIFY2(change.saved, qPrintable(change.error));
+            QCOMPARE(latest(settings).measured, current.measured);
+        }
+        const auto previous = current.measured;
+        const auto excessive = save(2000);
+        QVERIFY(!excessive.saved && excessive.error.contains("size limit"));
+        QCOMPARE(latest(settings).measured, previous);
+        const auto smaller = save(1);
+        QVERIFY(smaller.saved);
+        QCOMPARE(smaller.previous, previous);
+    }
+
     void history_is_bounded_across_scopes() {
         QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
         QVERIFY(directory.isValid());
@@ -342,6 +504,7 @@ private slots:
 #ifndef Q_OS_WIN
     void an_inaccessible_folder_stays_a_gap_after_renaming_in_both_directions() {
         QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto root = directory.filePath("survey");
         const auto original = root + "/before";
         const auto locked = root + "/private";
@@ -455,6 +618,7 @@ private slots:
         const auto attempt = review(settings, current, true);
         QVERIFY(!attempt.saved && !attempt.error.isEmpty());
         QVERIFY(!clear_history(settings));
+        QVERIFY(!recover_history(settings, before));
         QCOMPARE(archive::storage::inspect_file(source), before);
     }
 #endif

@@ -212,12 +212,24 @@ QVector<float> image_pixels(QImage original) {
 }
 
 QImage ContentWorker::read_image(const QString &path, const int maximum_side) {
+    return read_image(path, maximum_side, {});
+}
+
+QImage ContentWorker::read_image(const QString &path, const int maximum_side, const std::function<bool()> &cancelled) {
+    if (cancelled && cancelled())
+        return {};
     QFile file(path);
-    return QFileInfo(file).isFile() && file.open(QIODevice::ReadOnly) ? read_image(file, maximum_side) : QImage{};
+    return QFileInfo(file).isFile() && file.open(QIODevice::ReadOnly) ? read_image(file, maximum_side, cancelled)
+                                                                      : QImage{};
 }
 
 QImage ContentWorker::read_image(QFile &file, const int maximum_side) {
-    if (!file.isReadable() || file.pos() != 0 || file.size() <= 0 || file.size() > 64 * 1024 * 1024)
+    return read_image(file, maximum_side, {});
+}
+
+QImage ContentWorker::read_image(QFile &file, const int maximum_side, const std::function<bool()> &cancelled) {
+    if ((cancelled && cancelled()) || !file.isReadable() || file.pos() != 0 || file.size() <= 0 ||
+        file.size() > 64 * 1024 * 1024)
         return {};
     QImageReader reader(&file);
     reader.setDecideFormatFromContent(true);
@@ -230,7 +242,7 @@ QImage ContentWorker::read_image(QFile &file, const int maximum_side) {
         return {};
     if (maximum_side > 0 && qMax(size.width(), size.height()) > maximum_side)
         reader.setScaledSize(size.scaled(maximum_side, maximum_side, Qt::KeepAspectRatio).expandedTo({1, 1}));
-    return reader.read();
+    return cancelled && cancelled() ? QImage{} : reader.read();
 }
 
 QVector<float> ContentWorker::pixels(const QString &path) {

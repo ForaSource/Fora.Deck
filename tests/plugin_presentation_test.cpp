@@ -1050,12 +1050,12 @@ void PluginPresentationTest::red_palette_themes_library_chrome() {
     service.settings.setValue("appearance/animations", false);
     service.settings.setValue("shortcuts/global", "");
     service.settings.setValue("shortcuts/overlay", "");
-    service.settings.setValue("files/mode", "basic");
+    service.settings.setValue("files/mode", "selected");
     service.settings.setValue("files/roots", QStringList{profile.path()});
     QSettings approvals(profile.filePath("plugin-authorizations.ini"), QSettings::IniFormat);
     approvals.setValue("appearance/theme", "red");
     approvals.sync();
-    service.files->configure(file_search_mode::basic, {profile.path()});
+    service.files->configure(file_search_mode::selected, {profile.path()});
     MainWindow window(service);
     window.resize(1680, 770);
     window.show();
@@ -1534,6 +1534,7 @@ void PluginPresentationTest::plugin_search_icon_tracks_theme_changes() {
 
 void PluginPresentationTest::selected_plugin_row_keeps_contrast_and_rounded_focus() {
     QTemporaryDir profile;
+    QVERIFY(profile.isValid());
     DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
     MainWindow window(service);
     auto *list = window.findChild<QListWidget *>("plugin_list");

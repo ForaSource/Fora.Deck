@@ -1,10 +1,17 @@
 #include <algorithm>
+#include <cstddef>
+#include <cstring>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <QCoreApplication>
 #include <QFile>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QStorageInfo>
+#include <QTemporaryDir>
+#include <QUuid>
+#include <shared_mutex>
 #include <utility>
 
 #include "ArchiveStorage.h"
@@ -13,6 +20,17 @@
 #include "ProfileSettings.h"
 #include "SqliteHelpers.h"
 #include "StorageSurvey.h"
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+#include <csignal>
+#endif
 
 namespace storage_survey {
 namespace {
@@ -216,7 +234,13 @@ snapshot measure(const archive::folder &root, const archive::control &job) {
                 job.progress(path, examined);
             const bool folder = std::filesystem::is_directory(status);
             if (status_error || !child.isValidUtf16() || (!folder && !std::filesystem::is_regular_file(status)) ||
-                filesystem_path(child) != native || mounts.contains(normalized_path(child))) {
+                filesystem_path(child) != native) {
+                skip(result, child);
+                continue;
+            }
+            if (const auto key = normalized_path(child); mounts.contains(key)) {
+                if (folder)
+                    result.excluded_mounts.insert(key);
                 skip(result, child);
                 continue;
             }
@@ -420,29 +444,84 @@ namespace {
 using foradeck::sqlite_execute;
 using foradeck::SqliteStatement;
 using database = std::unique_ptr<sqlite3, decltype(&sqlite3_close)>;
+constexpr int history_page_limit = 65536;
+// Recovery must not rename a database still used by a measurement or an overview refresh.
+std::shared_mutex history_access;
 
 void require(bool ok) {
     if (!ok)
         throw std::runtime_error("Invalid storage history");
 }
 
-database history(const QString &settings_file, bool write, bool create = false) {
-    // History stays separate from profiles and search databases. Merely opening Storage
-    // or measuring without consent must neither create a database nor save a path.
+QString history_path(const QString &settings_file) {
     require(QFileInfo(settings_file).isAbsolute());
-    const auto path = QFileInfo(settings_file).dir().filePath("storage-history.sqlite");
-    const auto info = QFileInfo(path);
-    require(!info.isSymbolicLink() && !info.isJunction());
-    const bool fresh = !info.exists();
-    if (fresh && !create)
-        return {nullptr, sqlite3_close};
-    if (fresh) {
-        QFile empty(path);
-        require(empty.open(QIODevice::WriteOnly | QIODevice::NewOnly, QFile::ReadOwner | QFile::WriteOwner));
-    } else {
-        const auto attributes = archive::storage::inspect_space(path, false);
-        require(attributes.revision.valid() && attributes.links == 1);
+    return QFileInfo(settings_file).dir().filePath("storage-history.sqlite");
+}
+
+bool no_sidecars(const QString &path) {
+    for (const auto *suffix : {"-journal", "-wal", "-shm"}) {
+        const QFileInfo file(path + suffix);
+        if (file.exists() || file.isSymbolicLink() || file.isJunction())
+            return false;
     }
+    return true;
+}
+
+bool publish(const QString &from, const QString &to) {
+    // Both names are on the same filesystem. Never fall back to copying over an existing file.
+#ifdef Q_OS_WIN
+    return MoveFileExW(QDir::toNativeSeparators(from).toStdWString().c_str(),
+                       QDir::toNativeSeparators(to).toStdWString().c_str(), MOVEFILE_WRITE_THROUGH);
+#else
+    return ::syscall(SYS_renameat2, AT_FDCWD, QFile::encodeName(from).constData(), AT_FDCWD,
+                     QFile::encodeName(to).constData(), RENAME_NOREPLACE) == 0;
+#endif
+}
+
+bool isolate_history(const QString &path, const archive::revision &expected) {
+    const auto backup = path + ".previous-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const auto current = [&] {
+        const auto attributes = archive::storage::inspect_space(path, false);
+        return attributes.links == 1 && attributes.revision == expected && no_sidecars(path) && no_sidecars(backup);
+    };
+    // An idle SQLite connection may hold no transaction lock. Require exclusive
+    // access to the actual file, including for a zero-byte interrupted creation.
+#ifdef Q_OS_WIN
+    const auto file = CreateFileW(QDir::toNativeSeparators(path).toStdWString().c_str(), DELETE | FILE_READ_ATTRIBUTES,
+                                  0, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    const auto close = qScopeGuard([&] { CloseHandle(file); });
+    const auto destination = QDir::toNativeSeparators(backup).toStdWString();
+    if (destination.size() > 32767 || !current())
+        return false;
+    const auto bytes = static_cast<DWORD>(destination.size() * sizeof(wchar_t));
+    const auto size = static_cast<DWORD>(sizeof(FILE_RENAME_INFO)) + bytes;
+    auto storage = std::make_unique<std::byte[]>(size);
+    auto *rename = std::construct_at(reinterpret_cast<FILE_RENAME_INFO *>(storage.get()));
+    rename->ReplaceIfExists = FALSE;
+    rename->FileNameLength = bytes;
+    std::memcpy(rename->FileName, destination.data(), bytes);
+    return SetFileInformationByHandle(file, FileRenameInfo, rename, size) != FALSE;
+#else
+    const auto name = QFile::encodeName(path);
+    const auto fd = ::open(name.constData(), O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0)
+        return false;
+    const auto close = qScopeGuard([&] { ::close(fd); });
+    // Use a descriptor-local notification with an ignored default disposition.
+    // If another opener requests a lease break, give up instead of moving its file.
+    if (::fcntl(fd, F_SETSIG, SIGURG) != 0 || ::fcntl(fd, F_SETLEASE, F_WRLCK) != 0)
+        return false;
+    struct stat held {
+    }, named{};
+    return current() && ::fstat(fd, &held) == 0 && ::lstat(name.constData(), &named) == 0 &&
+           held.st_dev == named.st_dev && held.st_ino == named.st_ino && held.st_nlink == 1 &&
+           ::fcntl(fd, F_GETLEASE) == F_WRLCK && publish(path, backup);
+#endif
+}
+
+database open_database(const QString &path, bool write) {
     sqlite3 *raw = nullptr;
     auto mode = write ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READONLY;
 #ifdef SQLITE_OPEN_NOFOLLOW
@@ -454,38 +533,112 @@ database history(const QString &settings_file, bool write, bool create = false) 
     sqlite3_busy_timeout(raw, write ? 1000 : 80);
     sqlite3_limit(raw, SQLITE_LIMIT_LENGTH, 256 * 1024);
     sqlite_execute(raw, "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;");
-    const QSettings settings(settings_file, QSettings::IniFormat);
-    const auto owner = profile_settings::profile_identity(settings);
-    if (fresh) {
-        sqlite_execute(
-            raw,
-            "BEGIN IMMEDIATE;"
-            "CREATE TABLE owner(profile TEXT PRIMARY KEY, version INTEGER NOT NULL);"
-            "CREATE TABLE measurements(id INTEGER PRIMARY KEY, root TEXT NOT NULL, volume TEXT NOT NULL,"
-            " identity BLOB NOT NULL, measured INTEGER NOT NULL, allocated INTEGER NOT NULL,"
-            " free INTEGER NOT NULL, skipped INTEGER NOT NULL);"
-            "CREATE INDEX by_area ON measurements(root,volume,identity,measured);"
-            "CREATE TABLE files(measurement INTEGER REFERENCES measurements ON DELETE CASCADE,"
-            " identity BLOB NOT NULL,path TEXT NOT NULL,allocated INTEGER NOT NULL,links INTEGER NOT NULL,"
-            " modified INTEGER NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(measurement,identity)) WITHOUT ROWID;"
-            "CREATE TABLE issues(measurement INTEGER REFERENCES measurements ON DELETE CASCADE,path TEXT NOT NULL);"
-            "CREATE INDEX skipped ON issues(measurement);"
-            "CREATE TABLE growth(measurement INTEGER REFERENCES measurements ON DELETE CASCADE,path TEXT NOT NULL,"
-            " bytes INTEGER NOT NULL); CREATE INDEX reasons ON growth(measurement);");
+    return db;
+}
+
+constexpr auto owner_schema = "CREATE TABLE owner(profile TEXT PRIMARY KEY, version INTEGER NOT NULL)";
+constexpr auto folders_schema =
+    "CREATE TABLE folders(measurement INTEGER REFERENCES measurements ON DELETE CASCADE,"
+    " identity BLOB NOT NULL,path TEXT NOT NULL, PRIMARY KEY(measurement,identity)) WITHOUT ROWID";
+constexpr auto history_schema =
+    "CREATE TABLE measurements(id INTEGER PRIMARY KEY, root TEXT NOT NULL, volume TEXT NOT NULL,"
+    " identity BLOB NOT NULL, measured INTEGER NOT NULL, allocated INTEGER NOT NULL,"
+    " free INTEGER NOT NULL, skipped INTEGER NOT NULL);"
+    "CREATE INDEX by_area ON measurements(root,volume,identity,measured);"
+    "CREATE TABLE files(measurement INTEGER REFERENCES measurements ON DELETE CASCADE,"
+    " identity BLOB NOT NULL,path TEXT NOT NULL,allocated INTEGER NOT NULL,links INTEGER NOT NULL,"
+    " modified INTEGER NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(measurement,identity)) WITHOUT ROWID;"
+    "CREATE TABLE issues(measurement INTEGER REFERENCES measurements ON DELETE CASCADE,path TEXT NOT NULL);"
+    "CREATE INDEX skipped ON issues(measurement);"
+    "CREATE TABLE growth(measurement INTEGER REFERENCES measurements ON DELETE CASCADE,path TEXT NOT NULL,"
+    " bytes INTEGER NOT NULL);CREATE INDEX reasons ON growth(measurement);";
+
+struct history_layout {
+    bool owner = false;
+    bool folders = false;
+};
+
+history_layout check_layout(sqlite3 *db) {
+    // The filename and an owner table alone do not identify a Fora.Deck database.
+    // Only the original schema and its optional directory-ID extension are supported.
+    auto required = QString::fromLatin1(history_schema).split(';', Qt::SkipEmptyParts);
+    history_layout result;
+    SqliteStatement rows(db, "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*'");
+    while (rows.next()) {
+        auto sql = rows.qtext(0);
+        if (sql == owner_schema)
+            result.owner = true;
+        else if (sql.replace("folders( ", "folders(") == folders_schema)
+            result.folders = true;
+        else
+            require(required.removeOne(sql));
+    }
+    require(required.isEmpty());
+    return result;
+}
+
+void create_history(const QString &path, const QString &owner) {
+    QTemporaryDir directory(path + ".init-XXXXXX");
+    require(directory.isValid());
+    const auto staging = directory.filePath("history.sqlite");
+    {
+        QFile empty(staging);
+        require(empty.open(QIODevice::WriteOnly | QIODevice::NewOnly, QFile::ReadOwner | QFile::WriteOwner));
+    }
+    {
+        auto db = open_database(staging, true);
+        auto *raw = db.get();
+        sqlite_execute(raw, "BEGIN IMMEDIATE");
+        sqlite_execute(raw, owner_schema);
+        sqlite_execute(raw, history_schema);
+        sqlite_execute(raw, folders_schema);
         SqliteStatement grant(raw, "INSERT INTO owner(profile,version) VALUES(?,1)");
         grant.bind(1, owner);
         grant.next();
         sqlite_execute(raw, "COMMIT");
-    } else {
-        SqliteStatement grant(raw, "SELECT profile, version FROM owner");
-        require(grant.next() && grant.qtext(0) == owner && grant.number(1) == 1 && !grant.next());
     }
-    if (write)
-        sqlite_execute(raw, "PRAGMA secure_delete=ON; PRAGMA max_page_count=65536;"
-                            "CREATE TABLE IF NOT EXISTS folders("
-                            " measurement INTEGER REFERENCES measurements ON DELETE CASCADE,"
-                            " identity BLOB NOT NULL,path TEXT NOT NULL,"
-                            " PRIMARY KEY(measurement,identity)) WITHOUT ROWID;");
+    require(no_sidecars(staging) && no_sidecars(path) && publish(staging, path));
+}
+
+struct incompatible_history {
+    archive::revision stamp;
+};
+
+database history(const QString &settings_file, bool write, bool create = false) {
+    // Merely opening Storage or measuring without consent must never create a database.
+    const auto path = history_path(settings_file);
+    const QFileInfo info(path);
+    require(!info.isSymbolicLink() && !info.isJunction() && no_sidecars(path));
+    const auto owner = profile_settings::profile_identity(QSettings(settings_file, QSettings::IniFormat));
+    if (!info.exists()) {
+        if (!create)
+            return {nullptr, sqlite3_close};
+        create_history(path, owner);
+    }
+    const auto attributes = archive::storage::inspect_space(path, false);
+    require(attributes.revision.valid() && attributes.links == 1);
+    if (!attributes.revision.size)
+        throw incompatible_history{attributes.revision};
+    auto db = open_database(path, write);
+    auto *raw = db.get();
+    const auto layout = check_layout(raw);
+    if (!layout.owner)
+        throw incompatible_history{attributes.revision};
+    {
+        SqliteStatement grant(raw, "SELECT profile, version, typeof(version) FROM owner");
+        if (!grant.next())
+            throw incompatible_history{attributes.revision};
+        const auto stored = grant.qtext(0);
+        require(grant.number(1) == 1 && grant.qtext(2) == "integer" && !grant.next());
+        require(stored.size() == 64 && QString::fromLatin1(QByteArray::fromHex(stored.toLatin1()).toHex()) == stored);
+        if (stored != owner)
+            throw incompatible_history{attributes.revision};
+    }
+    if (write) {
+        sqlite_execute(raw, "PRAGMA secure_delete=ON;");
+        if (!layout.folders)
+            sqlite_execute(raw, folders_schema);
+    }
     return db;
 }
 
@@ -563,12 +716,20 @@ snapshot baseline(sqlite3 *db, const snapshot &current, const archive::control &
     return result;
 }
 
-bool store(sqlite3 *db, const snapshot &current, const comparison &change, const archive::control &job) {
-    sqlite_execute(db, "BEGIN IMMEDIATE");
-    const auto rollback = qScopeGuard([&] {
-        if (!sqlite3_get_autocommit(db))
-            sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
-    });
+struct history_full {};
+
+bool insert_measurement(sqlite3 *db, const snapshot &current, const comparison &change, const archive::control &job) {
+    const auto insert = [db](SqliteStatement &statement) {
+        try {
+            statement.next();
+            statement.reset();
+        } catch (const std::exception &) {
+            // Finalizing another statement can overwrite the connection's error code.
+            if (sqlite3_errcode(db) == SQLITE_FULL && !sqlite3_system_errno(db))
+                throw history_full{};
+            throw;
+        }
+    };
     SqliteStatement header(db, "INSERT INTO measurements(root,volume,identity,measured,allocated,free,skipped) "
                                "VALUES(?,?,?,?,?,?,?)");
     header.bind(1, current.root.path);
@@ -578,12 +739,8 @@ bool store(sqlite3 *db, const snapshot &current, const comparison &change, const
     header.bind(5, current.allocated);
     header.bind(6, current.free);
     header.bind(7, current.skipped_count);
-    header.next();
+    insert(header);
     const auto id = sqlite3_last_insert_rowid(db);
-    // Retain a bounded set across all selected folders. Releasing old pages before inserting
-    // a large snapshot allows SQLite to reuse space inside this same transaction.
-    sqlite_execute(db, "DELETE FROM measurements WHERE id NOT IN "
-                       "(SELECT id FROM measurements ORDER BY id DESC LIMIT 32)");
     SqliteStatement directory(db, "INSERT INTO folders(measurement,identity,path) VALUES(?,?,?)");
     for (const auto &folder : current.folders) {
         if (job.stopped())
@@ -593,8 +750,7 @@ bool store(sqlite3 *db, const snapshot &current, const comparison &change, const
         directory.bind(1, id);
         directory.bind_blob(2, folder.directory_id);
         directory.bind(3, folder.name);
-        directory.next();
-        directory.reset();
+        insert(directory);
     }
     SqliteStatement entry(db, "INSERT INTO files(measurement,identity,path,allocated,links,modified,created) "
                               "VALUES(?,?,?,?,?,?,?)");
@@ -610,23 +766,20 @@ bool store(sqlite3 *db, const snapshot &current, const comparison &change, const
         entry.bind(5, item.links);
         entry.bind(6, item.modified);
         entry.bind(7, item.created);
-        entry.next();
-        entry.reset();
+        insert(entry);
     }
     SqliteStatement issue(db, "INSERT INTO issues(measurement,path) VALUES(?,?)");
     for (const auto &path : current.skipped) {
         issue.bind(1, id);
         issue.bind(2, path);
-        issue.next();
-        issue.reset();
+        insert(issue);
     }
     SqliteStatement cause(db, "INSERT INTO growth(measurement,path,bytes) VALUES(?,?,?)");
     for (const auto &[path, bytes] : change.growth) {
         cause.bind(1, id);
         cause.bind(2, path);
         cause.bind(3, bytes);
-        cause.next();
-        cause.reset();
+        insert(cause);
     }
     if (job.stopped())
         return false;
@@ -634,12 +787,53 @@ bool store(sqlite3 *db, const snapshot &current, const comparison &change, const
     sqlite_execute(db, "COMMIT");
     return true;
 }
+
+bool store(sqlite3 *db, const snapshot &current, comparison &change, const archive::control &job, int maximum_pages) {
+    require(maximum_pages > 0 && maximum_pages <= history_page_limit);
+    sqlite_execute(db, ("PRAGMA max_page_count=" + QByteArray::number(maximum_pages)).constData());
+    int keep = 31;
+    while (!job.stopped()) {
+        sqlite_execute(db, "BEGIN IMMEDIATE");
+        const auto rollback = qScopeGuard([&] {
+            if (!sqlite3_get_autocommit(db))
+                sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+        });
+        {
+            SqliteStatement count(db, "SELECT COUNT(*) FROM measurements");
+            require(count.next());
+            keep = int(qMin<qint64>(keep, count.number(0)));
+        }
+        // Free the oldest pages before even the header is inserted. SQLITE_FULL can
+        // roll back the entire transaction, so each retry also repeats the rotation.
+        SqliteStatement rotate(db, "DELETE FROM measurements WHERE id NOT IN "
+                                   "(SELECT id FROM measurements ORDER BY id DESC LIMIT ?)");
+        rotate.bind(1, keep);
+        rotate.next();
+        try {
+            return insert_measurement(db, current, change, job);
+        } catch (const history_full &) {
+            if (!keep) {
+                change.error = QCoreApplication::translate(
+                    "Fora.Deck", "This measurement exceeds the history size limit. Choose a smaller folder.");
+                return false;
+            }
+            --keep;
+        }
+    }
+    return false;
+}
 }
 
 comparison review(const QString &settings_file, const snapshot &current, bool save, const archive::control &job) {
+    return detail::review_with_page_limit(settings_file, current, save, job, history_page_limit);
+}
+
+comparison detail::review_with_page_limit(const QString &settings_file, const snapshot &current, bool save,
+                                          const archive::control &job, int maximum_pages) {
     comparison result;
     if (!current.ready() || job.stopped())
         return result;
+    const std::shared_lock lock(history_access);
     try {
         require(current_scope(current.root, current.root_created));
         auto db = history(settings_file, save, save);
@@ -650,8 +844,12 @@ comparison review(const QString &settings_file, const snapshot &current, bool sa
             return {};
         result = compare(previous, current, job);
         if (save && !job.stopped())
-            result.saved = store(db.get(), current, result, job);
+            result.saved = store(db.get(), current, result, job, maximum_pages);
+    } catch (const incompatible_history &other) {
+        result.incompatible_history = other.stamp;
+        result.error = QCoreApplication::translate("Fora.Deck", "Measurement history needs recovery.");
     } catch (const std::exception &) {
+        result.history_unavailable = true;
         result.error = QCoreApplication::translate(
             "Fora.Deck", "Could not read or save measurement history. The current measurement is still available.");
     }
@@ -659,6 +857,7 @@ comparison review(const QString &settings_file, const snapshot &current, bool sa
 }
 
 summary latest(const QSettings &settings) {
+    const std::shared_lock lock(history_access);
     try {
         auto db = history(settings.fileName(), false);
         if (!db)
@@ -685,17 +884,49 @@ summary latest(const QSettings &settings) {
             result.growth.append({path, bytes});
         }
         return result;
+    } catch (const incompatible_history &other) {
+        summary result;
+        result.incompatible_history = other.stamp;
+        return result;
     } catch (const std::exception &) {
-        return {};
+        summary result;
+        result.history_unavailable = true;
+        return result;
     }
 }
 
 bool clear_history(const QString &settings_file) {
+    const std::shared_lock lock(history_access);
     try {
         auto db = history(settings_file, true);
         if (db)
             sqlite_execute(db.get(), "BEGIN IMMEDIATE; DELETE FROM measurements; COMMIT; VACUUM;");
         return true;
+    } catch (const incompatible_history &) {
+        return false;
+    } catch (const std::exception &) {
+        return false;
+    }
+}
+
+bool recover_history(const QString &settings_file, const archive::revision &expected) {
+    const std::unique_lock lock(history_access, std::try_to_lock);
+    if (!lock || !expected.valid())
+        return false;
+    try {
+        const auto path = history_path(settings_file);
+        if (!no_sidecars(path))
+            return false;
+        // Reconfirm the incompatibility. A newer measurement or a now-readable
+        // store must never be moved on the strength of an earlier confirmation.
+        try {
+            history(settings_file, false);
+            return false;
+        } catch (const incompatible_history &other) {
+            if (other.stamp != expected)
+                return false;
+        }
+        return isolate_history(path, expected);
     } catch (const std::exception &) {
         return false;
     }

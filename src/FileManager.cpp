@@ -283,6 +283,13 @@ bool file_index::excluded_path(const QStringList &exclusions, const QString &pat
     const auto key = identity(path);
     return std::ranges::any_of(exclusions, [&](const auto &root) { return contains_path(root, key); });
 }
+bool FileManager::excludes_path(const QString &path, const QStringList &exclusions) {
+    const auto blocked = normalized_exclusions(exclusions);
+    if (excluded_path(blocked, path))
+        return true;
+    const auto canonical = QFileInfo(path).canonicalFilePath();
+    return !canonical.isEmpty() && excluded_path(blocked, canonical);
+}
 bool file_index::traversable_directory(const QFileInfo &info) {
     if (!info.isDir() || info.isSymLink())
         return false;
@@ -443,7 +450,11 @@ bool FileManager::accepts_file(const QString &path) {
     return file_index::probe_file(QFileInfo(path)) == file_index::availability::accepted;
 }
 
+thread_local FileManager::scan_provider FileManager::scan_sources;
+
 QStringList FileManager::volume_roots() {
+    if (scan_sources)
+        return scan_sources().first;
     QStringList roots;
     for (const auto &volume : QStorageInfo::mountedVolumes()) {
         if (!volume.isValid() || !volume.isReady() || !local_volume(volume))
@@ -461,8 +472,40 @@ bool FileManager::can_open(const QString &path, const QString &volume_root, cons
            accepts_file(path);
 }
 
+bool FileManager::confirm_saved_volume(const QString &path, const std::function<bool(bool)> &confirm) {
+    const auto key = saved_path_identity(path);
+    if (!saved_keys.contains(key) || is_saving())
+        return false;
+    const auto known = saved_volumes.value(key).toStringList();
+    if (!known.isEmpty())
+        return can_open(path, known.first(), known.last());
+    const auto candidate = volume_identity(path);
+    const auto revision = file_revision(path);
+    if (!revision || !accepts_file(path) || !confirm)
+        return false;
+    const bool identifiable = candidate.size() == 2 && !candidate.last().isEmpty();
+    const QPointer<FileManager> owner(this);
+    // The confirmation may run a nested event loop. Never approve a different file or a replaced drive.
+    if (!confirm(identifiable) || !owner || is_saving() || !saved_keys.contains(key) || saved_volumes.contains(key) ||
+        volume_identity(path) != candidate || file_revision(path) != revision || !accepts_file(path))
+        return false;
+    if (!identifiable)
+        return true; // One explicit use only. No durable identity is available.
+
+    // No writes are pending. Serialize this change before any later query or save on the single query worker.
+    saved_volumes.insert(key, candidate);
+    query_pool.start([this, key, candidate] { query_volumes.insert(key, candidate); });
+    auto paths = saved_keys.values();
+    paths.sort();
+    emit saved_paths_changed(paths);
+    return true;
+}
+
 bool FileManager::can_open_match(const QString &path, const QString &root, const QString &device, bool content_match,
                                  qint64 size, qint64 modified, qint64 revision) const {
+    const auto binding = saved_volumes.value(saved_path_identity(path)).toStringList();
+    if (!binding.isEmpty() && !root.isEmpty() && binding != QStringList{root, device})
+        return false;
     if (revision && revision != file_revision(path))
         return false;
     if (content_match) {
@@ -471,13 +514,44 @@ bool FileManager::can_open_match(const QString &path, const QString &root, const
             file.lastModified().toMSecsSinceEpoch() != modified)
             return false;
     }
-    return can_open(path, root, device);
+    return binding.isEmpty() ? can_open(path, root, device) : can_open(path, binding.first(), binding.last());
 }
 
-FileManager::FileManager(const QString &directory, const QStringList &saved_paths, QObject *parent) : QObject(parent) {
+void FileManager::synchronize_saved(sqlite3 *db) {
+    // The profile is authoritative. A failed initialization may leave the index from a different backup.
+    // After construction only the serial query worker retries this transaction.
+    if (saved_synchronized.load())
+        return;
+    foradeck::sqlite_execute(db, "BEGIN IMMEDIATE; DELETE FROM saved;");
+    foradeck::SqliteStatement insert(db, "INSERT INTO saved(path) VALUES(?)");
+    for (const auto &path : std::as_const(initial_paths)) {
+        insert.bind(1, path);
+        insert.next();
+        insert.reset();
+    }
+    foradeck::sqlite_execute(db, "COMMIT");
+    saved_synchronized.store(true);
+}
+
+FileManager::FileManager(const QString &directory, const QStringList &saved_paths, QObject *parent,
+                         const QVariantMap &volumes)
+    : QObject(parent) {
     database_path = QDir(directory).filePath("file-index.sqlite");
+    for (const auto &path : saved_paths) {
+        if (!QFileInfo(path).isAbsolute())
+            continue;
+        const auto key = identity(path);
+        saved_keys.insert(key);
+        const auto binding = volumes.value(key).toStringList();
+        if (binding.size() == 2 && !binding.first().isEmpty() && !binding.last().isEmpty())
+            saved_volumes.insert(key, binding);
+    }
+    initial_paths = saved_keys.values();
+    initial_paths.sort();
+    query_volumes = saved_volumes;
     scan_pool.setMaxThreadCount(1);
     query_pool.setMaxThreadCount(1);
+    recent_pool.setMaxThreadCount(1);
     content_pool.setMaxThreadCount(1);
     text_pool.setMaxThreadCount(1);
     model_files = new ContentModels(directory, this);
@@ -540,17 +614,7 @@ FileManager::FileManager(const QString &directory, const QStringList &saved_path
             const auto sql = QByteArray("ALTER TABLE files ADD COLUMN ") + column + type;
             foradeck::sqlite_execute(db.get(), sql.constData());
         }
-        foradeck::sqlite_execute(db.get(), "BEGIN; DELETE FROM saved;");
-        for (const auto &path : saved_paths) {
-            if (!QFileInfo(path).isAbsolute())
-                continue;
-            foradeck::SqliteStatement insert(db.get(), "INSERT OR IGNORE INTO saved VALUES(?)");
-            const auto key = identity(path);
-            insert.bind(1, key);
-            insert.next();
-            saved_keys.insert(key);
-        }
-        foradeck::sqlite_execute(db.get(), "COMMIT");
+        synchronize_saved(db.get());
     } catch (const std::exception &e) {
         state = QString::fromUtf8(e.what());
     }
@@ -579,10 +643,20 @@ void FileManager::shutdown() {
     content_pool.waitForDone();
     scan_pool.clear();
     scan_pool.waitForDone();
+    recent_pool.waitForDone();
     // Mutation tasks must drain even when their GUI completion callbacks cannot run during shutdown.
     query_pool.waitForDone();
+    while (!pending_writes.isEmpty()) {
+        auto *watcher = pending_writes.takeFirst();
+        const auto result = watcher->result();
+        delete watcher;
+        --pending_saves;
+        publish_save(result, true);
+    }
 }
 QStringList FileManager::persisted_saved_paths() const {
+    if (!saved_synchronized.load())
+        return initial_paths;
     auto db = open_index(database_path);
     return saved_paths(db.get());
 }
@@ -615,17 +689,26 @@ void FileManager::stop_watching() {
 }
 
 namespace {
+QStringList personal_folders(const std::function<QPair<QStringList, QStringList>()> &provider) {
+    if (provider)
+        return provider().second;
+    QStringList folders;
+    for (const auto type :
+         {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation}) {
+        const auto directory = QStandardPaths::writableLocation(type);
+        if (!directory.isEmpty())
+            folders.append(identity(directory));
+    }
+    return folders;
+}
+
 QHash<QString, QStringList> live_sources(file_search_mode mode, QStringList selected,
-                                         const QVector<file_index_source> &sources) {
+                                         const QVector<file_index_source> &sources,
+                                         const std::function<QPair<QStringList, QStringList>()> &provider) {
     // Limit live monitoring to explicitly selected folders and the standard
     // personal folders in Basic. Full-disk scans keep their own schedule.
     if (mode == file_search_mode::basic)
-        for (const auto type :
-             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation}) {
-            const auto directory = QStandardPaths::writableLocation(type);
-            if (!directory.isEmpty())
-                selected.append(identity(directory));
-        }
+        selected += personal_folders(provider);
     QHash<QString, QStringList> approved;
     for (const auto &source : sources)
         if (selected.contains(source.root) && source.depth < 0 && source.state != "unavailable" &&
@@ -636,7 +719,7 @@ QHash<QString, QStringList> live_sources(file_search_mode mode, QStringList sele
 }
 
 void FileManager::watch_folders() {
-    auto approved = live_sources(mode, custom_roots, source_states);
+    auto approved = live_sources(mode, custom_roots, source_states, source_provider);
     if (approved.isEmpty())
         return;
     if (!watch) {
@@ -837,13 +920,19 @@ void FileManager::configure(const file_search_mode selected_mode, const QStringL
                 cached_scan = true;
             }
             load_source_states();
+            if (!source_states.isEmpty() &&
+                std::ranges::any_of(source_states, [](const auto &source) { return source.state != "complete"; })) {
+                // A failed full attempt is also a retry boundary. A partial return of one drive
+                // must not postpone enumeration of the other sources.
+                const auto oldest = std::ranges::min_element(source_states, {}, &file_index_source::attempted);
+                last_refresh = qMax(last_refresh, oldest->attempted);
+            }
         } catch (const std::exception &e) {
             emit error(QString::fromUtf8(e.what()));
         }
     }
-    // A completed pass can have offline or unreadable sources and a zero completion time.
-    // Reopen the catalog immediately. Only a new scope requires another directory walk.
-    rescan_pending = is_enabled() && (scanning || !cached_scan || source_states.isEmpty());
+    const bool overdue = last_refresh <= QDateTime::currentMSecsSinceEpoch() - refresh_interval_ms;
+    rescan_pending = is_enabled() && (scanning || !cached_scan || source_states.isEmpty() || overdue);
     checking_links = is_enabled() && !rescan_pending;
     if (!is_enabled()) {
         state = QCoreApplication::translate("Fora.Deck", "File search is off");
@@ -856,8 +945,8 @@ void FileManager::configure(const file_search_mode selected_mode, const QStringL
           std::ranges::any_of(old_roots, [&](const auto &root) { return !content.roots.contains(root); })) ||
          ((!old_roots.isEmpty() || following) && old_scope != scope &&
           std::ranges::any_of(excluded_paths, [&](const auto &path) { return !old_exclusions.contains(path); })));
-    reset_content(revoked &&
-                  (clearing || analyzing || content_pool.activeThreadCount() || content_index::exists(database_path)));
+    reset_content(revoked && (clearing || analyzing || content_pool.activeThreadCount() ||
+                              content_index::has_files(database_path)));
     emit configuration_changed();
     emit changed();
     if (is_enabled()) {
@@ -889,13 +978,10 @@ void FileManager::verify_cached_links() {
         emit changed();
         watch_folders();
         refresh_content();
-        if (last_refresh && QDateTime::currentMSecsSinceEpoch() - last_refresh >= refresh_interval_ms)
-            refresh.start(refresh_interval_ms);
-        else
-            schedule_refresh();
+        schedule_refresh();
     });
     const auto watched = content_available() && !content_paused() && !background_paused()
-                             ? live_sources(mode, custom_roots, source_states).keys()
+                             ? live_sources(mode, custom_roots, source_states, source_provider).keys()
                              : QStringList{};
     watcher->setFuture(QtConcurrent::run(
         &scan_pool,
@@ -1136,8 +1222,9 @@ void FileManager::refresh_content() {
     area.fresh = fresh_paths;
     // Automatic analysis can wait for the watcher's next notification. A manual
     // one-off pass has no such follow-up and reads the current version directly.
-    const auto watched =
-        watch && !content.manual ? live_sources(mode, custom_roots, source_states).keys() : QStringList{};
+    const auto watched = watch && !content.manual
+                             ? live_sources(mode, custom_roots, source_states, source_provider).keys()
+                             : QStringList{};
     content_pool.start([this, area = std::move(area), folder = model_files->directory(), revision,
                         visual = ContentWorker::available() && model_files->installed(), watched] {
         const auto cancelled = [this, revision] { return content_generation.load() != revision; };
@@ -1220,10 +1307,9 @@ void FileManager::refresh_content() {
 void FileManager::schedule_refresh() {
     if (!is_enabled())
         return;
-    const auto elapsed = QDateTime::currentMSecsSinceEpoch() - last_refresh;
-    refresh.start(static_cast<int>(last_refresh
-                                       ? std::clamp<qint64>(refresh_interval_ms - elapsed, 1, refresh_interval_ms)
-                                       : refresh_interval_ms));
+    const auto elapsed = QDateTime::currentMSecsSinceEpoch() - qMax<qint64>(0, last_refresh);
+    refresh.start(static_cast<int>(last_refresh && elapsed > 0 ? qMax<qint64>(1, refresh_interval_ms - elapsed)
+                                                               : refresh_interval_ms));
 }
 void FileManager::rescan() {
     if (!is_enabled())
@@ -1267,7 +1353,7 @@ void FileManager::check_sources() {
     watcher->setFuture(QtConcurrent::run(
         &scan_pool,
         [path = database_path, scope = scope, sources = source_states, exclusions = excluded_paths,
-         include_mounts = mode != file_search_mode::selected, generation = scan_generation,
+         include_mounts = mode != file_search_mode::selected, generation = scan_generation, provider = source_provider,
          expected]() mutable -> probe_result {
             probe_result result;
             try {
@@ -1293,7 +1379,7 @@ void FileManager::check_sources() {
                 }
                 // Newly mounted local volumes are also part of Basic/Full scope.
                 if (include_mounts)
-                    for (const auto &root : volume_roots())
+                    for (const auto &root : provider ? provider().first : volume_roots())
                         if (!excluded_path(exclusions, root) &&
                             std::none_of(sources.cbegin(), sources.cend(),
                                          [&](const auto &source) { return source.root == root; }))
@@ -1304,6 +1390,93 @@ void FileManager::check_sources() {
             }
             return result;
         }));
+}
+
+namespace {
+void prune_missing(sqlite3 *db, const QString &scope, qint64 seen, const QHash<QString, QStringList> &directories,
+                   const std::function<bool()> &cancelled, const std::function<void(const QString &)> &inspect) {
+    if (directories.isEmpty())
+        return;
+    struct stale_entry {
+        QString path;
+        QStringList volume;
+        qint64 seen;
+        qint64 revision;
+        qint64 modified;
+        qint64 size;
+        qint64 observed;
+    };
+    QString cursor;
+    while (!cancelled()) {
+        QVector<stale_entry> obsolete;
+        QHash<QString, QStringList> current_volumes;
+        bool more = false;
+        {
+            // End the read snapshot before trying to write. FileWatch and confirmed saves can
+            // change a row while this thread checks the filesystem, even within the same millisecond.
+            foradeck::SqliteStatement rows(
+                db, "SELECT path,volume_root,volume_device,seen,revision,modified,size,observed FROM files "
+                    "WHERE path>? AND scope=? AND seen<>? AND NOT EXISTS(SELECT 1 FROM saved WHERE path=files.path) "
+                    "ORDER BY path LIMIT 512");
+            rows.bind(1, cursor);
+            rows.bind(2, scope);
+            rows.bind(3, seen);
+            int count = 0;
+            while (!cancelled() && rows.next()) {
+                ++count;
+                cursor = rows.qtext(0);
+                const auto parent = identity(QFileInfo(cursor).absolutePath());
+                const auto completed = directories.constFind(parent);
+                if (completed == directories.cend())
+                    continue;
+                const QStringList previous{rows.qtext(1), rows.qtext(2)};
+                if (previous != completed.value() || previous.first().isEmpty() || previous.last().isEmpty() ||
+                    previous.last().startsWith("session:"))
+                    continue;
+#ifndef Q_OS_WIN
+                if (!previous.last().startsWith("uuid:"))
+                    continue;
+#endif
+                if (!current_volumes.contains(parent))
+                    current_volumes.insert(parent, volume_identity(parent));
+                if (current_volumes.value(parent) != previous)
+                    continue;
+                if (inspect)
+                    inspect(cursor);
+                std::error_code error;
+                const auto status = std::filesystem::symlink_status(filesystem_path(cursor), error);
+                if (status.type() == std::filesystem::file_type::not_found &&
+                    (!error || error == std::errc::no_such_file_or_directory))
+                    obsolete.append({cursor, previous, rows.number(3), rows.number(4), rows.number(5), rows.number(6),
+                                     rows.number(7)});
+            }
+            more = count == 512;
+        }
+        if (!obsolete.isEmpty() && !cancelled()) {
+            foradeck::sqlite_execute(db, "BEGIN IMMEDIATE");
+            foradeck::SqliteStatement remove(
+                db, "DELETE FROM files WHERE path=? AND scope=? AND volume_root=? AND volume_device=? AND seen=? "
+                    "AND revision=? AND modified=? AND size=? AND observed=? "
+                    "AND NOT EXISTS(SELECT 1 FROM saved WHERE path=files.path)");
+            for (const auto &row : std::as_const(obsolete)) {
+                remove.bind(1, row.path);
+                remove.bind(2, scope);
+                remove.bind(3, row.volume.first());
+                remove.bind(4, row.volume.last());
+                remove.bind(5, row.seen);
+                remove.bind(6, row.revision);
+                remove.bind(7, row.modified);
+                remove.bind(8, row.size);
+                remove.bind(9, row.observed);
+                remove.next();
+                remove.reset();
+            }
+            foradeck::sqlite_execute(db, cancelled() ? "ROLLBACK" : "COMMIT");
+        }
+        if (!more)
+            break;
+    }
+}
 }
 
 void FileManager::start_scan(const QStringList &only_roots, const bool allow_volume_change) {
@@ -1355,12 +1528,14 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
     watcher->setFuture(QtConcurrent::run(
         &scan_pool,
         [path = database_path, scope = scope, requested_roots, selected_mode, exclusions, generation = scan_generation,
-         expected, count = indexed, only_roots, allow_volume_change]() -> scan_result {
-            const auto roots = volume_roots();
+         expected, count = indexed, only_roots, allow_volume_change, provider = source_provider,
+         inspect = inspect_index_path]() -> scan_result {
+            const auto roots = provider ? provider().first : volume_roots();
             QStringList blocked_mounts;
-            for (const auto &volume : QStorageInfo::mountedVolumes())
-                if (!local_volume(volume))
-                    blocked_mounts.append(identity(volume.rootPath()));
+            if (!provider)
+                for (const auto &volume : QStorageInfo::mountedVolumes())
+                    if (!local_volume(volume))
+                        blocked_mounts.append(identity(volume.rootPath()));
 #ifndef Q_OS_WIN
             // Qt may omit virtual filesystems from mountedVolumes().
             blocked_mounts += QStringList{"/proc", "/sys", "/dev"};
@@ -1380,12 +1555,7 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                 quint64 skipped = 0;
                 QStringList recursive_roots = requested_roots;
                 if (selected_mode == file_search_mode::basic)
-                    for (const auto location : {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation,
-                                                QStandardPaths::DownloadLocation}) {
-                        const auto preferred = QStandardPaths::writableLocation(location);
-                        if (!preferred.isEmpty())
-                            recursive_roots.append(preferred);
-                    }
+                    recursive_roots += personal_folders(provider);
                 else if (selected_mode == file_search_mode::full)
                     recursive_roots += roots;
                 recursive_roots.removeDuplicates();
@@ -1398,6 +1568,8 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                             source_roots.insert(root, 1);
                 QHash<QString, QStringList> known_volumes;
                 // A scope edit must not discard offline volumes that still belong to Basic/Full mode.
+                // An explicit source provider defines the entire volume list, including offline sources.
+                const bool retain_mounts = selected_mode != file_search_mode::selected && !provider;
                 foradeck::SqliteStatement previous_sources(
                     db.get(),
                     "SELECT root,depth,volume_root,volume_device,scope FROM index_sources ORDER BY attempted DESC");
@@ -1409,11 +1581,10 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                             known_volumes.insert(root, volume);
                         if (!known_volumes.contains(volume[0]))
                             known_volumes.insert(volume[0], volume);
-                        if (selected_mode != file_search_mode::selected && !source_roots.contains(volume[0]))
+                        if (retain_mounts && !source_roots.contains(volume[0]))
                             source_roots.insert(volume[0], selected_mode == file_search_mode::basic ? 1 : -1);
                     }
-                    if (selected_mode != file_search_mode::selected && previous_sources.qtext(4) == scope &&
-                        !source_roots.contains(root))
+                    if (retain_mounts && previous_sources.qtext(4) == scope && !source_roots.contains(root))
                         source_roots.insert(root, static_cast<int>(previous_sources.number(1)));
                 }
                 foradeck::SqliteStatement cached_volumes(
@@ -1423,7 +1594,7 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                     const auto root = cached_volumes.qtext(0);
                     if (!known_volumes.contains(root))
                         known_volumes.insert(root, QStringList{root, cached_volumes.qtext(1)});
-                    if (selected_mode != file_search_mode::selected && !source_roots.contains(root))
+                    if (retain_mounts && !source_roots.contains(root))
                         source_roots.insert(root, selected_mode == file_search_mode::basic ? 1 : -1);
                 }
                 for (auto it = source_roots.begin(); it != source_roots.end();) {
@@ -1471,9 +1642,16 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                         return {QCoreApplication::translate("Fora.Deck", "File indexing cancelled"), 0};
                 }
                 QSet<QString> changed_volumes;
+                const auto active_roots = source_roots.keys();
                 if (!allow_volume_change)
                     for (auto it = known_volumes.cbegin(); it != known_volumes.cend(); ++it)
-                        if (volume_identity(it.key()) != it.value())
+                        if ((source_roots.contains(it.key()) ||
+                             (!provider && std::ranges::any_of(active_roots,
+                                                               [&](const auto &root) {
+                                                                   return contains_path(root, it.key()) ||
+                                                                          contains_path(it.key(), root);
+                                                               }))) &&
+                            volume_identity(it.key()) != it.value())
                             changed_volumes.insert(it.key());
                 for (auto it = source_roots.cbegin(); it != source_roots.cend(); ++it) {
                     foradeck::SqliteStatement begin_source(
@@ -1519,6 +1697,8 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                     const auto [directory, remaining_depth] = std::move(pending.front());
                     pending.pop_front();
                     const auto directory_path = identity(directory);
+                    if (inspect)
+                        inspect(directory_path);
                     if (std::any_of(changed_volumes.cbegin(), changed_volumes.cend(),
                                     [&](const auto &root) { return contains_path(root, directory_path); })) {
                         unavailable_directories.insert(directory_path);
@@ -1580,6 +1760,8 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                         const QFileInfo info(path_text(entries->path()));
                         if (excluded_path(exclusions, info.absoluteFilePath()))
                             continue;
+                        if (inspect)
+                            inspect(identity(info.absoluteFilePath()));
                         if (info.isDir()) {
                             if (remaining_depth != 0 && traversable_directory(info))
                                 pending.emplace_back(info.absoluteFilePath(),
@@ -1605,45 +1787,15 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                 flush();
                 if (cancelled())
                     return {QCoreApplication::translate("Fora.Deck", "File indexing cancelled"), 0};
-                foradeck::sqlite_execute(db.get(), "BEGIN IMMEDIATE");
-                // Only a complete enumeration on the original volume proves that a cached file disappeared.
-                QStringList obsolete;
+                prune_missing(db.get(), scope, seen, completed_directories, cancelled, inspect);
                 QHash<QString, QStringList> current_volumes;
-                {
-                    foradeck::SqliteStatement stale(
-                        db.get(),
-                        "SELECT path,scope,volume_root,volume_device FROM files "
-                        "WHERE (scope<>? OR seen<>?) AND NOT EXISTS(SELECT 1 FROM saved s WHERE s.path=files.path)");
-                    stale.bind(1, scope);
-                    stale.bind(2, seen);
-                    while (stale.next() && !cancelled()) {
-                        const auto file_path = stale.qtext(0);
-                        const auto parent = identity(QFileInfo(file_path).absolutePath());
-                        const QStringList previous_volume{stale.qtext(2), stale.qtext(3)};
-                        std::error_code absence_error;
-                        const auto file_status =
-                            std::filesystem::symlink_status(filesystem_path(file_path), absence_error);
-                        const bool absent = file_status.type() == std::filesystem::file_type::not_found &&
-                                            (!absence_error || absence_error == std::errc::no_such_file_or_directory);
-                        if (completed_directories.contains(parent) && !current_volumes.contains(parent))
-                            current_volumes.insert(parent, volume_identity(parent));
-                        const bool stable_volume =
-#ifdef Q_OS_WIN
-                            !previous_volume[1].isEmpty();
-#else
-                            previous_volume[1].startsWith("uuid:");
-#endif
-                        if (absent && stable_volume && !previous_volume[0].isEmpty() &&
-                            completed_directories.value(parent) == previous_volume &&
-                            current_volumes.value(parent) == previous_volume)
-                            obsolete.append(file_path);
-                    }
+                for (const auto &root : active_roots) {
+                    if (cancelled())
+                        return {QCoreApplication::translate("Fora.Deck", "File indexing cancelled"), 0};
+                    if (completed_directories.contains(root))
+                        current_volumes.insert(root, volume_identity(root));
                 }
-                for (const auto &file_path : obsolete) {
-                    foradeck::SqliteStatement prune(db.get(), "DELETE FROM files WHERE path=?");
-                    prune.bind(1, file_path);
-                    prune.next();
-                }
+                foradeck::sqlite_execute(db.get(), "BEGIN IMMEDIATE");
                 foradeck::SqliteStatement forget(db.get(), "DELETE FROM scan_state WHERE scope<>?");
                 forget.bind(1, scope);
                 forget.next();
@@ -1661,7 +1813,7 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                     paths.sort();
                     for (const auto &directory : paths)
                         issues.append(directory);
-                    const auto volume = volume_identity(it.key());
+                    const auto volume = current_volumes.value(it.key());
                     const bool available = volume.size() == 2 && completed_directories.contains(it.key()) &&
                                            completed_directories.value(it.key()) == volume;
                     const bool complete = available && paths.isEmpty();
@@ -1801,9 +1953,20 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
     const auto pending = std::make_shared<response>();
     const auto cancelled = [generation = query_generation, expected = query_generation->load(), field_generation,
                             request] { return generation->load() != expected || field_generation->load() != request; };
+    // The content reader can still see a previous profile's saved table after a failed restore.
+    // Reconcile at delivery, including replies delayed by a filename search or a version check.
+    const auto finish = [owner = QPointer<FileManager>(this),
+                         completed = std::move(completed)](quint64 id, QVector<file_match> matches) {
+        if (!owner)
+            return;
+        const auto &saved = owner->saved_path_keys();
+        for (auto &match : matches)
+            match.saved = saved.contains(saved_path_identity(match.path));
+        completed(id, std::move(matches));
+    };
     // Both completions run on the receiver thread. A cold text encoder must not delay name matches.
-    const auto deliver = [this, receiver, pending, request, limit, sort_mode, cancelled,
-                          completed = std::move(completed), preview = std::move(preview)] {
+    const auto deliver = [this, receiver, pending, request, limit, sort_mode, cancelled, completed = finish,
+                          preview = std::move(preview)] {
         if (cancelled() || !pending->names)
             return;
         if (pending->waited_for_names && !pending->content_matches->isEmpty()) {
@@ -1901,6 +2064,8 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
                         original.lastModified().toMSecsSinceEpoch() != sample.modified)
                         return result;
                     if (sample.external) {
+                        if (!sample.revision || file_revision(sample.path) != sample.revision)
+                            return result;
                         auto one = area;
                         const auto parent = identity(original.absolutePath());
                         one.roots = {parent};
@@ -1909,6 +2074,8 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
                         if (!encoder || !one.allows(sample.path) || !accepts_file(sample.path))
                             return result;
                         vector = encoder->image(sample.path);
+                        if (file_revision(sample.path) != sample.revision)
+                            return result;
                     } else
                         vector = content_index::sample_vector(area, sample);
                     if (vector.isEmpty())
@@ -1960,12 +2127,22 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
         }));
 }
 
+void FileManager::search_exact_name(const QString &name, quint64 request, QObject *receiver,
+                                    file_search_callback completed,
+                                    std::shared_ptr<std::atomic<quint64>> field_generation,
+                                    const QHash<QString, usage_record> &usage, int limit) {
+    // A name in a document checklist may itself contain tags, dates and repeated spaces.
+    search_names({}, request, receiver, std::move(completed), std::move(field_generation), usage, {}, false, limit, 0,
+                 {}, false, name);
+}
+
 void FileManager::search_names(const search_query::file_period &period, const quint64 request, QObject *receiver,
                                std::function<void(quint64, QVector<file_match>)> completed,
                                std::shared_ptr<std::atomic<quint64>> field_generation,
                                const QHash<QString, usage_record> &usage, const QStringList &tags,
                                const bool favorites_only, const int limit, const int sort_mode,
-                               const file_collection &collection, const bool recent) {
+                               const file_collection &collection, const bool recent,
+                               std::optional<QString> exact_name) {
     const auto expected = query_generation->load();
     auto *watcher = new QFutureWatcher<QVector<file_match>>(receiver);
     connect(watcher, &QFutureWatcher<QVector<file_match>>::finished, receiver,
@@ -1977,20 +2154,28 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                 completed(request, current ? watcher->result() : QVector<file_match>{});
             });
     const auto enabled = is_enabled();
-    watcher->setFuture(QtConcurrent::run(&query_pool, [path = database_path, scope = scope, period, usage, enabled,
-                                                       recent, hidden = hidden_recent, cutoff = recent_cutoff,
-                                                       exclusions = excluded_paths, cache = search_cache,
-                                                       selected = mode == file_search_mode::selected,
-                                                       roots = custom_roots, generation = query_generation, expected,
-                                                       field_generation, request, metadata = metadata, tags,
-                                                       favorites_only, collection,
-                                                       limit = qBound(1, limit, max_result_limit), sort_mode] {
+    // Let long recent queries yield the serial queue to saves. During initialization and queued edits
+    // preserve query ordering until the profile's volume snapshot and the saved table agree.
+    const bool independent = recent && !is_saving() && saved_synchronized.load();
+    auto *pool = independent ? &recent_pool : &query_pool;
+    watcher->setFuture(QtConcurrent::run(pool, [this, path = database_path, scope = scope, period, usage, enabled,
+                                                independent, snapshot = saved_volumes, inspect = inspect_index_path,
+                                                recent, hidden = hidden_recent, cutoff = recent_cutoff,
+                                                exclusions = excluded_paths, cache = search_cache,
+                                                selected = mode == file_search_mode::selected, roots = custom_roots,
+                                                generation = query_generation, expected, field_generation, request,
+                                                metadata = metadata, tags, favorites_only, collection,
+                                                exact_name = std::move(exact_name),
+                                                limit = qBound(1, limit, max_result_limit), sort_mode] {
         QVector<file_match> matches;
         const auto cancelled = [&] { return generation->load() != expected || field_generation->load() != request; };
-        if (!enabled || cancelled())
+        if (!enabled || cancelled() || (exact_name && exact_name->isEmpty()))
             return matches;
         try {
             auto db = open_index(path);
+            if (!independent)
+                synchronize_saved(db.get());
+            const auto &bindings = independent ? snapshot : query_volumes;
             const file_terms terms(period);
             const auto &pattern = terms.pattern;
             const SearchQuery query(terms.text);
@@ -2011,6 +2196,33 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                 return ordered_file(a, b, sort_mode, rank_results);
             };
             const auto better = [&](const file_match &a, const file_match &b) { return ordered(a, b, true); };
+            const auto probe = [&](file_match &entry) {
+                const QFileInfo info(entry.path);
+                entry.available =
+                    (entry.volume_root.isEmpty() ||
+                     volume_identity(entry.path) == QStringList{entry.volume_root, entry.volume_device}) &&
+                    info.isFile() && info.isReadable();
+                if (recent && (!entry.available || (!entry.saved && hidden_ancestor(info, roots))))
+                    return false;
+                if (entry.available)
+                    entry.modified = info.lastModified().toMSecsSinceEpoch();
+                if (!period.contains(entry.modified, entry.added, entry.last_used))
+                    return false;
+                if (entry.available) {
+                    entry.size = info.size();
+                    entry.revision = file_revision(entry.path);
+                    const auto canonical = info.canonicalFilePath();
+                    if ((selected || recent || !entry.volume_root.isEmpty()) &&
+                        normalized_path(canonical) != entry.path)
+                        return false;
+                    if (excluded_path(exclusions, canonical) || !accepts_file(entry.path))
+                        return false;
+                }
+                return true;
+            };
+            QCache<QString, QStringList> mounted(256);
+            QCache<QString, SearchQuery::SearchableData> recent_cache(2000);
+            auto *prepared_names = independent ? &recent_cache : cache.get();
             // Direct queries never pay for edit distance across the full disk index.
             // Only a query with no direct matches needs the abbreviation/typo pass.
             QSet<QString> inspected;
@@ -2034,6 +2246,8 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                         if (cancelled())
                             return QVector<file_match>{};
                         const auto file_path = rows.qtext(0);
+                        if (inspect)
+                            inspect(file_path);
                         if (excluded_path(exclusions, file_path) || inspected.contains(file_path) ||
                             !collection.accepts(file_path) ||
                             (selected && !std::ranges::any_of(
@@ -2041,6 +2255,19 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                             continue;
                         if (recent && excluded_path(hidden, file_path))
                             continue;
+                        const bool saved = rows.number(2) != 0;
+                        const auto binding = saved ? bindings.value(file_path).toStringList() : QStringList{};
+                        const auto root = binding.isEmpty() ? rows.qtext(4) : binding.first();
+                        const auto device = binding.isEmpty() ? rows.qtext(5) : binding.last();
+                        if (recent && !root.isEmpty()) {
+                            auto *current = mounted.object(root);
+                            if (!current) {
+                                current = new QStringList(volume_identity(root));
+                                mounted.insert(root, current);
+                            }
+                            if (current->size() != 2 || current->first() != root || current->last() != device)
+                                continue;
+                        }
                         const auto history = usage.value(file_path);
                         const auto added = rows.number(3);
                         auto modified = rows.number(6);
@@ -2061,6 +2288,8 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                         }
                         const auto stored_name = rows.qtext(1);
                         const auto name = stored_name.isEmpty() ? QFileInfo(file_path).fileName() : stored_name;
+                        if (exact_name && name.compare(*exact_name, path_case_sensitivity) != 0)
+                            continue;
                         const auto properties = metadata.value(file_path).toMap();
                         const auto file_tags = properties.value("tags").toStringList();
                         const bool favorite = properties.value("favorite").toBool();
@@ -2077,14 +2306,14 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                                 continue;
                             rank = query.rank({}, {}, file_tags);
                         } else if (has_query) {
-                            auto *prepared = cache->object(name);
+                            auto *prepared = prepared_names->object(name);
                             std::optional<SearchQuery::SearchableData> uncached;
                             if (!prepared) {
                                 auto data = SearchQuery::prepare(name, {}, {});
                                 // Retain the warm prefix instead of thrashing on indexes larger than the cache.
-                                if (cache->totalCost() < cache->maxCost()) {
+                                if (prepared_names->totalCost() < prepared_names->maxCost()) {
                                     prepared = new SearchQuery::SearchableData(std::move(data));
-                                    cache->insert(name, prepared);
+                                    prepared_names->insert(name, prepared);
                                 } else {
                                     uncached = std::move(data);
                                     prepared = &*uncached;
@@ -2096,16 +2325,15 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                         }
                         if (rank < 0)
                             continue;
-                        file_match match{file_path,        name, rank, rows.number(2) != 0, true, history.count,
-                                         history.last_used};
+                        file_match match{file_path, name, rank, saved, true, history.count, history.last_used};
                         match.tags = file_tags;
                         match.favorite = favorite;
                         match.extension = QFileInfo(name).suffix().toCaseFolded();
                         match.added = added;
                         match.modified = modified;
                         match.recent_ms = observed;
-                        match.volume_root = rows.qtext(4);
-                        match.volume_device = rows.qtext(5);
+                        match.volume_root = root;
+                        match.volume_device = device;
                         match.depth = static_cast<int>(file_path.count('/'));
                         for (int location = 0; location < preferred.size(); ++location)
                             if (!preferred[location].isEmpty() && file_path.startsWith(preferred[location] + '/')) {
@@ -2114,6 +2342,11 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                                     static_cast<int>(file_path.mid(preferred[location].size() + 1).count('/'));
                                 break;
                             }
+                        // Recent results must be available. Keep a bounded heap of verified entries so
+                        // even a completely detached collection never requires a second pagination scan.
+                        if (recent &&
+                            ((candidates.size() == capacity && !better(match, candidates.front())) || !probe(match)))
+                            continue;
                         // Keep the worst candidate at the top for logarithmic replacement.
                         if (candidates.size() == capacity) {
                             if (!better(match, candidates.front()))
@@ -2124,6 +2357,10 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                         candidates.append(std::move(match));
                         std::push_heap(candidates.begin(), candidates.end(), better);
                     }
+                    if (recent) {
+                        matches = std::move(candidates);
+                        break;
+                    }
                     // Only probe files that survived ranking. Availability does not affect their order.
                     if (candidates.size() > limit - matches.size())
                         std::sort_heap(candidates.begin(), candidates.end(), better);
@@ -2133,32 +2370,8 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                         if (cancelled())
                             return QVector<file_match>{};
                         inspected.insert(entry.path);
-                        const QFileInfo info(entry.path);
-                        // Keep automatically discovered cache files out of the empty search.
-                        // Explicit folder filters above also apply to individually saved files.
-                        if (recent && !entry.saved && hidden_ancestor(info, roots))
-                            continue;
-                        entry.available =
-                            info.isFile() && info.isReadable() &&
-                            (entry.volume_root.isEmpty() ||
-                             volume_identity(entry.path) == QStringList{entry.volume_root, entry.volume_device});
-                        if (recent && !entry.available)
-                            continue;
-                        if (entry.available)
-                            entry.modified = info.lastModified().toMSecsSinceEpoch();
-                        if (!period.contains(entry.modified, entry.added, entry.last_used))
-                            continue;
-                        entry.size = info.size();
-                        entry.revision = entry.available ? file_revision(entry.path) : 0;
-                        if (entry.available) {
-                            const auto canonical = info.canonicalFilePath();
-                            if ((selected || recent || !entry.volume_root.isEmpty()) &&
-                                normalized_path(canonical) != entry.path)
-                                continue;
-                            if (excluded_path(exclusions, canonical) || !accepts_file(entry.path))
-                                continue;
-                        }
-                        matches.append(std::move(entry));
+                        if (probe(entry))
+                            matches.append(std::move(entry));
                     }
                     // Refill after rejected candidates without reading every matching file's contents.
                     if (matches.size() == limit || candidates.size() < capacity)
@@ -2188,6 +2401,32 @@ int FileManager::compare_file_order(const QString &left_extension, const qint64 
     if ((sort_mode == 0 || sort_mode == 5 || sort_mode == 6) && left_added != right_added)
         return left_added > right_added ? -1 : 1;
     return 0;
+}
+
+auto FileManager::directory_date_reader() const
+    -> std::function<QHash<QString, qint64>(const QStringList &, const std::function<bool()> &)> {
+    // The directory worker may outlive its initiating view. Capture only the path and read its bounded batch.
+    return [database = database_path](const QStringList &paths, const std::function<bool()> &cancelled) {
+        QHash<QString, qint64> result;
+        if (paths.isEmpty() || (cancelled && cancelled()))
+            return result;
+        try {
+            auto db = open_index(database);
+            foradeck::SqliteStatement row(db.get(), "SELECT added FROM files WHERE path=?");
+            for (const auto &path : paths) {
+                if (cancelled && cancelled())
+                    return QHash<QString, qint64>{};
+                const auto key = identity(path);
+                row.bind(1, key);
+                if (row.next())
+                    result.insert(key, row.number(0));
+                row.reset();
+            }
+        } catch (const std::exception &) {
+            // Dates are optional for a directory outside the index.
+        }
+        return result;
+    };
 }
 
 void FileManager::directory_dates(const QString &request, QObject *const receiver,
@@ -2252,18 +2491,24 @@ QVector<file_match> FileManager::filter_matches(const QString &text, QVector<fil
     return matches;
 }
 
+QStringList FileManager::normalized_tags(const QStringList &tags) {
+    QStringList result;
+    for (const auto &tag : tags)
+        if (valid_tag_name(tag) && !has_tag(result, tag) && result.size() < catalog_limits::tags_per_application)
+            result.append(tag);
+    return result;
+}
+
 void FileManager::restore_metadata(const QVariantMap &values) {
     metadata.clear();
     for (auto it = values.cbegin(); it != values.cend(); ++it) {
         if (!QFileInfo(it.key()).isAbsolute())
             continue;
         const auto properties = it.value().toMap();
-        QStringList tags;
-        for (const auto &tag : properties.value("tags").toStringList())
-            if (valid_tag_name(tag) && !has_tag(tags, tag) && tags.size() < catalog_limits::tags_per_application)
-                tags.append(tag);
-        metadata.insert(identity(it.key()),
-                        QVariantMap{{"tags", tags}, {"favorite", properties.value("favorite").toBool()}});
+        const auto tags = normalized_tags(properties.value("tags").toStringList());
+        const auto favorite = properties.value("favorite").toBool();
+        if (!tags.isEmpty() || favorite)
+            metadata.insert(identity(it.key()), QVariantMap{{"tags", tags}, {"favorite", favorite}});
     }
 }
 
@@ -2286,16 +2531,23 @@ QStringList FileManager::tag_names() const {
 }
 
 void FileManager::rename_tag(const QString &old_name, const QString &new_name) {
-    for (auto &value : metadata) {
-        auto properties = value.toMap();
+    for (auto it = metadata.begin(); it != metadata.end();) {
+        auto properties = it.value().toMap();
         auto tags = properties.value("tags").toStringList();
-        if (!has_tag(tags, old_name))
+        if (!has_tag(tags, old_name)) {
+            ++it;
             continue;
+        }
         tags.removeIf([&](const auto &tag) { return tag_name_key(tag) == tag_name_key(old_name); });
         if (!new_name.isEmpty() && !has_tag(tags, new_name))
             tags.append(new_name);
-        properties.insert("tags", tags);
-        value = properties;
+        if (tags.isEmpty() && !properties.value("favorite").toBool()) {
+            it = metadata.erase(it);
+        } else {
+            properties.insert("tags", tags);
+            it.value() = properties;
+            ++it;
+        }
     }
     emit metadata_changed();
     emit changed();
@@ -2309,7 +2561,7 @@ void FileManager::update_metadata(const QString &path, const QStringList &tags, 
     if (tags.isEmpty() && !favorite)
         metadata.remove(key);
     else
-        metadata.insert(key, QVariantMap{{"tags", tags}, {"favorite", favorite}});
+        metadata.insert(key, QVariantMap{{"tags", normalized_tags(tags)}, {"favorite", favorite}});
     emit metadata_changed();
     emit changed();
 }
@@ -2322,16 +2574,27 @@ void FileManager::saved_files(QObject *receiver, std::function<void(QVector<file
                 completed(watcher->result());
                 watcher->deleteLater();
             });
-    watcher->setFuture(QtConcurrent::run(&query_pool, [path = database_path, usage] {
+    watcher->setFuture(QtConcurrent::run(&query_pool, [this, path = database_path, usage] {
         QVector<file_match> entries;
         try {
             auto db = open_index(path);
+            synchronize_saved(db.get());
             foradeck::SqliteStatement rows(db.get(), "SELECT path FROM saved ORDER BY path");
             while (rows.next()) {
                 const auto file = rows.qtext(0);
                 const auto history = usage.value(normalized_path(file));
-                entries.append(
-                    {file, QFileInfo(file).fileName(), 0, true, accepts_file(file), history.count, history.last_used});
+                const auto binding = query_volumes.value(file).toStringList();
+                file_match entry{file, QFileInfo(file).fileName(), 0, true, false, history.count, history.last_used};
+                entry.volume_root = binding.value(0);
+                entry.volume_device = binding.value(1);
+                entry.available = can_open(file, entry.volume_root, entry.volume_device);
+                if (entry.available) {
+                    const QFileInfo info(file);
+                    entry.size = info.size();
+                    entry.modified = info.lastModified().toMSecsSinceEpoch();
+                    entry.revision = file_revision(file);
+                }
+                entries.append(std::move(entry));
             }
             // Sort the immutable snapshot once on the query worker, not during tree insertion.
             if (!usage.isEmpty())
@@ -2352,12 +2615,9 @@ QString FileManager::saved_path_identity(const QString &path) {
 }
 
 namespace {
-void inspect_saved_path(const QString &path, const QSet<QString> &existing, file_save_result &result,
-                        bool already_validated = false) {
+void inspect_saved_path(const QString &path, const QSet<QString> &existing, file_save_result &result) {
     if (existing.contains(path))
         result.already_saved.append(path);
-    else if (already_validated)
-        result.added.append(path);
     else if (QFileInfo(path).isDir())
         result.rejected.insert(path, QCoreApplication::translate("Fora.Deck", "Choose a file inside the folder."));
     else if (!QFileInfo::exists(path))
@@ -2368,6 +2628,12 @@ void inspect_saved_path(const QString &path, const QSet<QString> &existing, file
             path, QCoreApplication::translate("Fora.Deck", "The file is unavailable or its type is excluded."));
     else
         result.added.append(path);
+}
+
+void bind_saved_volume(QVariantMap &bindings, const QString &path) {
+    const auto volume = volume_identity(path);
+    if (volume.size() == 2 && !volume.last().isEmpty())
+        bindings.insert(path, volume);
 }
 
 void remember_saved(sqlite3 *db, const QString &path, qint64 now) {
@@ -2403,19 +2669,22 @@ void FileManager::inspect_saved_files(QStringList paths, QObject *receiver,
                 watcher->deleteLater();
                 completed(watcher->result());
             });
-    watcher->setFuture(QtConcurrent::run(&query_pool, [database = database_path, paths = std::move(paths)]() mutable {
-        file_save_result result;
-        try {
-            normalize_saved_paths(paths);
-            const auto existing = saved_paths(open_index(database).get());
-            const QSet<QString> keys(existing.cbegin(), existing.cend());
-            for (const auto &path : paths)
-                inspect_saved_path(path, keys, result);
-        } catch (const std::exception &error) {
-            result.error = QString::fromUtf8(error.what());
-        }
-        return result;
-    }));
+    watcher->setFuture(
+        QtConcurrent::run(&query_pool, [this, database = database_path, paths = std::move(paths)]() mutable {
+            file_save_result result;
+            try {
+                normalize_saved_paths(paths);
+                const auto db = open_index(database);
+                synchronize_saved(db.get());
+                const auto existing = saved_paths(db.get());
+                const QSet<QString> keys(existing.cbegin(), existing.cend());
+                for (const auto &path : paths)
+                    inspect_saved_path(path, keys, result);
+            } catch (const std::exception &error) {
+                result.error = QString::fromUtf8(error.what());
+            }
+            return result;
+        }));
 }
 
 void FileManager::set_saved(const QString &path, const bool saved) {
@@ -2426,28 +2695,38 @@ void FileManager::save_files(QStringList paths, QObject *receiver, std::function
     update_saved_files(std::move(paths), true, receiver, std::move(completed));
 }
 
+void FileManager::publish_save(const save_operation &result, const bool closing) {
+    if (!result.outcome.error.isEmpty())
+        return;
+    saved_keys = QSet<QString>(result.paths.cbegin(), result.paths.cend());
+    saved_volumes = result.volumes;
+    bool copied_metadata = false;
+    for (auto it = result.replacements.cbegin(); it != result.replacements.cend(); ++it) {
+        if (metadata.contains(it.key()) && !metadata.contains(it.value())) {
+            metadata.insert(it.value(), metadata.value(it.key()));
+            copied_metadata = true;
+        }
+    }
+    // The profile writer must see the path, its device and the transferred metadata together.
+    emit saved_paths_changed(result.paths);
+    if (copied_metadata && !closing)
+        emit metadata_changed();
+}
+
 void FileManager::queue_save(QObject *receiver, std::function<void(file_save_result)> completed,
                              std::function<save_operation()> write) {
     ++pending_saves;
     emit busy_changed();
     auto *watcher = new QFutureWatcher<save_operation>(this);
+    pending_writes.append(watcher);
     connect(watcher, &QFutureWatcher<save_operation>::finished, this,
             [this, watcher, receiver = QPointer<QObject>(receiver), completed = std::move(completed)] {
-                auto [outcome, paths, replacements] = watcher->result();
+                auto result = watcher->result();
+                pending_writes.removeOne(watcher);
                 watcher->deleteLater();
-                if (outcome.error.isEmpty() && (completed || outcome.rejected.isEmpty())) {
-                    saved_keys = QSet<QString>(paths.cbegin(), paths.cend());
-                    bool copied_metadata = false;
-                    for (auto it = replacements.cbegin(); it != replacements.cend(); ++it) {
-                        if (metadata.contains(it.key()) && !metadata.contains(it.value())) {
-                            metadata.insert(it.value(), metadata.value(it.key()));
-                            copied_metadata = true;
-                        }
-                    }
-                    emit saved_paths_changed(paths);
-                    if (copied_metadata)
-                        emit metadata_changed();
-                } else if (!completed && !outcome.error.isEmpty())
+                publish_save(result);
+                auto &outcome = result.outcome;
+                if (!completed && !outcome.error.isEmpty())
                     emit error(outcome.error);
                 else if (!completed && !outcome.rejected.isEmpty())
                     emit error(outcome.rejected.cbegin().value());
@@ -2463,44 +2742,45 @@ void FileManager::queue_save(QObject *receiver, std::function<void(file_save_res
 void FileManager::update_saved_files(QStringList paths, const bool saved, QObject *receiver,
                                      std::function<void(file_save_result)> completed,
                                      std::shared_ptr<std::atomic_bool> active) {
-    const bool single = !completed;
     queue_save(receiver, std::move(completed),
-               [database = database_path, paths = std::move(paths), saved, single,
+               [this, database = database_path, paths = std::move(paths), saved,
                 active = std::move(active)]() mutable -> save_operation {
                    file_save_result result;
                    try {
                        if (active && !active->load())
                            throw DiscoveryCancelled();
                        normalize_saved_paths(paths);
-                       if (single && saved && !accepts_file(paths.value(0))) {
-                           result.rejected.insert(paths.value(0),
-                                                  QCoreApplication::translate(
-                                                      "Fora.Deck", "The file is unavailable or its type is excluded."));
-                           return {std::move(result), {}};
-                       }
                        auto db = open_index(database);
-                       foradeck::sqlite_execute(db.get(), "BEGIN IMMEDIATE");
+                       synchronize_saved(db.get());
+                       auto volumes = query_volumes;
                        if (saved) {
                            const auto existing = saved_paths(db.get());
                            const QSet<QString> keys(existing.cbegin(), existing.cend());
+                           for (const auto &path : std::as_const(paths))
+                               inspect_saved_path(path, keys, result);
+                           for (const auto &path : std::as_const(result.added))
+                               bind_saved_volume(volumes, path);
+                       }
+                       foradeck::sqlite_execute(db.get(), "BEGIN IMMEDIATE");
+                       if (saved) {
                            const auto now = QDateTime::currentMSecsSinceEpoch();
-                           for (const auto &path : paths) {
-                               const auto added_before = result.added.size();
-                               inspect_saved_path(path, keys, result, single);
-                               if (result.added.size() == added_before)
-                                   continue;
+                           for (const auto &path : std::as_const(result.added))
                                remember_saved(db.get(), path, now);
-                           }
                        } else {
                            foradeck::SqliteStatement remove(db.get(), "DELETE FROM saved WHERE path=?");
-                           remove.bind(1, paths.value(0));
-                           remove.next();
+                           for (const auto &path : std::as_const(paths)) {
+                               remove.bind(1, path);
+                               remove.next();
+                               remove.reset();
+                               volumes.remove(path);
+                           }
                        }
                        auto current = saved_paths(db.get());
                        if (active && !active->load())
                            throw DiscoveryCancelled();
                        foradeck::sqlite_execute(db.get(), "COMMIT");
-                       return {std::move(result), std::move(current)};
+                       query_volumes = volumes;
+                       return {std::move(result), std::move(current), {}, std::move(volumes)};
                    } catch (const std::exception &error) {
                        // Closing the SQLite connection rolls back an uncommitted transaction.
                        result.added.clear();
@@ -2514,7 +2794,7 @@ void FileManager::replace_saved_paths(QHash<QString, QString> replacements,
                                       std::function<bool(const QString &)> verified, QObject *receiver,
                                       std::function<void(file_save_result)> completed) {
     queue_save(receiver, std::move(completed),
-               [database = database_path, replacements = std::move(replacements),
+               [this, database = database_path, replacements = std::move(replacements),
                 verified = std::move(verified)]() -> save_operation {
                    file_save_result result;
                    result.error = QCoreApplication::translate(
@@ -2525,6 +2805,7 @@ void FileManager::replace_saved_paths(QHash<QString, QString> replacements,
                    try {
                        QHash<QString, QString> links;
                        QSet<QString> targets;
+                       auto volumes = query_volumes;
                        for (auto it = replacements.cbegin(); it != replacements.cend(); ++it) {
                            if (!QFileInfo(it.key()).isAbsolute() || !QFileInfo(it.value()).isAbsolute())
                                return {result, {}};
@@ -2535,9 +2816,12 @@ void FileManager::replace_saved_paths(QHash<QString, QString> replacements,
                                return {result, {}};
                            links.insert(from, to);
                            targets.insert(to);
+                           volumes.remove(from);
+                           bind_saved_volume(volumes, to);
                        }
                        // A queued save or removal can invalidate the preview. Commit the entire selection or none of it.
                        auto db = open_index(database);
+                       synchronize_saved(db.get());
                        foradeck::sqlite_execute(db.get(), "BEGIN IMMEDIATE");
                        const auto paths = saved_paths(db.get());
                        const QSet<QString> existing(paths.cbegin(), paths.cend());
@@ -2556,9 +2840,10 @@ void FileManager::replace_saved_paths(QHash<QString, QString> replacements,
                            if (!verified(path))
                                return {result, {}};
                        foradeck::sqlite_execute(db.get(), "COMMIT");
+                       query_volumes = volumes;
                        result.error.clear();
                        result.added = links.values();
-                       return {std::move(result), std::move(current), std::move(links)};
+                       return {std::move(result), std::move(current), std::move(links), std::move(volumes)};
                    } catch (const std::exception &error) {
                        result.error = QString::fromUtf8(error.what());
                        return {std::move(result), {}};

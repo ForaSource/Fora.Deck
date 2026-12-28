@@ -7,15 +7,19 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPointer>
+#include <QPromise>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QtConcurrent/QtConcurrentRun>
+#include <QThreadPool>
+#include <tuple>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
@@ -165,6 +169,37 @@ void search_preview::attach(DesktopService &service, const search_entry &entry) 
             QCoreApplication::translate("Fora.Deck", "Added to attachments · %1").arg(service.attachments->size()));
 }
 
+bool search_preview::confirm_saved_drive(DesktopService &service, const QString &path, QWidget *parent) {
+    const auto key = FileManager::saved_path_identity(path);
+    if (!service.files->saved_path_keys().contains(key) || service.files->saved_volume_bindings().contains(key))
+        return true;
+    bool cancelled = false;
+    const QPointer<DesktopService> owner(&service);
+    const QPointer<QWidget> source(parent);
+    const bool allowed = service.files->confirm_saved_volume(path, [&](bool identifiable) {
+        const auto text =
+            identifiable
+                ? QCoreApplication::translate(
+                      "Fora.Deck", "The original drive for this saved file is unknown. Use the file on the current "
+                                   "drive and remember this drive while it can be identified?\n\n%1")
+                : QCoreApplication::translate("Fora.Deck",
+                                              "This drive cannot be identified. Use this file just once?\n\n%1");
+        QMessageBox prompt(QMessageBox::Question, QCoreApplication::translate("Fora.Deck", "Confirm saved file"),
+                           text.arg(QDir::toNativeSeparators(path)), QMessageBox::Yes | QMessageBox::Cancel, parent);
+        prompt.setObjectName("confirm_saved_drive");
+        prompt.setProperty("foradeckPluginProtected", true);
+        prompt.setTextFormat(Qt::PlainText);
+        prompt.setDefaultButton(QMessageBox::Cancel);
+        prompt.setEscapeButton(QMessageBox::Cancel);
+        prompt.button(QMessageBox::Yes)->setText(QCoreApplication::translate("Fora.Deck", "Use this file"));
+        cancelled = prompt.exec() != QMessageBox::Yes;
+        return !cancelled && source && owner && !service.profile_busy() && !service.restart_required();
+    });
+    if (!allowed && owner && !cancelled)
+        service.notify(unavailable());
+    return allowed && source && owner;
+}
+
 bool search_preview::current(DesktopService &service, const search_entry &entry, bool report) {
     if (entry.is_file() && entry.available && !entry.path.isEmpty() && !service.profile_busy() &&
         !service.restart_required() && same_version(entry) &&
@@ -205,16 +240,37 @@ void search_preview::copy_file(DesktopService &service, const search_entry &entr
 }
 
 void search_preview::copy_image(DesktopService &service, const search_entry &entry, bool from_menu) {
+    copy_image(service, entry, from_menu, [](const QString &path, const content_index::cancellation &cancelled) {
+        return ContentWorker::read_image(path, 0, cancelled);
+    });
+}
+
+void search_preview::copy_image(DesktopService &service, const search_entry &entry, bool from_menu,
+                                image_decoder decode) {
     if (!image_file(entry) || !current(service, entry))
         return;
-    // Both windows share one clipboard. Only the latest request may publish a
-    // result, even if an earlier decode finished before the GUI handled it.
+    // Both windows share one clipboard. Keep one full-size decode and at most one waiting request.
+    static auto *pool = [] {
+        auto *queue = new QThreadPool(qApp);
+        queue->setMaxThreadCount(1);
+        return queue;
+    }();
     static QPointer<QFutureWatcher<QImage>> pending;
+    const auto cancel_pending = [] {
+        if (!pending)
+            return;
+        auto *previous = pending.data();
+        pending.clear();
+        previous->cancel();
+        previous->deleteLater();
+        pool->clear();
+    };
+    cancel_pending();
     auto *read = new QFutureWatcher<QImage>(&service);
     pending = read;
-    const auto superseded = [read] {
+    const auto superseded = [read, cancel_pending] {
         if (pending == read)
-            pending.clear();
+            cancel_pending();
     };
     auto *clipboard = QApplication::clipboard();
     const auto sequence = clipboard_sequence();
@@ -246,6 +302,11 @@ void search_preview::copy_image(DesktopService &service, const search_entry &ent
         QObject::connect(clipboard, &QClipboard::dataChanged, read, superseded);
     }
     QObject::connect(service.files, &FileManager::configuration_changed, read, superseded);
+    QObject::connect(&service, &QObject::destroyed, read, superseded);
+    QObject::connect(&service, &DesktopService::profile_state_changed, read, [&service, superseded] {
+        if (service.profile_busy() || service.restart_required())
+            superseded();
+    });
     QObject::connect(read, &QFutureWatcher<QImage>::finished, &service, [=, &service] {
         read->deleteLater();
         if (pending != read)
@@ -261,7 +322,14 @@ void search_preview::copy_image(DesktopService &service, const search_entry &ent
         clipboard->setImage(pixels);
         service.notify(QCoreApplication::translate("Fora.Deck", "Image copied."));
     });
-    read->setFuture(QtConcurrent::run([entry] { return ContentWorker::read_image(entry.path); }));
+    read->setFuture(QtConcurrent::run(pool, [entry, scope = service.files->analysis_scope(), sequence,
+                                             decode = std::move(decode)](QPromise<QImage> &promise) {
+        const auto cancelled = [&] { return promise.isCanceled() || (sequence && clipboard_sequence() != sequence); };
+        const bool allowed = !cancelled() && same_version(entry) &&
+                             FileManager::can_open(entry.path, entry.volume_root, entry.volume_device) &&
+                             (entry.match_detail.isEmpty() || scope.allows(entry.path));
+        promise.addResult(allowed && !cancelled() ? decode(entry.path, cancelled) : QImage{});
+    }));
 }
 
 void search_preview::copy_excerpt(DesktopService &service, const search_entry &entry, const bool include_source,
@@ -359,7 +427,13 @@ public:
 };
 
 SearchPreview::SearchPreview(DesktopService &service, const bool enlarged, QWidget *parent, QWidget *fixed_actions)
-    : QWidget(parent), service(service), enlarged(enlarged) {
+    : SearchPreview(service, enlarged, parent, fixed_actions, content_video::preview_frame, content_video::can_seek) {
+}
+
+SearchPreview::SearchPreview(DesktopService &service, const bool enlarged, QWidget *parent, QWidget *fixed_actions,
+                             search_preview::frame_decoder read_frame, std::function<bool()> can_seek)
+    : QWidget(parent), service(service), enlarged(enlarged), read_frame(std::move(read_frame)),
+      can_seek(std::move(can_seek)) {
     using namespace ui_helpers;
     setObjectName("search_preview");
     auto *layout = new QVBoxLayout(this);
@@ -477,8 +551,16 @@ void SearchPreview::clear_request() {
 }
 
 void SearchPreview::set_entry(const search_entry &entry) {
-    if (item == entry)
+    const auto preview_fields = [](const search_entry &row) {
+        return std::tie(row.type, row.path, row.available, row.volume_root, row.volume_device, row.size, row.modified,
+                        row.revision, row.extension, row.match_detail, row.excerpt, row.moments, row.speech_ms,
+                        row.text_position, row.location_label, row.context, row.highlights, row.phrase);
+    };
+    if (preview_fields(item) == preview_fields(entry)) {
+        // Keep navigation and outstanding reads. Actions still need the latest saved-link state.
+        item = entry;
         return;
+    }
     clear_request();
     item = entry;
     matches.clear();
@@ -524,7 +606,7 @@ void SearchPreview::update_moment() {
     const bool present = moments->currentIndex() >= 0;
     moments->setVisible(moments->count() > 1);
     copy_moment->setVisible(present);
-    const bool playable = present && content_video::can_seek();
+    const bool playable = present && can_seek();
     play->setVisible(playable);
     if (playable)
         play->setText(search_preview::play_label(moments->currentData().toLongLong()));
@@ -629,7 +711,8 @@ void SearchPreview::read() {
         status->setVisible(result.page.image.isNull());
     });
     reader->setFuture(QtConcurrent::run([entry, moment, token = cancelled, scope = service.files->analysis_scope(),
-                                         side = enlarged ? 2560 : 1024, positions = matches, index = current_match] {
+                                         side = enlarged ? 2560 : 1024, positions = matches, index = current_match,
+                                         read_frame = read_frame] {
         if (token->load() || !same_version(entry) ||
             !FileManager::can_open(entry.path, entry.volume_root, entry.volume_device) ||
             (!entry.match_detail.isEmpty() && !scope.allows(entry.path)))
@@ -653,9 +736,9 @@ void SearchPreview::read() {
             if (!result.matches.isEmpty())
                 result.page = content_documents::render_page(entry.path, result.matches, index, side, stop);
         } else if (moment >= 0)
-            result.page.image = content_video::preview_frame(entry.path, moment, stop);
+            result.page.image = read_frame(entry.path, moment, stop);
         else
-            result.page.image = ContentWorker::read_image(entry.path, side);
+            result.page.image = ContentWorker::read_image(entry.path, side, stop);
         return stop() || !same_version(entry) ? preview_data{} : result;
     }));
 }

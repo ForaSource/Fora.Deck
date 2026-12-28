@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLockFile>
+#include <QSaveFile>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -24,12 +25,10 @@
 #include "SearchQuery.h"
 #include "SqliteHelpers.h"
 
-#ifdef Q_OS_WIN
-#include <qt_windows.h>
-#endif
-
 class CoreTest : public QObject {
     Q_OBJECT
+    static Heartbeat::process_snapshot no_processes(const QVector<app_record> &, bool, bool) { return {}; }
+
     static app_record record() {
         app_record result;
         result.name = "Test application";
@@ -252,6 +251,7 @@ private slots:
     }
     void availability_refresh_and_events() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("fixture.exe");
         const auto create_target = [&] {
             QFile target(path);
@@ -262,7 +262,7 @@ private slots:
             return target.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
         };
         QVERIFY(create_target());
-        Manager manager(QString{}, std::make_shared<std::atomic<quint64>>(0));
+        Manager manager(QString{}, std::make_shared<std::atomic<quint64>>(0), no_processes);
         auto app = record();
         app.path = path;
         manager.catalog.applications = {app};
@@ -301,8 +301,38 @@ private slots:
         QVERIFY(foradeck::path_identity(base / "B", false) != foradeck::path_identity(base / "b", false));
 #endif
     }
+    void changed_directory_binding_does_not_override_an_explicit_edit() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("catalog.db");
+        const auto first = directory.filePath("A");
+        const auto second = directory.filePath("B");
+        QVERIFY(QDir().mkpath(first));
+        QVERIFY(QDir().mkpath(second));
+        auto application = record();
+        application.working_directory = first;
+        {
+            Database db(path);
+            application.id = db.save_application(application);
+            // Model a link now resolving to B while the saved canonical identity still names A.
+            foradeck::SqliteStatement changed(db.get_connection(),
+                                              "UPDATE launch_configuration SET working_directory=?");
+            changed.bind(1, second);
+            changed.next();
+            QCOMPARE(db.read(false).applications.first().working_directory, second);
+            QCOMPARE(db.save_application(application), application.id);
+        }
+        Database reopened(path);
+        const auto applications = reopened.read(false).applications;
+        QCOMPARE(applications.size(), 1);
+        QCOMPARE(applications.first().id, application.id);
+        QCOMPARE(applications.first().path, application.path);
+        QCOMPARE(applications.first().working_directory, first);
+    }
+
     void database_integrity() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         Database db(temporary.filePath("profile.db"));
         QCOMPARE(db.schema_version(), foradeck::profile_schema_version);
         auto app = record();
@@ -404,6 +434,7 @@ private slots:
     void migration() {
         QFETCH(bool, desktop);
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("old.db");
         sqlite3 *raw = nullptr;
         QCOMPARE(sqlite3_open(path.toUtf8().constData(), &raw), SQLITE_OK);
@@ -456,6 +487,7 @@ private slots:
     }
     void first_run_survives_upgrade_and_restart() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("profile.db");
         {
             Database fresh(path);
@@ -475,6 +507,7 @@ private slots:
     }
     void workspace_schema_upgrade() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("v9.db");
         {
             Database previous(path);
@@ -510,6 +543,7 @@ private slots:
     }
     void migrate_compatible_scenarios_once() {
         QTemporaryDir directory;
+        QVERIFY(directory.isValid());
         const auto path = directory.filePath("v14.db");
         const auto prefix = QString(123, 'A');
         const auto long_name = prefix + QStringLiteral("\U0001f4c1xyz");
@@ -586,6 +620,7 @@ private slots:
 
     void restore_scenarios_from_older_backup() {
         QTemporaryDir directory;
+        QVERIFY(directory.isValid());
         const auto path = directory.filePath("source.db");
         const auto restored = directory.filePath("restored.db");
         const auto archive = directory.filePath("old.foradeckprofile");
@@ -617,6 +652,7 @@ private slots:
 
     void workspace_migration_rolls_back_on_table_collision() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("v9.db");
         qint64 application_id = 0;
         qint64 scenario_id = 0;
@@ -678,6 +714,7 @@ private slots:
 
     void workspace_persistence() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("profile.db");
         const auto archive = temporary.filePath("backup.foradeckprofile");
         const auto settings = temporary.filePath("settings.ini");
@@ -731,6 +768,7 @@ private slots:
 
     void browser_set_persistence() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("profile.db");
         const auto archive = temporary.filePath("backup.foradeckprofile");
         const auto settings = temporary.filePath("settings.ini");
@@ -767,6 +805,7 @@ private slots:
 
     void migration_keeps_version_10_workspace_links() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("v10.db");
         workspace_item link;
         link.kind = workspace_item_kind::url;
@@ -787,6 +826,7 @@ private slots:
     }
     void reject_future_and_corrupt() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("future.db");
         {
             Database db(path);
@@ -805,6 +845,7 @@ private slots:
     }
     void import_cancel_rescan_and_steam() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("profile.db");
         {
             Database db(path);
@@ -837,6 +878,56 @@ private slots:
         const auto executable = std::ranges::find(applications, QString("executable"), &app_record::target_kind);
         QVERIFY(executable != applications.end());
         QCOMPARE(executable->default_launch_profile, QString("profile:Default"));
+    }
+    void manual_steam_app_id_resolves_before_launch_and_survives_rescan() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto installed = directory.filePath("steamapps/common/Fixture");
+        QVERIFY(QDir().mkpath(installed));
+        QFile manifest(directory.filePath("steamapps/appmanifest_42.acf"));
+        QVERIFY(manifest.open(QIODevice::WriteOnly));
+        QVERIFY(manifest.write(R"("AppState" { "appid" "42" "name" "Game" "installdir" "Fixture" "StateFlags" "4" })") >
+                0);
+        manifest.close();
+        app_record game;
+        game.name = "My game";
+        game.path = "42";
+        game.target_kind = "steam";
+        auto unknown = game;
+        unknown.name = "Unconfirmed";
+        unknown.path = "43";
+        const QStringList roots{directory.path()};
+        QVERIFY(Application::resolve_steam_application(game, roots));
+        QCOMPARE(game.name, QString("My game"));
+        QCOMPARE(game.installation_directory, installed);
+        QCOMPARE(game.discovery_source, manifest.fileName());
+        QVERIFY(Application::target_available(game));
+        QVERIFY(!Application::resolve_steam_application(unknown, roots));
+        QVERIFY(!Application::target_available(unknown));
+        QVERIFY(!Application::definitely_removed(unknown, {}, {}));
+
+        Manager manager({}, std::make_shared<std::atomic<quint64>>(0), no_processes);
+        manager.store = std::make_unique<Database>(directory.filePath("catalog.db"));
+        const auto game_id = manager.store->save_application(game);
+        manager.store->save_application(unknown);
+        manager.refresh();
+        QVector<app_record> launched;
+        manager.launch_record(game_id, Application::launch_mode::launch, {}, {},
+                              [&](const app_record &requested, Application::launch_mode) {
+                                  launched.append(requested);
+                                  return qint64{123};
+                              });
+        QCOMPARE(launched.size(), 1);
+        QCOMPARE(launched.first().path, game.path);
+        QVERIFY(Application::target_available(launched.first()));
+        QSignalSpy previews(&manager, &Manager::inventory_ready);
+        manager.review_inventory({{game}, {}, {}}, std::make_shared<discovery_control>(), true);
+        QCOMPARE(previews.size(), 1);
+        const auto preview = previews.takeFirst();
+        QCOMPARE(preview.at(1).value<QVector<app_record>>().size(), 1);
+        QVERIFY(preview.at(2).value<QVector<app_record>>().isEmpty());
+        QVERIFY(preview.at(3).value<QVector<app_record>>().isEmpty());
+        QCOMPARE(manager.store->read(false).applications.size(), 2);
     }
     void interrupted_restore_recovery_data() {
         QTest::addColumn<QString>("state");
@@ -936,7 +1027,6 @@ private slots:
         QCOMPARE(QSettings(settings_path, QSettings::IniFormat).value("fixture").toString(), expected);
         QVERIFY(QFile::exists(previous_snapshot));
     }
-#ifdef Q_OS_WIN
     void restore_retries_after_settings_replacement_fails() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
@@ -952,17 +1042,20 @@ private slots:
 
         QString error;
         {
-            // Read sharing lets restore preserve the settings, while denying their atomic replacement.
-            const auto native_settings = QDir::toNativeSeparators(settings_path).toStdWString();
-            const auto handle = CreateFileW(native_settings.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-            QVERIFY(handle != INVALID_HANDLE_VALUE);
-            const auto release_handle = qScopeGuard([handle] { CloseHandle(handle); });
+            QStringList attempts;
+            const auto deny_settings = [&](QSaveFile &file) {
+                attempts.append(file.fileName());
+                return file.fileName() != settings_path && file.commit();
+            };
             try {
-                (void)ProfileBackup::restore(archive, path, settings_path, manifest.fingerprint);
+                (void)ProfileBackup::restore(archive, path, settings_path, manifest.fingerprint, deny_settings);
             } catch (const std::runtime_error &failure) {
                 error = QString::fromUtf8(failure.what());
             }
+            QCOMPARE(attempts.count(settings_path), 2);
+            QCOMPARE(attempts.count(path), 2);
+            QCOMPARE(attempts.first(), path);
+            QCOMPARE(attempts.last(), settings_path);
             QVERIFY2(error.contains("Cannot commit profile file: " + settings_path), qPrintable(error));
             QVERIFY2(error.contains("Rollback is incomplete:"), qPrintable(error));
             QVERIFY(QFile::exists(path + ".profile-restore.json"));
@@ -989,7 +1082,6 @@ private slots:
         QCOMPARE(QSettings(settings_path, QSettings::IniFormat).value("fixture").toString(),
                  QString("Replacement application"));
     }
-#endif
     void migrate_profile_storage_data() {
         QTest::addColumn<bool>("portable");
         QTest::addColumn<bool>("nested_settings");
@@ -1170,6 +1262,7 @@ private slots:
     void backup_roundtrip() {
         QFETCH(bool, previous);
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto database_path = temporary.filePath("profile.db");
         const auto settings_path = temporary.filePath("settings.ini");
         const auto backup_path = temporary.filePath(previous ? "backup.xlprofile" : "backup.foradeckprofile");
@@ -1216,6 +1309,16 @@ private slots:
             changed_settings.setValue("test/setting", "changed after backup");
             changed_settings.sync();
         }
+        // SQLite recovery accepts arbitrary extensions. A complete profile must go through its own restore flow.
+        const auto disguised = temporary.filePath("complete.sqlite");
+        QVERIFY(QFile::copy(backup_path, disguised));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, Database::restore_backup(disguised, database_path));
+        QVERIFY(Database(database_path).read().applications.isEmpty());
+        QCOMPARE(QSettings(settings_path, QSettings::IniFormat).value("test/setting").toString(),
+                 QString("changed after backup"));
+        const auto retry = temporary.filePath("retry.foradeckprofile");
+        ProfileBackup::create(retry, database_path, settings_path);
+        QCOMPARE(ProfileBackup::inspect(retry).counts.value("applications", -1), 0);
         ProfileBackup::restore(backup_path, database_path, settings_path, manifest.fingerprint);
         {
             Database restored(database_path);

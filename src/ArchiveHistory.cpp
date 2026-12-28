@@ -32,6 +32,7 @@ struct record {
     QByteArray digest;
     QByteArray verified;
     qint64 verified_ms;
+    qsizetype offset = 0;
 };
 
 QHash<QByteArray, record> unpack(const QByteArray &data) {
@@ -42,7 +43,7 @@ QHash<QByteArray, record> unpack(const QByteArray &data) {
         const auto key = data.mid(offset, fingerprint_size);
         entries.insert(key, {data.mid(offset + fingerprint_size, fingerprint_size),
                              data.mid(offset + 2 * fingerprint_size, fingerprint_size),
-                             qFromLittleEndian<qint64>(data.constData() + offset + 3 * fingerprint_size)});
+                             qFromLittleEndian<qint64>(data.constData() + offset + 3 * fingerprint_size), offset});
     }
     return entries;
 }
@@ -52,10 +53,10 @@ void storage::forget_check(QSettings &settings, const QString &source) {
     settings.remove(key_for(source));
 }
 
-qint64 storage::first_reference_check(const QSettings &settings) {
+qint64 storage::first_reference_check(const QSettings &settings, const QStringList &folders) {
     // Checks belong to a single reference. Changing the reference clears them.
     qint64 first = 0;
-    for (const auto &path : important_folders(settings)) {
+    for (const auto &path : folders) {
         const auto checked = settings.value(key_for(path)).toMap().value("checked").toDateTime();
         if (checked.isValid() && (!first || checked.toMSecsSinceEpoch() < first))
             first = checked.toMSecsSinceEpoch();
@@ -63,14 +64,16 @@ qint64 storage::first_reference_check(const QSettings &settings) {
     return first;
 }
 
-check_summary last_check(const QSettings &settings, const QString &source) {
+namespace {
+check_summary read_check(const QSettings &settings, const QString &source, const folder &target, bool with_records) {
     check_summary summary;
-    if (!important(settings, source))
-        return summary;
-    summary.target = reference_location(settings);
+    summary.target = target;
     const auto values = settings.value(key_for(source)).toMap();
-    if (values.isEmpty())
+    if (values.isEmpty()) {
+        if (!with_records)
+            summary.source.path = source;
         return summary;
+    }
     summary.checked = values.value("checked").toDateTime();
     summary.source = {source, values.value("volume").toString(), values.value("identity").toByteArray(),
                       values.value("createdNs").toLongLong()};
@@ -83,8 +86,26 @@ check_summary last_check(const QSettings &settings, const QString &source) {
     summary.partial = values.value("partial").toBool();
     summary.limited = values.value("limited").toBool();
     summary.drives = static_cast<placement>(values.value("drives").toInt());
-    summary.records = values.value("records").toByteArray();
+    if (with_records)
+        summary.records = values.value("records").toByteArray();
     return summary;
+}
+}
+
+check_summary last_check(const QSettings &settings, const QString &source) {
+    if (!important(settings, source))
+        return {};
+    return read_check(settings, source, reference_location(settings), true);
+}
+
+QVector<check_summary> last_checks(const QSettings &settings) {
+    const auto folders = important_folders(settings);
+    const auto target = storage::read_reference(settings, &folders);
+    QVector<check_summary> checks;
+    checks.reserve(folders.size());
+    for (const auto &path : folders)
+        checks.append(read_check(settings, path, target, false));
+    return checks;
 }
 
 void remember_check(QSettings &settings, const report &result) {
@@ -120,22 +141,35 @@ void storage::update_history(report &result) {
     const auto known = comparable ? unpack(summary.records) : QHash<QByteArray, record>{};
     result.previous_check = comparable ? summary.checked : QDateTime{};
     const auto incomplete = summary.partial || summary.limited;
+    // Missing rows from a partial walk are not evidence of deletion. Preserve their slots
+    // even when newly discovered files would otherwise fill the entire history budget.
+    const bool merge = result.partial && !known.isEmpty();
+    auto previous_records = merge ? summary.records : QByteArray{};
     summary = {};
+    summary.records = std::move(previous_records);
     summary.source = result.source;
     summary.target = result.target;
     summary.checked = result.checked;
     summary.partial = result.partial;
     summary.drives = result.drives;
     const auto save = [&](const QByteArray &key, const record &value) {
-        if (summary.records.size() >= record_limit * record_size) {
+        const auto old = known.constFind(key);
+        const bool replace = merge && old != known.cend();
+        if (!replace && summary.records.size() >= record_limit * record_size) {
             summary.limited = true;
             return;
         }
-        summary.records.append(key);
-        summary.records.append(value.digest);
-        summary.records.append(value.verified);
+        QByteArray encoded;
+        encoded.reserve(record_size);
+        encoded.append(key);
+        encoded.append(value.digest);
+        encoded.append(value.verified);
         const auto little = qToLittleEndian(value.verified_ms);
-        summary.records.append(reinterpret_cast<const char *>(&little), sizeof(little));
+        encoded.append(reinterpret_cast<const char *>(&little), sizeof(little));
+        if (replace)
+            summary.records.replace(old->offset, record_size, encoded);
+        else
+            summary.records.append(encoded);
     };
     QHash<QByteArray, QByteArray> identities;
     for (const auto &item : std::as_const(result.entries)) {

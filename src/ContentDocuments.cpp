@@ -1,7 +1,10 @@
 #include <cmath>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QLibrary>
+#include <QMap>
 #include <QMutex>
 #include <QPainter>
 #include <QRegularExpression>
@@ -75,10 +78,14 @@ QString rich_text(const QByteArray &input) {
     if (!input.startsWith("{\\rtf") || input.contains('\0'))
         return {};
     // Read visible runs only. Never process objects, field instructions, or embedded binary payloads.
-    QString result;
-    QList<QPair<bool, int>> parents;
-    bool skip = false;
-    int fallback_length = 1;
+    QString result = QStringLiteral("");
+    struct formatting {
+        bool skip = false;
+        bool hidden = false;
+        int fallback_length = 1;
+    };
+    QList<formatting> parents;
+    formatting state;
     int fallback = 0;
     const bool russian = input.first(qMin<qsizetype>(256, input.size())).contains("\\ansicpg1251");
     const auto append = [&](uchar ch) {
@@ -86,7 +93,11 @@ QString rich_text(const QByteArray &input) {
             --fallback;
             return;
         }
-        if (!skip)
+        if (state.skip || state.hidden)
+            return;
+        if (russian && (ch == 0xa8 || ch == 0xb8))
+            result += ch == 0xa8 ? QChar(0x401) : QChar(0x451);
+        else
             result += russian && ch >= 192 ? QChar(0x410 + ch - 192) : QChar::fromLatin1(static_cast<char>(ch));
     };
     for (qsizetype i = 0; i < input.size() && result.size() < max_characters; ++i) {
@@ -94,19 +105,17 @@ QString rich_text(const QByteArray &input) {
         if (ch == '{') {
             if (parents.size() >= 128)
                 return {};
-            parents.append({skip, fallback_length});
+            parents.append(state);
             fallback = 0;
         } else if (ch == '}') {
             if (parents.isEmpty())
                 return {};
-            const auto parent = parents.takeLast();
-            skip = parent.first;
-            fallback_length = parent.second;
+            state = parents.takeLast();
             fallback = 0;
         } else if (ch == '\\' && i + 1 < input.size()) {
             ++i;
             if (input[i] == '*')
-                skip = true;
+                state.skip = true;
             else if (input[i] == '\'' && i + 2 < input.size()) {
                 bool ok = false;
                 const auto code = input.mid(i + 1, 2).toUInt(&ok, 16);
@@ -129,11 +138,16 @@ QString rich_text(const QByteArray &input) {
                 if (word == "bin")
                     return {};
                 if (word == "fonttbl" || word == "colortbl" || word == "stylesheet" || word == "info" ||
-                    word == "pict" || word == "object" || word == "fldinst" || word == "v")
-                    skip = true;
-                if (!skip && (word == "par" || word == "line" || word == "tab"))
+                    word == "pict" || word == "object" || word == "fldinst")
+                    state.skip = true;
+                if (word == "v") {
+                    bool ok = false;
+                    const auto value = input.mid(number, i - number).toInt(&ok);
+                    state.hidden = !ok || value != 0;
+                }
+                if (!state.skip && !state.hidden && (word == "par" || word == "line" || word == "tab"))
                     result += word == "tab" ? ' ' : '\n';
-                if (!skip && (word == "u" || word == "uc")) {
+                if (!state.skip && !state.hidden && (word == "u" || word == "uc")) {
                     bool ok = false;
                     const auto value = input.mid(number, i - number).toInt(&ok);
                     if (!ok || value < -32768 || value > 65535)
@@ -141,11 +155,11 @@ QString rich_text(const QByteArray &input) {
                     if (word == "uc") {
                         if (value < 0 || value > 16)
                             return {};
-                        fallback_length = value;
+                        state.fallback_length = value;
                     } else {
                         // RTF writers may follow a Unicode unit with a question mark or a hex-escaped byte.
                         result += QChar(static_cast<ushort>(value));
-                        fallback = fallback_length;
+                        fallback = state.fallback_length;
                     }
                 }
                 if (i >= input.size() || input[i] != ' ')
@@ -165,13 +179,14 @@ bool text_member(const QString &type, const QString &name) {
     if (type == "pptx")
         return name.startsWith("ppt/slides/slide") && name.endsWith(".xml");
     if (type == "xlsx")
-        return name == "xl/sharedStrings.xml" || (name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml"));
+        return name == "xl/sharedStrings.xml" || name == "xl/workbook.xml" || name == "xl/_rels/workbook.xml.rels" ||
+               (name.startsWith("xl/worksheets/") && name.endsWith(".xml"));
     if (type == "epub")
         return name.endsWith(".xhtml") || name.endsWith(".html") || name.endsWith(".htm");
     return name == "content.xml";
 }
 
-bool append_xml(QString &text, const QByteArray &xml, const cancellation &cancelled) {
+template <typename Visitor> bool read_xml(const QByteArray &xml, const cancellation &cancelled, const Visitor &visit) {
     QXmlStreamReader stream(xml);
     stream.setEntityExpansionLimit(1024);
     int depth = 0;
@@ -186,24 +201,145 @@ bool append_xml(QString &text, const QByteArray &xml, const cancellation &cancel
                 return false;
             if (!ignore &&
                 (name == u"script" || name == u"style" || name == u"code" || name == u"pre" || name == u"binary-data" ||
-                 name == u"instrText" || name == u"f" || name == u"del" || name == u"object"))
+                 name == u"instrText" || name == u"f" || name == u"del" || name == u"object" || name == u"rPh"))
                 ignore = depth;
-            if (!ignore && (name == u"br" || name == u"tab" || name == u"line-break" || name == u"s"))
-                text += ' ';
-        } else if (stream.isEndElement()) {
+        }
+        if (!ignore && !visit(stream))
+            return false;
+        if (stream.isEndElement()) {
             if (ignore == depth)
                 ignore = 0;
-            if (!ignore && (name == u"p" || name == u"h" || name == u"si" || name == u"c" || name == u"tr" ||
-                            name == u"td" || name == u"li" || name == u"div" || name.startsWith(u"h")))
-                text += '\n';
             --depth;
-        } else if (!ignore && stream.isCharacters() && !stream.isWhitespace())
-            text.append(stream.text());
-        if (text.size() > max_characters)
-            return false;
+        }
     }
-    text += ' ';
     return !stream.hasError();
+}
+
+bool append_xml(QString &text, const QByteArray &xml, bool html, const cancellation &cancelled) {
+    QList<bool> preserve{false};
+    int runs = 0;
+    return read_xml(xml, cancelled, [&](const QXmlStreamReader &stream) {
+        const auto name = stream.name();
+        if (stream.isStartElement()) {
+            const auto space = stream.attributes().value("xml:space");
+            preserve.append(space == u"preserve" || (space != u"default" && preserve.constLast()));
+            if (name == u"t")
+                ++runs;
+            if (name == u"br" || name == u"tab" || name == u"line-break" || name == u"s")
+                text += ' ';
+        } else if (stream.isEndElement()) {
+            preserve.removeLast();
+            if (name == u"t")
+                --runs;
+            if (name == u"p" || name == u"h" || name == u"tr" || name == u"td" || name == u"li" || name == u"div" ||
+                name.startsWith(u"h"))
+                text += '\n';
+        } else if (stream.isCharacters()) {
+            // A standalone Word text run can contain only a space. In XHTML the whitespace
+            // between inline elements is visible, while indentation between blocks collapses.
+            if (!stream.isWhitespace() || runs || preserve.constLast())
+                text.append(stream.text());
+            else if (html && !text.isEmpty() && !text.back().isSpace())
+                text += ' ';
+        }
+        return text.size() <= max_characters;
+    });
+}
+
+QString spreadsheet_text(const QMap<QString, QByteArray> &parts, const cancellation &cancelled) {
+    QStringList sheets;
+    if (parts.contains("xl/workbook.xml") && parts.contains("xl/_rels/workbook.xml.rels")) {
+        QHash<QString, QString> targets;
+        if (!read_xml(parts.value("xl/_rels/workbook.xml.rels"), cancelled, [&](const QXmlStreamReader &stream) {
+                if (stream.isStartElement() && stream.name() == u"Relationship") {
+                    const auto attributes = stream.attributes();
+                    if (attributes.value("TargetMode") == u"External")
+                        return true;
+                    auto path = attributes.value("Target").toString();
+                    path = QDir::cleanPath(path.startsWith('/') ? path.mid(1) : "xl/" + path);
+                    if (path.startsWith("xl/worksheets/") && parts.contains(path))
+                        targets.insert(attributes.value("Id").toString(), path);
+                }
+                return targets.size() <= parts.size();
+            }))
+            return {};
+        if (!read_xml(parts.value("xl/workbook.xml"), cancelled, [&](const QXmlStreamReader &stream) {
+                if (stream.isStartElement() && stream.name() == u"sheet")
+                    for (const auto &attribute : stream.attributes())
+                        if (attribute.name() == u"id") {
+                            const auto path = targets.take(attribute.value().toString());
+                            if (!path.isEmpty())
+                                sheets.append(path);
+                        }
+                return true;
+            }))
+            return {};
+    } else {
+        // Some exporters omit workbook relationships. Never rely on the order of ZIP entries.
+        for (auto part = parts.cbegin(); part != parts.cend(); ++part)
+            if (part.key().startsWith("xl/worksheets/"))
+                sheets.append(part.key());
+    }
+
+    // A valid empty sheet has no searchable cells. A null result is reserved for extraction failures.
+    if (sheets.isEmpty())
+        return {};
+    QString result = QStringLiteral("");
+    QStringList strings;
+    qsizetype dictionary_size = 0;
+    const auto read_cells = [&](const QByteArray &xml, bool dictionary) {
+        const QStringView item = dictionary ? u"si" : u"c";
+        QString type, value;
+        bool active = false;
+        bool capture = false;
+        return read_xml(xml, cancelled, [&](const QXmlStreamReader &stream) {
+            const auto name = stream.name();
+            if (stream.isStartElement()) {
+                if (name == item) {
+                    active = true;
+                    type = stream.attributes().value("t").toString();
+                    value.clear();
+                }
+                if (active && name == (dictionary || type == "inlineStr" ? u"t" : u"v"))
+                    capture = true;
+            } else if (stream.isCharacters() && capture) {
+                value.append(stream.text());
+                if (value.size() > max_characters)
+                    return false;
+            } else if (stream.isEndElement()) {
+                if (name == u"t" || name == u"v")
+                    capture = false;
+                if (name != item)
+                    return true;
+                active = false;
+                if (dictionary) {
+                    dictionary_size += value.size() + 1;
+                    if (dictionary_size > max_characters)
+                        return false;
+                    strings.append(value);
+                } else if (!value.isEmpty()) {
+                    if (type == "s") {
+                        bool ok = false;
+                        const auto index = value.toInt(&ok);
+                        if (!ok || index < 0 || index >= strings.size())
+                            return false;
+                        value = strings.at(index);
+                    } else if (type == "b") {
+                        value = value == "1" || value == "true" ? "TRUE" : "FALSE";
+                    }
+                    result += value;
+                    result += '\n';
+                }
+            }
+            return result.size() <= max_characters;
+        });
+    };
+    if (parts.contains("xl/sharedStrings.xml") && !read_cells(parts.value("xl/sharedStrings.xml"), true))
+        return {};
+    for (const auto &sheet : std::as_const(sheets))
+        if (!read_cells(parts.value(sheet), false))
+            return {};
+    return result;
 }
 
 QString office_text(const QByteArray &input, const QString &extension, const cancellation &cancelled) {
@@ -217,6 +353,7 @@ QString office_text(const QByteArray &input, const QString &extension, const can
     if (count > 4096)
         return {};
     QString result;
+    QMap<QString, QByteArray> spreadsheet;
     quint64 remaining = 32 * mib;
     for (mz_uint i = 0; i < count; ++i) {
         mz_zip_archive_file_stat stat{};
@@ -229,10 +366,17 @@ QString office_text(const QByteArray &input, const QString &extension, const can
             return {};
         remaining -= stat.m_uncomp_size;
         QByteArray xml(static_cast<qsizetype>(stat.m_uncomp_size), Qt::Uninitialized);
-        if (!mz_zip_reader_extract_to_mem(&zip, i, xml.data(), xml.size(), 0) || !append_xml(result, xml, cancelled))
+        if (!mz_zip_reader_extract_to_mem(&zip, i, xml.data(), xml.size(), 0))
             return {};
+        if (extension == "xlsx")
+            spreadsheet.insert(name, std::move(xml));
+        else {
+            if (!append_xml(result, xml, extension == "epub", cancelled) || result.size() >= max_characters)
+                return {};
+            result += ' ';
+        }
     }
-    return result;
+    return extension == "xlsx" ? spreadsheet_text(spreadsheet, cancelled) : result;
 }
 
 // The PDF library has process-wide state. Serialize callers and do not initialize scripting or forms.

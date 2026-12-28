@@ -20,7 +20,6 @@
 namespace {
 constexpr int side = 224;
 constexpr int frame_bytes = side * side * 3;
-constexpr int frame_limit = 1440;
 constexpr qint64 interval_ms = 5000;
 constexpr qint64 maximum_ms = 1'000'000'000'000;
 
@@ -229,10 +228,12 @@ QVector<content_index::frame> content_video::extract(const QString &path, Conten
     if (cancelled())
         return {};
     auto result = checkpoint ? std::exchange(*checkpoint, {}) : QVector<content_index::frame>{};
+    if (result.size() == frame_limit)
+        return result;
     const auto type = demuxer(QFileInfo(path).suffix());
     const auto program = executable("ffmpeg");
     const auto input = local_file(path);
-    if (program.isEmpty() || type.isEmpty() || input.isEmpty() || result.size() >= frame_limit)
+    if (program.isEmpty() || type.isEmpty() || input.isEmpty() || result.size() > frame_limit)
         return {};
     const auto resume_ms = result.isEmpty() ? -1 : result.constLast().milliseconds;
     if (resume_ms < -1 || resume_ms > maximum_ms)

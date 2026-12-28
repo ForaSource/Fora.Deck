@@ -1,12 +1,15 @@
 #requires -Version 7.0
 param(
     [Parameter(Mandatory)]
-    [string]$InstallPath
+    [string]$InstallPath,
+    [string]$BuildPath = 'build',
+    [switch]$Distribution
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $install_path = (Resolve-Path -LiteralPath $InstallPath).Path
+& "$PSScriptRoot/check_search_runtime.ps1" -Root $install_path -BuildPath $BuildPath -Distribution:$Distribution
 $required_files = @('foradeck.exe', 'qt.conf', 'Qt6Core.dll', 'Qt6Gui.dll',
     'Qt6Widgets.dll', 'Qt6Network.dll', 'Qt6Concurrent.dll',
     'plugins/platforms/qwindows.dll', 'LICENSE', 'licenses/QtKeychain-BSD-3-Clause.txt')

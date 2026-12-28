@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QMimeDatabase>
 #include <QPainter>
@@ -35,8 +36,10 @@
 #include "ContentModels.h"
 #include "ContentOcr.h"
 #include "desktop_fixture.h"
+#include "file_manager_fixture.h"
 #include "PathHelpers.h"
 #include "PluginApi.h"
+#include "search_preview.h"
 #include "SearchResults.h"
 
 class DesktopFileTest : public QObject {
@@ -50,11 +53,35 @@ class DesktopFileTest : public QObject {
         return nullptr;
     }
 
+public:
+    static void initMain() { qputenv("QT_QPA_PLATFORM", "offscreen"); }
+
 private slots:
     void initTestCase() {
+        QCOMPARE(QGuiApplication::platformName(), QString("offscreen"));
         qApp->setStyle("Fusion");
         qApp->setApplicationDisplayName("Fora.Deck");
         qApp->setAttribute(Qt::AA_DontUseNativeDialogs);
+    }
+
+    void failed_profile_creation_stops_before_settings_and_service() {
+        struct directory_stub {
+            bool valid;
+            QString result;
+            bool isValid() const { return valid; }
+            QString path() const { return result; }
+        };
+        int opened = 0;
+        const auto open_profile = [&](const directory_stub &directory) {
+            const auto path = checked_fixture_path(directory);
+            ++opened;
+            return path;
+        };
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, open_profile({false, "unusable"}));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, open_profile({true, {}}));
+        QCOMPARE(opened, 0);
+        QCOMPARE(open_profile({true, "fixture"}), QString("fixture"));
+        QCOMPARE(opened, 1);
     }
 
     void file_tags_never_leave_invisible_filters_data() {
@@ -154,7 +181,7 @@ private slots:
         auto &service = *desktop.service;
         QTRY_VERIFY(service.is_ready());
         desktop.enable_file_search();
-        const auto folder = QFileInfo(service.settings.fileName()).dir();
+        const QDir folder(desktop.file_root);
         QVERIFY(folder.mkdir("first") && folder.mkdir("second"));
         const auto first = desktop.file("first/report.txt", "first");
         const auto second = desktop.file("second/report.txt", "second");
@@ -672,7 +699,7 @@ private slots:
         QTRY_COMPARE(model->index(1, 0).data(LibraryModel::tags_role).toStringList(), QStringList{"Work"});
         QCOMPARE(service.selected_file(), path);
         QCOMPARE(resets.size(), 2);
-        service.files->configure(file_search_mode::basic, {}, {path});
+        service.files->configure(file_search_mode::selected, {desktop.file_root}, {path});
         QTRY_COMPARE(view->result_count(), 1);
         QVERIFY(service.selected_file().endsWith("invoice-a.txt"));
     }
@@ -922,6 +949,39 @@ private slots:
         QCOMPARE(current, list->currentIndex());
     }
 
+    void legacy_saved_link_requires_local_drive_confirmation() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        const auto path = desktop.file("legacy.txt", "legacy");
+        QVERIFY(!path.isEmpty());
+        desktop.service->settings.setValue("files/saved", QStringList{path});
+        desktop.service->settings.sync();
+        desktop.reopen();
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        const auto key = FileManager::saved_path_identity(path);
+        QVERIFY(service.files->saved_path_keys().contains(key));
+        QVERIFY(!service.files->saved_volume_bindings().contains(key));
+        for (const auto answer : {QMessageBox::Cancel, QMessageBox::Yes}) {
+            QObject scope;
+            bool shown = false;
+            QTimer::singleShot(0, &scope, [&] {
+                auto *box = desktop.window->findChild<QMessageBox *>("confirm_saved_drive");
+                QVERIFY(box);
+                shown = box->property("foradeckPluginProtected").toBool() &&
+                        box->defaultButton() == box->button(QMessageBox::Cancel) &&
+                        box->text().contains(QDir::toNativeSeparators(path));
+                box->button(answer)->click();
+            });
+            QCOMPARE(search_preview::confirm_saved_drive(service, path, desktop.window.get()),
+                     answer == QMessageBox::Yes);
+            QVERIFY(shown);
+            QCOMPARE(service.files->saved_volume_bindings().contains(key), answer == QMessageBox::Yes);
+        }
+        const auto device = service.files->saved_volume_bindings().value(key).toStringList().last();
+        QCOMPARE(service.settings.value("files/saved_volumes").toMap().contains(key), !device.startsWith("session:"));
+    }
+
     void saved_files_publish_one_batch_and_keep_unchanged_rows() {
         TestDesktop desktop;
         auto &service = *desktop.service;
@@ -974,14 +1034,9 @@ private slots:
             QVERIFY(!path.isEmpty());
             paths.append(path);
         }
-        QStringList exclusions;
-        for (const auto location :
-             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
-            exclusions.append(QStandardPaths::writableLocation(location));
-        desktop.service->settings.setValue("files/mode", "basic");
-        desktop.service->settings.setValue("files/roots", QStringList{});
-        desktop.service->settings.setValue("files/exclusions", exclusions);
-        desktop.service->files->configure(file_search_mode::basic, {}, exclusions);
+        desktop.service->settings.setValue("files/mode", "selected");
+        desktop.service->settings.setValue("files/roots", QStringList{desktop.file_root});
+        desktop.index_fixture(desktop.file_root);
         bool saved = false;
         QObject receiver;
         desktop.service->files->save_files(
@@ -1094,7 +1149,11 @@ private slots:
         QVERIFY(service.files->analysis_scope().roots.isEmpty());
         QVERIFY(!service.files->content_available());
         QTRY_COMPARE(results->result_count(), 1);
+        // The first result can arrive before the scan has published the final source list.
+        QTRY_VERIFY(!service.files->indexing_names());
         QCOMPARE(service.files->sources().size(), 1);
+        QCOMPARE(FileManager::saved_path_identity(service.files->sources().front().root),
+                 FileManager::saved_path_identity(root));
         QCOMPARE(input->text(), "fixture");
         QCOMPARE(service.selected_file(), FileManager::saved_path_identity(root + "/fixture-chosen.txt"));
         input->setText("LNK2019");
@@ -1439,7 +1498,7 @@ private slots:
         QVERIFY(limited && !limited->isChecked());
         QVERIFY(!service.files->models()->downloading());
         QVERIFY(!service.files->models()->installed());
-        folders->addItem(QDir::tempPath());
+        folders->addItem(desktop.file_root);
         enabled->setChecked(false);
         dialog->reject();
         QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
@@ -1545,6 +1604,56 @@ private slots:
         QCOMPARE(desktop.service->files->analysis_scope().roots, QStringList{FileManager::saved_path_identity(root)});
     }
 
+    void unavailable_content_folder_allows_revocation_but_requires_new_approval() {
+        QTemporaryDir directory(QDir::current().filePath("volume-consent-XXXXXX"));
+        QVERIFY(directory.isValid());
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        const auto open = [&] {
+            desktop.trigger("settings");
+            auto *dialog = desktop.window->findChild<QDialog *>("settings");
+            if (dialog)
+                if (auto *category = dialog->findChild<QPushButton *>("settings_smart_search_category")) {
+                    category->click();
+                    return dialog;
+                }
+            return static_cast<QDialog *>(nullptr);
+        };
+        QPointer<QDialog> dialog = open();
+        QVERIFY(dialog);
+        auto *limited = dialog->findChild<QCheckBox *>("smart_search_limited");
+        auto *roots = dialog->findChild<QListWidget *>("smart_search_roots");
+        QVERIFY(limited && roots);
+        limited->setChecked(true);
+        roots->addItem(directory.path());
+        dialog->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY(!dialog);
+        QTRY_VERIFY(service.files->content_available());
+        const auto volumes = service.settings.value("content/volumes").toMap();
+        QVERIFY(!volumes.isEmpty());
+        for (const bool enable : {false, true}) {
+            dialog = open();
+            QVERIFY(dialog);
+            roots = dialog->findChild<QListWidget *>("smart_search_roots");
+            auto *enabled = dialog->findChild<QCheckBox *>("smart_search_enabled");
+            QVERIFY(roots && roots->count() == 1 && enabled && enabled->isChecked() != enable);
+            roots->item(0)->setData(Qt::UserRole, "other");
+            enabled->click();
+            dialog->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save)->click();
+            if (enable) {
+                QVERIFY(dialog && dialog->isVisible());
+                auto *error = dialog->findChild<QLabel *>("settings_error");
+                QVERIFY(error && error->isVisible() && error->text().contains("Folder unavailable or drive changed"));
+            } else {
+                QTRY_VERIFY(!dialog);
+            }
+            QVERIFY(!service.settings.value("content/enabled", true).toBool());
+            QCOMPARE(service.settings.value("content/volumes").toMap(), volumes);
+            QVERIFY(!service.files->content_available());
+        }
+    }
+
     void default_content_access_stays_with_its_profile_data() {
         QTest::addColumn<QString>("mode");
         QTest::newRow("basic") << QString("basic");
@@ -1553,6 +1662,7 @@ private slots:
 
     void default_content_access_stays_with_its_profile() {
         QFETCH(QString, mode);
+        FileManagerFixture sources;
         TestDesktop desktop;
         auto &service = *desktop.service;
         QTRY_VERIFY(service.is_ready());
@@ -1561,11 +1671,8 @@ private slots:
         QVERIFY(dialog);
         dialog->findChild<QPushButton *>("settings_files_category")->click();
         auto *choice = dialog->findChild<QComboBox *>("file_search_mode");
-        auto *exclusions = dialog->findChild<QListWidget *>("file_search_exclusions");
-        QVERIFY(choice && exclusions);
+        QVERIFY(choice);
         QVERIFY(!dialog->findChild<QWidget *>("settings_smart_search"));
-        // Verify the automatic permission without enumerating the test host's files.
-        exclusions->addItems(FileManager::volume_roots());
         choice->setCurrentIndex(choice->findData(mode));
         dialog->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save)->click();
         QTRY_VERIFY(!dialog);
@@ -1578,7 +1685,9 @@ private slots:
         QVERIFY(moved.isValid());
         service.settings.sync();
         QVERIFY(QFile::copy(service.settings.fileName(), moved.filePath("settings.ini")));
-        DesktopService copy(nullptr, moved.path(), moved.filePath("library.sqlite"));
+        DesktopService copy(nullptr, checked_fixture_path(moved), moved.filePath("library.sqlite"), {},
+                            fixture_environment());
+        install_fixture_monitor(copy);
         MainWindow window(copy);
         window.show();
         QTRY_VERIFY(copy.is_ready() && copy.files->is_enabled());
@@ -1596,11 +1705,12 @@ private slots:
 
     void smart_search_requires_local_folder_approval() {
         QTemporaryDir photos;
+        QVERIFY(photos.isValid());
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());
         auto &settings = desktop.service->settings;
-        settings.setValue("files/mode", "basic");
-        settings.setValue("files/exclusions", FileManager::volume_roots());
+        settings.setValue("files/mode", "selected");
+        settings.setValue("files/roots", QStringList{desktop.file_root});
         settings.setValue("content/enabled", true);
         settings.setValue("content/binding", "different profile");
         settings.setValue("content/roots", QStringList{photos.path()});
@@ -1622,7 +1732,7 @@ private slots:
         TestDesktop desktop;
         auto &service = *desktop.service;
         QTRY_VERIFY(service.is_ready());
-        const QStringList roots{QDir::tempPath()};
+        const QStringList roots{desktop.file_root};
         const QStringList exclusions{desktop.file("notes.txt", "notes")};
         QVERIFY(!exclusions.first().isEmpty());
         service.settings.setValue("files/roots", roots);

@@ -144,10 +144,19 @@ QString absolute_path(const QString &path) {
 }
 
 bool same_path(const QString &first, const QString &second) {
-    const QFileInfo a(first), b(second);
-    if (a.exists() && b.exists() && a.canonicalFilePath() == b.canonicalFilePath())
+    if (QString::compare(absolute_path(first), absolute_path(second), path_case_sensitivity) == 0)
         return true;
-    return QString::compare(absolute_path(first), absolute_path(second), path_case_sensitivity) == 0;
+    const QFileInfo a(first), b(second);
+    if (a.exists() && b.exists()) {
+        std::error_code error;
+        if (std::filesystem::equivalent(filesystem_path(first), filesystem_path(second), error))
+            return true;
+    }
+    // A journal may not exist yet, even if its parent is reachable through an alias.
+    if (a.fileName().compare(b.fileName(), path_case_sensitivity) != 0)
+        return false;
+    const auto parent = a.dir().canonicalPath();
+    return !parent.isEmpty() && parent.compare(b.dir().canonicalPath(), path_case_sensitivity) == 0;
 }
 
 void validate_destinations(const QString &database_path, const QString &settings_path) {
@@ -164,7 +173,7 @@ void validate_destinations(const QString &database_path, const QString &settings
     }
 }
 
-void copy_file(const QString &source, const QString &destination) {
+void copy_file(const QString &source, const QString &destination, const std::function<bool(QSaveFile &)> &commit = {}) {
     QFile input(source);
     if (!input.open(QIODevice::ReadOnly))
         fail("Cannot read profile file: " + source + "\n" + input.errorString());
@@ -180,7 +189,7 @@ void copy_file(const QString &source, const QString &destination) {
         if (output.write(bytes) != bytes.size())
             fail("Cannot write profile file: " + destination + "\n" + output.errorString());
     }
-    if (!output.commit())
+    if (!(commit ? commit(output) : output.commit()))
         fail("Cannot commit profile file: " + destination + "\n" + output.errorString());
 }
 
@@ -438,8 +447,9 @@ QJsonObject read_json(const QString &path) {
     return document.object();
 }
 
-void rollback_files(const QString &database_path, const QString &recovery_path, const QList<preserved_file> &files) {
-    // Каждый повтор начинает с исходной БД и её журналов, даже если прежний rollback тоже прервался.
+void rollback_files(const QString &database_path, const QString &recovery_path, const QList<preserved_file> &files,
+                    const std::function<bool(QSaveFile &)> &commit = {}) {
+    // Retry from the original database and journals even if a previous rollback was interrupted.
     for (const auto &file : files) {
         const auto preserved = QDir(recovery_path).filePath(file.saved_name);
         if (file.existed && !QFileInfo(preserved).isFile())
@@ -449,7 +459,7 @@ void rollback_files(const QString &database_path, const QString &recovery_path, 
         remove_file(database_path + QLatin1String(suffix));
     for (const auto &file : files) {
         if (file.existed)
-            copy_file(QDir(recovery_path).filePath(file.saved_name), file.target);
+            copy_file(QDir(recovery_path).filePath(file.saved_name), file.target, commit);
         else
             remove_file(file.target);
     }
@@ -571,15 +581,27 @@ void ProfileBackup::validate_output_path(const QString &path, const QString &dat
             fail(QCoreApplication::translate("Fora.Deck",
                                              "This file is part of the active profile. Choose another file."));
     };
-    for (const auto &database : {database_path, profile.filePath("file-index.sqlite")}) {
+    for (const auto &database :
+         {database_path, profile.filePath("file-index.sqlite"), profile.filePath("content-index.sqlite"),
+          profile.filePath("storage-history.sqlite")}) {
         protect(database);
         for (const auto *suffix : {"-wal", "-shm", "-journal"})
             protect(database + QLatin1String(suffix));
     }
     protect(database_path + ".profile-restore.json");
     protect(database_path + ".profile-restore.lock");
-    protect(settings);
-    protect(profile.filePath("plugin-authorizations.ini"));
+    protect(profile.filePath("instance.lock"));
+    protect(profile.absolutePath() + ".init.lock");
+    for (const auto &ini : {settings, profile.filePath("plugin-authorizations.ini")}) {
+        protect(ini);
+        protect(ini + ".lock");
+    }
+    const QFileInfo destination(path);
+    for (const auto &name : {destination.fileName(), QFileInfo(destination.canonicalFilePath()).fileName()}) {
+        if (name.startsWith("activity-", path_case_sensitivity) &&
+            (name.endsWith(".json", path_case_sensitivity) || name.endsWith(".json.lock", path_case_sensitivity)))
+            protect(profile.filePath(name));
+    }
 }
 
 void ProfileBackup::create(const QString &backup_path, const QString &database_path, const QString &settings_path) {
@@ -658,6 +680,11 @@ profile_manifest ProfileBackup::inspect(const QString &path) {
 
 QString ProfileBackup::restore(const QString &path, const QString &database_path, const QString &settings_path,
                                const QByteArray &expected_fingerprint) {
+    return restore(path, database_path, settings_path, expected_fingerprint, {});
+}
+
+QString ProfileBackup::restore(const QString &path, const QString &database_path, const QString &settings_path,
+                               const QByteArray &expected_fingerprint, const std::function<bool(QSaveFile &)> &commit) {
     const auto database = absolute_path(database_path);
     const auto settings = absolute_path(settings_path);
     validate_destinations(database, settings);
@@ -760,8 +787,8 @@ QString ProfileBackup::restore(const QString &path, const QString &database_path
         journal_written = true;
         for (const auto *suffix : {"-wal", "-shm", "-journal"})
             remove_file(database + QLatin1String(suffix));
-        copy_file(staged_database, database);
-        copy_file(staged_settings, settings);
+        copy_file(staged_database, database, commit);
+        copy_file(staged_settings, settings, commit);
         journal.insert("state", "committed");
         write_json(journal_path(database), journal);
         journal_written = false;
@@ -771,7 +798,7 @@ QString ProfileBackup::restore(const QString &path, const QString &database_path
         QString rollback_error;
         if (journal_written) {
             try {
-                rollback_files(database, recovery_path, files);
+                rollback_files(database, recovery_path, files, commit);
                 remove_file(journal_path(database));
             } catch (const std::exception &rollback) {
                 rollback_error = QString::fromUtf8(rollback.what());

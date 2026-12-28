@@ -27,6 +27,7 @@
 #include "DesktopService.h"
 #include "NotificationBanner.h"
 #include "PluginManager.h"
+#include "ProfileSettings.h"
 #include "UiHelpers.h"
 
 namespace ai = foradeck::ai;
@@ -273,11 +274,10 @@ public:
                 scheduleDelayedItemsLayout();
         });
         const auto permissions = AiService::permission_labels();
-        const QSet<QString> cloud_permissions{"apps.read",         "apps.add",       "apps.edit",
-                                              "tags.read",         "tags.edit",      "filters.edit",
-                                              "targets.edit",      "launch",         "launch.arguments",
-                                              "workspaces.edit",   "scenarios.edit", "automation.edit",
-                                              "automation.invoke", "reports",        "usage"};
+        const QSet<QString> cloud_permissions{
+            "apps.read",    "apps.add", "apps.edit",        "tags.read",       "tags.edit",       "filters.edit",
+            "targets.edit", "launch",   "launch.arguments", "workspaces.edit", "automation.edit", "automation.invoke",
+            "reports",      "usage"};
         for (const auto &[key, text] : permissions) {
             auto *entry = new QTreeWidgetItem(this, {text});
             entry->setData(0, Qt::UserRole, key);
@@ -372,7 +372,7 @@ QList<QPair<QString, QString>> AiService::permission_labels() {
             {"files.edit", AiService::tr("Save files and edit their details")},
             {"files.remove", AiService::tr("Remove saved file entries")},
             {"files.open", AiService::tr("Open files and folders")},
-            {"usage", AiService::tr("Read current CPU and memory usage")},
+            {"usage", AiService::tr("Read current CPU and memory usage and process count")},
             {"processes", AiService::tr("View running apps and their windows")},
             {"titles", AiService::tr("Read window titles and control labels")},
             {"history", AiService::tr("Read recent usage history")},
@@ -432,7 +432,8 @@ QWidget *AiService::dialog(const ui_context &context, QWidget *parent) {
     const bool local = settings->value("ai/binding").toString() == binding;
     auto *master = new QCheckBox(tr("Enable AI"));
     master->setObjectName("ai_enabled");
-    master->setChecked(local && settings->value("ai/enabled").toBool());
+    master->setChecked(local && !settings->property(ai::disable_pending).toBool() &&
+                       settings->value("ai/enabled").toBool());
     master->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
     auto *apply = button(tr("Apply AI settings"), "primary");
     apply->setObjectName("ai_apply");
@@ -566,6 +567,8 @@ QWidget *AiService::dialog(const ui_context &context, QWidget *parent) {
     connection->addWidget(label(tr("Copy the settings into your assistant’s MCP connections. Confirm the connection in "
                                    "Fora.Deck only if you started it.")));
     auto *copy = button(tr("Copy connection settings"), nullptr, "copy");
+    copy->setIcon(
+        appearance::icon("copy", copy->palette().color(QPalette::PlaceholderText), appearance::icon_state::builtin));
     copy->setObjectName("ai_copy_connection");
     auto *show_parameters = button(tr("Show launch options"), "quiet");
     show_parameters->setCheckable(true);
@@ -762,13 +765,34 @@ QWidget *AiService::dialog(const ui_context &context, QWidget *parent) {
     payload->setReadOnly(true);
     payload->setAccessibleName(tr("Last request without your key"));
     auto *show_payload = button(tr("Show what was sent"), "quiet");
+    show_payload->setObjectName("ai_show_payload");
     show_payload->setCheckable(true);
     log->addWidget(show_payload, 0, Qt::AlignLeft);
     log->addWidget(payload);
     for (auto *editor : {names, prompt, activity, payload})
         editor->setProperty("rounded_surface", true);
     payload->hide();
-    connect(show_payload, &QPushButton::toggled, payload, &QWidget::setVisible);
+    const auto refresh_payload = [=] {
+        const bool available = cloud->has_payload();
+        show_payload->setVisible(available);
+        if (!available)
+            show_payload->setChecked(false);
+        const bool visible =
+            master->isChecked() && show_payload->isChecked() && pages->currentIndex() == pages->count() - 1;
+        if (!visible) {
+            if (!payload->document()->isEmpty())
+                payload->clear();
+            payload->setProperty("payload_revision", {});
+        } else if (payload->property("payload_revision") != QVariant::fromValue(cloud->payload_revision())) {
+            payload->setPlainText(cloud->last_payload());
+            payload->setProperty("payload_revision", QVariant::fromValue(cloud->payload_revision()));
+        }
+        payload->setVisible(visible);
+    };
+    connect(show_payload, &QPushButton::toggled, payload, refresh_payload);
+    connect(pages, &QStackedWidget::currentChanged, payload, refresh_payload);
+    connect(cloud, &AiCloud::changed, payload, refresh_payload);
+    connect(master, &QCheckBox::toggled, payload, refresh_payload);
     connect(tabs, &QTabBar::currentChanged, pages, &QStackedWidget::setCurrentIndex);
     const auto values = [=] {
         const auto name = vendor->currentData().toString();
@@ -808,8 +832,10 @@ QWidget *AiService::dialog(const ui_context &context, QWidget *parent) {
         const bool valid_model = ai::valid_model(model->text().trimmed());
         const auto valid = !direct->isChecked() || valid_model;
         const bool available = !service->profile_busy() && !service->restart_required() && !cloud->busy();
-        apply->setVisible(enabled && dirty && !cloud->busy());
-        apply->setEnabled(dirty && valid && available);
+        const auto retry = !enabled && settings->property(ai::disable_pending).toBool();
+        apply->setText(retry ? tr("Retry") : tr("Apply AI settings"));
+        apply->setVisible(retry || (enabled && dirty && !cloud->busy()));
+        apply->setEnabled((retry || (dirty && valid)) && available);
         const bool direct_ready =
             !dirty && valid && direct->isChecked() && enabled && available && key->text().isEmpty();
         send->setEnabled(direct_ready);
@@ -824,7 +850,9 @@ QWidget *AiService::dialog(const ui_context &context, QWidget *parent) {
         model->setEnabled(!cloud->busy());
         task->setEnabled(!cloud->busy());
         destination->setText(valid_model ? vendor->currentText() + " · " + model->text().trimmed() : QString{});
-        if (cloud->busy()) {
+        if (retry)
+            notice->setText(tr("AI is off for this session. Retry saving to keep it off after a restart."));
+        else if (cloud->busy()) {
             banner->dismiss();
             notice->setText(cloud->summary());
         } else if (service->restart_required() || service->profile_busy())
@@ -841,10 +869,7 @@ QWidget *AiService::dialog(const ui_context &context, QWidget *parent) {
             notice->clear();
         const auto address = ai_service->endpoint();
         copy->setEnabled(!address.isEmpty() && !dirty);
-        show_payload->setVisible(!cloud->last_payload().isEmpty());
-        if (cloud->last_payload().isEmpty())
-            show_payload->setChecked(false);
-        notice->setVisible(enabled && !notice->text().isEmpty());
+        notice->setVisible((enabled || retry) && !notice->text().isEmpty());
         if (address != endpoint->property("connection").toString()) {
             endpoint->setProperty("connection", address);
             endpoint->setText(address.isEmpty() ? QString{} : "--mcp --connect " + address);
@@ -856,8 +881,6 @@ QWidget *AiService::dialog(const ui_context &context, QWidget *parent) {
         const auto history = ai_service->activity().join("\n\n");
         if (activity->toPlainText() != history)
             activity->setPlainText(history);
-        if (payload->toPlainText() != cloud->last_payload())
-            payload->setPlainText(cloud->last_payload());
     };
     const auto show_selection = [=] {
         const auto kind = task->currentData().toString();
@@ -903,15 +926,22 @@ QWidget *AiService::dialog(const ui_context &context, QWidget *parent) {
             show_selection();
     });
     connect(service, &DesktopService::catalog_changed, page, show_selection);
+    const auto disable = [=] {
+        // Keep the session closed even if the shared settings cache rolls back to an enabled profile.
+        settings->setProperty(ai::disable_pending, true);
+        original->insert("ai/enabled", false);
+        ai_service->reload();
+        const auto saved = profile_settings::apply_changes(*settings, {{"ai/enabled", false}});
+        settings->setProperty(ai::disable_pending, !saved);
+        refresh();
+        return saved;
+    };
     connect(master, &QCheckBox::toggled, page, [=](bool enabled) {
         banner->dismiss();
-        if (!enabled && settings->value("ai/enabled").toBool()) {
-            settings->setValue("ai/enabled", false);
-            settings->sync();
-            ai_service->reload();
-            original->insert("ai/enabled", false);
-        }
-        refresh();
+        if (!enabled && (settings->value("ai/enabled").toBool() || settings->property(ai::disable_pending).toBool()))
+            disable();
+        else
+            refresh();
         fit(enabled);
     });
     for (auto *box : {external, direct, failure, cpu, scan})
@@ -926,17 +956,23 @@ QWidget *AiService::dialog(const ui_context &context, QWidget *parent) {
     connect(ai_service, &AiService::changed, page, refresh);
     connect(cloud, &AiCloud::changed, page, refresh);
     connect(apply, &QPushButton::clicked, page, [=] {
+        if (!master->isChecked()) {
+            if (disable())
+                banner->show_message(tr("AI settings applied."));
+            return;
+        }
         const auto data = values();
-        for (auto it = data.cbegin(); it != data.cend(); ++it)
-            settings->setValue(it.key(), it.value());
-        settings->sync();
-        if (settings->status() != QSettings::NoError) {
-            settings->setValue("ai/enabled", false);
-            master->setChecked(false);
-            ai_service->reload();
+        if (!profile_settings::apply_changes(*settings, data)) {
+            {
+                const QSignalBlocker blocked(master);
+                master->setChecked(false);
+            }
+            disable();
+            fit(false);
             banner->show_message(tr("Settings could not be saved. AI has been turned off."));
             return;
         }
+        settings->setProperty(ai::disable_pending, false);
         *original = data;
         ai_service->reload();
         refresh();
@@ -950,6 +986,7 @@ QWidget *AiService::dialog(const ui_context &context, QWidget *parent) {
     for (auto *button : window->findChildren<QPushButton *>())
         button->setAutoDefault(false);
     show_selection();
+    refresh_payload();
     refresh();
     fit(master->isChecked());
     if (master->isChecked() && direct->isChecked())

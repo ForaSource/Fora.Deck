@@ -431,6 +431,37 @@ void foradeck::validate_profile(sqlite3 *const connection) {
     validate_columns(connection, version);
 }
 
+void foradeck::prune_unused_launch_data(sqlite3 *const connection) {
+    // Opening a clean profile should not require a write lock.
+    {
+        SqliteStatement unused(connection, R"(
+            SELECT 1 FROM launch_configuration c
+                WHERE NOT EXISTS (SELECT 1 FROM applications WHERE configuration_id=c.id)
+            UNION ALL
+            SELECT 1 FROM launch_target t
+                WHERE NOT EXISTS (SELECT 1 FROM launch_configuration WHERE target_id=t.id)
+            LIMIT 1;
+        )");
+        if (!unused.next())
+            return;
+    }
+    // Recheck the references under the write lock. Sources cascade with the last unused configuration.
+    sqlite_execute(connection, "SAVEPOINT prune_launch_data;");
+    try {
+        sqlite_execute(connection, R"(
+            DELETE FROM launch_configuration
+                WHERE NOT EXISTS (SELECT 1 FROM applications WHERE configuration_id=launch_configuration.id);
+            DELETE FROM launch_target
+                WHERE NOT EXISTS (SELECT 1 FROM launch_configuration WHERE target_id=launch_target.id);
+            RELEASE prune_launch_data;
+        )");
+    } catch (...) {
+        sqlite3_exec(connection, "ROLLBACK TO prune_launch_data; RELEASE prune_launch_data;", nullptr, nullptr,
+                     nullptr);
+        throw;
+    }
+}
+
 void foradeck::backup_database(sqlite3 *const connection, const std::filesystem::path &destination) {
     if (std::filesystem::exists(destination))
         throw std::runtime_error("Backup destination already exists");
@@ -455,6 +486,11 @@ void foradeck::backup_database(sqlite3 *const connection, const std::filesystem:
             const auto finished = sqlite3_backup_finish(backup);
             if (copied != SQLITE_DONE || finished != SQLITE_OK)
                 throw std::runtime_error("Cannot finish profile backup");
+            // Pre-migration backups must retain the original schema and all of its rows.
+            if (read_schema_version(output.get()) == profile_schema_version) {
+                sqlite_execute(output.get(), "PRAGMA foreign_keys=ON;");
+                prune_unused_launch_data(output.get());
+            }
             check_integrity(output.get());
         }
         std::filesystem::rename(partial, destination);

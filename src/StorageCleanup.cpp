@@ -22,6 +22,33 @@
 #endif
 
 namespace storage_cleanup {
+bool detail::installer_executable(const QString &name) {
+    static const QRegularExpression remove(R"(un[-_ .]*ins(?:t(?:all)?)?|un[-_ .]*setup|remove|деинстал|удален|удалён)",
+                                           QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression setup(
+        R"((?:^|[^\p{L}]|(?<=\p{Ll})(?=\p{Lu}))(?i:setup|installer|install|установщик|установка)(?=[^\p{L}]|$))",
+        QRegularExpression::UseUnicodePropertiesOption);
+    return !remove.match(name).hasMatch() && setup.match(name).hasMatch();
+}
+
+bool detail::different_volume(const archive::folder &saved, const archive::folder &measured) {
+    if (!saved.valid() || !measured.valid() || saved.volume == measured.volume)
+        return false;
+#ifdef Q_OS_LINUX
+    // A boot change or the appearance of a UUID can give the same filesystem a new ID.
+    // Compare session IDs only within one boot, and never rely on a device name alone.
+    if (archive::supports_reminders(saved) && archive::supports_reminders(measured))
+        return saved.volume.section(':', 1, 1).compare(measured.volume.section(':', 1, 1), Qt::CaseInsensitive) != 0;
+    const auto a = saved.volume.split(':');
+    const auto b = measured.volume.split(':');
+    return a.size() == 5 && b.size() == 5 && a[0] == "session" && b[0] == "session" && !a[1].isEmpty() &&
+           a[1] == b[1] && !a[2].isEmpty() && !b[2].isEmpty() && a[2] != b[2] && !a[3].isEmpty() && !b[3].isEmpty() &&
+           a[3] != b[3];
+#else
+    return true;
+#endif
+}
+
 #ifdef Q_OS_LINUX
 bool detail::user_media_root(const QString &account, const QString &mount, const QString &reference,
                              const QByteArray &subvolume) {
@@ -45,6 +72,30 @@ bool inside(const QString &folder, const QString &path) {
     const auto key = normalized_path(folder);
     return normalized_path(path).startsWith(key.endsWith('/') ? key : key + '/');
 }
+}
+
+issue detail::copy_location(const review &list, const item &row, const QString &reference_mount,
+                            const QString &file_mount, archive::placement drives) {
+    const auto &root = list.root;
+    const auto &reference = list.rules.reference;
+    if (!inside(root.path, row.file.path) || !inside(reference.path, row.archived.path) ||
+        inside(reference.path, row.file.path))
+        return issue::outside_archive;
+    if (!archive::storage::separate(root, reference)) {
+        // A whole-drive survey may have stopped at /media/disk or an ancestor such as /run.
+        // The archive and the selected copy must still be on that excluded branch.
+        if (!root.valid() || !reference.valid() || root.identity == reference.identity ||
+            root.volume == reference.volume || !inside(root.path, reference_mount) || reference_mount != file_mount ||
+            (reference_mount != reference.path && !inside(reference_mount, reference.path)) ||
+            !std::ranges::any_of(list.excluded_mounts, [&](const QString &mount) {
+                return inside(root.path, mount) && (mount == reference_mount || inside(mount, reference_mount));
+            }))
+            return issue::outside_archive;
+    }
+    return drives == archive::placement::different_drives ? issue::none : issue::unconfirmed_drives;
+}
+
+namespace {
 
 bool settings_current(const protections &rules, QVariantMap &locations) {
     if (rules.settings_file.isEmpty())
@@ -88,7 +139,7 @@ issue check_protections(const review &list, QHash<QString, QByteArray> &ids, con
     // A rename keeps the protected data on the same filesystem but invalidates a
     // path-only exclusion. A replacement at the old path must not silently take over.
     const auto &reference = rules.reference;
-    if (reference.valid() && reference.volume == list.root.volume && !archive::available(reference))
+    if (reference.valid() && !detail::different_volume(reference, list.root) && !archive::available(reference))
         return issue::protected_location;
     for (const auto &path : rules.exclusions) {
         if (job.stopped())
@@ -96,12 +147,13 @@ issue check_protections(const review &list, QHash<QString, QByteArray> &ids, con
         const auto key = normalized_path(path);
         const auto saved = locations.value(key).toMap();
         if (!saved.isEmpty()) {
-            const auto volume = saved.value("volume").toString();
-            if (!volume.isEmpty() && volume != list.root.volume)
+            const archive::folder binding{path, saved.value("volume").toString(), saved.value("identity").toByteArray(),
+                                          saved.value("created").toLongLong()};
+            if (detail::different_volume(binding, list.root))
                 continue;
             const auto now = inspect_space(path, true);
-            if (!now.revision.valid() || now.revision.identity != saved.value("identity").toByteArray() ||
-                now.created != saved.value("created").toLongLong() || FileManager::content_volume(path) != volume)
+            if (!binding.valid() || !now.revision.valid() || now.revision.identity != binding.identity ||
+                now.created != binding.created_ns || FileManager::content_volume(path) != binding.volume)
                 return issue::protected_location;
             ids.insert(key, now.revision.identity);
         } else if ((!reference.valid() || key != normalized_path(reference.path)) && QDir::isAbsolutePath(key) &&
@@ -335,9 +387,9 @@ std::optional<reasons> classify(const archive::folder &root, const storage_surve
     if (sensitive(file.path, suffix))
         return {};
     static const QSet<QString> installers{"msi", "msix", "appx", "msixbundle", "deb", "rpm", "dmg", "pkg", "apk"};
-    static const QRegularExpression setup("setup|install|установ", QRegularExpression::CaseInsensitiveOption);
     static const QSet<QString> office_macros{"docm", "dotm", "xlsm", "xltm", "pptm", "ppsm"};
-    const bool installer = installers.contains(suffix) || (suffix == "exe" && setup.match(info.fileName()).hasMatch());
+    const bool installer =
+        installers.contains(suffix) || (suffix == "exe" && detail::installer_executable(info.fileName()));
     if (suffix == "exe" && !installer)
         return {};
     reasons why{inside(rules.downloads, file.path), installer, file.allocated >= large_bytes,
@@ -370,9 +422,13 @@ issue validate_copy(const item &row, const review &list, const archive::control 
     const auto &source = row.file;
     if (!peer.verified())
         return row.why.needs_copy ? issue::needs_copy : issue::none;
-    if (!ordinary_name(reference.path, peer.path, purpose::archive_read) ||
-        !archive::storage::separate(list.root, reference))
+    if (!ordinary_name(reference.path, peer.path, purpose::archive_read))
         return issue::outside_archive;
+    const auto location = [&] {
+        return detail::copy_location(list, row, QStorageInfo(reference.path).rootPath(),
+                                     QStorageInfo(peer.path).rootPath(),
+                                     archive::drive_placement(source.path, peer.path));
+    };
     const auto safe = [&]() {
         const auto checked = inspect_space(peer.path, false);
         return archive::available(reference) && checked.links == 1 && checked.revision == peer.revision &&
@@ -381,15 +437,13 @@ issue validate_copy(const item &row, const review &list, const archive::control 
     };
     if (!safe())
         return issue::stale;
-    if (archive::drive_placement(source.path, peer.path) != archive::placement::different_drives)
-        return issue::unconfirmed_drives;
+    if (const auto error = location(); error != issue::none)
+        return error;
     if (!read)
         return issue::none;
     if (!archive::storage::identical(source.path, source.revision, peer.path, peer.revision, job))
         return job.stopped() ? issue::cancelled : issue::different_contents;
-    return safe() && archive::drive_placement(source.path, peer.path) == archive::placement::different_drives
-               ? issue::none
-               : issue::stale;
+    return safe() && location() == issue::none ? issue::none : issue::stale;
 }
 
 issue valid_group(const review &list, const protections &current, const archive::control &job) {
@@ -442,6 +496,7 @@ bool system_trash(const item &row);
 review inspect(const storage_survey::snapshot &measurement, const protections &rules, const archive::control &job) {
     review list{measurement.root, measurement.measured, rules, {}};
     list.root_created = measurement.root_created;
+    list.excluded_mounts = measurement.excluded_mounts;
     if (!measurement.ready() || !storage_survey::current_scope(list.root, list.root_created)) {
         list.error = issue::unavailable;
         return list;
@@ -523,6 +578,7 @@ selection prepare(const review &list, const QSet<int> &rows, const protections &
     auto &approved = result.approved;
     approved.root_created = list.root_created;
     approved.exclusion_ids = list.exclusion_ids;
+    approved.excluded_mounts = list.excluded_mounts;
     approved.error = valid_group(list, current, job);
     if (approved.error != issue::none)
         return result;

@@ -9,6 +9,7 @@
 class QSettings;
 
 namespace foradeck::ai {
+inline constexpr auto disable_pending = "aiDisablePending";
 enum class channel { mcp, cloud };
 
 struct policy {

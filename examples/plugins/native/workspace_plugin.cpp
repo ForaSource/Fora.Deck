@@ -1,4 +1,5 @@
 #include <QJsonArray>
+#include <QRegularExpression>
 
 #include "foradeck/plugin_v1.h"
 
@@ -32,16 +33,31 @@ private:
     PluginHost::Unsubscribe workspace_subscription;
     PluginHost::Unsubscribe panel_subscription;
 
+    static QString workspace_label(QString name) {
+        static const QRegularExpression controls(R"([\p{Cc}\p{Cf}\p{Zl}\p{Zp}])");
+        name.remove(controls);
+        return name.trimmed().isEmpty() ? QStringLiteral("Workspace") : name;
+    }
+
+    PluginHost::Reply publish(QJsonArray rows) {
+        rows.append(QJsonObject{{"type", "button"}, {"id", "refresh"}, {"text", "Refresh"}});
+        return host->ui().panels().publish({{"title", "Workspaces"}, {"elements", rows}});
+    }
+
     void refresh() {
         host->workspaces().list({{"limit", 20}}).then(this, [this](const QJsonObject &reply) {
             if (!host)
                 return;
             QJsonArray rows;
             const auto items = reply.value("result").toObject().value("items").toArray();
-            for (const auto &item : items)
-                rows.append(QJsonObject{{"type", "label"}, {"text", item.toObject().value("name")}});
-            rows.append(QJsonObject{{"type", "button"}, {"id", "refresh"}, {"text", "Refresh"}});
-            host->ui().panels().publish({{"title", "Workspaces"}, {"elements", rows}});
+            for (const auto &item : items) {
+                const auto label = workspace_label(item.toObject().value("name").toString());
+                rows.append(QJsonObject{{"type", "label"}, {"text", label}});
+            }
+            publish(rows).then(this, [this](const QJsonObject &result) {
+                if (host && result.contains("error"))
+                    publish({QJsonObject{{"type", "label"}, {"text", "Could not display the workspace list."}}});
+            });
         });
     }
 };

@@ -132,6 +132,23 @@ private slots:
         QCOMPARE(missing_prefix.size(), 1);
         QCOMPARE(missing_prefix.front().type, search_entry::kind::open_folder);
         QVERIFY(search_results::directory_entries(temporary.path(), generation, 0).isEmpty());
+        int batches = 0;
+        qsizetype requested = 0;
+        bool stopped = false;
+        const auto read_dates = [&](const QStringList &paths, const std::function<bool()> &cancelled) {
+            ++batches;
+            requested += paths.size();
+            generation->store(2);
+            stopped = cancelled();
+            return QHash<QString, qint64>{};
+        };
+        QVERIFY(search_results::directory_entries(temporary.path(), generation, 1, {}, {}, false, {}, {}, false, {}, 0,
+                                                  read_dates)
+                    .isEmpty());
+        QCOMPARE(batches, 1);
+        QVERIFY(requested > 0 && requested < search_results::scan_limit);
+        QVERIFY(stopped);
+        generation->store(1);
         auto worker = std::async(std::launch::async,
                                  [&] { return search_results::directory_entries(temporary.path(), generation, 1); });
         generation->store(2);
@@ -142,6 +159,7 @@ private slots:
     }
     void unavailable() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         auto generation = std::make_shared<std::atomic<quint64>>(1);
         auto result = search_results::directory_entries(temporary.filePath("missing/"), generation, 1);
         QCOMPARE(result.size(), 1);

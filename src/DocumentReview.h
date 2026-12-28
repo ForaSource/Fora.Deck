@@ -59,6 +59,7 @@ struct copy_evidence {
     archive::revision other;
     archive::placement drives = archive::placement::unknown;
     QDateTime checked;
+    bool partial = false;
 };
 struct reviewed_document {
     file_match file;

@@ -20,6 +20,15 @@ public:
         qint64 last_start_ms = 0;
         bool operator==(const counts &) const = default;
     };
+    class Catalog {
+        friend class ActivityHistory;
+        QByteArray salt;
+        QHash<QString, QString> keys;
+        QHash<QString, QString> aliases;
+
+    public:
+        QString add(const QString &executable);
+    };
 
     ActivityHistory(const QString &settings_file, const QString &library_file);
     ~ActivityHistory();
@@ -36,10 +45,15 @@ public:
     bool set_mode(mode value);
     bool set_excluded(const QString &executable, bool exclude);
     bool clear();
+    // The catalog owns its inputs so resolving shortcuts can outlive a profile switch.
+    Catalog prepare_catalog() const;
+    void apply_catalog(Catalog catalog);
+    static QString library_binding(const QString &path);
     // Returns the executable identities in input order so the UI can group aliases.
     QStringList set_catalog(const QStringList &executables);
     void suspend();
     void append(const Heartbeat::system_sample &sample, qint64 timestamp_ms, qint64 elapsed_ms);
+    void append(const Heartbeat::system_sample &sample, qint64 timestamp_ms, qint64 elapsed_ms, const QString &binding);
 
 private:
     class State;

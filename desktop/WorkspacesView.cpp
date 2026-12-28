@@ -24,6 +24,7 @@
 #include <QPointer>
 #include <QProgressBar>
 #include <QScopedValueRollback>
+#include <QScopeGuard>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStackedWidget>
@@ -34,6 +35,7 @@
 #include <QTreeView>
 #include <QTreeWidget>
 #include <QUrl>
+#include <stop_token>
 
 #include "browser_import.h"
 #include "DesktopService.h"
@@ -1017,6 +1019,7 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
                     workspace_capture_review *review = nullptr, const qint64 focus_item = 0,
                     const bool begin_recording = false, library_icon_style *draft_icon = nullptr) {
     const bool from_capture = review != nullptr;
+    const auto original = record.id ? std::optional{record} : std::nullopt;
     QDialog dialog(parent);
     dialog.setObjectName("workspace_editor");
     dialog.setWindowTitle(record.id ? QCoreApplication::translate("Workspaces", "Edit workspace")
@@ -1110,8 +1113,11 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     tools->addWidget(up);
     tools->addWidget(down);
     layout->addWidget(actions);
-    outer->addWidget(workspace_panel(form), 1);
+    auto *panel = workspace_panel(form);
+    outer->addWidget(panel, 1);
     auto *error = label({}, "muted");
+    error->setObjectName("workspace_editor_error");
+    error->setTextFormat(Qt::PlainText);
     error->hide();
     outer->addWidget(error);
     auto *save = button(QCoreApplication::translate("Workspaces", "Save workspace"), "primary", "save");
@@ -1200,7 +1206,7 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
             fill(static_cast<int>(record.items.size() - 1));
         }
     });
-    QObject::connect(record_actions, &QPushButton::clicked, &dialog, [&] {
+    const auto record_client = [&](workspace_record &draft) {
         const auto add = [&](QWidget *owner, const workspace_item_kind kind, const bool browser) {
             if (browser)
                 return edit_browser_set(service, context, owner, {});
@@ -1208,12 +1214,16 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
             initial.kind = kind;
             return edit_item(service, context, owner, initial, false);
         };
-        if (record_workspace_actions(service, context, &dialog, record, add)) {
-            if (review)
-                while (review->origins.size() < record.items.size())
-                    review->origins.append(-1);
+        if (!record_workspace_actions(service, context, &dialog, draft, add))
+            return false;
+        if (review)
+            while (review->origins.size() < draft.items.size())
+                review->origins.append(-1);
+        return true;
+    };
+    QObject::connect(record_actions, &QPushButton::clicked, &dialog, [&] {
+        if (record_client(record))
             fill(0);
-        }
     });
     auto &runs = service.workspace_runs();
     const auto show_trial = [&] {
@@ -1269,7 +1279,23 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
             if (auto item = record.items[index].browser_set
                                 ? edit_browser_set(service, context, &dialog, record.items[index])
                                 : edit_item(service, context, &dialog, record.items[index], true)) {
-                record.items[index] = std::move(*item);
+                const auto *app = service.model.find(item->application_id);
+                if (item->condition && !item->condition->manual &&
+                    (item->application_id != record.items[index].application_id || !app ||
+                     workspace_application_key(workspace_executable(*app)) != item->condition->application_key)) {
+                    // Closing the recorder must leave the previous client and all of its dependencies intact.
+                    const auto timeout = item->condition->timeout_seconds;
+                    auto &rule = item->condition.emplace();
+                    rule.manual = false;
+                    rule.timeout_seconds = timeout;
+                    auto draft = record;
+                    draft.items[index] = std::move(*item);
+                    if (!record_client(draft))
+                        return;
+                    record = std::move(draft);
+                } else {
+                    record.items[index] = std::move(*item);
+                }
                 fill(index);
             }
     };
@@ -1313,7 +1339,34 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
             (record.name.isEmpty() ? static_cast<QWidget *>(name) : items)->setFocus();
             return;
         }
-        save_request = service.save_workspace(record);
+        auto expected = original;
+        if (original) {
+            const auto &workspaces = service.catalog().workspaces;
+            const auto current = std::ranges::find(workspaces, original->id, &workspace_record::id);
+            if (current == workspaces.cend()) {
+                error->setText(QCoreApplication::translate("Workspaces", "The workspace was removed."));
+                error->show();
+                return;
+            }
+            if (current->items != original->items ||
+                (current->name != original->name && record.name != current->name)) {
+                QStringList conflicts;
+                if (current->name != original->name)
+                    conflicts << QCoreApplication::translate("Workspaces",
+                                                             "The workspace was renamed from “%1” to “%2”.")
+                                     .arg(original->name, current->name);
+                if (current->items != original->items)
+                    conflicts << QCoreApplication::translate("Workspaces", "The resource list has changed.");
+                else
+                    conflicts << QCoreApplication::translate("Workspaces",
+                                                             "Use the new name to save your changes to the resources.");
+                error->setText(conflicts.join(' '));
+                error->show();
+                return;
+            }
+            expected = *current;
+        }
+        save_request = service.save_workspace(record, std::move(expected));
         if (save_request) {
             buttons->setEnabled(false);
             name->setEnabled(false);
@@ -1350,7 +1403,7 @@ bool edit_workspace(DesktopService &service, const ui_context &context, QWidget 
     if (auto *presentation = service.findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
         presentation->apply_region(
             "editors", &dialog,
-            {{"body", layout->itemAt(layout->indexOf(contents))}, {"actions", outer->itemAt(outer->indexOf(buttons))}});
+            {{"body", outer->itemAt(outer->indexOf(panel))}, {"actions", outer->itemAt(outer->indexOf(buttons))}});
     if (begin_recording)
         QTimer::singleShot(0, record_actions, &QPushButton::click);
     const auto accepted = dialog.exec() == QDialog::Accepted;
@@ -1909,6 +1962,8 @@ void show_workspace_capture(DesktopService &service, const ui_context &context, 
         fetching_live = false;
     }
 #endif
+    std::stop_source saved_stop;
+    const auto stop_reading = qScopeGuard([&] { saved_stop.request_stop(); });
     if (fetching_saved) {
         auto *watcher = new QFutureWatcher<QVector<browser_capture_window>>(&dialog);
         QObject::connect(watcher, &QFutureWatcherBase::finished, &dialog, [&, watcher] {
@@ -1916,10 +1971,13 @@ void show_workspace_capture(DesktopService &service, const ui_context &context, 
             snapshots.append(watcher->result());
             update_branches({});
         });
-        watcher->setFuture(QtConcurrent::run([browsers] {
+        watcher->setFuture(QtConcurrent::run([browsers, stop = saved_stop.get_token()] {
             QVector<browser_capture_window> result;
-            for (const auto &browser : browsers)
-                result.append(foradeck::saved_browser_windows(browser));
+            for (const auto &browser : browsers) {
+                if (stop.stop_requested())
+                    break;
+                result.append(foradeck::saved_browser_windows(browser, {}, stop));
+            }
             return result;
         }));
     }
@@ -2446,13 +2504,9 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
             return;
         }
         // A browser set asks for a fresh launch. Reuse only a unique window, revalidated at dispatch.
-        for (const auto &choice : runs->window_choices()) {
-            const bool unique = choice.windows.size() == 1 && !choice.windows.front().isEmpty();
-            const auto target = choice.browser && choice.allow_fresh ? 1 : unique ? 2 : 0;
-            if (!runs->choose_window(id, choice.step, target)) {
-                runs->cancel();
-                return;
-            }
+        if (!runs->choose_windows_automatically(id)) {
+            runs->cancel();
+            return;
         }
         if (runs->start(id))
             cancel->setFocus();

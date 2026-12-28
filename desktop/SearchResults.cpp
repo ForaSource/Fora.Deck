@@ -20,6 +20,7 @@
 #include <QUrl>
 
 #include "appearance.h"
+#include "ContentModels.h"
 #include "ContentVideo.h"
 #include "ContentWorker.h"
 #include "DesktopService.h"
@@ -695,10 +696,16 @@ void SearchResults::set_quick_target(file_search_target target) {
 }
 
 void SearchResults::apply_quick_mode() {
-    // An image chosen in the combined overlay needs the file workspace even if Applications was active.
-    if (!compact || (!service.active_collection() && !has_sample()))
+    if (!compact)
         return;
-    const auto files = files_enabled;
+    const auto row = currentIndex().row();
+    const auto type =
+        row >= 0 && row < results->entries.size() ? results->entries[row].type : search_entry::kind::message;
+    const bool application = mixed && type == search_entry::kind::application;
+    const bool file = mixed && (type == search_entry::kind::file || type == search_entry::kind::working_file);
+    if (!service.active_collection() && !has_sample() && !file && !application)
+        return;
+    const auto files = files_enabled && !application;
     const auto target = mixed ? file_search_target::everywhere : file_target();
     // Cancel overlay work before handing the query to the library's shared file worker.
     set_search_active(false);
@@ -738,8 +745,8 @@ void SearchResults::find_similar(const QString &path, bool external) {
     const QFileInfo original(key);
     if (!ContentWorker::supports_image(original.suffix().toLower()) || !original.isFile())
         return;
-    set_file_query(query_without_sample(),
-                   {key, original.size(), original.lastModified().toMSecsSinceEpoch(), external});
+    set_file_query(query_without_sample(), {key, original.size(), original.lastModified().toMSecsSinceEpoch(), external,
+                                            FileManager::file_revision(key)});
 }
 
 void SearchResults::set_file_query(const QString &text, const image_sample &image) {
@@ -749,12 +756,13 @@ void SearchResults::set_file_query(const QString &text, const image_sample &imag
         // Check the version picked in quick search before requesting a thumbnail in the library.
         if (sample_action && files_enabled && service.files->content_available() && area.features.photos &&
             (image.external || area.allows(image.path)) && original.isFile() && original.size() == image.size &&
-            original.lastModified().toMSecsSinceEpoch() == image.modified) {
+            original.lastModified().toMSecsSinceEpoch() == image.modified && image.revision &&
+            FileManager::file_revision(image.path) == image.revision) {
             if (file_workspace)
                 service.leave_collection();
             previous_text = text;
             sample = image;
-            sample_action->setIcon(service.model.file_icon(sample.path, sample.modified, sample.size));
+            sample_action->setIcon(service.model.file_icon(sample.path, sample.modified, sample.size, sample.revision));
             sample_action->setText(QCoreApplication::translate("Fora.Deck", "Remove sample image"));
             input.clear();
             emit sample_changed();
@@ -823,8 +831,16 @@ QWidget *SearchResults::action_bar(QWidget *parent) {
                (!input.text().contains('#') ||
                 SearchQuery(input.text()).tag_hint(service.files->tag_names()).isEmpty());
     };
+    const auto offer_model = [this] {
+        return has_sample() && (!ContentWorker::available() || !service.files->models()->installed());
+    };
     auto *setup = add("setup_empty_search", QCoreApplication::translate("Fora.Deck", "Connect a folder"),
-                      [this, offer_ocr] { service.setup_file_search(this, offer_ocr()); });
+                      [this, offer_ocr, offer_model] {
+                          if (offer_model())
+                              emit service.smart_search_settings_requested();
+                          else
+                              service.setup_file_search(this, offer_ocr());
+                      });
     auto *clear_recent = add("clear_recent", QCoreApplication::translate("Fora.Deck", "Clear recent"),
                              [this] { service.clear_recent(); });
     auto *inspect =
@@ -848,12 +864,13 @@ QWidget *SearchResults::action_bar(QWidget *parent) {
         const auto entry = selected_file_entry();
         const bool selected = !entry.path.isEmpty() && entry.available && (!details || !details->isVisible());
         const bool empty = files_enabled && !special && rendered_file_query == current_file_query() &&
-                           !input.text().trimmed().isEmpty() && result_count() == 0;
+                           (!input.text().trimmed().isEmpty() || offer_model()) && result_count() == 0;
         const bool recent = showing_recent() && result_count() > 0;
         clear_recent->setVisible(recent);
         if (empty)
-            setup->setText(offer_ocr() ? QCoreApplication::translate("Fora.Deck", "Enable OCR for this folder…")
-                                       : QCoreApplication::translate("Fora.Deck", "Connect a folder"));
+            setup->setText(offer_model() ? QCoreApplication::translate("Fora.Deck", "Smart search")
+                           : offer_ocr() ? QCoreApplication::translate("Fora.Deck", "Enable OCR for this folder…")
+                                         : QCoreApplication::translate("Fora.Deck", "Connect a folder"));
         setup->setVisible(empty);
         inspect->setVisible(selected);
         file->setVisible(selected);
@@ -1178,9 +1195,10 @@ SearchResults::file_query SearchResults::current_file_query() const {
             compact ? QStringList{} : service.tags(),
             !compact && service.section() == "favorites",
             limit,
-            showing_recent() ? file_search_target::recent
-            : mixed          ? file_search_target::everywhere
-                             : file_target(),
+            has_sample()       ? file_search_target::photos
+            : showing_recent() ? file_search_target::recent
+            : mixed            ? file_search_target::everywhere
+                               : file_target(),
             sample,
             compact ? file_collection{} : service.collection_options()};
 }
@@ -1195,8 +1213,12 @@ void SearchResults::update_files() {
         file_matches = std::move(matches);
         update_entries(false);
     };
+    // On a refresh a names-only preview could move Enter and Copy off a selected content match.
+    const file_search_callback preview = rendered_file_query == query && !file_matches.isEmpty()
+                                             ? file_search_callback{}
+                                             : file_search_callback{display};
     service.files->search(query.text, expected, this, display, generation, service.catalog().file_usage, query.tags,
-                          query.favorites_only, query.limit, sort_mode, query.target, display, query.sample,
+                          query.favorites_only, query.limit, sort_mode, query.target, preview, query.sample,
                           query.collection);
 }
 
@@ -1317,24 +1339,18 @@ void SearchResults::update_entries(const bool refine_files) {
 
 void SearchResults::read_path() {
     path_busy = true;
-    active_path = std::move(pending_path);
-    pending_path.clear();
     active_generation = generation->load();
     // Only one disk request is active per field; newer input replaces the pending request.
-    service.files->directory_dates(
-        active_path, this, [this, expected = active_generation](QHash<QString, qint64> dates) {
-            if (expected != generation->load()) {
-                path_busy = false;
-                if (!pending_path.isEmpty())
-                    read_path();
-                return;
-            }
-            path_watcher.setFuture(
-                QtConcurrent::run(search_results::directory_entries, active_path, generation, active_generation,
-                                  service.catalog().file_usage, service.files->saved_path_keys(), true,
-                                  service.files->metadata_values(), compact ? QStringList{} : service.tags(),
-                                  !compact && service.section() == "favorites", dates, sort_mode));
-        });
+    path_watcher.setFuture(QtConcurrent::run(
+        search_results::directory_entries, pending_path, generation, active_generation, service.catalog().file_usage,
+        service.files->saved_path_keys(), true, service.files->metadata_values(),
+        compact ? QStringList{} : service.tags(), !compact && service.section() == "favorites",
+        QHash<QString, qint64>{}, sort_mode, service.files->directory_date_reader()));
+    pending_path.clear();
+}
+
+bool SearchResults::open_path(const QString &path) {
+    return desktop_platform::open_url(QUrl::fromLocalFile(path));
 }
 
 void SearchResults::activate_current() {
@@ -1345,7 +1361,7 @@ void SearchResults::activate_current() {
         return;
     const auto entry = results->entries[row];
     if (entry.type == search_entry::kind::open_folder) {
-        if (desktop_platform::open_url(QUrl::fromLocalFile(entry.path))) {
+        if (open_path(entry.path)) {
             emit application_activated();
         } else
             service.notify(QCoreApplication::translate("Fora.Deck", "Could not open the folder."));
@@ -1363,11 +1379,13 @@ void SearchResults::activate_current() {
         } else if (service.prepare_workspace(entry.workspace_id))
             emit workspace_activated();
     } else if (entry.is_file()) {
+        if (entry.available && !search_preview::confirm_saved_drive(service, entry.path, this))
+            return;
         if (!search_preview::current(service, entry)) {
             update_query();
             return;
         }
-        if (desktop_platform::open_url(QUrl::fromLocalFile(entry.path))) {
+        if (open_path(entry.path)) {
             service.record_file_use(entry.path);
             emit application_activated();
         } else
@@ -1430,7 +1448,8 @@ void SearchResults::show_actions() {
             similar->setObjectName("find_similar");
             connect(similar, &QAction::triggered, this, [this, entry, current] {
                 if (current())
-                    find_similar(entry.path);
+                    set_file_query(query_without_sample(),
+                                   {entry.path, entry.size, entry.modified, false, entry.revision});
             });
         }
         if (!entry.excerpt.isEmpty()) {
@@ -1524,9 +1543,10 @@ void SearchResults::show_actions() {
     launch_action(QCoreApplication::translate("Fora.Deck", "Launch"), Application::launch_mode::launch);
     if (record.new_instance_error.isEmpty() && Application::file_target(record))
         launch_action(QCoreApplication::translate("Fora.Deck", "New instance"), Application::launch_mode::new_instance);
-    if (record.running && Application::file_target(record))
+    if (record.running && !Application::process_path(record).isEmpty() &&
+        desktop_platform::window_activation_supported())
         launch_action(QCoreApplication::translate("Fora.Deck", "Switch to running window"),
-                      Application::launch_mode::activate);
+                      Application::launch_mode::activate_only);
     if (record.running)
         connect(menu->addAction(appearance::icon("stop"), QCoreApplication::translate("Fora.Deck", "Terminate")),
                 &QAction::triggered, this, [this, id] { confirm_application_termination(service, id, window()); });

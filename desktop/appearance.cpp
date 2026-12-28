@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <QAbstractButton>
 #include <QApplication>
 #include <QFocusEvent>
@@ -64,7 +66,9 @@ bool appearance::set_icon_theme(const QJsonObject &icons) {
 
 QIcon appearance::icon(const QString &name, const QColor &requested_color, const icon_state state) {
     QColor color;
-    if (state == icon_state::item_selected)
+    if (state == icon_state::builtin)
+        color = requested_color.isValid() ? requested_color : qApp->palette().color(QPalette::PlaceholderText);
+    else if (state == icon_state::item_selected)
         color = requested_color;
     else if (state == icon_state::navigation_selected)
         color = QColor(icon_theme.value("selectedColor").toString());
@@ -418,7 +422,10 @@ bool appearance::is_dark(const QSettings &settings) {
 }
 
 int appearance::scaled(const QSettings &settings, const int size) {
-    return qRound(size * qBound(100, settings.value("appearance/text_scale", 100).toInt(), 200) / 100.0);
+    const auto scale = qBound(100, settings.value("appearance/text_scale", 100).toInt(), 200);
+    const auto pixels = qRound64(qint64(size) * scale / 100.0);
+    return static_cast<int>(
+        std::clamp<qint64>(pixels, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
 }
 
 void appearance::paint_selection(QPainter &painter, const QRectF &rect, const QPalette &palette, const qreal radius,

@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-from linux_licenses import collect_licenses
+from linux_licenses import collect_licenses, verified_search_libraries
 
 
 def run(arguments, **kwargs):
@@ -66,11 +66,8 @@ def preserve_search_libraries(appdir, config):
     # linuxdeploy scans these private libraries for dependencies and rewrites their RPATH.
     # Preserve the verified binaries for the final AppDir and its license manifest.
     originals = {}
-    for record in config.get("search_libraries", []):
-        library = appdir / record["file"]
-        if (library.is_symlink() or not library.resolve().is_relative_to(appdir.resolve())
-                or sha256(library) != record["sha256"]):
-            raise RuntimeError(f"Unverified search library: {library.name}")
+    for name in verified_search_libraries(appdir, config):
+        library = appdir / name
         original = appdir.parent / library.name
         shutil.copy2(library, original)
         originals[library] = original
@@ -132,7 +129,7 @@ def build_appimage(repository, build, stage, cache, config):
     return image
 
 
-def build_deb(build, stage, debian_version):
+def build_deb(build, stage, config):
     packages = stage / "deb"
     packages.mkdir()
     run(["cpack", "--config", build / "CPackConfig.cmake", "-G", "DEB", "-B", packages], cwd=build)
@@ -140,11 +137,12 @@ def build_deb(build, stage, debian_version):
     if len(results) != 1:
         raise RuntimeError("CPack must produce exactly one DEB")
     package = results[0]
-    if package.name != f"foradeck_{debian_version}_amd64.deb":
+    if package.name != f"foradeck_{config['debian_version']}_amd64.deb":
         raise RuntimeError(f"Unexpected DEB filename: {package.name}")
     run(["dpkg-deb", "--info", package])
     extracted = stage / "deb-extracted"
     run(["dpkg-deb", "--extract", package, extracted])
+    verified_search_libraries(extracted, config)
     if list(extracted.rglob("portable.flag")):
         raise RuntimeError("The installed DEB must not enable portable mode")
     run(["desktop-file-validate", extracted / "usr/share/applications/io.github.ForaSource.ForaDeck.desktop"])
@@ -186,7 +184,7 @@ def main():
     try:
         packages = []
         if options.format in ("all", "deb"):
-            packages.append(build_deb(build, stage, config["debian_version"]))
+            packages.append(build_deb(build, stage, config))
         if options.format in ("all", "appimage"):
             packages.append(build_appimage(repository, build, stage, cache, config))
         output.mkdir(parents=True, exist_ok=False)
@@ -195,6 +193,13 @@ def main():
         (output / "SHA256SUMS.txt").write_text("".join(f"{sha256(output / p.name)}  {p.name}\n" for p in packages))
         print(f"Packages verified: {output}")
     except BaseException:
+        # CPack -B writes its diagnostics under the temporary stage, outside the CI workspace.
+        for log in (stage / "deb").glob("_CPack_Packages/*/DEB/PreinstallOutput.log"):
+            if log.is_file() and not log.is_symlink() and log.resolve().is_relative_to(stage):
+                try:
+                    shutil.copyfile(log, build / "PreinstallOutput.log")
+                except OSError as error:
+                    print(f"Could not preserve CPack log: {error}", file=sys.stderr)
         print(f"Packaging failed; staging preserved for diagnostics: {stage}", file=sys.stderr)
         raise
     else:

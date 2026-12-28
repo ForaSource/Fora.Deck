@@ -36,15 +36,6 @@ QString digest(const QByteArray &value) {
     return QString::fromLatin1(QCryptographicHash::hash(value, QCryptographicHash::Sha256).toHex());
 }
 
-QString library_binding(const QString &path) {
-    // SQLite changes the size and modification time during ordinary use. A restore
-    // publishes a different file under the old path, which requires a new grant.
-    const auto file = archive::storage::inspect_space(QFileInfo(path).canonicalFilePath(), false);
-    if (!file.revision.valid())
-        return {};
-    return digest(file.revision.identity + '\0' + QByteArray::number(file.created));
-}
-
 bool valid_digest(const QString &key) {
     return key.size() == 64 &&
            std::ranges::all_of(key, [](QChar c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
@@ -144,6 +135,15 @@ bool child_of_same_app(const process &item, const instances &current, const inst
     }
     return false;
 }
+}
+
+QString ActivityHistory::library_binding(const QString &path) {
+    // SQLite changes the size and modification time during ordinary use. A restore
+    // publishes a different file under the old path, which requires a new grant.
+    const auto file = archive::storage::inspect_space(QFileInfo(path).canonicalFilePath(), false);
+    if (!file.revision.valid())
+        return {};
+    return digest(file.revision.identity + '\0' + QByteArray::number(file.created));
 }
 
 class ActivityHistory::State {
@@ -393,33 +393,49 @@ bool ActivityHistory::clear() {
     return state->commit(std::move(next), State::edit::clear);
 }
 
-QStringList ActivityHistory::set_catalog(const QStringList &executables) {
-    QHash<QString, QString> catalog;
-    QStringList paths;
-    paths.reserve(executables.size());
-    for (const auto &executable : executables) {
-        if (executable.isEmpty()) {
-            paths.append(QString{});
-            continue;
-        }
-        const auto raw = normalized_path(executable);
-        const auto canonical = QDir::fromNativeSeparators(executable).startsWith("//")
-                                   ? QString{}
-                                   : QFileInfo(executable).canonicalFilePath();
-        const auto path = canonical.isEmpty() ? raw : normalized_path(canonical);
-        paths.append(path);
-        auto key = catalog.value(path);
-        if (key.isEmpty())
-            key = digest(state->salt + path.toUtf8());
-        catalog.insert(path, key);
-        catalog.insert(raw, key);
-        // Older versions saved exclusions under the spelling of a shortcut.
-        if (raw != path && state->data.excluded.remove(digest(state->salt + raw.toUtf8()))) {
-            state->data.excluded.insert(key);
-            state->data.totals.remove(key);
+ActivityHistory::Catalog ActivityHistory::prepare_catalog() const {
+    Catalog result;
+    result.salt = state->salt;
+    return result;
+}
+
+QString ActivityHistory::Catalog::add(const QString &executable) {
+    if (executable.isEmpty())
+        return {};
+    const auto canonical =
+        QDir::fromNativeSeparators(executable).startsWith("//") ? QString{} : QFileInfo(executable).canonicalFilePath();
+    const auto raw = normalized_path(executable);
+    const auto path = canonical.isEmpty() ? raw : normalized_path(canonical);
+    auto key = keys.value(path);
+    if (key.isEmpty())
+        key = digest(salt + path.toUtf8());
+    keys.insert(path, key);
+    keys.insert(raw, key);
+    if (raw != path)
+        aliases.insert(digest(salt + raw.toUtf8()), key);
+    return path;
+}
+
+void ActivityHistory::apply_catalog(Catalog catalog) {
+    if (catalog.salt != state->salt)
+        return;
+    // Older versions saved exclusions under the spelling of a shortcut.
+    for (auto it = catalog.aliases.cbegin(); it != catalog.aliases.cend(); ++it) {
+        if (state->data.excluded.remove(it.key())) {
+            state->data.excluded.insert(it.value());
+            state->data.totals.remove(it.value());
         }
     }
-    state->catalog = std::move(catalog);
+    state->catalog = std::move(catalog.keys);
+}
+
+QStringList ActivityHistory::set_catalog(const QStringList &executables) {
+    auto catalog = prepare_catalog();
+    QStringList paths;
+    paths.reserve(executables.size());
+    for (const auto &executable : executables)
+        paths.append(catalog.add(executable));
+    apply_catalog(std::move(catalog));
     return paths;
 }
 
@@ -430,11 +446,17 @@ void ActivityHistory::suspend() {
 }
 
 void ActivityHistory::append(const Heartbeat::system_sample &sample, qint64 timestamp_ms, qint64 elapsed_ms) {
+    if (status() == mode::recording)
+        append(sample, timestamp_ms, elapsed_ms, library_binding(state->library_file));
+}
+
+void ActivityHistory::append(const Heartbeat::system_sample &sample, qint64 timestamp_ms, qint64 elapsed_ms,
+                             const QString &binding) {
     auto &s = *state;
     s.finish(false);
     if (status() != mode::recording)
         return;
-    if (library_binding(s.library_file) != s.binding) {
+    if (binding != s.binding) {
         // A live swap must not carry the old consent into a different catalog.
         // Flush the old totals under their original identity before stopping.
         set_mode(mode::off);
@@ -446,10 +468,8 @@ void ActivityHistory::append(const Heartbeat::system_sample &sample, qint64 time
         return;
     }
     auto &spans = s.data.periods;
-    const bool continuous = s.last_elapsed >= 0 && !spans.isEmpty() && elapsed_ms >= s.last_elapsed &&
-                            elapsed_ms - s.last_elapsed <= UsageHistory::stale_ms &&
-                            timestamp_ms >= spans.back().end_ms &&
-                            timestamp_ms - spans.back().end_ms <= UsageHistory::stale_ms;
+    const bool continuous = s.last_elapsed >= 0 && !spans.isEmpty() &&
+                            UsageHistory::continuous(timestamp_ms - spans.back().end_ms, elapsed_ms - s.last_elapsed);
     instances current;
     current.reserve(sample.processes.size());
     for (const auto &entry : sample.processes) {

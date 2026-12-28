@@ -1,11 +1,13 @@
 #include <algorithm>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
 #include <QSet>
 
 #include "Application.h"
+#include "workspace_action.h"
 #include "WorkspaceCapture.h"
 
 bool workspace_capture_review::merge(const QVector<workspace_item> &selected, const QVector<int> &rows) {
@@ -104,6 +106,13 @@ bool browser_title_matches(const QString &caption, const browser_capture_window 
 }
 }
 
+QString workspace_application_key(const QString &executable) {
+    if (executable.isEmpty())
+        return {};
+    const auto path = QDir::fromNativeSeparators(executable).toCaseFolded();
+    return QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
 bool same_workspace_window(const workspace_window &left, const workspace_window &right) {
     return left.handle && left.handle == right.handle && left.pid > 0 && left.pid == right.pid && left.process_birth &&
            left.process_birth == right.process_birth && !left.executable.isEmpty() &&
@@ -155,9 +164,21 @@ QVector<workspace_capture_candidate> workspace_capture(const workspace_desktop &
     if (!desktop.can_capture)
         return {};
     QHash<QString, QVector<const app_record *>> by_executable;
-    for (const auto &app : applications)
-        if (const auto executable = workspace_executable(app); !executable.isEmpty())
-            by_executable[executable].append(&app);
+    for (const auto &app : applications) {
+        const auto executable = workspace_executable(app);
+        if (executable.isEmpty())
+            continue;
+#ifdef Q_OS_LINUX
+        // A window identifies the interpreter, not the script in the current desktop entry.
+        if (Application::target_kind(app) == "desktop") {
+            auto resolved = app;
+            resolved.executable_path = executable;
+            if (Application::observation_path(resolved) != executable)
+                continue;
+        }
+#endif
+        by_executable[executable].append(&app);
+    }
     QVector<workspace_capture_candidate> candidates;
     for (const auto &window : desktop.windows) {
         workspace_capture_candidate row;

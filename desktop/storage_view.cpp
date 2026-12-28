@@ -235,7 +235,13 @@ struct selection {
 struct observation {
     snapshot result;
     comparison change;
-    QHash<QString, QVector<qsizetype>> children;
+    struct level {
+        QVector<qsizetype> indices;
+        qint64 allocated = 0;
+        qint64 files = 0;
+    };
+    QHash<QString, level> children;
+    qsizetype root_index = -1;
 };
 
 struct progress {
@@ -286,6 +292,14 @@ class StorageView final : public QWidget {
                !service.settings.property("profile_locked").toBool() && service.settings.status() == QSettings::NoError;
     }
 
+    QString history_warning() const {
+        if (last.history_unavailable)
+            return tr("Measurement history is unavailable. Check the profile folder and try again.");
+        if (last.incompatible_history.valid())
+            return QCoreApplication::translate("Fora.Deck", "Measurement history needs recovery.");
+        return {};
+    }
+
     void actions() {
         const bool ready = !busy && !pending && available();
         drives->setEnabled(ready && !choices.isEmpty());
@@ -296,7 +310,8 @@ class StorageView final : public QWidget {
         scope->setEnabled(ready);
         save->setEnabled(ready);
         clear->setEnabled(ready);
-        clear->setVisible(last.measured.isValid());
+        clear->setVisible(last.measured.isValid() || last.incompatible_history.valid());
+        clear->setText(last.incompatible_history.valid() ? tr("Recover history") : tr("Clear history"));
         start->setVisible(!busy);
         start->setEnabled(ready && QDir::isAbsolutePath(scope->text()));
         stop->setVisible(busy);
@@ -314,10 +329,14 @@ class StorageView final : public QWidget {
         growth->clear();
         skips->clear();
         save->setChecked(false);
-        status->setText(last.measured.isValid()
-                            ? tr("Last saved on %1 · %2 in %3")
-                                  .arg(when(last.measured), bytes(last.allocated), QDir::toNativeSeparators(last.root))
-                            : tr("Choose a folder to see which files and folders take up space."));
+        if (const auto warning = history_warning(); !warning.isEmpty())
+            status->setText(warning);
+        else
+            status->setText(
+                last.measured.isValid()
+                    ? tr("Last saved on %1 · %2 in %3")
+                          .arg(when(last.measured), bytes(last.allocated), QDir::toNativeSeparators(last.root))
+                    : tr("Choose a folder to see which files and folders take up space."));
         actions();
     }
 
@@ -385,6 +404,8 @@ class StorageView final : public QWidget {
                 discard_unavailable();
             else if (!current.result.ready())
                 reset();
+            else if (const auto warning = history_warning(); !warning.isEmpty())
+                service.notify(warning);
             actions();
         });
         watcher->setFuture(QtConcurrent::run(
@@ -422,7 +443,7 @@ class StorageView final : public QWidget {
     void add_children(QTreeWidgetItem *parent, int first, qint64 remaining, qint64 files) {
         const auto &all = current.result.folders;
         const auto &folder = all.at(parent->data(0, Qt::UserRole).toLongLong());
-        const auto children = current.children.value(folder.name);
+        const auto children = current.children.value(folder.name).indices;
         const auto icon = appearance::icon("folder", folders->palette().color(QPalette::Link));
         const auto end = qMin<qsizetype>(first + 100, children.size());
         for (int i = first; i < end; ++i) {
@@ -453,13 +474,9 @@ class StorageView final : public QWidget {
             return;
         const auto &all = current.result.folders;
         const auto &folder = all.at(parent->data(0, Qt::UserRole).toLongLong());
-        qint64 allocated = 0;
-        qint64 files = 0;
-        for (const auto index : current.children.value(folder.name)) {
-            const auto &child = all.at(index);
-            allocated += child.allocated;
-            files += child.files;
-        }
+        const auto level = current.children.value(folder.name);
+        const auto allocated = level.allocated;
+        const auto files = level.files;
         add_children(parent, 0, allocated, files);
         if (allocated != folder.allocated || files != folder.files || !parent->childCount())
             parent->addChild(row(tr("Files here and directory data"), folder.allocated - allocated,
@@ -497,6 +514,11 @@ class StorageView final : public QWidget {
         growth->clear();
         growth->setVisible(!change.growth.isEmpty());
         if (!change.previous.isValid()) {
+            if (!change.error.isEmpty()) {
+                changes->setText(change.error);
+                caveat->clear();
+                return;
+            }
             changes->setText(
                 change.saved
                     ? tr("First saved measurement for this folder and drive. Measure again to see changes.")
@@ -558,16 +580,13 @@ class StorageView final : public QWidget {
         folders->clear();
         up->hide();
         location->setText(tr("Double-click a folder or press Enter to explore it."));
-        for (qsizetype index = 0; index < result.folders.size(); ++index) {
+        if (const auto index = current.root_index; index >= 0) {
             const auto &root = result.folders.at(index);
-            if (root.name != result.root.path)
-                continue;
             auto *item = row(QDir::toNativeSeparators(root.name), root.allocated, root.files, result.allocated);
             item->setData(0, Qt::UserRole, index);
             folders->addTopLevelItem(item);
             populate(item);
             item->setExpanded(true);
-            break;
         }
         types->clear();
         for (const auto &type : result.categories)
@@ -606,6 +625,11 @@ class StorageView final : public QWidget {
                 if (current.change.saved)
                     last = {current.result.root.path, current.result.measured,      current.result.allocated,
                             current.result.free,      current.result.skipped_count, current.change.growth};
+                else if (current.change.incompatible_history.valid() || current.change.history_unavailable) {
+                    last = {};
+                    last.incompatible_history = current.change.incompatible_history;
+                    last.history_unavailable = current.change.history_unavailable;
+                }
                 show_result();
                 if (after_cleanup)
                     status->setText(status->text() + " · " +
@@ -627,9 +651,15 @@ class StorageView final : public QWidget {
                 return result;
             }
             for (qsizetype index = 0; index < result.result.folders.size(); ++index) {
-                const auto &name = result.result.folders.at(index).name;
-                if (name != root.path)
-                    result.children[QFileInfo(name).path()].append(index);
+                const auto &folder = result.result.folders.at(index);
+                if (folder.name == root.path) {
+                    result.root_index = index;
+                    continue;
+                }
+                auto &level = result.children[QFileInfo(folder.name).path()];
+                level.indices.append(index);
+                level.allocated += folder.allocated;
+                level.files += folder.files;
             }
             return result;
         }));
@@ -686,16 +716,25 @@ class StorageView final : public QWidget {
     }
 
     void forget() {
-        if (busy || pending || !available() ||
-            !confirm(this, tr("Clear measurement history?"),
-                     tr("Remove all saved storage measurements in this profile? Original files stay in place."),
-                     tr("Clear history")) ||
-            !available())
+        if (busy || pending || !available())
+            return;
+        const auto expected = last.incompatible_history;
+        const bool recover = expected.valid();
+        const bool confirmed =
+            recover
+                ? confirm(this, tr("Recover measurement history?"),
+                          tr("This history is incomplete or belongs to a different profile. Keep the old file "
+                             "separately and start a new history the next time you save a measurement?"),
+                          tr("Recover history"))
+                : confirm(this, tr("Clear measurement history?"),
+                          tr("Remove all saved storage measurements in this profile? Original files stay in place."),
+                          tr("Clear history"));
+        if (!confirmed || busy || pending || !available() || last.incompatible_history != expected)
             return;
         pending = true;
         actions();
         auto *watcher = new QFutureWatcher<bool>(this);
-        connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher] {
+        connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher, recover] {
             watcher->deleteLater();
             pending = false;
             if (watcher->result()) {
@@ -705,12 +744,15 @@ class StorageView final : public QWidget {
                     show_result();
                 else
                     reset();
-                service.notify(tr("Measurement history cleared."));
+                service.notify(recover ? tr("Previous history kept separately.") : tr("Measurement history cleared."));
             } else
-                service.notify(tr("Could not clear measurement history."));
+                service.notify(recover ? tr("Could not recover measurement history.")
+                                       : tr("Could not clear measurement history."));
             actions();
         });
-        watcher->setFuture(QtConcurrent::run(storage_survey::clear_history, service.settings.fileName()));
+        watcher->setFuture(QtConcurrent::run([path = service.settings.fileName(), expected] {
+            return expected.valid() ? recover_history(path, expected) : clear_history(path);
+        }));
     }
 
 protected:

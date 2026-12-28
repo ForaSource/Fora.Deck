@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <QBuffer>
 #include <QDataStream>
 #include <QDir>
@@ -6,6 +7,7 @@
 #include <QStorageInfo>
 #include <QTemporaryDir>
 #include <QTest>
+#include <stdexcept>
 
 #include "ContentIndex.h"
 #include "FileManager.h"
@@ -55,8 +57,8 @@ struct folders {
     const QString target = root.filePath("Archive");
 
     folders() {
-        QDir().mkpath(source);
-        QDir().mkpath(target);
+        if (!root.isValid() || !QDir().mkpath(source) || !QDir().mkpath(target))
+            throw std::runtime_error("Cannot create the temporary album folders");
     }
 
     archive::report check() const {
@@ -247,6 +249,26 @@ private slots:
         QCOMPARE(archive::copy_selected(selected, rows).count(archive::status::copied), 1);
         QVERIFY(archive::same_content(originals + "/video.mp4", album + "/video.mp4"));
         QVERIFY(!QFileInfo::exists(album + "/1998"));
+    }
+
+    void album_evidence_is_scoped_to_the_selected_branch() {
+        folders tree;
+        QVERIFY(write(tree.source + "/1998/own.jpg", "original"));
+        QVERIFY(write(tree.source + "/2002/winter.jpg", "sibling"));
+        QVERIFY(write(tree.target + "/Winter/1998/winter.jpg", "sibling"));
+        QVERIFY(write(tree.target + "/Vacation/1998/renamed.jpg", "original"));
+        const auto result = inspect(tree.check(), nullptr);
+        const auto alternatives = ranked(result, 1998);
+        QVERIFY(alternatives.size() >= 2);
+        QCOMPARE(alternatives.first().destination.path, tree.target + "/Vacation/1998");
+        QCOMPARE(alternatives.first().shared_files, 1);
+        const auto sibling = std::ranges::find_if(
+            alternatives, [&](const album &item) { return item.destination.path == tree.target + "/Winter/1998"; });
+        QVERIFY(sibling != alternatives.cend());
+        QCOMPARE(sibling->source.path, tree.source + "/1998");
+        QCOMPARE(sibling->shared_files, 0);
+        QCOMPARE(sibling->matching_names, 0);
+        QVERIFY(!sibling->events.contains("winter"));
     }
 
     void tied_years_offer_both_existing_albums() {

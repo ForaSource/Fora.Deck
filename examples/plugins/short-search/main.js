@@ -1,6 +1,20 @@
-foradeck.describe().then(info => {
-    if (!info.features.includes("ui.pages"))
-        return;
+function requirePages(info) {
+    const ru = info && info.language === "ru";
+    return foradeck.ui.panels.publish({
+        title: ru ? "Короткий поиск" : "Short search",
+        elements: [{type: "label", text: ru ? "Обновите Fora.Deck до версии с поддержкой страниц (ui.pages)."
+                                            : "Update Fora.Deck to a version with sidebar pages (ui.pages)."}]
+    });
+}
+
+if (typeof foradeck.describe === "function")
+    foradeck.describe().then(startSearch, () => requirePages());
+else
+    requirePages();
+
+function startSearch(info) {
+    if (!Array.isArray(info.features) || !info.features.includes("ui.pages") || !foradeck.ui.pages)
+        return requirePages(info);
 
     const apps = foradeck.catalog.applications;
     const pages = foradeck.ui.pages;
@@ -185,4 +199,4 @@ foradeck.describe().then(info => {
         }
     });
     run(refresh);
-});
+}

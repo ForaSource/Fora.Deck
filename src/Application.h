@@ -33,7 +33,7 @@ private:
     }
 
 public:
-    enum class launch_mode { launch, activate, new_instance, elevated };
+    enum class launch_mode { launch, activate, new_instance, elevated, activate_only };
     static QString target_kind(const app_record &record);
     static bool file_target(const app_record &record);
     static QString process_path(const app_record &record);
@@ -78,12 +78,15 @@ public:
     static QVector<app_record> discover_steam(const QStringList &roots, QVector<discovery_issue> &issues,
                                               const std::atomic_bool &cancelled,
                                               const std::function<void(const discovery_progress &)> &progress = {});
+    static bool resolve_steam_application(app_record &record, const QStringList &roots = {});
+    static QString current_steam_manifest(const app_record &record);
     static qint64 launch_application(const app_record &record, launch_mode mode);
 #ifdef Q_OS_LINUX
     // Only identities that can be observed without collecting process arguments.
     static QString observation_path(const app_record &record);
     // Return the default working directory only when launching through Exec.
     static QString validate_desktop_launch(const app_record &record);
+    static QByteArray desktop_digest(const QString &path);
 #endif
     static QString new_instance_error(const app_record &record);
     static bool is_application_file_candidate(const QFileInfo &info);

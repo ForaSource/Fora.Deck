@@ -14,6 +14,7 @@
 #include "CatalogTypes.h"
 
 class QWidget;
+class QFile;
 class QUrl;
 class QIcon;
 #ifdef Q_OS_LINUX
@@ -25,6 +26,7 @@ QString default_global_shortcut();
 QString default_overlay_shortcut();
 void activate_overlay(QWidget *window);
 using launch_mode = Application::launch_mode;
+bool window_activation_supported();
 qint64 launch_application(const app_record &record, launch_mode mode);
 
 void open_folder(const QString &path);
@@ -35,6 +37,8 @@ bool installed_for_updates();
 bool start_update_installer(const QString &path, QString &error);
 QImage application_icon(const QString &path);
 #ifdef Q_OS_WIN
+QByteArray update_installer_identity(QFile &installer);
+bool remove_update_installer(const QString &path, const QByteArray &identity, const QByteArray &digest);
 void update_shortcut_icon(const QIcon &icon);
 #endif
 struct file_association {
@@ -58,6 +62,7 @@ class GlobalHotkey : public QObject, public QAbstractNativeEventFilter {
     Q_OBJECT
 private:
     QKeySequence sequence;
+    QKeySequence refused_sequence;
 #ifdef Q_OS_LINUX
     const QString action_key;
     std::unique_ptr<LinuxHotkeyState> linux_state;
@@ -70,6 +75,10 @@ public:
     explicit GlobalHotkey(QString key, QObject *parent = nullptr);
     ~GlobalHotkey() override;
     bool set_sequence(const QKeySequence &value, QString &error);
+    // Applying a theme must not repeat a shortcut request the user has already refused.
+    bool refresh_sequence(const QKeySequence &value, QString &error) {
+        return (!value.isEmpty() && value == refused_sequence) || set_sequence(value, error);
+    }
     bool nativeEventFilter(const QByteArray &event_type, void *message, qintptr *result) override;
 
 signals:

@@ -13,6 +13,9 @@ struct file_match;
 namespace content_documents {
 struct pdf_match;
 }
+namespace content_speech {
+struct segment;
+}
 
 struct content_features {
     bool photos = true;
@@ -28,6 +31,7 @@ struct image_sample {
     qint64 size = -1;
     qint64 modified = 0;
     bool external = false;
+    qint64 revision = 0;
     bool operator==(const image_sample &) const = default;
 };
 
@@ -51,6 +55,7 @@ using video_encoder = std::function<QVector<frame>(const QString &, QVector<fram
 bool supported(const QString &path);
 using progress_callback = std::function<void(const content_progress &)>;
 bool exists(const QString &database);
+bool has_files(const QString &database);
 bool has_visuals(const QString &database);
 qint64 bytes_used(const QString &database);
 QVector<float> sample_vector(const content_scope &area, const image_sample &sample);
@@ -63,6 +68,20 @@ QVector<content_documents::pdf_match> pdf_matches(const content_scope &area, con
 content_progress refresh(const content_scope &area, const encoder &encode, const cancellation &cancelled,
                          const progress_callback &progress, const video_encoder &encode_video = {},
                          const QStringList &watched_roots = {});
+namespace detail {
+struct cache_access {
+    std::function<qint64(const QString &)> file_size; // Negative if absent.
+    std::function<bool(const QString &)> remove;
+    bool has_files(const QString &database) const;
+    qint64 bytes_used(const QString &database) const;
+    bool clear(const QString &database) const;
+};
+using transcriber =
+    std::function<bool(const QString &, const QString &, const cancellation &, QVector<content_speech::segment> &)>;
+content_progress refresh_with_speech(const content_scope &area, const encoder &encode, const cancellation &cancelled,
+                                     const progress_callback &progress, const video_encoder &encode_video,
+                                     const QStringList &watched_roots, const transcriber &transcribe);
+}
 // A caller can refine FTS candidates and inspect the same authorized text that produced the quote.
 struct text_filter {
     QRegularExpression literal;

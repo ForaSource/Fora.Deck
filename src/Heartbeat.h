@@ -77,6 +77,8 @@ public:
     static constexpr qsizetype max_bytes = 64 * 1024 * 1024;
     static constexpr size_t max_samples = 3600 * 1000 / interval_ms;
 
+    static bool continuous(qint64 wall_delta, qint64 elapsed);
+    static bool valid_retention(int minutes);
     bool set_retention(int minutes);
     void disable_metrics(bool memory, bool cpu);
     int retention() const { return minutes; }

@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -30,12 +32,51 @@ int reply(const QByteArray &message) {
     return 0;
 }
 
+// A native message can stall partway through either its length prefix or its payload.
+bool read_bytes(char *buffer, std::uint32_t count, const QDeadlineTimer &deadline) {
+    while (count) {
+        const auto remaining = deadline.remainingTime();
+        if (remaining <= 0)
+            return false;
+#ifdef Q_OS_WIN
+        const auto input = GetStdHandle(STD_INPUT_HANDLE);
+        DWORD available = 0;
+        if (!PeekNamedPipe(input, nullptr, 0, nullptr, &available, nullptr))
+            return false;
+        if (!available) {
+            QThread::msleep(20);
+            continue;
+        }
+        DWORD received = 0;
+        if (!ReadFile(input, buffer, (std::min<DWORD>)(count, available), &received, nullptr) || !received)
+            return false;
+#else
+        pollfd channel{STDIN_FILENO, POLLIN, 0};
+        const auto ready = poll(&channel, 1, static_cast<int>(remaining));
+        if (ready < 0 && errno == EINTR)
+            continue;
+        if (ready <= 0 || !(channel.revents & POLLIN))
+            return false;
+        const auto received = ::read(STDIN_FILENO, buffer, count);
+        if (received < 0 && errno == EINTR)
+            continue;
+        if (received <= 0)
+            return false;
+#endif
+        count -= static_cast<std::uint32_t>(received);
+        buffer += received;
+    }
+    return true;
+}
+
 QByteArray read_message() {
+    const QDeadlineTimer deadline(10000, Qt::PreciseTimer);
     std::uint32_t size = 0;
-    if (std::fread(&size, sizeof(size), 1, stdin) != 1 || !size || size > browser_import::message_limit)
+    if (!read_bytes(reinterpret_cast<char *>(&size), sizeof(size), deadline) || !size ||
+        size > browser_import::message_limit)
         return {};
     QByteArray message(size, Qt::Uninitialized);
-    return std::fread(message.data(), 1, size, stdin) == size ? message : QByteArray{};
+    return read_bytes(message.data(), size, deadline) ? message : QByteArray{};
 }
 
 bool browser_connected() {
@@ -119,8 +160,10 @@ int subscribe_capture(const QByteArray &hello, const QString &family) {
                 if (message.isEmpty())
                     return 1;
                 const auto snapshot = QJsonDocument::fromJson(message).object();
-                if (snapshot.value("op") != "capture_snapshot" || snapshot.value("version") != 1 ||
-                    snapshot.value("browser").toString() != family || snapshot.value("code").toString() != code ||
+                const auto operation = snapshot.value("op");
+                if ((operation != "capture_snapshot" && operation != "capture_error") ||
+                    snapshot.value("version") != 1 || snapshot.value("browser").toString() != family ||
+                    snapshot.value("code").toString() != code ||
                     !send_line(socket, QJsonDocument(snapshot).toJson(QJsonDocument::Compact)))
                     break;
             }

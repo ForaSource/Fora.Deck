@@ -43,8 +43,8 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 | `plugin_native_test` | C++ approval and loading with a shared profile staging fixture, ignoring original UI modules, and rejecting an unsafe temporary directory on Linux. |
 | `mcp_test` | Runs the actual `--mcp` process with isolated data directories. Checks handshake and discovery, descriptors, resource access, SDK parity, frame bounds and error recovery. |
 | `assistant_test` | Checks tool grants, a paired stdio client, transactional edits, one-time arguments, deduplication, cancellation, settings and local response fixtures for both providers. |
-| `automation_test` | Covers recording controls, readiness, dependencies, sign-in consent, migration and restoration. Windows also uses two disposable native clients. |
-| `system_monitor_test` | Exercises whole-system sampling, package energy deltas, chart visibility, process identity, bounded history, window selection and action checks with controlled child processes. |
+| `automation_test` | Covers recording controls, readiness, dependencies, sign-in consent, migration and restoration with simulated clients. |
+| `system_monitor_test` | Exercises sampling, package energy deltas, chart visibility, process identity, bounded history, window selection and actions with controlled process samples and window backends. |
 | `plugin_manual_test` (Windows) | Compares the manual beside `foradeck.exe` byte for byte with the [plugin authoring guide](plugin-authoring.md). |
 
 The interactive checks below cover OS integrations such as installers, mounted drives and desktop sessions.
@@ -81,17 +81,24 @@ for release verification.
 ## Automation, activity and AI
 
 Use the [recording walkthrough](automation.md), [activity checks](monitoring.md) and [AI command reference](assistant.md#command-reference)
-with a temporary profile. On Windows run the two UI Automation clients in an unlocked session without covering
-their windows. A restrictive sandbox can prevent the current-user local server from listening. Verify this
+with a temporary profile. For a separate manual Windows check, use a disposable client in an unlocked session
+and keep its window visible. A restrictive sandbox can prevent the current-user local server from listening. Verify this
 separately before diagnosing an MCP failure. Run the permission page in both languages and themes. Confirm that
 disabling AI during a request closes the connection and that restoring a backup grants no AI or login access.
 The tests use synthetic responses and never need a provider key. A live provider check is a separate, billable
 opt-in action. Record human trials separately using the [pilot worksheet](pilot.md).
 
+Linux CTest runs the native system sample separately as `system_sample_integration`. The regular monitor
+suite uses fixed process snapshots and window backends for action checks. Keep the build directory under
+your home directory so cleanup fixtures run outside protected system paths such as `/var`.
+
 On Linux with XCB, RandR and XRes, use a dedicated local X11 display with an EWMH window manager and run
 `FORADECK_TEST_X11_WINDOWS=1 QT_QPA_PLATFORM=xcb ./cmake-build-linux-debug/tests/system_monitor_test native_x11_window_pair`.
 This moves a fixture window, rejects a stale process identity and closes each of its two windows independently.
 The Wayland backend test verifies its launch-only limits separately.
+On Windows, open two disposable windows in one application. In Running, request a close for one
+window and cancel the confirmation. Verify both remain open. Confirm a second request and check that
+only the selected window closes.
 
 ## Startup checks
 
@@ -110,11 +117,13 @@ For Xvfb install `xvfb`, `xauth`, `dbus-x11` and Qt xcb runtime dependencies. Of
 Use the [Windows packager](releasing.md#windows-packages), unpack its entire ZIP to a writable directory with Unicode/spaces, then check the unpacked application root:
 
 ```powershell
-./.github/scripts/check_package.ps1 -PackagePath 'path/to/unpacked/Fora.Deck' -Compiler mingw
+./.github/scripts/check_package.ps1 -PackagePath 'path/to/unpacked/Fora.Deck' -Compiler mingw -BuildPath cmake-build-release
 Get-FileHash 'path/to/package.zip' -Algorithm SHA256
 ```
 
-For MSVC use `-Compiler msvc`. Compare hashes with the output's `SHA256SUMS.txt`. The script checks dependencies, matching Qt sources, licenses and compiler runtime, then starts a copy with Qt/toolchain paths removed, from another working directory. It checks portable/installed startup modes and preservation of sentinel profile files; the original unpacked package is not modified. Logs go to `build/package-check/`.
+Use the build directory that produced the ZIP. Its `packaging-config.json` records whether smart search
+was built and the expected SHA256 hashes for ONNX Runtime and PDFium. For MSVC use `-Compiler msvc`.
+Compare hashes with the output's `SHA256SUMS.txt`. The script checks dependencies, matching Qt sources, licenses and compiler runtime, then starts a copy with Qt/toolchain paths removed, from another working directory. It checks portable/installed startup modes and preservation of sentinel profile files. The original unpacked package is preserved. Logs go to `build/package-check/`.
 
 Before public distribution, use a clean Windows system without Qt or the compiler toolchain and a backed-up/test profile:
 
@@ -138,6 +147,9 @@ and headless Weston. It then removes the package and checks that the executable 
 See [the compatibility baseline](releasing.md#linux-compatibility-baseline).
 
 Check discovery, launching, process status, tray behavior and autostart on the target desktop. X11 hotkeys/window activation and Wayland compositor restrictions need their own sessions; an offscreen run cannot establish them. Check DPI and multiple monitors where relevant.
+Open the system software manager from both the AppImage and the installed build. Check the manager's
+`LD_LIBRARY_PATH`, `QT_PLUGIN_PATH` and `QT_QPA_PLATFORM_PLUGIN_PATH` against the original desktop
+environment, including unset and explicitly empty values.
 
 ## Import and scanning
 
@@ -268,6 +280,9 @@ Use [the update guide](updates.md) for channels, installer eligibility and expec
 ## Optional local profiling
 
 The optional timing tools run separately from CTest and are excluded from installation.
+The poll tool reports the number of distinct paths and fails if sampling fails. The monitor tool measures
+idle usage with the panel hidden and live usage with the panel visible. Each retention period starts with
+an empty history. The output includes visibility and the number of updates during the measurement.
 
 ```sh
 cmake --preset linux-debug -DFORADECK_BUILD_BENCHMARKS=ON

@@ -13,10 +13,12 @@
 #include <QDialogButtonBox>
 #include <QDrag>
 #include <QFileDialog>
+#include <QFutureWatcher>
 #include <QHeaderView>
 #include <QImage>
 #include <QScopeGuard>
 #include <QShortcut>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QTemporaryDir>
 #include <QTreeWidget>
 #include <QUuid>
@@ -32,6 +34,22 @@
 namespace {
 using namespace ui_helpers;
 using attachment_export::max_files;
+
+attachment_export::selection inspect_attachment(const QString &path) {
+    const QFileInfo file(path);
+    if (!file.isAbsolute())
+        return {};
+    const auto canonical = file.canonicalFilePath();
+    if (canonical.isEmpty() || normalized_path(canonical) != normalized_path(path) || !FileManager::accepts_file(path))
+        return {};
+    attachment_export::selection entry{canonical, archive::storage::inspect_file(canonical),
+                                       FileManager::content_volume(canonical)};
+    return attachment_export::current(entry) ? entry : attachment_export::selection{};
+}
+
+QString full_set_message() {
+    return QCoreApplication::translate("Fora.Deck", "A set can hold up to %1 files.").arg(max_files);
+}
 
 class AttachmentList final : public QTreeWidget {
     AttachmentSet &attachments;
@@ -214,11 +232,8 @@ AttachmentSet::AttachmentSet(DesktopService &service) : QObject(&service), servi
 bool AttachmentSet::add(const QString &path) {
     if (service.restart_required())
         return false;
-    const QFileInfo file(path);
-    const auto canonical = file.canonicalFilePath();
-    if (!file.isAbsolute() || canonical.isEmpty() || normalized_path(canonical) != normalized_path(path) ||
-        !FileManager::accepts_file(path)) {
-        emit problem(QCoreApplication::translate("Fora.Deck", "Choose an available local file."));
+    if (items.size() >= max_files) {
+        emit problem(full_set_message());
         return false;
     }
     const auto key = normalized_path(path);
@@ -226,26 +241,95 @@ bool AttachmentSet::add(const QString &path) {
         emit problem(QCoreApplication::translate("Fora.Deck", "This file is already in the set."));
         return false;
     }
-    if (items.size() >= max_files) {
-        emit problem(QCoreApplication::translate("Fora.Deck", "A set can hold up to %1 files.").arg(max_files));
-        return false;
-    }
-    const auto stamp = archive::storage::inspect_file(canonical);
-    const auto volume = FileManager::content_volume(canonical);
-    if (!attachment_export::current({canonical, stamp, volume})) {
+    auto entry = inspect_attachment(path);
+    if (entry.path.isEmpty()) {
         emit problem(QCoreApplication::translate("Fora.Deck", "Choose an available local file."));
         return false;
     }
-    items.append({canonical, stamp, volume});
+    items.append(std::move(entry));
     emit changed();
     return true;
+}
+
+QFutureWatcherBase *AttachmentSet::add_files(const QStringList &paths, std::function<item(const QString &)> inspect) {
+    if (service.restart_required() || paths.isEmpty())
+        return nullptr;
+    if (items.size() >= max_files) {
+        emit problem(full_set_message());
+        return nullptr;
+    }
+    struct batch {
+        QVector<item> files;
+        bool duplicate = false;
+        bool unavailable = false;
+        bool full = false;
+    };
+    auto *watcher = new QFutureWatcher<batch>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, expected = generation] {
+        watcher->deleteLater();
+        if (service.restart_required() || expected != generation)
+            return;
+        auto result = watcher->result();
+        // Other views can add files while the picker selection is being checked.
+        QSet<QString> keys;
+        for (const auto &entry : std::as_const(items))
+            keys.insert(normalized_path(entry.path));
+        const auto before = items.size();
+        for (const auto &entry : std::as_const(result.files)) {
+            if (items.size() >= max_files) {
+                result.full = true;
+                break;
+            }
+            if (keys.contains(normalized_path(entry.path)))
+                result.duplicate = true;
+            else
+                items.append(entry);
+        }
+        if (items.size() != before)
+            emit changed();
+        QStringList messages;
+        if (result.duplicate)
+            messages.append(QCoreApplication::translate("Fora.Deck", "This file is already in the set."));
+        if (result.unavailable)
+            messages.append(QCoreApplication::translate("Fora.Deck", "Choose an available local file."));
+        if (result.full)
+            messages.append(full_set_message());
+        if (!messages.isEmpty())
+            emit problem(messages.join(' '));
+    });
+    watcher->setFuture(QtConcurrent::run([paths, existing = items, inspect = std::move(inspect)] {
+        batch result;
+        QSet<QString> keys;
+        for (const auto &entry : existing)
+            keys.insert(normalized_path(entry.path));
+        for (const auto &path : paths) {
+            if (existing.size() + result.files.size() >= max_files) {
+                result.full = true;
+                break;
+            }
+            const auto key = normalized_path(path);
+            if (keys.contains(key)) {
+                result.duplicate = true;
+                continue;
+            }
+            auto entry = inspect(path);
+            if (entry.path.isEmpty()) {
+                result.unavailable = true;
+                continue;
+            }
+            keys.insert(key);
+            result.files.append(std::move(entry));
+        }
+        return result;
+    }));
+    return watcher;
 }
 
 bool AttachmentSet::paste_image(const QImage &image) {
     if (service.restart_required())
         return false;
     if (items.size() >= max_files) {
-        emit problem(QCoreApplication::translate("Fora.Deck", "A set can hold up to %1 files.").arg(max_files));
+        emit problem(full_set_message());
         return false;
     }
     if (image.isNull() || image.sizeInBytes() > 160LL * 1024 * 1024 ||
@@ -275,6 +359,7 @@ void AttachmentSet::remove(const qsizetype index) {
 }
 
 void AttachmentSet::clear() {
+    ++generation;
     if (items.isEmpty())
         return;
     items.clear();
@@ -381,8 +466,10 @@ void AttachmentSet::show(QWidget *parent) {
     connect(list, &QTreeWidget::currentItemChanged, discard, [=](QTreeWidgetItem *item) { discard->setEnabled(item); });
     connect(pick, &QPushButton::clicked, window, [=, this] {
         const auto paths = QFileDialog::getOpenFileNames(window, pick->text());
-        for (const auto &path : paths)
-            add(path);
+        if (auto *watcher = add_files(paths, inspect_attachment)) {
+            pick->setEnabled(false);
+            connect(watcher, &QFutureWatcherBase::finished, pick, [pick] { pick->setEnabled(true); });
+        }
     });
     connect(discard, &QPushButton::clicked, window,
             [=, this] { remove(list->indexOfTopLevelItem(list->currentItem())); });

@@ -2,12 +2,46 @@
 #include <QCoreApplication>
 #include <QHash>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QPlainTextEdit>
 
 #include "ai_review.h"
 #include "UiHelpers.h"
 
+QString ai_review::escape_format_controls(const QString &text) {
+    QString display;
+    display.reserve(text.size());
+    for (const auto c : text) {
+        if (c.category() == QChar::Other_Format || c.category() == QChar::Separator_Line ||
+            c.category() == QChar::Separator_Paragraph)
+            display.append(QString("\\u%1").arg(static_cast<unsigned>(c.unicode()), 4, 16, QLatin1Char('0')));
+        else
+            display.append(c);
+    }
+    return display;
+}
+
 namespace {
+QString details_text(QJsonObject data) {
+    // Keep the entire proposed change. Only bound the related records shown in this view.
+    const auto links = data.value("linkedRecords").toArray();
+    if (!links.isEmpty()) {
+        qsizetype remaining = 512 * 1024;
+        QJsonArray visible;
+        for (const auto &link : links) {
+            remaining -= QJsonDocument(link.toObject()).toJson(QJsonDocument::Indented).size();
+            if (remaining < 0)
+                break;
+            visible.append(link);
+        }
+        if (visible.size() < links.size()) {
+            data.insert("linkedRecords", visible);
+            data.insert("omittedLinkedRecords", links.size() - visible.size());
+        }
+    }
+    return ai_review::escape_format_controls(QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Indented)));
+}
+
 QString field_name(const QString &key) {
     const QHash<QString, QString> names{
         {"name", QCoreApplication::translate("AiReview", "Name")},
@@ -93,18 +127,37 @@ QString display_change(const QString &key, const QJsonValue &before, const QJson
 
 QStringList resource_names(const QJsonArray &resources, const QHash<QString, QString> &names = {}) {
     QStringList rows;
-    for (const auto &resource : resources) {
-        const auto item = resource.toObject();
+    const auto title_for = [&names](const QJsonObject &item) {
         auto title = item.value("target").toString();
         if (title.isEmpty())
             title = item.value("name").toString(item.value("displayName").toString());
         if (title.isEmpty())
             title = names.value(item.value("applicationId").toString());
+        return safe_text(title);
+    };
+    QHash<QString, qsizetype> counts;
+    for (const auto &resource : resources)
+        ++counts[title_for(resource.toObject())];
+    for (const auto &resource : resources) {
+        const auto item = resource.toObject();
+        auto line = title_for(item);
         auto pages = item.value("browserSet").toObject().value("urls").toArray();
         if (item.contains("urls"))
             pages = item.value("urls").toArray();
-        if (!title.isEmpty()) {
-            auto line = safe_text(title);
+        const auto id = item.value("applicationId").toString(item.value("id").toString());
+        if (line.isEmpty() && !id.isEmpty() && !item.contains("urls"))
+            line = "#" + id;
+        else if (!line.isEmpty() && !id.isEmpty() && counts.value(line) > 1)
+            line += " · #" + id;
+        if (!line.isEmpty()) {
+            if (item.contains("privateWindow") && item.contains("profile")) {
+                const auto profile = safe_text(item.value("profile").toString());
+                line += " · " + QCoreApplication::translate("BrowserSet", "Launch profile") + " · " +
+                        (profile.isEmpty() ? QCoreApplication::translate("BrowserSet", "Browser default") : profile);
+                line += " · " + (item.value("privateWindow").toBool()
+                                     ? QCoreApplication::translate("BrowserSet", "Private window")
+                                     : QCoreApplication::translate("BrowserSet", "Normal window"));
+            }
             if (!item.value("enabled").toBool(true))
                 line += " · " + QCoreApplication::translate("AiReview", "Off");
             if (item.contains("condition"))
@@ -239,8 +292,12 @@ QString ai_review::summary(const QJsonObject &details) {
     if (details.contains("addTags"))
         rows << QCoreApplication::translate("AiReview", "Add tags %1")
                     .arg(visible_value("tags", details.value("addTags")));
+    QStringList resources;
     for (const auto *key : {"applications", "targets", "externalResources"})
-        rows << resource_names(details.value(key).toArray());
+        resources << resource_names(details.value(key).toArray());
+    if (resources.size() > 1)
+        rows << QCoreApplication::translate("AiReview", "Targets: %1").arg(resources.size());
+    rows << resources;
     if (details.contains("newInstance") && details.value("newInstance").toBool())
         rows << QCoreApplication::translate("AiReview", "Open a new window");
     if (details.contains("arguments")) {
@@ -260,7 +317,6 @@ QString ai_review::summary(const QJsonObject &details) {
         if (!line.isEmpty())
             rows << line;
     }
-    rows.removeDuplicates();
     return rows.join('\n');
 }
 
@@ -276,6 +332,14 @@ QString ai_review::catalog_summary(const QJsonObject &preview) {
     const auto operation = before.isEmpty() ? QString("add_") : after.isEmpty() ? QString("remove_") : QString("edit_");
     QStringList rows{action(operation + noun) + " · " +
                      safe_text((before.isEmpty() ? after : before).value("name").toString())};
+    if (after.isEmpty() && before.contains("smartFolder")) {
+        const auto rule = before.value("smartFolder").toObject();
+        rows << QCoreApplication::translate("AiReview",
+                                            "Remove the smart folder rule and %1 exclusions. Files will be kept.")
+                    .arg(rule.value("excludedCount").toInteger());
+        if (rule.value("paused").toBool())
+            rows << QCoreApplication::translate("AiReview", "Paused");
+    }
     const auto links = preview.value("linkedRecords").toArray();
     QStringList affected;
     QHash<QString, QString> names;
@@ -320,7 +384,7 @@ QString ai_review::catalog_summary(const QJsonObject &preview) {
     return rows.join('\n');
 }
 
-void ai_review::add_summary(QVBoxLayout *layout, const QString &summary, const QString &details,
+void ai_review::add_summary(QVBoxLayout *layout, const QString &summary, const QJsonObject &details,
                             const QString &details_title) {
     if (!summary.isEmpty()) {
         auto *summary_label = ui_helpers::label(summary);
@@ -343,8 +407,11 @@ void ai_review::add_summary(QVBoxLayout *layout, const QString &summary, const Q
     technical->setReadOnly(true);
     technical->setTabChangesFocus(true);
     technical->setAccessibleName(details_title);
-    technical->setPlainText(details);
     technical->hide();
     layout->addWidget(technical, 1);
-    QObject::connect(toggle, &QPushButton::toggled, technical, &QWidget::setVisible);
+    QObject::connect(toggle, &QPushButton::toggled, technical, [technical, details](bool visible) {
+        if (visible && technical->document()->isEmpty())
+            technical->setPlainText(details_text(details));
+        technical->setVisible(visible);
+    });
 }

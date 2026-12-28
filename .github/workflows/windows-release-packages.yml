@@ -68,7 +68,7 @@ jobs:
           python .github/scripts/release.py windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./.github/scripts/check_release_windows.ps1 -PackageDirectory release/windows `
-            -Version $env:RELEASE_VERSION -ScratchRoot $env:RUNNER_TEMP
+            -Version $env:RELEASE_VERSION -ScratchRoot $env:RUNNER_TEMP -BuildPath build/release-mingw
 
       - name: Upload Windows packaging and migration diagnostics
         if: failure()
@@ -77,7 +77,8 @@ jobs:
           name: release-windows-diagnostics-${{ github.run_attempt }}
           path: |
             build/release-mingw/packaging-release.log
-            build/install-check/
+            build/install-check/*.log
+            build/package-check/*.log
             ${{ runner.temp }}/Fora.Deck release */*.log
           if-no-files-found: ignore
           retention-days: 7

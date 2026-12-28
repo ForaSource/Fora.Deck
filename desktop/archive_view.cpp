@@ -225,6 +225,9 @@ QString report_text(const archive::report &report) {
     if (report.partial)
         message += "\n" + QCoreApplication::translate(
                               "Fora.Deck", "Partial check. Counts cover only the files that could be checked.");
+    if (report.pictures_limited)
+        message += "\n" + QCoreApplication::translate(
+                              "Fora.Deck", "Visual comparison reached its limit. Some pictures were not compared.");
     return message;
 }
 
@@ -763,6 +766,7 @@ void ArchiveView::all_tasks() {
 void ArchiveView::open_task(task kind) {
     if (active)
         return;
+    description->clear();
     current = kind;
     const auto info = describe(kind);
     heading->setText(info.name);
@@ -1237,8 +1241,12 @@ void ArchiveView::confirm_copy() {
         note +=
             "\n" + QCoreApplication::translate("Fora.Deck", "Fora.Deck.json will store the description, relative paths "
                                                             "and checksums. File contents will be placed in Files.");
+        note +=
+            "\n" + QCoreApplication::translate("Fora.Deck", "Backup description: %1")
+                       .arg(results.result.description.isEmpty() ? QStringLiteral("—") : results.result.description);
     }
     auto *warning = label(note);
+    warning->setTextFormat(Qt::PlainText);
     warning->setObjectName("archive_confirmation_note");
     layout->insertWidget(1, warning);
     if (operation() != task::compare) {

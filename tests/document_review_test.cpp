@@ -401,6 +401,15 @@ private slots:
         const QString heading = "Годовой отчёт за 2022 год\n";
         item.info = describe(name, heading + "Проект озеленения");
         QVERIFY(item.review_extra_copy(2026));
+        item.copy.partial = true;
+        QVERIFY(!item.review_extra_copy(2026));
+        item.copy.partial = false;
+        for (const auto &gap : {QString(550, 'x'), QStringLiteral("line\n").repeated(125)}) {
+            item.info = describe("report_2022_draft.txt", "Report for 2022 " + gap + " Report for 2024");
+            QVERIFY(item.info.reporting.conflict);
+            QCOMPARE(item.info.reporting.year, 0);
+            QVERIFY(!item.review_extra_copy(2026));
+        }
         for (const auto &title : {"Отчёт за 2022 год. Проект «Маяк»", "Проект «Маяк». Отчёт за 2022 год",
                                   "Report for 2022. Project Sunrise"}) {
             item.info = describe("one.txt", title);
@@ -488,6 +497,7 @@ private slots:
 
     void only_independent_copies_of_unprotected_drafts() {
         QTemporaryDir directory(QDir::current().filePath("reports-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto source = directory.filePath("report_2020_draft.txt");
         const auto target = directory.filePath("archive");
         QVERIFY(QDir().mkdir(target));
@@ -524,6 +534,7 @@ private slots:
         states = check_copies(reviewed, archive);
         item.copy = states.first();
         QCOMPARE(item.copy.state, copy_status::exact);
+        QVERIFY(!item.copy.partial);
         QVERIFY(current_copy(item, archive));
         const auto unrelated = directory.filePath("different archive");
         QVERIFY(QDir().mkdir(unrelated));
@@ -535,6 +546,13 @@ private slots:
         QVERIFY(!item.review_extra_copy(2026));
         item.workspaces.clear();
         QVERIFY(item.review_extra_copy(2026));
+        QVERIFY(QDir().mkdir(target + "/.foradeck-part-pending"));
+        auto partial = item;
+        partial.copy = check_copies(reviewed, archive).first();
+        QCOMPARE(partial.copy.state, copy_status::exact);
+        QVERIFY(partial.copy.partial);
+        partial.copy.drives = archive::placement::different_drives;
+        QVERIFY(!partial.review_extra_copy(2026));
         item.file.favorite = true;
         QVERIFY(!item.review_extra_copy(2026));
         item.file.favorite = false;
@@ -550,6 +568,7 @@ private slots:
 
     void recheck_earlier_copies_after_a_long_comparison() {
         QTemporaryDir directory(QDir::current().filePath("reports-XXXXXX"));
+        QVERIFY(directory.isValid());
         const auto target = directory.filePath("archive");
         QVERIFY(QDir().mkdir(target));
         QVector<file_match> files;

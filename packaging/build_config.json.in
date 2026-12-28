@@ -1,4 +1,6 @@
 {
+  "search_enabled": @foradeck_search_enabled@,
+  "search_libraries": [@foradeck_search_libraries@],
   "version": "@FORADECK_RELEASE_VERSION@",
   "windows_numeric_version": "@FORADECK_WINDOWS_NUMERIC_VERSION@",
   "prerelease": "@FORADECK_IS_PRERELEASE@",

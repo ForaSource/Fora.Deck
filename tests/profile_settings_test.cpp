@@ -1,4 +1,5 @@
 #include <limits>
+#include <QDataStream>
 #include <QKeySequence>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -11,6 +12,49 @@
 class ProfileSettingsTest : public QObject {
     Q_OBJECT
 private slots:
+    void failed_change_restores_missing_and_existing_keys_and_can_retry() {
+        static bool writable = true;
+        static int attempts = 0;
+        const auto format = QSettings::registerFormat(
+            "fixture",
+            [](QIODevice &device, QSettings::SettingsMap &data) {
+                QDataStream stream(&device);
+                stream >> data;
+                return stream.status() == QDataStream::Ok;
+            },
+            [](QIODevice &device, const QSettings::SettingsMap &data) {
+                ++attempts;
+                if (!writable)
+                    return false;
+                QDataStream stream(&device);
+                stream << data;
+                return stream.status() == QDataStream::Ok;
+            });
+        QVERIFY(format != QSettings::InvalidFormat);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("profile.fixture");
+        const auto confirmation = QStringLiteral("sources/confirm_removal");
+        const auto startup = QStringLiteral("behavior/startup");
+        {
+            QSettings settings(path, format);
+            QVERIFY(profile_settings::apply_changes(settings, {{startup, "show"}}));
+            writable = false;
+            attempts = 0;
+            QVERIFY(!profile_settings::apply_changes(settings, {{startup, "tray"}, {confirmation, false}}));
+            QVERIFY(attempts >= 2);
+            QVERIFY(!settings.contains(confirmation));
+            QVERIFY(settings.value(confirmation, true).toBool());
+            QCOMPARE(settings.value(startup).toString(), QString("show"));
+            writable = true;
+            QVERIFY(profile_settings::apply_changes(settings, {{startup, "tray"}}));
+        }
+        QSettings reopened(path, format);
+        QCOMPARE(reopened.value(startup).toString(), QString("tray"));
+        QVERIFY(!reopened.contains(confirmation));
+        QVERIFY(reopened.value(confirmation, true).toBool());
+    }
+
     void typed_values_data() {
         QTest::addColumn<QVariant>("value");
         QTest::newRow("window-geometry") << QVariant(QByteArray("abc\0xyz", 7));

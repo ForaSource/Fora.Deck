@@ -97,9 +97,13 @@ public:
     void confirm_readiness(quint64 id, bool ready);
     std::function<bool()> readiness_guard() const;
     QVector<workspace_window_choice> window_choices() const;
+    bool choose_windows_automatically(quint64 id);
     bool choose_window(quint64 id, qsizetype step, qsizetype choice);
     bool can_retry(const workspace_record &workspace, qint64 item_id) const;
     bool matches_catalog(const catalog_snapshot &catalog) const;
+#ifdef Q_OS_LINUX
+    bool matches_desktop_digest(qint64 app_id, const QByteArray &digest) const;
+#endif
     bool can_recheck_tabs() const { return !active() && !late_checks.isEmpty(); }
     void recheck_tabs();
     using placement_confirmation = std::function<bool(const workspace_window &, const QString &, const QRect &, bool)>;
@@ -144,6 +148,10 @@ private:
         QVector<workspace_window> candidates;
         std::optional<workspace_window> chosen;
         std::optional<workspace_window> handoff;
+        bool needs_choice() const {
+            return !candidates.isEmpty() &&
+                   !(item.condition && !item.placement && candidates.size() == 1 && !ambiguous_configuration);
+        }
     };
 
     struct BrowserEvidence {
@@ -258,3 +266,4 @@ private:
 QString workspace_step_text(workspace_step_state state);
 QString workspace_outcome_text(workspace_outcome outcome);
 QString workspace_item_label(const workspace_item &item, const QVector<app_record> &applications);
+QString workspace_launch_profile(const workspace_item &item, const app_record &app);

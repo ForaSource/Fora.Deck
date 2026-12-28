@@ -135,7 +135,7 @@ QList<tool> registry() {
     add("scenario_status", "Check current scenario activity and step states.", {"reports"}, {});
     add("login_workspace", "Review automatic workspace playback at sign-in. enabled=false revokes it.",
         {"automation.login", "workspaces.run"}, {"id", "enabled"}, true, true);
-    add("get_system_usage", "Current system CPU percent and physical memory in bytes.", {"usage"}, {});
+    add("get_system_usage", "Current system CPU percent, physical memory in bytes and process count.", {"usage"}, {});
     add("get_running_apps", "Grouped running applications and optional window identifiers.", {"usage", "processes"},
         {"offset?", "limit?", "windows?", "titles?"});
     add("get_usage_history", "Recent in-memory samples, newest first. Gaps are unknown.", {"usage", "history"},
@@ -184,13 +184,15 @@ QString model_key(const QString &provider, const QString &model) {
 
 policy permissions(const QSettings &settings, const channel origin) {
     policy access;
-    if (!settings.value("ai/enabled", false).toBool() ||
+    if (settings.property(disable_pending).toBool() || !settings.value("ai/enabled", false).toBool() ||
         settings.value("ai/binding").toString() != profile_identity(settings))
         return access;
     const auto external = origin == channel::mcp;
     access.enabled = settings.value(external ? "ai/mcp" : "ai/cloud", false).toBool();
     const auto list = settings.value(external ? "ai/mcp_grants" : "ai/cloud_grants").toStringList();
     access.grants = QSet<QString>(list.cbegin(), list.cend());
+    if (!external)
+        access.grants.remove("scenarios.edit");
     access.automatic = settings.value("ai/automatic", false).toBool();
     // Only the configured provider and model are authoritative. MCP clientInfo is self-reported.
     if (!external) {

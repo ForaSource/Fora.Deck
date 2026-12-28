@@ -18,8 +18,9 @@ function(foradeck_add_test name)
 endfunction()
 
 foradeck_add_test(update_checker_test update_checker_test.cpp
-    ../desktop/UpdateChecker.cpp ../desktop/UpdateChecker.h)
-target_link_libraries(update_checker_test PRIVATE Qt6::Network Qt6::Widgets)
+    ../desktop/UpdateChecker.cpp ../desktop/UpdateChecker.h
+    ../desktop/GithubTokenStore.cpp ../desktop/GithubTokenStore.h)
+target_link_libraries(update_checker_test PRIVATE Qt6::Network Qt6::Widgets qt6keychain)
 
 foradeck_add_test(core_test core_test.cpp)
 foradeck_add_test(catalog_test catalog_test.cpp)
@@ -75,7 +76,7 @@ if(IS_DIRECTORY "${PROJECT_SOURCE_DIR}/examples/plugins/javascript" AND
    IS_DIRECTORY "${PROJECT_SOURCE_DIR}/examples/plugins/javascript-pages" AND
    IS_DIRECTORY "${PROJECT_SOURCE_DIR}/examples/plugins/javascript-violet-theme")
     foradeck_add_test(plugin_javascript_test plugin_javascript_test.cpp)
-    target_link_libraries(plugin_javascript_test PRIVATE foradeck_desktop)
+    target_link_libraries(plugin_javascript_test PRIVATE foradeck_desktop Qt6::Qml)
     set_target_properties(plugin_javascript_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
     target_compile_definitions(plugin_javascript_test PRIVATE SAMPLE_JS_DIR="${PROJECT_SOURCE_DIR}/examples/plugins/javascript")
     add_dependencies(plugin_javascript_test foradeck-plugin-host)
@@ -125,6 +126,9 @@ foradeck_add_test(profile_settings_test profile_settings_test.cpp)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_program(FORADECK_DBUS_RUN_SESSION dbus-run-session REQUIRED)
+    add_test(NAME system_sample_integration COMMAND system_monitor_test sample_with_empty_catalog)
+    set_tests_properties(system_sample_integration PROPERTIES LABELS integration TIMEOUT 60
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;FORADECK_TEST_SYSTEM_INTEGRATION=1")
     add_executable(linux_portal_test linux_portal_test.cpp
         ../desktop/LinuxIntegration.cpp ../desktop/PlatformIntegration.h)
     set_target_properties(linux_portal_test PROPERTIES AUTOMOC ON)
@@ -156,6 +160,14 @@ if(FORADECK_ENABLE_BROWSER_EXTENSION)
     add_dependencies(desktop_motion_test foradeck-browser-host)
     target_compile_definitions(desktop_motion_test PRIVATE
         FORADECK_BROWSER_HOST="$<TARGET_FILE:foradeck-browser-host>")
+    set(browser_host_cases capture_tree_saves_checked_browser_tabs browser_import_response_has_one_deadline
+        browser_import_requires_review)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        list(APPEND browser_host_cases appimage_hides_browser_extension_actions)
+    endif()
+    add_test(NAME browser_host_integration COMMAND desktop_motion_test ${browser_host_cases})
+    set_tests_properties(browser_host_integration PROPERTIES LABELS integration TIMEOUT 120
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;FORADECK_TEST_BROWSER_INTEGRATION=1")
 endif()
 # Both suites open many main windows. MSVC Debug is slower on hosted runners.
 if(MSVC)
@@ -186,11 +198,3 @@ target_link_libraries(workspaces_test PRIVATE Qt6::Concurrent)
 
 foradeck_add_test(automation_test automation_test.cpp)
 target_link_libraries(automation_test PRIVATE foradeck_desktop)
-if(WIN32)
-    add_executable(automation_client_a automation_client.cpp)
-    add_executable(automation_client_b automation_client.cpp)
-    target_compile_definitions(automation_client_b PRIVATE FORADECK_SECOND_CLIENT=1)
-    add_dependencies(automation_test automation_client_a automation_client_b)
-    target_compile_definitions(automation_test PRIVATE
-        CLIENT_A="$<TARGET_FILE:automation_client_a>" CLIENT_B="$<TARGET_FILE:automation_client_b>")
-endif()

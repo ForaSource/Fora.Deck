@@ -218,18 +218,31 @@ bool is_system_application(const QString &path) {
 }
 
 bool should_import_application(const app_record &record) {
-    if (is_system_application(record.path))
-        return false;
+    return !is_system_application(record.path) && !foradeck::detail::is_uninstaller(record);
+}
+}
+
+bool foradeck::detail::is_uninstaller(const app_record &record) {
     // Shortcut names may be localized, and uninstall commands may run the main EXE with an argument.
     static const QRegularExpression uninstaller_name("^(?:uninstall|uninst|unins[0-9]*)\\.exe$",
                                                      QRegularExpression::CaseInsensitiveOption);
+    if (uninstaller_name.match(QFileInfo(record.path).fileName()).hasMatch())
+        return true;
+    if (record.arguments.isEmpty())
+        return false;
+    // The first token has different quoting rules. Supply a program name before parsing the arguments.
+    const auto command = ("app.exe " + record.arguments).toStdWString();
+    int count = 0;
+    const std::unique_ptr<LPWSTR, decltype(&LocalFree)> tokens(CommandLineToArgvW(command.c_str(), &count), &LocalFree);
+    if (!tokens)
+        return true;
     static const QRegularExpression uninstall_argument(
-        "(?:^|\\s)(?:--start-uninstaller|[-/]uninstall(?:remove)?|[-/]removeonly)(?=\\s|$)",
+        "^(?:--start-uninstaller|(?:--?|/)(?:uninstall(?:remove)?|removeonly))$",
         QRegularExpression::CaseInsensitiveOption);
-    return !uninstaller_name.match(QFileInfo(record.path).fileName()).hasMatch() &&
-           !uninstall_argument.match(record.arguments).hasMatch();
-}
-
+    for (int index = 1; index < count; ++index)
+        if (uninstall_argument.match(QString::fromWCharArray(tokens.get()[index])).hasMatch())
+            return true;
+    return false;
 }
 
 QString Application::new_instance_error(const app_record &record) {
@@ -242,6 +255,9 @@ QString Application::configured_arguments(const app_record &record) {
 }
 
 qint64 Application::launch_application(const app_record &record, const launch_mode mode) {
+    if (mode == launch_mode::activate_only)
+        throw std::runtime_error(
+            QCoreApplication::translate("Workspaces", "The existing window could not be activated.").toStdString());
     validate_launch_target(record);
     const foradeck::ComScope com;
     const auto kind = target_kind(record);
@@ -655,12 +671,14 @@ discovery_inventory Application::discover(const bool registry, const bool start_
     if (registry && !cancelled.load()) {
         std::vector<foradeck::scan_issue> registry_issues;
         const auto applications = foradeck::scan_registry_applications(
-            &registry_issues, [&](const std::size_t processed, const std::size_t total) {
+            &registry_issues,
+            [&](const std::size_t processed, const std::size_t total) {
                 registry_count = static_cast<qsizetype>(total);
                 report(static_cast<qsizetype>(processed), registry_count + shortcuts.size(),
                        QCoreApplication::translate("Fora.Deck", "Checking the Windows registry"));
                 return !cancelled.load();
-            });
+            },
+            cancelled);
         for (const auto &application : applications) {
             if (cancelled.load())
                 return {};

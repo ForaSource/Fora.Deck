@@ -10,7 +10,13 @@
 #include <QScopedValueRollback>
 #include <QSysInfo>
 #include <QXmlStreamReader>
+#ifdef Q_OS_WIN
+#include <QSettings>
+#include <QStandardPaths>
+#include <QtConcurrentRun>
+#endif
 
+#include "ApplicationPaths.h"
 #include "PlatformIntegration.h"
 #include "UpdateChecker.h"
 
@@ -20,6 +26,60 @@ constexpr qint64 installer_limit = 512 * 1024 * 1024;
 constexpr qint64 anonymous_check_interval = 60000;
 constexpr qint64 authenticated_check_interval = 5000;
 constexpr auto repository_path = "/ForaSource/Fora.Deck/releases/";
+constexpr auto setup_name = "Fora.Deck-setup.exe";
+
+#ifdef Q_OS_WIN
+bool update_folder_name(const QString &name) {
+    static const QRegularExpression generated_name(R"(\Aforadeck-update-[a-zA-Z0-9]{6}\z)");
+    return generated_name.match(name).hasMatch();
+}
+
+bool safe_receipt_file(const QString &file) {
+    const QFileInfo target(file);
+    return !file.isEmpty() && !target.isSymLink() && !target.isJunction() && (!target.exists() || target.isFile());
+}
+
+bool record_update(const QString &file, const QString &name, const QByteArray &proof) {
+    if (proof.size() != 96 || !update_folder_name(name) || !safe_receipt_file(file))
+        return false;
+    QSettings pending(file, QSettings::IniFormat);
+    pending.sync();
+    if (pending.status() != QSettings::NoError ||
+        (pending.contains(name) && pending.value(name).toByteArray() != proof))
+        return false;
+    pending.setValue(name, proof);
+    pending.sync();
+    return pending.status() == QSettings::NoError && QFileInfo(file).isFile() &&
+           pending.value(name).toByteArray() == proof;
+}
+
+void cleanup_update(const QString &root, const QString &file, const QString &name, const QByteArray &proof) {
+    // Older receipts carry only the combined identity, followed by the same SHA-256 digest.
+    if ((proof.size() != 64 && proof.size() != 96) || !update_folder_name(name))
+        return;
+    const auto path = QDir(root).filePath(name + '/' + setup_name);
+    if (!desktop_platform::remove_update_installer(path, proof.chopped(32), proof.last(32)) ||
+        !safe_receipt_file(file) || !QFileInfo::exists(file))
+        return;
+    QSettings pending(file, QSettings::IniFormat);
+    pending.sync();
+    if (pending.status() == QSettings::NoError && pending.value(name).toByteArray() == proof) {
+        pending.remove(name);
+        pending.sync();
+    }
+}
+
+void retry_update_cleanup(const QString &root, const QString &file) {
+    // Only the generated directory name is persisted. Never accept an absolute or relative path from the cache.
+    if (!safe_receipt_file(file))
+        return;
+    QSettings pending(file, QSettings::IniFormat);
+    pending.sync();
+    if (pending.status() == QSettings::NoError)
+        for (const auto &name : pending.childKeys())
+            cleanup_update(root, file, name, pending.value(name).toByteArray());
+}
+#endif
 
 struct release_version {
     QStringList numbers;
@@ -170,6 +230,7 @@ UpdateChecker::release_selection UpdateChecker::select_release_page(const QByteA
         return result;
     }
     auto releases = document.array();
+    result.page_size = releases.size();
     if (!previous.isEmpty())
         releases.prepend(previous);
     for (const auto &value : releases) {
@@ -233,7 +294,22 @@ void UpdateChecker::set_channel(const QString &channel) {
 }
 
 UpdateChecker::UpdateChecker(QObject *const parent, QNetworkAccessManager *manager)
-    : QObject(parent), network(manager ? manager : new QNetworkAccessManager(this)) {
+    : UpdateChecker(parent, manager, {}) {
+}
+
+UpdateChecker::UpdateChecker(QObject *const parent, QNetworkAccessManager *manager, const QString &root)
+    : QObject(parent), network(manager ? manager : new QNetworkAccessManager(this)),
+      download_root(root.isEmpty() ? QDir::tempPath() : root) {
+#ifdef Q_OS_WIN
+    if (!application_paths::startup_check()) {
+        const auto cache = root.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation) : root;
+        if (QDir::isAbsolutePath(cache) && QDir::isAbsolutePath(download_root)) {
+            cleanup_file = QDir(cache).filePath("update-cleanup.ini");
+            if (QFileInfo::exists(cleanup_file) && desktop_platform::installed_for_updates())
+                cleanup_job = QtConcurrent::run(retry_update_cleanup, download_root, cleanup_file);
+        }
+    }
+#endif
     qRegisterMetaType<operation_result>();
     deadline.setSingleShot(true);
     connect(&deadline, &QTimer::timeout, this, [this] {
@@ -258,6 +334,15 @@ void UpdateChecker::stop_request() {
     installer.close();
     response.clear();
     authorization_token.clear();
+#ifdef Q_OS_WIN
+    if (download_directory && installer_identity.size() == 64 && !application_paths::startup_check()) {
+        // A cancelled or rejected handoff has no wizard to own the file. Only touch the verified object.
+        cleanup_job =
+            QtConcurrent::run(cleanup_update, download_root, cleanup_file, QDir(download_directory->path()).dirName(),
+                              installer_identity + download_hash.result());
+    }
+    installer_identity.clear();
+#endif
     download_directory.reset();
 }
 
@@ -459,6 +544,7 @@ void UpdateChecker::finish_reply() {
                 release = public_release(
                     finished->url().resolved(finished->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl()));
         }
+        response.clear();
         if (release.isEmpty()) {
             fail(
                 QCoreApplication::translate("Fora.Deck", "GitHub has limited update requests. Please try again later."),
@@ -506,6 +592,11 @@ void UpdateChecker::finish_reply() {
                  installer.errorString(), operation_error_source::filesystem);
             return;
         }
+#ifdef Q_OS_WIN
+        // Bind the receipt to the file still open from NewOnly, before handing its path to the installer.
+        installer_identity = desktop_platform::update_installer_identity(installer);
+        download_directory->setAutoRemove(false);
+#endif
         installer.close();
         deadline.stop();
         finish_request(operation_state::completed);
@@ -514,6 +605,7 @@ void UpdateChecker::finish_reply() {
     }
     const auto selection =
         select_release_page(response, QCoreApplication::applicationVersion(), update_channel, latest_release);
+    response.clear();
     if (!selection.error.isEmpty()) {
         fail(selection.error == "invalid_release_link"
                  ? QCoreApplication::translate("Fora.Deck", "GitHub returned an invalid release link.")
@@ -522,8 +614,7 @@ void UpdateChecker::finish_reply() {
         return;
     }
     latest_release = selection.release;
-    const auto releases = QJsonDocument::fromJson(response).array();
-    if (releases.size() == 100) {
+    if (selection.page_size == 100) {
         if (release_page >= 20) {
             fail(QCoreApplication::translate("Fora.Deck",
                                              "The release list is too long. Open GitHub to check for updates."),
@@ -607,14 +698,15 @@ quint64 UpdateChecker::download() {
              "automatic_updates_unavailable", operation_error_source::platform);
         return id;
     }
-    download_directory = std::make_unique<QTemporaryDir>(QDir::tempPath() + "/foradeck-update-XXXXXX");
+    download_directory = std::make_unique<QTemporaryDir>(QDir(download_root).filePath("foradeck-update-XXXXXX"));
     if (!download_directory->isValid()) {
         fail(QCoreApplication::translate("Fora.Deck", "Could not create a temporary folder for the update."),
              download_directory->errorString(), operation_error_source::filesystem);
         return id;
     }
-    installer.setFileName(download_directory->filePath("Fora.Deck-setup.exe"));
-    if (!installer.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+    installer.setFileName(download_directory->filePath(setup_name));
+    // On Windows the same handle must also provide the new file's identity.
+    if (!installer.open(QIODevice::ReadWrite | QIODevice::NewOnly)) {
         fail(QCoreApplication::translate(
                  "Fora.Deck", "Could not write the downloaded installer. Check free disk space and permissions."),
              installer.errorString(), operation_error_source::filesystem);
@@ -646,9 +738,26 @@ bool UpdateChecker::launch_installer(QString &error) {
             "This installation can no longer be updated automatically. Please open the release on GitHub.");
         return false;
     }
+#ifdef Q_OS_WIN
+    // Hold a reader across the receipt commit and handoff. A concurrent cleanup needs exclusive file access.
+    QFile verified(installer.fileName());
+    QCryptographicHash contents(QCryptographicHash::Sha256);
+    if (installer_identity.size() != 64 || installer_digest.size() != 32 || !verified.open(QIODevice::ReadOnly) ||
+        verified.size() != installer_size ||
+        desktop_platform::update_installer_identity(verified) != installer_identity || !contents.addData(&verified) ||
+        contents.result() != installer_digest ||
+        !record_update(cleanup_file, QDir(download_directory->path()).dirName(),
+                       installer_identity + installer_digest)) {
+        error = QCoreApplication::translate(
+            "Fora.Deck",
+            "This installation can no longer be updated automatically. Please open the release on GitHub.");
+        return false;
+    }
+#endif
     if (!desktop_platform::start_update_installer(installer.fileName(), error))
         return false;
-    // The installer reads itself after Fora.Deck exits; keep the temporary file until installation finishes.
+    // The installer reads itself after Fora.Deck exits. Only a later startup can collect a successful handoff.
     download_directory->setAutoRemove(false);
+    download_directory.reset();
     return true;
 }

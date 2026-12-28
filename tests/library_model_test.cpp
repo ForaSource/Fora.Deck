@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <QFile>
+#include <QFutureWatcher>
 #include <QImage>
 #include <QLocale>
 #include <QTemporaryDir>
@@ -7,7 +9,12 @@
 #include "LibraryModel.h"
 
 namespace desktop_platform {
-QImage application_icon(const QString &) {
+QImage application_icon(const QString &path) {
+    if (path.endsWith("platform-fixture.png")) {
+        QImage icon(16, 16, QImage::Format_RGB32);
+        icon.fill(Qt::blue);
+        return icon;
+    }
     return {};
 }
 }
@@ -31,6 +38,98 @@ class LibraryModelTest : public QObject {
     }
 
 private slots:
+    void large_application_icons_keep_aspect_ratio_data() {
+        QTest::addColumn<bool>("desktop_entry");
+        QTest::newRow("imported-icon") << false;
+#ifdef Q_OS_LINUX
+        QTest::newRow("desktop-absolute-icon") << true;
+#endif
+    }
+
+    void large_application_icons_keep_aspect_ratio() {
+        QFETCH(bool, desktop_entry);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("application.png");
+        QImage image(2048, 1024, QImage::Format_RGB32);
+        image.fill(Qt::cyan);
+        QVERIFY(image.save(path));
+        auto program = application(1, "Studio");
+        if (desktop_entry) {
+            program.target_kind = "desktop";
+            program.path = directory.filePath("studio.desktop");
+            QFile entry(program.path);
+            QVERIFY(entry.open(QIODevice::WriteOnly));
+            const auto body = "[Desktop Entry]\nType=Application\nName=Studio\nIcon=" + path.toUtf8() + '\n';
+            QCOMPARE(entry.write(body), body.size());
+            entry.close();
+        } else
+            program.icon_path = path;
+        LibraryModel model;
+        model.replace({program});
+        QSignalSpy ready(&model, &LibraryModel::icon_ready);
+        model.application_icon(program);
+        QTRY_COMPARE(ready.size(), 1);
+        const auto icon = model.application_icon(program);
+        QCOMPARE(icon.availableSizes(), QList<QSize>{QSize(256, 128)});
+        QCOMPARE(icon.pixmap(32, 16).toImage().pixelColor(8, 8), QColor(Qt::cyan));
+    }
+
+    void failed_icons_are_retried_on_return_or_refresh_data() {
+        QTest::addColumn<bool>("reload");
+        QTest::addColumn<bool>("pending");
+        QTest::addColumn<bool>("platform");
+        QTest::newRow("volume-return") << false << false << false;
+        QTest::newRow("catalog-reload") << true << false << false;
+        QTest::newRow("volume-return-queued") << false << true << false;
+        QTest::newRow("catalog-reload-queued") << true << true << false;
+        QTest::newRow("platform-volume-return") << false << false << true;
+        QTest::newRow("platform-reload-queued") << true << true << true;
+    }
+
+    void failed_icons_are_retried_on_return_or_refresh() {
+        QFETCH(bool, reload);
+        QFETCH(bool, pending);
+        QFETCH(bool, platform);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        auto program = application(1, "Studio");
+        program.available = reload;
+        program.volume_unavailable = !reload;
+        const auto path = directory.filePath(platform ? "platform-fixture.png" : "icon.png");
+        if (platform)
+            program.executable_path = path;
+        else
+            program.icon_path = path;
+        LibraryModel model;
+        model.replace({program});
+        QSignalSpy ready(&model, &LibraryModel::icon_ready);
+        model.application_icon(program);
+        if (pending) {
+            auto *watcher = model.findChild<QFutureWatcherBase *>();
+            QVERIFY(watcher);
+            watcher->waitForFinished();
+        } else
+            QTRY_COMPARE(ready.size(), 1);
+        QImage image(16, 16, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(path));
+        program.available = true;
+        program.volume_unavailable = false;
+        if (reload)
+            model.replace({program});
+        else {
+            QSignalSpy changes(&model, &LibraryModel::dataChanged);
+            model.update_state({program});
+            QCOMPARE(changes.size(), 1);
+            QVERIFY(changes.first().at(2).value<QList<int>>().contains(Qt::DecorationRole));
+        }
+        QTRY_COMPARE(ready.size(), 1);
+        model.application_icon(program);
+        QTRY_COMPARE(ready.size(), 2);
+        QCOMPARE(model.application_icon(program).pixmap(16, 16).toImage().pixelColor(8, 8), QColor(Qt::blue));
+    }
+
     void file_icons_keep_application_rows_intact_and_refresh_modified_previews() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());

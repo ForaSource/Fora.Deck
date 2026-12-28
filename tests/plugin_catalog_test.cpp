@@ -2,14 +2,18 @@
 #include <QDialogButtonBox>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <QVBoxLayout>
 
+#include "ai_review.h"
 #include "Database.h"
+#include "desktop_fixture.h"
 #include "DesktopService.h"
 #include "PluginCatalog.h"
 
@@ -32,7 +36,7 @@ app_record steam_app(const QString &name, const QString &path) {
 
 struct fixture {
     QTemporaryDir directory;
-    QString profile = directory.path();
+    QString profile = checked_fixture_path(directory);
     QString path = directory.filePath("library.db");
     Database db{path};
     QWidget window;
@@ -59,6 +63,10 @@ private slots:
     void confirmed_edits_recheck_records_and_revocation();
     void tag_rename_preview_includes_saved_filters();
     void changes_to_smart_folder_exclusions_invalidate_a_pending_edit();
+    void smart_folder_removal_discloses_exclusions_only_locally();
+    void launch_edits_recheck_shortcuts_data();
+    void launch_edits_recheck_shortcuts();
+    void large_link_details_are_lazy_and_bounded();
     void application_removal_preview_includes_launch_links();
     void replacing_resources_cannot_drop_a_recorded_condition();
 };
@@ -242,13 +250,14 @@ void PluginCatalogTest::cancelled_unresolved_target_never_writes() {
         "Test package");
     QTRY_VERIFY(test.buttons());
     QTRY_VERIFY(test.window.findChild<QPlainTextEdit *>());
-    const auto preview = test.window.findChild<QPlainTextEdit *>()->toPlainText();
-    QVERIFY(preview.contains("does-not-exist.exe"));
+    QVERIFY(test.window.findChild<QPlainTextEdit *>()->document()->isEmpty());
     QVERIFY(!test.window.findChild<QPlainTextEdit *>()->isVisible());
     auto *toggle = test.window.findChild<QPushButton *>("review_details_toggle");
     QVERIFY(toggle);
     toggle->click();
     QVERIFY(test.window.findChild<QPlainTextEdit *>()->isVisible());
+    const auto preview = test.window.findChild<QPlainTextEdit *>()->toPlainText();
+    QVERIFY(preview.contains("does-not-exist.exe"));
     QVERIFY(preview.contains("file:///bad"));
     QCOMPARE(replies, 0);
     test.buttons()->button(QDialogButtonBox::Cancel)->click();
@@ -333,6 +342,96 @@ void PluginCatalogTest::changes_to_smart_folder_exclusions_invalidate_a_pending_
     QCOMPARE(stored.collection->excluded.size(), 1);
 }
 
+void PluginCatalogTest::smart_folder_removal_discloses_exclusions_only_locally() {
+    fixture test;
+    file_collection rule;
+    rule.folder = test.directory.filePath("private-invoices");
+    rule.excluded = {rule.folder + "/a.pdf", rule.folder + "/b.pdf"};
+    rule.paused = true;
+    test.db.save_filter({0, "Orders", "452", "library", {}, 0, Qt::AscendingOrder, rule});
+    DesktopService service(nullptr, test.profile, test.path, nullptr, fixture_environment());
+    QTRY_VERIFY(service.is_ready());
+    PluginCatalog catalog(service, &test.window);
+    const auto id = QString::number(service.catalog().filters.front().id);
+    const QSet<QString> grants{"catalog.savedFilters.read", "catalog.savedFilters.readSensitive",
+                               "catalog.savedFilters.remove"};
+    QJsonObject reply;
+    const auto complete = [&](const QJsonObject &value) { reply = value; };
+    catalog.call("catalog.savedFilters.get", {{"id", id}}, grants, test.active, complete);
+    QVERIFY(reply.value("result").isObject());
+    QVERIFY(!reply.value("result").toObject().contains("smartFolder"));
+    QVERIFY(!QJsonDocument(reply).toJson().contains("private-invoices"));
+    for (const bool accept : {false, true}) {
+        reply = {};
+        catalog.call("catalog.savedFilters.proposeRemove", {{"target", id}}, grants, test.active, complete);
+        QTRY_VERIFY(test.buttons());
+        const auto *summary = test.window.findChild<QLabel *>("action_summary");
+        QVERIFY(summary && summary->text().contains("2 exclusions") && summary->text().contains("Paused"));
+        QVERIFY(!summary->text().contains("private-invoices"));
+        test.buttons()->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+        QTRY_COMPARE(outcome(reply), accept ? "applied" : "cancelled");
+        QTRY_VERIFY(!test.buttons());
+        QCOMPARE(test.db.read(false).filters.size(), accept ? 0 : 1);
+        QVERIFY(!QJsonDocument(reply).toJson().contains("private-invoices"));
+    }
+}
+
+void PluginCatalogTest::launch_edits_recheck_shortcuts_data() {
+    QTest::addColumn<bool>("scenario");
+    QTest::newRow("application") << false;
+    QTest::newRow("scenario") << true;
+}
+
+void PluginCatalogTest::launch_edits_recheck_shortcuts() {
+    QFETCH(bool, scenario);
+    fixture test;
+    const auto app = test.db.save_application(steam_app("Launch target", "100"));
+    const auto id = scenario ? test.db.save_scenario({0, "Steps", {{app, 250, true, {}}}}) : app;
+    test.db.save_target_shortcut(scenario, id, "Ctrl+Alt+J");
+    DesktopService service(nullptr, test.profile, test.path, nullptr, fixture_environment());
+    QTRY_VERIFY(service.is_ready());
+    PluginCatalog catalog(service, &test.window);
+    const QString name = scenario ? "scenarios" : "catalog.applications";
+    const QJsonObject step{{"applicationId", QString::number(app)}, {"delayMs", 500}};
+    const auto patch = scenario ? QJsonObject{{"steps", QJsonArray{step}}} : QJsonObject{{"path", "200"}};
+    QJsonObject reply;
+    catalog.call(name + ".proposeUpdate", {{"target", QString::number(id)}, {"patch", patch}},
+                 {name + ".read", name + ".edit", name + ".changeTargets"}, test.active,
+                 [&](const auto &value) { reply = value; });
+    QTRY_VERIFY(test.buttons());
+    const auto *summary = test.window.findChild<QLabel *>("action_summary");
+    QVERIFY(summary && summary->text().contains("Ctrl+Alt+J"));
+    test.db.save_target_shortcut(scenario, id, "Ctrl+Alt+K");
+    test.buttons()->button(QDialogButtonBox::Ok)->click();
+    QTRY_COMPARE(error_code(reply), "stale_target");
+    const auto stored = test.db.read(false);
+    QCOMPARE(stored.applications.first().path, "100");
+    if (scenario)
+        QCOMPARE(stored.scenarios.first().steps.first().delay_ms, 250);
+    QCOMPARE(stored.target_shortcuts.first().sequence, "Ctrl+Alt+K");
+}
+
+void PluginCatalogTest::large_link_details_are_lazy_and_bounded() {
+    QJsonArray links;
+    for (int i = 0; i < 1000; ++i)
+        links.append(QJsonObject{{"id", i}, {"name", QString(1024, 'x')}});
+    const QJsonObject after{{"name", "Proposed value"}};
+    QWidget panel;
+    QVBoxLayout layout(&panel);
+    ai_review::add_summary(&layout, "Review", {{"linkedRecords", links}, {"after", after}}, "Details");
+    auto *details = panel.findChild<QPlainTextEdit *>("review_details");
+    auto *toggle = panel.findChild<QPushButton *>("review_details_toggle");
+    QVERIFY(details && toggle && details->document()->isEmpty());
+    toggle->click();
+    const auto json = QJsonDocument::fromJson(details->toPlainText().toUtf8()).object();
+    const auto visible = json.value("linkedRecords").toArray();
+    QVERIFY(!visible.isEmpty() && visible.size() < links.size());
+    QCOMPARE(visible.size() + json.value("omittedLinkedRecords").toInteger(), links.size());
+    QCOMPARE(visible.first(), links.first());
+    QCOMPARE(visible.last(), links.at(visible.size() - 1));
+    QCOMPARE(json.value("after").toObject(), after);
+}
+
 void PluginCatalogTest::tag_rename_preview_includes_saved_filters() {
     fixture test;
     auto app = steam_app("Tagged application", "100");
@@ -354,6 +453,9 @@ void PluginCatalogTest::tag_rename_preview_includes_saved_filters() {
                   {"patch", QJsonObject{{"name", "Office"}}}},
                  {"catalog.tags.read", "catalog.tags.edit"}, test.active, complete);
     QTRY_VERIFY(test.buttons());
+    auto *toggle = test.window.findChild<QPushButton *>("review_details_toggle");
+    QVERIFY(toggle);
+    toggle->click();
     const auto preview = test.window.findChild<QPlainTextEdit *>()->toPlainText();
     QVERIFY(preview.contains("Tagged application"));
     QVERIFY(preview.contains("Work filter"));
@@ -389,6 +491,9 @@ void PluginCatalogTest::application_removal_preview_includes_launch_links() {
     catalog.call("catalog.applications.proposeRemove", {{"target", text_id}},
                  {"catalog.applications.read", "catalog.applications.remove"}, test.active, complete);
     QTRY_VERIFY(test.buttons());
+    auto *toggle = test.window.findChild<QPushButton *>("review_details_toggle");
+    QVERIFY(toggle);
+    toggle->click();
     const auto preview = test.window.findChild<QPlainTextEdit *>()->toPlainText();
     QVERIFY(preview.contains("Launch scenario"));
     QVERIFY(preview.contains("Launch workspace"));

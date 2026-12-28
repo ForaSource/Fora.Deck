@@ -1,8 +1,11 @@
 # The desktop downloads weights separately. Native decoders come from the verified build.
+set(foradeck_search_enabled false)
+set(foradeck_search_libraries "")
 if(NOT FORADECK_ENABLE_SMART_SEARCH OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR
    NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64)$" OR CMAKE_GENERATOR_PLATFORM MATCHES "ARM")
     return()
 endif()
+set(foradeck_search_enabled true)
 
 set(ort_version 1.32.0)
 if(WIN32)
@@ -13,6 +16,7 @@ if(WIN32)
     set(pdfium_sha256 87e9e231c61305fb571cd18e2fa19f9d95a2f3604bd2214a82153da9bfaebdfa)
     set(pdfium_binary bin/pdfium.dll)
     set(ort_destination "${CMAKE_INSTALL_BINDIR}")
+    set(search_package_prefix "")
     set(ort_licenses licenses/onnxruntime)
 else()
     set(ort_archive "onnxruntime-linux-x64-${ort_version}.tgz")
@@ -22,6 +26,7 @@ else()
     set(pdfium_sha256 c6574db9540041abed514ec5ab51a764a281b9c36bee764b81397ac39ead63a8)
     set(pdfium_binary lib/libpdfium.so)
     set(ort_destination "${CMAKE_INSTALL_LIBDIR}/foradeck")
+    set(search_package_prefix "usr/${ort_destination}/")
     set(ort_licenses "${CMAKE_INSTALL_DATADIR}/licenses/Fora.Deck/onnxruntime")
 endif()
 
@@ -49,13 +54,13 @@ target_compile_definitions(foradeck_core PRIVATE FORADECK_ORT_LIBRARY="${ort_lib
 if(NOT WIN32)
     file(RELATIVE_PATH ort_relative "/${CMAKE_INSTALL_BINDIR}" "/${ort_destination}")
     target_compile_definitions(foradeck_core PRIVATE FORADECK_ORT_DIRECTORY="${ort_relative}")
-    # These private libraries have no dpkg owner on the AppImage builder.
-    file(SHA256 "${onnxruntime_SOURCE_DIR}/lib/${ort_library}" ort_file_sha256)
-    file(SHA256 "${pdfium_SOURCE_DIR}/${pdfium_binary}" pdfium_file_sha256)
-    set(foradeck_search_libraries
-        "{\"file\":\"usr/${ort_destination}/${ort_library}\",\"component\":\"onnxruntime\",\"sha256\":\"${ort_file_sha256}\"},
-        {\"file\":\"usr/${ort_destination}/${pdfium_library}\",\"component\":\"pdfium\",\"sha256\":\"${pdfium_file_sha256}\"}")
 endif()
+# Check packaged libraries against the verified inputs, including files loaded only on demand.
+file(SHA256 "${onnxruntime_SOURCE_DIR}/lib/${ort_library}" ort_file_sha256)
+file(SHA256 "${pdfium_SOURCE_DIR}/${pdfium_binary}" pdfium_file_sha256)
+set(foradeck_search_libraries
+    "{\"file\":\"${search_package_prefix}${ort_library}\",\"component\":\"onnxruntime\",\"sha256\":\"${ort_file_sha256}\"},
+    {\"file\":\"${search_package_prefix}${pdfium_library}\",\"component\":\"pdfium\",\"sha256\":\"${pdfium_file_sha256}\"}")
 set(search_libraries "${onnxruntime_SOURCE_DIR}/lib/${ort_library}" "${pdfium_SOURCE_DIR}/${pdfium_binary}")
 add_custom_command(TARGET foradeck_core POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${search_libraries} "$<TARGET_FILE_DIR:foradeck_core>"

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <memory>
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
@@ -943,7 +944,7 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
         pause->setText(files->content_paused() ? QCoreApplication::translate("Fora.Deck", "Resume indexing")
                                                : QCoreApplication::translate("Fora.Deck", "Pause indexing"));
         pause->setEnabled(writable && files->content_available());
-        clear->setEnabled(writable && content_index::exists(files->analysis_scope().database));
+        clear->setEnabled(writable && content_index::has_files(files->analysis_scope().database));
     };
     QObject::connect(download, &QPushButton::clicked, model, &ContentModels::install);
     QObject::connect(cancel, &QPushButton::clicked, model, &ContentModels::cancel);
@@ -1143,18 +1144,7 @@ QWidget *update_page(const ui_context &context, QWidget *) {
             "Fora.Deck",
             "Preview includes test versions. Switching channels immediately cancels any current check or download."),
         "muted"));
-    auto *tokens = new GithubTokenStore(*context.settings, context.service);
-    // libsecret completes requests asynchronously; closing the window must not destroy an active job.
-    QObject::connect(widget, &QObject::destroyed, tokens, [tokens] {
-        if (!tokens->is_busy()) {
-            tokens->deleteLater();
-        } else {
-            QObject::connect(tokens, &GithubTokenStore::busy_changed, tokens, [tokens] {
-                if (!tokens->is_busy())
-                    tokens->deleteLater();
-            });
-        }
-    });
+    auto *tokens = GithubTokenStore::for_profile(*context.settings, *service);
     auto *token = new QLineEdit;
     token->setEchoMode(QLineEdit::Password);
     token->setMaxLength(1024);
@@ -1163,12 +1153,8 @@ QWidget *update_page(const ui_context &context, QWidget *) {
     const auto token_title = QCoreApplication::translate("Fora.Deck", "Personal GitHub token (optional)");
     settings_section(layout, token_title);
     token->setAccessibleName(token_title);
-    auto *token_status =
-        label(tokens->has_token()
-                  ? QCoreApplication::translate("Fora.Deck", "Token saved in the system credential store.")
-                  : QCoreApplication::translate("Fora.Deck",
-                                                "No token saved. Add one if you reach the GitHub request limit."),
-              "muted");
+    auto *token_status = label({}, "muted");
+    token_status->setObjectName("github_token_status");
     layout->addWidget(token_status);
     layout->addWidget(token);
     auto *save_token = button(QCoreApplication::translate("Fora.Deck", "Save token"));
@@ -1198,6 +1184,15 @@ QWidget *update_page(const ui_context &context, QWidget *) {
     };
     QObject::connect(release_button, &QPushButton::clicked, widget, open_release);
     auto refresh_token_controls = [=] {
+        const auto message = tokens->pending_message();
+        if (!message.isEmpty())
+            token_status->setText(message);
+        else
+            token_status->setText(
+                tokens->has_token()
+                    ? QCoreApplication::translate("Fora.Deck", "Token saved in the system credential store.")
+                    : QCoreApplication::translate("Fora.Deck",
+                                                  "No token saved. Add one if you reach the GitHub request limit."));
         const bool idle =
             !updates->is_busy() && !tokens->is_busy() && !service->profile_busy() && !service->restart_required();
         channel->setEnabled(!service->profile_busy() && !service->restart_required() && !tokens->is_busy());
@@ -1212,21 +1207,9 @@ QWidget *update_page(const ui_context &context, QWidget *) {
     QObject::connect(updates, &UpdateChecker::busy_changed, widget, refresh_token_controls);
     QObject::connect(service, &DesktopService::profile_state_changed, widget, refresh_token_controls);
     refresh_token_controls();
-    QObject::connect(save_token, &QPushButton::clicked, widget, [=] {
-        token_status->setText(QCoreApplication::translate("Fora.Deck", "Saving token…"));
-        tokens->save(token->text());
-    });
-    QObject::connect(remove_token, &QPushButton::clicked, widget, [=] {
-        token_status->setText(QCoreApplication::translate("Fora.Deck", "Deleting token…"));
-        tokens->remove();
-    });
-    QObject::connect(tokens, &GithubTokenStore::changed, widget, [=](const bool stored) {
-        token->clear();
-        token_status->setText(
-            stored ? QCoreApplication::translate("Fora.Deck", "Token saved in the system credential store.")
-                   : QCoreApplication::translate("Fora.Deck",
-                                                 "No token saved. Add one if you reach the GitHub request limit."));
-    });
+    QObject::connect(save_token, &QPushButton::clicked, widget, [=] { tokens->save(token->text()); });
+    QObject::connect(remove_token, &QPushButton::clicked, tokens, &GithubTokenStore::remove);
+    QObject::connect(tokens, &GithubTokenStore::changed, token, &QLineEdit::clear);
     QObject::connect(tokens, &GithubTokenStore::failed, widget, [=](const QString &message) {
         token_status->setText(message);
         update_progress->hide();
@@ -1368,6 +1351,31 @@ protected:
     }
 };
 
+QVariant control_value(QWidget *control) {
+    if (const auto *box = qobject_cast<QCheckBox *>(control))
+        return box->isChecked();
+    if (const auto *combo = qobject_cast<QComboBox *>(control))
+        return combo->currentData();
+    if (const auto *slider = qobject_cast<QSlider *>(control))
+        return slider->value();
+    if (auto *spin = qobject_cast<QSpinBox *>(control)) {
+        spin->interpretText();
+        return spin->value();
+    }
+    if (const auto *edit = qobject_cast<QKeySequenceEdit *>(control))
+        return edit->keySequence().toString(QKeySequence::PortableText);
+    return {};
+}
+
+QVariant stored_selection(const QSettings &settings, const QString &key) {
+    if (key == "appearance/theme") {
+        const auto plugin = settings.value("appearance/plugin_theme").toString();
+        if (!plugin.isEmpty())
+            return "plugin:" + plugin;
+    }
+    return settings.value(key);
+}
+
 QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
     auto *service = static_cast<DesktopService *>(context.service);
     auto *hotkey = static_cast<GlobalHotkey *>(context.parameters.value("hotkey").value<QObject *>());
@@ -1425,6 +1433,15 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                 QObject::connect(mode, &QComboBox::currentIndexChanged, contents, follow_mode);
                 follow_mode();
             }
+        } else {
+            // A lazy page can open after an external edit. Remember both the displayed default and the stored value.
+            for (auto *control : page->widget()->findChildren<QWidget *>()) {
+                const auto key = control->property("setting_key").toString();
+                if (key.isEmpty())
+                    continue;
+                control->setProperty("initial_selection", control_value(control));
+                control->setProperty("stored_selection", stored_selection(service->settings, key));
+            }
         }
         if (auto *details = page->findChild<QPlainTextEdit *>("file_index_diagnostics")) {
             // The default focus scroll exposes only the first line of this nested read-only view.
@@ -1436,10 +1453,15 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                                     qMin(details->height() / 2 + 4, page->viewport()->height() / 2));
             });
         }
-        // Only the first page exists when the settings region receives its theme.
-        if (index != 0)
-            if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
-                presentation->apply_palette(page);
+        // Lazy pages join the settings region. Sensitive pages keep host typography and layout.
+        if (index != 0) {
+            if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly)) {
+                if (id == "settings_profile" || id == "settings_storage" || id == "settings_update")
+                    presentation->apply_palette(page);
+                else
+                    presentation->apply_region("settings", page->widget());
+            }
+        }
     };
     const auto icon_size = appearance::scaled(*context.settings, 20);
     for (const auto &section : sections) {
@@ -1507,6 +1529,7 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         if (sections[index].second == initial_section)
             categories->button(static_cast<int>(index))->click();
     auto *error = label("", "error");
+    error->setObjectName("settings_error");
     error->hide();
     root->addWidget(error);
     auto show_error = [=](const QString &text) {
@@ -1557,15 +1580,31 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                 "File search changed in another window. Review the updated search settings and save again."));
             return;
         }
+        const auto *contents = dialog->findChild<QCheckBox *>("smart_search_enabled");
+        const bool revoking = contents && !contents->isChecked() && !contents->property("follows_mode").toBool();
+        const auto approved_volumes = revoking && service->settings.value("content/binding").toString() ==
+                                                      profile_settings::profile_identity(service->settings)
+                                          ? service->settings.value("content/volumes").toMap()
+                                          : QVariantMap{};
         QVariantMap values;
         for (auto *control : dialog->findChildren<QWidget *>()) {
             const auto key = control->property("setting_key").toString();
             if (key.isEmpty())
                 continue;
-            if (auto *box = qobject_cast<QCheckBox *>(control))
-                values.insert(key, box->isChecked());
-            if (auto *combo = qobject_cast<QComboBox *>(control)) {
-                const auto value = combo->currentData();
+            if (const auto value = control_value(control); value.isValid()) {
+                if (const auto initial = control->property("initial_selection"); initial.isValid()) {
+                    if (value == initial)
+                        continue;
+                    const auto current = stored_selection(service->settings, key);
+                    if (current != control->property("stored_selection") && current != value) {
+                        control->setProperty("stored_selection", current);
+                        show_error(QCoreApplication::translate(
+                                       "Fora.Deck",
+                                       "The setting “%1” changed in another window. Save again to apply your edit.")
+                                       .arg(key));
+                        return;
+                    }
+                }
                 if (key == "appearance/theme") {
                     const auto selection = value.toString();
                     const bool plugin = selection.startsWith("plugin:");
@@ -1574,12 +1613,7 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                         continue;
                 }
                 values.insert(key, value);
-            }
-            if (auto *slider = qobject_cast<QSlider *>(control))
-                values.insert(key, slider->value());
-            if (auto *spin = qobject_cast<QSpinBox *>(control)) {
-                spin->interpretText();
-                values.insert(key, spin->value());
+                continue;
             }
             if (auto *list = qobject_cast<QListWidget *>(control)) {
                 if (key == "content/games") {
@@ -1596,6 +1630,17 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                 const bool automatic = key == "content/roots" && !values.value("content/limited").toBool();
                 for (int i = 0; !automatic && i < list->count(); ++i) {
                     const QFileInfo entry(list->item(i)->text());
+                    if (key == "content/roots" && revoking && entry.isAbsolute()) {
+                        // Turning analysis off must never require the missing drive or approve its replacement.
+                        const auto path = QDir::cleanPath(entry.absoluteFilePath());
+                        const auto identity = FileManager::saved_path_identity(path);
+                        const auto previous = approved_volumes.value(identity).toString();
+                        if (!previous.isEmpty()) {
+                            paths.append(path);
+                            volumes.insert(identity, previous);
+                            continue;
+                        }
+                    }
                     if (!entry.isAbsolute() ||
                         ((key == "files/roots" || key == "content/roots" || key == "files/hidden_recent") &&
                          entry.exists() && !entry.isDir())) {
@@ -1630,10 +1675,6 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                     values.insert("content/volumes", volumes);
                 values.insert(key, paths);
             }
-            if (auto *edit = qobject_cast<QKeySequenceEdit *>(control)) {
-                const auto value = edit->keySequence().toString(QKeySequence::PortableText);
-                values.insert(key, value);
-            }
         }
         if (const auto *model = dialog->findChild<QLineEdit *>("speech_model"))
             values.insert("content/speech_model", model->text());
@@ -1645,8 +1686,7 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                                                  service->settings.value("content/roots").toStringList().isEmpty()))
             values.insert("content/binding", profile_settings::profile_identity(service->settings));
         const bool content_folders = !values.value("content/roots").toStringList().isEmpty();
-        if (const auto *contents = dialog->findChild<QCheckBox *>("smart_search_enabled");
-            contents && contents->property("follows_mode").toBool() && !content_folders)
+        if (contents && contents->property("follows_mode").toBool() && !content_folders)
             values.remove("content/enabled");
         if (values.value("content/enabled").toBool() && content_folders &&
             service->approved_content_folders().isEmpty() && !service->files->is_enabled() &&
@@ -1668,91 +1708,32 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             categories->button(2)->click();
             return;
         }
-        const auto previous_global = QKeySequence::fromString(
-            service->settings.value("shortcuts/global", desktop_platform::default_global_shortcut()).toString(),
-            QKeySequence::PortableText);
-        const auto previous_overlay = QKeySequence::fromString(
-            service->settings.value("shortcuts/overlay", desktop_platform::default_overlay_shortcut()).toString(),
-            QKeySequence::PortableText);
-        const auto restore_hotkeys = [=] {
-            QString ignored;
-            if (hotkey)
-                hotkey->set_sequence({}, ignored);
-            if (overlay_hotkey)
-                overlay_hotkey->set_sequence({}, ignored);
-            if (hotkey)
-                hotkey->set_sequence(previous_global, ignored);
-            if (overlay_hotkey)
-                overlay_hotkey->set_sequence(previous_overlay, ignored);
+        const auto assign = [](GlobalHotkey *binding) {
+            return [binding](const QKeySequence &sequence, QString &error) {
+                return !binding || binding->set_sequence(sequence, error);
+            };
         };
-        QString failure;
-        const bool hotkeys_changed =
-            values.contains("shortcuts/global") &&
-            (previous_global !=
-                 QKeySequence::fromString(values.value("shortcuts/global").toString(), QKeySequence::PortableText) ||
-             previous_overlay !=
-                 QKeySequence::fromString(values.value("shortcuts/overlay").toString(), QKeySequence::PortableText));
-        if (hotkeys_changed) {
-            // Release the pair together so the user can exchange their assignments.
-            if (hotkey)
-                hotkey->set_sequence({}, failure);
-            if (overlay_hotkey)
-                overlay_hotkey->set_sequence({}, failure);
-        }
-        if (hotkeys_changed &&
-            ((hotkey && !hotkey->set_sequence(QKeySequence::fromString(values.value("shortcuts/global").toString(),
-                                                                       QKeySequence::PortableText),
-                                              failure)) ||
-             (overlay_hotkey &&
-              !overlay_hotkey->set_sequence(
-                  QKeySequence::fromString(values.value("shortcuts/overlay").toString(), QKeySequence::PortableText),
-                  failure)))) {
-            restore_hotkeys();
-            show_error(failure);
-            categories->button(2)->click();
-            if (auto *shortcut_pages = dialog->findChild<QStackedWidget *>("shortcut_pages"))
-                shortcut_pages->setCurrentIndex(0);
-            return;
-        }
-        const bool old_autostart = service->settings.value("behavior/autostart", false).toBool();
-        const bool new_autostart = values.value("behavior/autostart").toBool();
-        if (old_autostart != new_autostart && !desktop_platform::set_autostart(new_autostart, failure)) {
-            for (auto *box : dialog->findChildren<QCheckBox *>())
-                if (box->property("setting_key").toString() == "behavior/autostart")
-                    box->setChecked(old_autostart);
-            if (hotkeys_changed)
-                restore_hotkeys();
-            show_error(failure);
-            return;
-        }
-        QVariantMap previous;
-        for (auto it = values.cbegin(); it != values.cend(); ++it) {
-            previous.insert(it.key(), service->settings.value(it.key()));
-            service->settings.setValue(it.key(), it.value());
-        }
-        service->settings.sync();
-        if (service->settings.status() != QSettings::NoError) {
-            for (auto it = previous.cbegin(); it != previous.cend(); ++it)
-                service->settings.setValue(it.key(), it.value());
-            if (hotkeys_changed)
-                restore_hotkeys();
-            if (old_autostart != new_autostart) {
-                QString ignored;
-                desktop_platform::set_autostart(old_autostart, ignored);
+        const auto result = settings_view::save_changes(
+            service->settings, values, {assign(hotkey), assign(overlay_hotkey), desktop_platform::set_autostart});
+        if (result.reason != settings_view::failure::none) {
+            if (result.reason == settings_view::failure::shortcut) {
+                categories->button(2)->click();
+                if (auto *shortcut_pages = dialog->findChild<QStackedWidget *>("shortcut_pages"))
+                    shortcut_pages->setCurrentIndex(0);
+            } else if (result.reason == settings_view::failure::autostart) {
+                for (auto *box : dialog->findChildren<QCheckBox *>())
+                    if (box->property("setting_key").toString() == "behavior/autostart")
+                        box->setChecked(service->settings.value("behavior/autostart", false).toBool());
             }
-            show_error(QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
+            show_error(result.message);
             return;
         }
-        bool content_changed = false;
-        for (auto it = values.cbegin(); it != values.cend(); ++it)
-            if (it.key().startsWith("content/") && previous.value(it.key()) != it.value())
-                content_changed = true;
-        if (content_changed || previous.value("files/roots") != values.value("files/roots") ||
-            previous.value("files/exclusions") != values.value("files/exclusions") ||
-            previous.value("files/mode") != values.value("files/mode"))
+        const bool content_changed =
+            std::any_of(values.keyBegin(), values.keyEnd(), [](const auto &key) { return key.startsWith("content/"); });
+        if (content_changed || values.contains("files/roots") || values.contains("files/exclusions") ||
+            values.contains("files/mode"))
             service->apply_file_settings();
-        else if (values.contains("files/hidden_recent") &&
-                 previous.value("files/hidden_recent") != values.value("files/hidden_recent"))
+        else if (values.contains("files/hidden_recent"))
             service->files->set_recent_filter(values.value("files/hidden_recent").toStringList(),
                                               service->recent_cutoff());
         emit service->appearance_changed();
@@ -1760,6 +1741,67 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
     });
     return dialog;
 }
+}
+
+settings_view::save_result settings_view::save_changes(QSettings &settings, const QVariantMap &changes,
+                                                       const platform &system) {
+    if (changes.isEmpty())
+        return {};
+    const auto sequence = [](const QVariant &value) {
+        return QKeySequence::fromString(value.toString(), QKeySequence::PortableText);
+    };
+    const auto global = settings.value("shortcuts/global", desktop_platform::default_global_shortcut());
+    const auto overlay = settings.value("shortcuts/overlay", desktop_platform::default_overlay_shortcut());
+    const auto next_global = sequence(changes.value("shortcuts/global", global));
+    const auto next_overlay = sequence(changes.value("shortcuts/overlay", overlay));
+    const bool global_changed = next_global != sequence(global);
+    const bool overlay_changed = next_overlay != sequence(overlay);
+    const bool hotkeys_changed = global_changed || overlay_changed;
+    const bool autostart = settings.value("behavior/autostart", false).toBool();
+    const auto next_autostart = changes.value("behavior/autostart", autostart).toBool();
+    QStringList errors;
+    const auto set_hotkeys = [&](bool restore) {
+        const auto assign = [&](const auto &setter, const QKeySequence &value, const QString &name) {
+            QString error;
+            if (setter(value, error))
+                return true;
+            errors.append(restore
+                              ? QCoreApplication::translate("Fora.Deck", "Could not restore the shortcut for “%1”. %2")
+                                    .arg(name, error)
+                              : error);
+            return false;
+        };
+        // Release both sides of an exchange without retrying an unchanged, denied portal binding.
+        const auto library = QCoreApplication::translate("Fora.Deck", "Show the library");
+        const auto search = QCoreApplication::translate("Fora.Deck", "Quick search");
+        const bool released_global = !global_changed || assign(system.set_global, {}, library);
+        const bool released_overlay = !overlay_changed || assign(system.set_overlay, {}, search);
+        if (!restore && (!released_global || !released_overlay))
+            return false;
+        const bool assigned =
+            !global_changed || assign(system.set_global, restore ? sequence(global) : next_global, library);
+        return (assigned || restore) &&
+               (!overlay_changed || assign(system.set_overlay, restore ? sequence(overlay) : next_overlay, search)) &&
+               assigned;
+    };
+    failure reason;
+    QString error;
+    if (hotkeys_changed && !set_hotkeys(false)) {
+        reason = failure::shortcut;
+    } else if (autostart != next_autostart && !system.set_autostart(next_autostart, error)) {
+        errors.append(error);
+        reason = failure::autostart;
+    } else if (!profile_settings::apply_changes(settings, changes)) {
+        errors.append(QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
+        if (autostart != next_autostart && !system.set_autostart(autostart, error))
+            errors.append(QCoreApplication::translate("Fora.Deck", "Could not restore autostart. %1").arg(error));
+        reason = failure::write;
+    } else {
+        return {};
+    }
+    if (hotkeys_changed)
+        set_hotkeys(true);
+    return {reason, errors.join('\n')};
 }
 
 void register_settings_views(UiRegistry &registry) {
