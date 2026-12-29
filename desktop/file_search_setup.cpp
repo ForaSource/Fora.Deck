@@ -391,8 +391,8 @@ void DesktopService::setup_file_search(QWidget *parent, const bool request_ocr) 
         apply_file_settings();
         if (search_was_off && files->is_enabled())
             service_settings::offer(*this, metadata_service::entry::search, initiator);
-        // Permissions are shared, but a quick search must not replace the open smart folder's source.
-        if (quick && active_collection())
+        // Share permissions without changing the source or page behind the launcher.
+        if (quick)
             return;
         // With names only, the empty state still explains how to find image text.
         set_file_target(keep_ocr ? file_search_target::ocr : file_search_target::everywhere);

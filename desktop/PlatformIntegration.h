@@ -55,6 +55,8 @@ bool animations_enabled();
 bool idle_for_indexing();
 #endif
 bool translucent_windows_supported();
+// The panel bounds and corner radius are in window-local logical pixels. Paint an opaque panel on failure.
+bool set_search_blur(QWidget *window, const QRect &area, int radius, bool enabled);
 void apply_backdrop(QWidget *window, bool dark, bool glass);
 }
 

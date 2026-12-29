@@ -134,7 +134,7 @@ private slots:
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         const auto path = directory.filePath("chart.png");
-        QImage image(16, 16, QImage::Format_RGB32);
+        QImage image(320, 240, QImage::Format_RGB32);
         image.fill(Qt::red);
         QVERIFY(image.save(path));
 
@@ -142,17 +142,23 @@ private slots:
         model.replace({application(1, "Studio")});
         QSignalSpy changes(&model, &QAbstractItemModel::dataChanged);
         QSignalSpy ready(&model, &LibraryModel::icon_ready);
+        QSize image_size;
         const auto preview = [&](qint64 modified) {
-            return model.file_icon(path, modified, 100).pixmap(16, 16).toImage().pixelColor(8, 8);
+            return model.file_icon(path, modified, 100, 0, &image_size).pixmap(16, 16).toImage().pixelColor(8, 8);
         };
         preview(1);
+        QVERIFY(image_size.isEmpty());
         QTRY_COMPARE(ready.size(), 1);
         QCOMPARE(preview(1), QColor(Qt::red));
+        QCOMPARE(image_size, image.size());
+        image = QImage(16, 16, QImage::Format_RGB32);
         image.fill(Qt::blue);
         QVERIFY(image.save(path));
         preview(2);
+        QVERIFY(image_size.isEmpty());
         QTRY_COMPARE(ready.size(), 2);
         QCOMPARE(preview(2), QColor(Qt::blue));
+        QCOMPARE(image_size, image.size());
         QVERIFY(changes.isEmpty());
     }
 

@@ -2718,11 +2718,11 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
         return;
     }
     const bool similar = !sample.path.isEmpty();
-    const bool source_only = target != file_search_target::everywhere && target != file_search_target::names &&
-                             target != file_search_target::recent;
+    const bool names_only = target == file_search_target::names || target == file_search_target::recent ||
+                            target == file_search_target::quick_start;
+    const bool source_only = target != file_search_target::everywhere && !names_only;
     QVector<file_terms::content_query> queries;
-    if (target != file_search_target::names && target != file_search_target::recent &&
-        !search_query::calculate(text).recognized) {
+    if (!names_only && !search_query::calculate(text).recognized) {
         for (const auto &branch : expression.branches) {
             auto query = file_terms(branch).for_content(similar);
             // A date, tag, mask or blank smart-folder rule can still select a specific content source.
@@ -2738,7 +2738,7 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
             return;
         }
         search_names(expression, request, receiver, std::move(completed), std::move(field_generation), usage, tags,
-                     favorites_only, limit, sort_mode, collection, target == file_search_target::recent);
+                     favorites_only, limit, sort_mode, collection, target);
         return;
     }
     struct response {
@@ -2799,7 +2799,7 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
                 pending->names = std::move(names);
                 deliver();
             },
-            field_generation, usage, tags, favorites_only, limit, sort_mode, collection, false);
+            field_generation, usage, tags, favorites_only, limit, sort_mode, collection, target);
     else
         pending->names.emplace();
     auto area = analysis_scope();
@@ -2966,7 +2966,7 @@ void FileManager::search_exact_name(const QString &name, quint64 request, QObjec
                                     const QHash<QString, usage_record> &usage, int limit) {
     // A name in a document checklist may itself contain tags, dates and repeated spaces.
     search_names(search_query::parse_file_expression({}), request, receiver, std::move(completed),
-                 std::move(field_generation), usage, {}, false, limit, 0, {}, false, name);
+                 std::move(field_generation), usage, {}, false, limit, 0, {}, file_search_target::names, name);
 }
 
 void FileManager::search_names(const search_query::file_expression &expression, const quint64 request,
@@ -2974,7 +2974,7 @@ void FileManager::search_names(const search_query::file_expression &expression, 
                                std::shared_ptr<std::atomic<quint64>> field_generation,
                                const QHash<QString, usage_record> &usage, const QStringList &tags,
                                const bool favorites_only, const int limit, const int sort_mode,
-                               const file_collection &collection, const bool recent,
+                               const file_collection &collection, const file_search_target target,
                                std::optional<QString> exact_name) {
     const auto expected = query_generation->load();
     auto *watcher = new QFutureWatcher<QVector<file_match>>(receiver);
@@ -2987,6 +2987,8 @@ void FileManager::search_names(const search_query::file_expression &expression, 
                 completed(request, current ? watcher->result() : QVector<file_match>{});
             });
     const auto enabled = is_enabled();
+    const bool quick_start = target == file_search_target::quick_start;
+    const bool recent = quick_start || target == file_search_target::recent;
     // Let long recent queries yield the serial queue to saves. During initialization and queued edits
     // preserve query ordering until the profile's volume snapshot and the saved table agree.
     const bool independent = recent && !is_saving() && saved_synchronized.load();
@@ -2996,7 +2998,7 @@ void FileManager::search_names(const search_query::file_expression &expression, 
                                                                       ? duplicate_check
                                                                       : nullptr,
                                                 independent, snapshot = saved_volumes, inspect = inspect_index_path,
-                                                recent, hidden = hidden_recent, cutoff = recent_cutoff,
+                                                recent, quick_start, hidden = hidden_recent, cutoff = recent_cutoff,
                                                 exclusions = excluded_paths, cache = search_cache,
                                                 selected = mode == file_search_mode::selected, roots = custom_roots,
                                                 generation = query_generation, expected, field_generation, request,
@@ -3046,8 +3048,11 @@ void FileManager::search_names(const search_query::file_expression &expression, 
             for (auto &root : preferred)
                 if (!root.isEmpty())
                     root = identity(root);
-            const auto ordered = [sort_mode, recent](const file_match &a, const file_match &b, bool rank_results) {
+            const auto ordered = [sort_mode, recent, quick_start](const file_match &a, const file_match &b,
+                                                                  bool rank_results) {
                 if (recent) {
+                    if (quick_start && a.favorite != b.favorite)
+                        return a.favorite;
                     if (a.recent_ms != b.recent_ms)
                         return a.recent_ms > b.recent_ms;
                     if (a.modified != b.modified)
@@ -3159,6 +3164,8 @@ void FileManager::search_names(const search_query::file_expression &expression, 
                         auto modified = rows.number(6);
                         if (!modified && (recent || dated))
                             modified = QFileInfo(file_path).lastModified().toMSecsSinceEpoch();
+                        const auto properties = metadata.value(file_path).toMap();
+                        const bool favorite = properties.value("favorite").toBool();
                         qint64 observed = 0;
                         if (recent) {
                             observed = rows.number(7);
@@ -3166,17 +3173,17 @@ void FileManager::search_names(const search_query::file_expression &expression, 
                                 observed = added ? added : modified;
                             if (history.last_used > 0 && history.last_used <= std::numeric_limits<qint64>::max() / 1000)
                                 observed = qMax(observed, history.last_used * 1000);
-                            if (observed <= cutoff ||
-                                (candidates.size() == capacity && observed < candidates.front().recent_ms))
+                            // Clearing history must not remove pinned files. Folder exclusions still apply above.
+                            if (!(quick_start && favorite) &&
+                                (observed <= cutoff ||
+                                 (candidates.size() == capacity && observed < candidates.front().recent_ms)))
                                 continue;
                         }
                         const auto stored_name = rows.qtext(1);
                         const auto name = stored_name.isEmpty() ? QFileInfo(file_path).fileName() : stored_name;
                         if (exact_name && name.compare(*exact_name, path_case_sensitivity) != 0)
                             continue;
-                        const auto properties = metadata.value(file_path).toMap();
                         const auto file_tags = properties.value("tags").toStringList();
-                        const bool favorite = properties.value("favorite").toBool();
                         if ((favorites_only && !favorite) ||
                             !std::all_of(tags.cbegin(), tags.cend(),
                                          [&](const auto &tag) { return has_tag(file_tags, tag); }))

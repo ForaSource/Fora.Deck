@@ -21,6 +21,7 @@
 #include <QScopeGuard>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QTransform>
 #include <QUrl>
 #include <QWidget>
 #include <shlobj.h>
@@ -524,6 +525,51 @@ bool desktop_platform::set_autostart(const bool enabled, QString &error) {
 bool desktop_platform::translucent_windows_supported() {
     // DWM compositing is always enabled on the supported Windows 10+ versions.
     return true;
+}
+
+bool desktop_platform::set_search_blur(QWidget *window, const QRect &area, int radius, bool enabled) {
+    if (!window || !window->internalWinId() || QGuiApplication::platformName() != "windows")
+        return false;
+    const auto handle = reinterpret_cast<HWND>(window->internalWinId());
+    // DWMWA_SYSTEMBACKDROP_TYPE is only available on Windows 11 build 22621 and later.
+    constexpr DWORD backdrop_attribute = 38;
+    constexpr int acrylic = 3; // DWMSBT_TRANSIENTWINDOW
+    constexpr int none = 1;    // DWMSBT_NONE
+    const auto panel = area.intersected(window->rect());
+    HIGHCONTRASTW contrast{sizeof(HIGHCONTRASTW), 0, nullptr};
+    BOOL reduced_transparency = FALSE;
+    if (enabled && !panel.isEmpty() && !GetSystemMetrics(SM_REMOTESESSION) &&
+        SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+        !(contrast.dwFlags & HCF_HIGHCONTRASTON) &&
+        SystemParametersInfoW(SPI_GETDISABLEOVERLAPPEDCONTENT, 0, &reduced_transparency, 0) && !reduced_transparency) {
+        if (FAILED(DwmSetWindowAttribute(handle, backdrop_attribute, &acrylic, sizeof(acrylic))))
+            return false;
+        const BOOL dark = QApplication::palette().color(QPalette::Base).lightness() < 128;
+        DwmSetWindowAttribute(handle, 20, &dark, sizeof(dark));
+        const MARGINS glass{-1, -1, -1, -1};
+        int current = 0;
+        if (SUCCEEDED(DwmExtendFrameIntoClientArea(handle, &glass)) &&
+            SUCCEEDED(DwmGetWindowAttribute(handle, backdrop_attribute, &current, sizeof(current))) &&
+            current == acrylic) {
+            // DWM fills the whole HWND, including the transparent margins of Qt's layered window.
+            const auto scale = window->devicePixelRatioF();
+            const auto bounds = QTransform::fromScale(scale, scale).mapRect(panel);
+            const int diameter = qRound(2.0 * scale * qBound(0, radius, qMin(panel.width(), panel.height()) / 2));
+            const auto region = CreateRoundRectRgn(bounds.left(), bounds.top(), bounds.right() + 1, bounds.bottom() + 1,
+                                                   diameter, diameter);
+            if (region) {
+                if (SetWindowRgn(handle, region, FALSE))
+                    return true; // Windows owns the region after a successful call.
+                DeleteObject(region);
+            }
+        }
+    }
+
+    const MARGINS frame{};
+    DwmSetWindowAttribute(handle, backdrop_attribute, &none, sizeof(none));
+    DwmExtendFrameIntoClientArea(handle, &frame);
+    SetWindowRgn(handle, nullptr, FALSE);
+    return false;
 }
 
 bool desktop_platform::idle_for_indexing() {

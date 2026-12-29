@@ -1,13 +1,15 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
+#include <QComboBox>
 #include <QCursor>
 #include <QDialog>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QHideEvent>
-#include <QLabel>
+#include <QKeyEvent>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
@@ -36,8 +38,8 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
               Qt::Window |
 #endif
                   Qt::FramelessWindowHint),
-      service(service), contents(new QWidget(this)), input(new QLineEdit), shortcut_hint(new QLabel),
-      open_button(new QToolButton), results(new SearchResults(service, *input, true)),
+      service(service), contents(new QWidget(this)), input(new QLineEdit), options(new QToolButton),
+      scope(new QAction(this)), attachments(new QAction(this)), results(new SearchResults(service, *input, true)),
       notice(new NotificationBanner(service.settings, 0, 7000)), opacity(new QGraphicsOpacityEffect(contents)),
       reveal(new QVariantAnimation(this)), height_animation(new QVariantAnimation(this)),
       activation_check(new QTimer(this)) {
@@ -58,7 +60,8 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
     row->setSpacing(8);
     input->setObjectName("overlay_search_input");
     input->setMaxLength(static_cast<int>(catalog_limits::text_length));
-    input->setPlaceholderText(QCoreApplication::translate("Workspaces", "Search · @ for workspaces"));
+    input->setPlaceholderText(QCoreApplication::translate("Fora.Deck", "Search"));
+    input->installEventFilter(this);
     input->setAccessibleName(
         QCoreApplication::translate("Fora.Deck", "Search applications and files, calculate or enter a path"));
     input->setToolTip(
@@ -67,43 +70,19 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
     auto *search_icon = input->addAction(appearance::icon("search"), QLineEdit::LeadingPosition);
     search_icon->setObjectName("overlay_search_icon");
     row->addWidget(input, 1);
-    auto *monitor = new QToolButton;
-    monitor->setObjectName("overlay_monitor");
-    monitor->setAccessibleName(QCoreApplication::translate("SystemMonitor", "Running"));
-    monitor->setToolTip(monitor->accessibleName());
-    monitor->setCursor(Qt::PointingHandCursor);
-    monitor->setFocusPolicy(Qt::StrongFocus);
-    row->addWidget(monitor);
-    connect(monitor, &QToolButton::clicked, this, [this] {
-        hide();
-        emit open_monitor();
-    });
-    open_button->setIcon(appearance::icon("external"));
-    open_button->setObjectName("open_library");
-    open_button->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Open Fora.Deck"));
-    open_button->setToolTip(open_button->accessibleName());
-    open_button->setCursor(Qt::PointingHandCursor);
-    row->addWidget(open_button);
+    row->addWidget(options);
     layout->addLayout(row);
     auto *mode = new QVBoxLayout;
     auto *sources = file_search_switch(service, contents, results);
     sources->setObjectName("quick_sources");
     mode->addWidget(sources);
     mode->addWidget(file_filter_controls(service, *input, sources, contents, results));
-    auto *attachments = ui_helpers::button({}, "quiet", "copy");
-    attachments->setObjectName("open_attachments");
-    connect(service.attachments, &AttachmentSet::changed, this, &SearchOverlay::refresh_attachments);
-    connect(&service, &DesktopService::profile_state_changed, this, &SearchOverlay::refresh_attachments);
-    connect(attachments, &QPushButton::clicked, this, [this] { this->service.attachments->show(this); });
-    // Let the attachment counter share a wrapped row with the source selector.
-    sources->layout()->addWidget(attachments);
+    setup_options(sources);
     layout->addLayout(mode);
     layout->addWidget(results);
-    layout->addWidget(results->action_bar(contents));
+    auto *actions = results->action_bar(contents);
+    layout->addWidget(actions);
     layout->addWidget(notice);
-    shortcut_hint->setProperty("caption", true);
-    shortcut_hint->setWordWrap(true);
-    layout->addWidget(shortcut_hint);
     contents->installEventFilter(this);
     connect(&service, &DesktopService::message, notice, [this](const QString &message) {
         if (isVisible()) {
@@ -111,16 +90,7 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
             notice->show_message(message);
         }
     });
-    connect(open_button, &QToolButton::clicked, this, [this] {
-        // Hiding the overlay clears its sample. Capture both the image and its previous text first.
-        const auto query = results->query_without_sample();
-        const auto sample = results->current_sample();
-        results->apply_quick_mode();
-        hide();
-        emit open_library(query, sample);
-    });
     connect(results, &SearchResults::height_changed, this, &SearchOverlay::update_height);
-    connect(results->selectionModel(), &QItemSelectionModel::currentChanged, this, &SearchOverlay::refresh_shortcuts);
     connect(results, &SearchResults::dismissed, this, &QWidget::hide);
     connect(results, &SearchResults::application_activated, this, &QWidget::hide);
     connect(results, &SearchResults::workspace_activated, this, [this] {
@@ -159,111 +129,146 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
         surface_height = value.toReal();
         update_surface();
     });
-    connect(height_animation, &QVariantAnimation::finished, this,
-            [this] { resize(width(), qMin(qRound(surface_height) + 16, screen()->availableGeometry().height())); });
+    connect(height_animation, &QVariantAnimation::finished, this, [this] {
+        resize(width(), qMin(qRound(surface_height) + 16, screen()->availableGeometry().height()));
+        update_blur();
+    });
     if (auto *presentation = service.findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly)) {
         presentation->apply_region("quick_search", contents,
                                    {{"search", row},
                                     {"mode", mode},
                                     {"results", layout->itemAt(layout->indexOf(results))},
-                                    {"shortcuts", layout->itemAt(layout->indexOf(shortcut_hint))}});
+                                    {"shortcuts", layout->itemAt(layout->indexOf(actions))}});
         connect(presentation, &PluginPresentation::changed, this, [this] { update_height(); }, Qt::QueuedConnection);
     }
     refresh_appearance();
     hide();
 }
 
-void SearchOverlay::refresh_attachments() {
-    auto *attachments = contents->findChild<QPushButton *>("open_attachments");
-    const auto size = service.attachments->size();
-    const auto caption = QCoreApplication::translate("Fora.Deck", "Attachments · %1").arg(size);
-    attachments->setAccessibleName(caption);
-    attachments->setToolTip(caption);
-    attachments->setText(screen()->availableGeometry().width() < appearance::scaled(service.settings, 380)
-                             ? QString::number(size)
-                             : caption);
-    attachments->setEnabled(!service.profile_busy() && !service.restart_required());
+void SearchOverlay::setup_options(QWidget *sources) {
+    auto *menu = new QMenu(options);
+    options->setObjectName("quick_options");
+    options->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Search options"));
+    options->setToolTip(options->accessibleName());
+    options->setCursor(Qt::PointingHandCursor);
+    options->setFocusPolicy(Qt::TabFocus);
+    options->setPopupMode(QToolButton::InstantPopup);
+    options->setMenu(menu);
+    auto *open = menu->addAction(QCoreApplication::translate("Fora.Deck", "Open Fora.Deck"));
+    open->setObjectName("open_library");
+    connect(open, &QAction::triggered, this, [this] {
+        // Hiding the overlay clears its sample. Capture both the image and its previous text first.
+        const auto query = results->query_without_sample();
+        const auto sample = results->current_sample();
+        results->apply_quick_mode();
+        hide();
+        emit open_library(query, sample);
+    });
+    auto *monitor = menu->addAction(QCoreApplication::translate("SystemMonitor", "Running"));
+    monitor->setObjectName("overlay_monitor");
+    connect(monitor, &QAction::triggered, this, [this] {
+        hide();
+        emit open_monitor();
+    });
+
+    menu->addSeparator();
+    sources->hide();
+    scope->setObjectName("quick_scope");
+    scope->setText(QCoreApplication::translate("Fora.Deck", "Search scope and filters"));
+    scope->setCheckable(true);
+    menu->addAction(scope);
+    connect(scope, &QAction::toggled, sources, &QWidget::setVisible);
+    if (auto *sample = input->findChild<QAction *>("search_by_image")) {
+        menu->addAction(sample);
+        // A selected image is the query. Keep its removal control next to the caret.
+        connect(results, &SearchResults::sample_changed, this, [this, sample] {
+            if (results->has_sample() && !input->actions().contains(sample))
+                input->addAction(sample, QLineEdit::TrailingPosition);
+            else if (!results->has_sample())
+                input->removeAction(sample);
+        });
+    }
+
+    // Keep an explicit scope discoverable after the user folds the controls away.
+    const auto refresh_scope = [this, sources] {
+        const bool restricted = service.files->is_enabled() && !results->mixed_search() && !scope->isChecked();
+        const auto label = !restricted ? QString{}
+                           : results->files_only()
+                               ? sources->findChild<QComboBox *>("file_search_target")->currentText()
+                               : QCoreApplication::translate("Fora.Deck", "Applications");
+        const auto hint = restricted ? scope->text() + " · " + label : options->accessibleName();
+        options->setToolTip(hint);
+        options->setAccessibleDescription(hint);
+        options->setIcon(appearance::icon(restricted ? "filter" : "more"));
+    };
+    connect(scope, &QAction::toggled, this, refresh_scope);
+    connect(results, &SearchResults::mode_changed, this, refresh_scope);
+    connect(&service, &DesktopService::appearance_changed, this, refresh_scope);
+    connect(&service, &DesktopService::theme_images_changed, this, refresh_scope);
+    refresh_scope();
+
+    attachments->setObjectName("open_attachments");
+    menu->addAction(attachments);
+    connect(attachments, &QAction::triggered, this, [this] { service.attachments->show(this); });
+    auto *clear = menu->addAction(QCoreApplication::translate("Fora.Deck", "Clear recent"));
+    clear->setObjectName("clear_recent");
+    connect(clear, &QAction::triggered, this, [this] { service.clear_recent(); });
+    const auto refresh = [this, clear] {
+        const auto count = service.attachments->size();
+        attachments->setText(QCoreApplication::translate("Fora.Deck", "Attachments · %1").arg(count));
+        const bool available = !service.profile_busy() && !service.restart_required();
+        attachments->setEnabled(available);
+        clear->setEnabled(available);
+        clear->setVisible(results->showing_recent() && results->result_count() > 0);
+    };
+    connect(service.attachments, &AttachmentSet::changed, this, refresh);
+    connect(&service, &DesktopService::profile_state_changed, this, refresh);
+    connect(results, &SearchResults::height_changed, this, refresh);
+    connect(menu, &QMenu::aboutToShow, this, [this, refresh] {
+        show_shortcuts(false);
+        refresh();
+    });
+    refresh();
 }
 
-void SearchOverlay::refresh_shortcuts() {
-    const auto shortcut =
-        QKeySequence::fromString(
-            service.settings.value("shortcuts/overlay", desktop_platform::default_overlay_shortcut()).toString(),
-            QKeySequence::PortableText)
-            .toString(QKeySequence::NativeText);
-    QStringList hints{QCoreApplication::translate("Fora.Deck", "↑↓ Select")};
-    if (results->reveals_selection())
-        hints.append(QCoreApplication::translate("Fora.Deck", "Enter Show in folder"));
-    else {
-        hints.append(QCoreApplication::translate("Fora.Deck", "Enter Open"));
-        hints.append(QCoreApplication::translate("Fora.Deck", "F3 Preview"));
-    }
-    hints.append(QCoreApplication::translate("Fora.Deck", "Tab Actions"));
-    hints.append(QCoreApplication::translate("Fora.Deck", "Esc Close"));
-    if (!shortcut.isEmpty())
-        hints.append(QCoreApplication::translate("Fora.Deck", "%1 Quick search").arg(shortcut));
-    for (auto &hint : hints)
-        hint.replace(' ', QChar(0x00a0));
-    shortcut_hint->setText(hints.join("    "));
+void SearchOverlay::show_shortcuts(bool enabled) {
+    if (results->property("show_shortcuts").toBool() == enabled)
+        return;
+    results->setProperty("show_shortcuts", enabled);
+    results->viewport()->update();
 }
 
 void SearchOverlay::refresh_appearance() {
-    refresh_attachments();
     setWindowIcon(QGuiApplication::windowIcon());
     notice->refresh_appearance();
-    refresh_shortcuts();
     input->findChild<QAction *>("overlay_search_icon")->setIcon(appearance::icon("search"));
-    open_button->setIcon(appearance::icon("library"));
     const auto available = screen()->availableGeometry();
-    // A tall header and several wrapped action rows can otherwise leave no space for a single match.
-    const bool compact = available.height() < appearance::scaled(service.settings, 400) &&
-                         available.width() < appearance::scaled(service.settings, 640);
-    inset = compact ? 12 : appearance::scaled(service.settings, 16);
-    header_height = appearance::scaled(service.settings, compact ? 40 : 52);
-    shortcut_hint->setMaximumHeight(compact ? 0 : QWIDGETSIZE_MAX);
-    const auto *bar = contents->findChild<QWidget *>("result_actions", Qt::FindDirectChildrenOnly);
-    const auto compact_action = [this, compact, bar](const char *name, const char *icon, const QString &caption = {}) {
-        auto *button = bar->findChild<QPushButton *>(name, Qt::FindDirectChildrenOnly);
-        if (button->accessibleName().isEmpty())
-            button->setAccessibleName(button->text());
-        button->setToolTip(button->accessibleName());
-        button->setText(compact ? caption : button->accessibleName());
-        button->setIcon(compact && icon ? appearance::icon(icon) : QIcon{});
-        const auto size = appearance::scaled(service.settings, 20);
-        button->setIconSize(QSize(size, size));
-    };
-    const bool labels = available.width() >= appearance::scaled(service.settings, 380);
-    compact_action("preview_file", nullptr, "F3");
-    compact_action("copy_excerpt", "copy", labels ? QCoreApplication::translate("Fora.Deck", "Text") : QString{});
-    compact_action("add_attachment", "add", labels ? QCoreApplication::translate("Fora.Deck", "Attach") : QString{});
-    compact_action("clear_recent", nullptr, QCoreApplication::translate("Fora.Deck", "Clear"));
-    compact_action("reveal_name", "folder",
-                   labels ? QCoreApplication::translate("Fora.Deck", "Show in folder") : QString{});
+    const bool compact = available.height() < appearance::scaled(service.settings, 400);
+    inset = 8 + appearance::scaled(service.settings, compact ? 6 : 12);
+    header_height = appearance::scaled(service.settings, compact ? 38 : 54);
     input->setFixedHeight(header_height);
-    open_button->setFixedSize(appearance::scaled(service.settings, 40), appearance::scaled(service.settings, 40));
-    open_button->setIconSize(QSize(appearance::scaled(service.settings, 20), appearance::scaled(service.settings, 20)));
-    auto *monitor = findChild<QToolButton *>("overlay_monitor");
-    monitor->setIcon(appearance::icon("activity"));
-    monitor->setFixedSize(open_button->size());
-    monitor->setIconSize(open_button->iconSize());
+    const auto size = appearance::scaled(service.settings, 40);
+    const auto icon_size = appearance::scaled(service.settings, 22);
+    options->setFixedSize(size, size);
+    options->setIconSize(QSize(icon_size, icon_size));
     for (auto *control : input->findChildren<QAbstractButton *>())
-        control->setIconSize(open_button->iconSize());
+        control->setIconSize(options->iconSize());
     auto font = input->font();
     font.setPixelSize(appearance::scaled(service.settings, 20));
     input->setFont(font);
     setStyleSheet(
-        QStringLiteral(
-            "QWidget#search_overlay, QWidget#overlay_contents { background: transparent; }"
-            "QLineEdit#overlay_search_input { background: transparent; border: 2px solid transparent; padding: 0 6px; "
-            "min-height: %1px; max-height: %1px; font-size: %3px; }"
-            "QLineEdit#overlay_search_input:focus { border-color: %2; }"
-            "QAbstractItemView#search_results { background: transparent; border: none; }"
-            "QToolButton { border: 2px solid transparent; border-radius: 8px; background: transparent; }"
-            "QToolButton[keyboard_focus=\"true\"]:focus { border-color: %2; }"
-            "QToolButton:hover { background: rgba(135,140,150,35); }")
-            .arg(header_height - 4)
+        QStringLiteral("QWidget#search_overlay, QWidget#overlay_contents { background: transparent; }"
+                       "QLineEdit#overlay_search_input { background: transparent; border: none; padding: 0 8px; "
+                       "min-height: %1px; max-height: %1px; font-size: %3px; }"
+                       "QToolButton#quick_options::menu-indicator { image: none; width: 0; }"
+                       "QAbstractItemView#search_results { background: transparent; border: none; }"
+                       "QToolButton { border: 2px solid transparent; border-radius: 8px; background: transparent; }"
+                       "QToolButton[keyboard_focus=\"true\"]:focus { border-color: %2; }"
+                       "QToolButton:hover { background: rgba(135,140,150,35); }")
+            .arg(header_height)
             .arg(palette().color(QPalette::Link).name())
             .arg(appearance::scaled(service.settings, 20)));
+    clear_blur();
     update_height();
 }
 
@@ -277,22 +282,6 @@ void SearchOverlay::update_height() {
     contents->layout()->activate();
     const auto available = screen()->availableGeometry();
     const auto content_width = qMax(1, width() - inset * 2);
-    auto *sources = contents->findChild<QWidget *>("quick_sources", Qt::FindDirectChildrenOnly);
-    // Give the banner the source row only when a full match would no longer fit.
-    // Always count that row while measuring, even after hiding it, to avoid a layout loop.
-    bool compressed = false;
-    if (!notice->isHidden() && !results->isHidden()) {
-        const auto *bar = contents->findChild<QWidget *>("result_actions", Qt::FindDirectChildrenOnly);
-        const int action_height = bar->isHidden() ? 0 : bar->heightForWidth(content_width);
-        const int hint_height = qMin(shortcut_hint->maximumHeight(), shortcut_hint->heightForWidth(content_width));
-        const int controls = header_height + sources->heightForWidth(content_width) + notice->sizeHint().height() +
-                             action_height + hint_height + 5 * contents->layout()->spacing();
-        compressed = available.height() < inset * 2 + controls + appearance::scaled(service.settings, 60);
-    }
-    if (sources->isHidden() != compressed) {
-        sources->setVisible(!compressed);
-        contents->layout()->activate();
-    }
     const auto natural_height = [&] {
         const auto *layout = contents->layout();
         return layout->hasHeightForWidth() ? layout->totalHeightForWidth(content_width) : layout->sizeHint().height();
@@ -321,6 +310,7 @@ void SearchOverlay::update_height() {
         results->scrollTo(current);
     height_animation->stop();
     if (animate) {
+        clear_blur();
         height_animation->setStartValue(surface_height);
         height_animation->setEndValue(target);
         height_animation->start();
@@ -330,29 +320,55 @@ void SearchOverlay::update_height() {
     }
 }
 
+QRectF SearchOverlay::surface_rect() const {
+    return {8, 8 - 4 * (1 - progress), qreal(width() - 16), surface_height};
+}
+
+qreal SearchOverlay::surface_radius() const {
+    return qMin(qreal(appearance::scaled(service.settings, 22)), surface_height / 2);
+}
+
+void SearchOverlay::clear_blur() {
+    if (blurred)
+        desktop_platform::set_search_blur(this, {}, 0, false);
+    blurred = false;
+    blur_area = {};
+}
+
+void SearchOverlay::update_blur() {
+    // Compositors update the native blur region synchronously. Never resize it on every animation frame.
+    if (!isVisible() || !translucent_surface || progress < 1 ||
+        height_animation->state() == QAbstractAnimation::Running)
+        return;
+    const auto area = surface_rect().toRect();
+    const auto radius = qRound(surface_radius());
+    if (area == blur_area && radius == blur_radius)
+        return;
+    if (blurred)
+        clear_blur();
+    blur_area = area;
+    blur_radius = radius;
+    blurred = desktop_platform::set_search_blur(this, area, radius, true);
+    update();
+}
+
 void SearchOverlay::update_surface() {
-    // Children keep their final size while the existing reveal fades the surface.
-    const qreal surface_width = width() - 16;
-    const qreal animated_height = surface_height;
-    const QRectF surface((width() - surface_width) / 2, 8 - 4 * (1 - progress), surface_width, animated_height);
+    const auto surface = surface_rect();
+    const auto radius = surface_radius();
     // Without an X11 compositor, alpha pixels outside the panel are displayed as black.
-    // A native window shape removes those pixels; composited desktops keep the soft shadow.
-    if (!translucent_surface) {
-        QPainterPath window_clip;
-        window_clip.addRoundedRect(surface, qMin(12.0, animated_height / 2), qMin(12.0, animated_height / 2));
-        setMask(QRegion(window_clip.toFillPolygon().toPolygon()));
-    } else if (!mask().isEmpty()) {
-        clearMask();
-    }
     QPainterPath clip;
-    clip.addRoundedRect(surface.translated(-inset, -inset), qMin(12.0, animated_height / 2),
-                        qMin(12.0, animated_height / 2));
-    if (progress < 1)
-        contents->setMask(QRegion(clip.toFillPolygon().toPolygon()));
+    clip.addRoundedRect(surface, radius, radius);
+    if (!translucent_surface)
+        setMask(QRegion(clip.toFillPolygon().toPolygon()));
+    else if (!mask().isEmpty())
+        clearMask();
+    if (progress < 1 || surface_height < contents->height() + (inset - 8) * 2)
+        contents->setMask(QRegion(clip.translated(-inset, -inset).toFillPolygon().toPolygon()));
     else
         contents->clearMask();
     const auto time = reveal->state() == QAbstractAnimation::Running ? reveal->currentTime() / 200.0 : 1.0;
     opacity->setOpacity(qBound(0.0, (time - 0.12) / 0.7, 1.0));
+    update_blur();
     update();
 }
 
@@ -360,10 +376,8 @@ void SearchOverlay::paintEvent(QPaintEvent *) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setOpacity(progress);
-    const qreal surface_width = width() - 16;
-    const qreal animated_height = surface_height;
-    const QRectF surface((width() - surface_width) / 2, 8 - 4 * (1 - progress), surface_width, animated_height);
-    const auto radius = qMin(12.0, animated_height / 2);
+    const auto surface = surface_rect();
+    const auto radius = surface_radius();
     const bool dark = appearance::is_dark(service.settings);
     for (int spread = 7; spread > 0; --spread) {
         painter.setPen(Qt::NoPen);
@@ -377,15 +391,30 @@ void SearchOverlay::paintEvent(QPaintEvent *) {
     if (const auto *presentation = service.findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
         colors = presentation->popup_palette(colors);
     auto surface_color = colors.color(QPalette::Base);
-    surface_color.setAlpha(255);
+    surface_color.setAlpha(blurred ? (dark ? 176 : 204) : 255);
     painter.setBrush(surface_color);
     const auto border_color = colors.color(QPalette::Mid);
     painter.setPen(QPen(border_color, 1));
     painter.drawRoundedRect(surface, radius, radius);
+    if (blurred) {
+        // Keep the glints at the rim, clear of text and icons.
+        QLinearGradient rim(surface.topLeft(), surface.bottomRight());
+        auto reflection = colors.color(QPalette::Link);
+        reflection.setAlpha(132);
+        const QColor glint(255, 255, 255, dark ? 192 : 238);
+        rim.setColorAt(0, glint);
+        rim.setColorAt(0.09, reflection);
+        rim.setColorAt(0.30, QColor(255, 255, 255, 25));
+        rim.setColorAt(0.71, QColor(255, 255, 255, 48));
+        rim.setColorAt(1, glint);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(QBrush(rim), 1.3));
+        painter.drawRoundedRect(surface.adjusted(0.75, 0.75, -0.75, -0.75), radius - 0.75, radius - 0.75);
+    }
     if (results->isVisible() && progress == 1) {
         painter.setPen(border_color);
         const auto separator_y = input->mapTo(this, QPoint(0, header_height + 2)).y();
-        painter.drawLine(QPointF(inset, separator_y), QPointF(width() - inset, separator_y));
+        painter.drawLine(QPointF(surface.left() + 1, separator_y), QPointF(surface.right() - 1, separator_y));
     }
 }
 
@@ -432,12 +461,16 @@ void SearchOverlay::show_search() {
     translucent_surface = desktop_platform::translucent_windows_supported();
     dismiss_on_deactivate = isVisible() && isActiveWindow();
     progress = 0;
+    // A second --overlay invocation can arrive while the current search is still visible.
+    results->set_search_active(false);
+    scope->setChecked(false);
     input->clear();
     results->set_search_active(true);
     position_on_screen();
     progress = desktop_platform::animations_enabled() ? 0 : 1;
     update_surface();
     show();
+    update_blur();
     if (progress == 0)
         reveal->start();
     focus_search();
@@ -467,6 +500,7 @@ bool SearchOverlay::event(QEvent *const event) {
                 },
                 Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
     } else if (event->type() == QEvent::WindowDeactivate && isVisible() && dismiss_on_deactivate) {
+        show_shortcuts(false);
         // QWidget::isAncestorOf stops at window boundaries, including child dialogs and menus.
         const auto owned = [this](const QWidget *widget) {
             for (; widget; widget = widget->parentWidget())
@@ -488,12 +522,23 @@ bool SearchOverlay::event(QEvent *const event) {
 }
 
 bool SearchOverlay::eventFilter(QObject *const object, QEvent *const event) {
+    if (object == input) {
+        if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
+            const auto *key = static_cast<QKeyEvent *>(event);
+            if (key->key() == Qt::Key_Alt && !key->isAutoRepeat())
+                show_shortcuts(event->type() == QEvent::KeyPress);
+        } else if (event->type() == QEvent::FocusOut) {
+            show_shortcuts(false);
+        }
+    }
     if (object == contents && event->type() == QEvent::LayoutRequest)
         update_height();
     return QWidget::eventFilter(object, event);
 }
 
 void SearchOverlay::hideEvent(QHideEvent *const event) {
+    show_shortcuts(false);
+    clear_blur();
     results->set_search_active(false);
     reveal->stop();
     height_animation->stop();

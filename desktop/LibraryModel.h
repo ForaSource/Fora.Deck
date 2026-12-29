@@ -33,6 +33,7 @@ private:
 #endif
     struct cached_icon {
         QIcon icon;
+        QSize image_size;
         bool retry;
     };
     mutable QCache<QString, cached_icon> icons{16 * 1024 * 1024};
@@ -47,7 +48,7 @@ private:
     QIcon application_icon(const app_record &record, const QString &key, const QString &kind) const;
     void request_icon(const app_record &record, const QString &key) const;
     void invalidate_icon_failure(const QString &key);
-    void store_icon(const QString &key, const QImage &image, bool retry);
+    void store_icon(const QString &key, const QImage &image, QSize image_size, bool retry);
 
 public:
     enum role {
@@ -71,7 +72,8 @@ public:
     void set_process_display(bool memory, bool cpu);
     QString process_usage(const app_record &record) const;
     QIcon application_icon(const app_record &record) const;
-    QIcon file_icon(const QString &path, qint64 modified, qint64 size, qint64 revision = 0) const;
+    QIcon file_icon(const QString &path, qint64 modified, qint64 size, qint64 revision = 0,
+                    QSize *image_size = nullptr) const;
     void retry_file_icons();
     void refresh_fallback_icons();
     int row_for_id(qint64 id) const { return rows_by_id.value(id, -1); }

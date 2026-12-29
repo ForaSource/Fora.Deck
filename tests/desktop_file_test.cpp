@@ -247,6 +247,7 @@ private slots:
         QCOMPARE(input->text(), text);
         QCOMPARE(query->text(), text);
         service.set_file_target(file_search_target::ocr);
+        quick->set_quick_target(file_search_target::ocr);
         input->setText("LNK2019");
         query->setText(input->text());
         for (auto *view : {library, quick}) {
@@ -278,6 +279,7 @@ private slots:
         auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
         auto *quick = overlay->findChild<SearchResults *>();
         QVERIFY(query && quick);
+        quick->set_quick_target(file_search_target::ocr);
         for (auto *field : {input, query})
             field->setText("LNK2019");
         const auto expected = service.empty_search_hint(file_search_target::ocr, input->text());
@@ -1276,11 +1278,11 @@ private slots:
             auto *window = show_overlay(desktop);
             QVERIFY(window);
             auto *quick_input = window->findChild<QLineEdit *>("overlay_search_input");
-            auto *files = window->findChild<QPushButton *>("search_files");
+            auto *results = window->findChild<SearchResults *>();
             auto *enable = window->findChild<QPushButton *>("setup_empty_search");
-            QVERIFY(quick_input && files && enable);
-            files->click();
-            service.set_file_target(file_search_target::ocr);
+            QVERIFY(quick_input && results && enable);
+            const auto library_source = service.file_target();
+            results->set_quick_target(file_search_target::ocr);
             quick_input->setText(input->text());
             QTRY_VERIFY(enable->isVisible());
             QTRY_COMPARE(enable->text(), QCoreApplication::translate("Fora.Deck", "Enable OCR for this folder…"));
@@ -1310,8 +1312,9 @@ private slots:
             setup()->findChild<QPushButton *>("setup_connect")->click();
             QTRY_VERIFY(!setup());
             QVERIFY(window->isVisible());
-            QCOMPARE(service.file_target(), file_search_target::ocr);
-            QTRY_COMPARE_WITH_TIMEOUT(window->findChild<SearchResults *>()->result_count(), 3, 30000);
+            QCOMPARE(service.file_target(), library_source);
+            QCOMPARE(results->file_target(), file_search_target::ocr);
+            QTRY_COMPARE_WITH_TIMEOUT(results->result_count(), 3, 30000);
             QCOMPARE(quick_input->text(), "LNK2019");
             window->hide();
         }

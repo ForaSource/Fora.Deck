@@ -86,6 +86,7 @@ is missing, reconnect it before checking again.
 ## Open recent files
 
 Open [quick search](usage.md#quick-search-and-keyboard-shortcuts) with the input empty.
+Favorites appear first. To see just files, choose **Search options → Search scope and filters → Files**.
 Recent files include available files saved, changed or first noticed during live updates
 and files opened through Fora.Deck. The initial scan uses each file's modification time
 so importing a large old folder does not move it all to the front. Files discovered in
@@ -97,7 +98,7 @@ as a search root.
   includes the resolved target of a folder link when available. An explicit search can
   still find the files.
   Use **Excluded folders and files** to leave them out of the index instead.
-- **Clear recent items** hides items up to the time you press the button. A later change or
+- **Clear recent items** hides earlier activity. Favorites remain visible. A later change or
   opening can bring an item back. This keeps the original files, saved links, index and
   usage counters intact.
 
@@ -147,9 +148,10 @@ Recognizing a request needs no model download, account or network connection.
 
 ## Combine file filters
 
-Choose **Files → Filters** in the library or quick search. In quick search the same control
-is available under **All**. Choose a type, extensions, size, date or folder and check the
-query at the bottom before applying it. Remove a condition with **×** or choose **Reset filters**
+In the library, choose **Files → Filters**. In quick search, open
+**Search options → Search scope and filters**, then choose **Filters** under **All** or **Files**.
+Choose a type, extensions, size, date or folder and check the query at the bottom before
+applying it. Remove a condition with **×** or choose **Reset filters**
 to keep just the search text. The button next to the first conditions opens the rest.
 When a suggestion appears, click it or press **Ctrl+Space** to complete only the current word.
 **Tab** still opens result actions.

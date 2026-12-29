@@ -125,16 +125,22 @@ On Linux, safe termination requires kernel support for `pidfd_open` and `pidfd_s
 
 ## Quick search and keyboard shortcuts
 
-Set the **Visible results in quick search** slider in **Settings → Appearance** to 3–10 rows (default: 5).
-The compact launcher keeps matching applications available beyond these visible rows; scroll with the mouse wheel
-or use ↑/↓ to reach them, and Enter to launch. The panel height is limited by the available screen space.
-Quick-search rows show the name and a shortcut on the right: Alt+1–Alt+9 opens the first nine results,
-and Alt+0 opens the tenth. Paths are available in tooltips and result actions.
-Tab or Shift+F10 opens the selected result's actions; use ↑/↓ and Enter inside that menu, and Escape to return.
+Open quick search with **Ctrl+Alt+Space** by default. Favorites appear first. Start typing to search
+applications and, when enabled, [files](search-results.md#choose-what-to-search) together.
+Use **↑/↓** or scroll to reach more matches. Press **Enter** to open the selected item.
+In **Settings → Appearance**, set **Visible results in quick search** to 3–10 rows.
+The default is five, subject to available screen space.
+
+Hold **Alt** in the search field to see number shortcuts. **Alt+1** through **Alt+9** activate
+the first nine results and **Alt+0** activates the tenth. Hover over a file to see its full path.
+Right-click an application or file, or press **Tab** or **Shift+F10** in the search field to see
+actions for the selection. Use **↑/↓** and **Enter** inside the menu, and **Esc** to return.
 Actions include browser profiles, new instances, window switching, folder/path operations, favorites, editing, and removal where applicable.
 Windows executable entries also offer an explicit administrator launch.
 
-Escape or the global shortcut dismisses quick search. The button on the right opens the full library with the same query.
+Open **Search options** (the three dots beside the field) to show **Search scope and filters**,
+review attachments or open **Running**. Choose **Open Fora.Deck** to continue the search in the
+library. **Esc** or the global shortcut dismisses quick search.
 
 | Default shortcut | Action |
 | --- | --- |
@@ -165,9 +171,9 @@ and its subfolders. Choose whether to read document text and recognize text in i
 in this dialog. Changing folders clears the choices. Replacing a previous scope requires confirmation.
 For several folders use **Settings → File search**.
 
-The main **Applications / Files** switch changes the workspace. In quick search, **All** can show up to
-two matching applications above the files. **Applications** and **Files** are available as separate
-filters. See [Results and previews](search-results.md) for combined search and file actions.
+The main **Applications / Files** switch changes the workspace. In quick search,
+**Search options → Search scope and filters** lets you narrow the results for this session.
+See [Results and previews](search-results.md) for combined search and file actions.
 Selecting a file in the list, cards or **My files** shows its type, size, modification date, tags and path in the details pane.
 **Opens with** identifies the system's default application, with its icon when available; an unresolved association is shown explicitly.
 Use **Open**, **Open folder** or **Copy path** in the pane. On narrower windows, **Details** opens the same information in a dialog.
@@ -185,7 +191,7 @@ is supported by Qt or the Windows thumbnail provider. Other files use their asso
 use the generic file symbol.
 
 For filename searches, the default **Recommended** order groups extensions alphabetically (ignoring case), with the newest additions
-first inside each group. Empty quick search uses recency.
+first inside each group. Empty quick search puts favorites ahead of recent items.
 Choose **By extension** or **By date added** in the sort menu. The extension stays in the filename.
 Name, recent opens, favorites and tag sorting remain available. An explicit saved sort choice is retained.
 The added date records first discovery in the index, or the first save to My files. Refreshing the index preserves it.
@@ -276,7 +282,8 @@ Use **Settings → Smart search** to check recognition languages, current source
 2. Documents are indexed after the filename scan. For descriptions or transcripts, open
    [Manage models](#local-models) and choose a package. Searching document text needs no model.
 3. Check **Content index** for progress. To request a full scan, use **Settings → File search → Refresh file index**.
-   Select **Files** in the library or quick search. Try `lemon orchard .pdf`,
+   Select **Files** in the library, or choose **Search options → Search scope and filters → Files**
+   in quick search. Try `lemon orchard .pdf`,
    `dog with a balloon .mp4`, `самолет фото` or `собака с воздушным шариком .jpg #party`.
    Put `photo`, `фото`, `video` or `видео` before or after a description to narrow the visual matches.
    Enclose document text in double quotes to search for consecutive words in order.
@@ -289,7 +296,7 @@ Use **Settings → Smart search** to check recognition languages, current source
 | Source | What you can find |
 | --- | --- |
 | Documents | Words and word prefixes in TXT, Markdown, CSV, TSV, SRT, VTT, basic RTF, DOCX, PPTX, XLSX, ODT, ODP, ODS, ODG, EPUB and PDFs with a text layer. The excerpt identifies the first matching page, paragraph or extracted line. Use **Copy excerpt** from the result menu. |
-| Photos | Visual descriptions in JPEG, PNG, GIF, BMP, WebP, TIFF, HEIC, HEIF and AVIF when the relevant Qt image decoder is available. Animated images use the first frame. Use **Find similar** on an indexed photo, or choose a sample from the search field. The latter processes one local file without adding its folder. Click the sample again to return to the previous query. |
+| Photos | Visual descriptions in JPEG, PNG, GIF, BMP, WebP, TIFF, HEIC, HEIF and AVIF when the relevant Qt image decoder is available. Animated images use the first frame. Use **Find similar** on an indexed photo, or choose a local sample without adding its folder. In the library, click the image button in the search field. In quick search, use **Search options → Choose sample image**. Choose **Remove sample image** to return to the previous query. |
 | Videos | Scenes in MP4, MKV, MOV, M4V, AVI, WebM, WMV, MPG, MPEG, M2TS, FLV, OGV and 3GP when the installed FFmpeg supports the codecs. The library lists up to three moments per video. Quick search shows the strongest one. Use the preview to inspect matching frames. **Copy time** copies the timestamp. FFplay enables **Play from**. **Open** still uses your default player. |
 | Text in images | Turn on **Text in images (OCR)** to read screenshots locally. This works independently of photo descriptions, using Windows OCR or a system installation of Tesseract with English or Russian language data. |
 | Speech | Turn on **Speech in audio and video** and choose a local multilingual Whisper model for whisper-cli. Requires FFmpeg and whisper-cli on PATH. The engine processes the preferred audio track in videos and in MP3, WAV, FLAC, OGG, OPUS, M4A and AAC files. Speech playback starts up to one second before the match. |

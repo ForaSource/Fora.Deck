@@ -1,8 +1,8 @@
 # Running applications and system activity
 
-Select **Running** in the sidebar. The tray menu and the activity button in
-[quick search](usage.md#quick-search-and-keyboard-shortcuts) open the same page. The charts above
-the list always cover the whole system.
+Select **Running** in the sidebar or tray menu. In
+[quick search](usage.md#quick-search-and-keyboard-shortcuts), choose **Search options → Running**.
+The charts above the list always cover the whole system.
 
 - **Applications** shows running entries from your library with their icons, stars, tags, CPU and
   memory use. Type a name, alias, filename or `#tag` to narrow the list. Select a row to inspect
