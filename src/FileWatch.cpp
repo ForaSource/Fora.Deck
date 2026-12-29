@@ -1,11 +1,17 @@
 #include <algorithm>
 #include <deque>
+#include <limits>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QElapsedTimer>
 
 #include "ArchiveStorage.h"
+#include "ContentSpeech.h"
+#include "ContentVideo.h"
 #include "FileManager.h"
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 #include "FileWatch.h"
 #include "PathHelpers.h"
 #include "SqliteHelpers.h"
@@ -20,6 +26,29 @@ using file_index::entry;
 using file_index::settle_ms;
 using foradeck::SqliteStatement;
 
+int quiet_interval(const QString &path) {
+    const auto suffix = QFileInfo(path).suffix().toLower();
+    return content_video::supported(suffix) || content_speech::supported(suffix) ? file_index::recording_settle_ms
+                                                                                 : settle_ms;
+}
+}
+bool file_index::being_written(const QString &path) {
+#ifdef Q_OS_WIN
+    // Do not admit a recording while another handle still holds write access.
+    const auto native = QDir::toNativeSeparators(path);
+    auto handle =
+        CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                    nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return GetLastError() == ERROR_SHARING_VIOLATION;
+    CloseHandle(handle);
+#else
+    Q_UNUSED(path)
+#endif
+    return false;
+}
+
+namespace {
 entry snapshot(const QFileInfo &info, const QStringList &volume) {
     const auto path = normalized_path(info.absoluteFilePath());
     return {path,
@@ -102,6 +131,7 @@ void FileWatch::stop() {
     pending.clear();
     directory_ids.clear();
     roots.clear();
+    limited = false;
 }
 
 void FileWatch::start(const quint64 revision, const QString &path, const QString &key,
@@ -136,7 +166,7 @@ void FileWatch::start(const quint64 revision, const QString &path, const QString
         const auto key = normalized_path(path);
         auto candidate = pending.find(key);
         if (candidate != pending.end())
-            candidate->due = clock.elapsed() + settle_ms;
+            candidate->due = clock.elapsed() + quiet_interval(key);
         touched.insert(key);
         if (!debounce->isActive())
             debounce->start(150);
@@ -182,7 +212,7 @@ QStringList FileWatch::approved_volume(const QString &directory) const {
 void FileWatch::observe(const entry &item, bool indexed) {
     const auto old = pending.constFind(item.path);
     if (old == pending.cend() || old->item != item)
-        pending.insert(item.path, {item, clock.elapsed() + settle_ms, indexed});
+        pending.insert(item.path, {item, clock.elapsed() + quiet_interval(item.path), indexed});
 }
 
 void FileWatch::collect_writes(const QSet<QString> &monitored) {
@@ -203,13 +233,19 @@ void FileWatch::collect_writes(const QSet<QString> &monitored) {
             dirty.insert(parent);
             continue;
         }
-        if (pending.contains(path))
-            continue;
         if (!checked.contains(parent))
             checked.insert(parent, approved_volume(parent));
         const auto volume = checked.value(parent);
         if (volume.isEmpty()) {
             dirty.insert(parent);
+            continue;
+        }
+        // Observe the newest revision at the end of the event burst. Waiting
+        // until its old deadline here would require two full quiet intervals.
+        if (auto candidate = pending.constFind(path); candidate != pending.cend()) {
+            auto latest = snapshot(file, volume);
+            latest.name = candidate->item.name;
+            observe(latest, candidate->indexed);
             continue;
         }
         rows.bind(1, scope);
@@ -228,12 +264,24 @@ void FileWatch::collect_writes(const QSet<QString> &monitored) {
     }
 }
 
+void FileWatch::report_coverage() {
+    if (cancelled())
+        return;
+    QStringList paths;
+    for (auto it = pending.cbegin(); it != pending.cend() && paths.size() < 25; ++it)
+        paths.append(it.key());
+    emit coverage(expected, static_cast<int>(qMin<qsizetype>(pending.size(), std::numeric_limits<int>::max())), paths,
+                  limited);
+}
+
 void FileWatch::scan(bool full) {
     if (cancelled() || !watcher)
         return;
     QElapsedTimer duration;
     duration.start();
     debounce->stop();
+    if (full)
+        limited = false;
     QSet<QString> visited;
     const auto directories = watcher->directories();
     const auto watched_files = watcher->files();
@@ -241,6 +289,7 @@ void FileWatch::scan(bool full) {
     QSet<QString> monitored(watched_files.cbegin(), watched_files.cend());
     QHash<QString, QStringList> unavailable;
     bool refresh_results = false;
+    bool folders_changed = false;
     // On Linux a directory watch follows the inode across a rename, but Qt
     // can keep reporting the former name. Retire that subtree before adding
     // the same objects at their new names.
@@ -322,6 +371,8 @@ void FileWatch::scan(bool full) {
             if (!shallow_updates.contains(directory) && !watched.contains(directory) &&
                 watched.size() < maximum_directories && watcher->addPath(directory))
                 watched.insert(directory);
+            if (!watched.contains(directory) && !shallow_updates.contains(directory))
+                limited = true;
             if (watched.contains(directory) || roots.contains(directory))
                 directory_ids.insert(directory, id);
             const auto prefix = directory.endsWith('/') ? directory : directory + '/';
@@ -381,7 +432,9 @@ void FileWatch::scan(bool full) {
                 const auto item = snapshot(file, volume);
                 const auto previous = known.take(path);
                 const bool fresh = previous != item;
-                if (fresh)
+                const auto age = QDateTime::currentMSecsSinceEpoch() - item.modified;
+                if (fresh || (full && quiet_interval(path) > settle_ms &&
+                              ((age >= 0 && age < file_index::recording_settle_ms) || file_index::being_written(path))))
                     observe(item, previous.size >= 0);
                 if (!shallow_updates.contains(directory) && !monitored.contains(path)) {
                     if (fresh && changed.size() < maximum_files)
@@ -419,7 +472,7 @@ void FileWatch::scan(bool full) {
                                                 folder.birthTime().toMSecsSinceEpoch(), true, empty ? 1 : 0}},
                                               QDateTime::currentMSecsSinceEpoch(), true,
                                               [this] { return cancelled(); });
-                    refresh_results = true;
+                    folders_changed = true;
                 }
             }
             for (const auto &child : std::as_const(children)) {
@@ -432,6 +485,7 @@ void FileWatch::scan(bool full) {
             // with more existing files than our per-file watch budget.
             const auto overflow = monitored.size() + changed.size() - maximum_files;
             if (overflow > 0) {
+                limited = true;
                 const auto oldest = watcher->files().first(overflow);
                 watcher->removePaths(oldest);
                 for (const auto &path : oldest)
@@ -440,6 +494,8 @@ void FileWatch::scan(bool full) {
             add = changed + add.mid(0, maximum_files - monitored.size() - changed.size());
             if (!add.isEmpty()) {
                 const auto missed = watcher->addPaths(add);
+                if (!missed.isEmpty())
+                    limited = true;
                 for (const auto &path : std::as_const(add))
                     if (!missed.contains(path))
                         monitored.insert(path);
@@ -478,6 +534,8 @@ void FileWatch::scan(bool full) {
         }
         if (refresh_results && !cancelled())
             emit updated(expected, {});
+        else if (folders_changed && !cancelled())
+            emit folders_updated(expected);
     } catch (const std::exception &error) {
         journal_error |= !journals.isEmpty();
         sqlite3_exec(database.get(), "ROLLBACK", nullptr, nullptr, nullptr);
@@ -485,6 +543,9 @@ void FileWatch::scan(bool full) {
     }
     if (!pending.isEmpty() && !settle->isActive())
         settle->start(settle_ms);
+    if (monitored.size() >= maximum_files)
+        limited = true;
+    report_coverage();
     // Qt can coalesce events, lose a watch on replacement, or exhaust the OS
     // budget. Also compare non-watched files, with backoff on a slow disk.
     if (full && journals.size() != roots.size())
@@ -523,6 +584,10 @@ void FileWatch::confirm_writes() {
             observe(current, candidate.indexed);
             continue;
         }
+        if (quiet_interval(item.path) > settle_ms && file_index::being_written(item.path)) {
+            pending.insert(item.path, {item, clock.elapsed() + quiet_interval(item.path), candidate.indexed});
+            continue;
+        }
         const auto status = FileManager::supports_file_extension(info.suffix()) ? file_index::probe_file(info)
                             : file_index::eligible_file(info)                   ? file_index::availability::accepted
                                                                                 : file_index::availability::rejected;
@@ -546,6 +611,7 @@ void FileWatch::confirm_writes() {
         debounce->start(150);
     if (!pending.isEmpty())
         settle->start(static_cast<int>(delay));
+    report_coverage();
     if ((ready.isEmpty() && rejected.isEmpty()) || cancelled())
         return;
     try {
@@ -562,7 +628,7 @@ void FileWatch::confirm_writes() {
             file_index::write_entries(database.get(), scope, ready, QDateTime::currentMSecsSinceEpoch(), true,
                                       [this] { return cancelled(); });
         if (!cancelled() && (invalidated || !changed.isEmpty()))
-            emit updated(expected, changed);
+            emit updated(expected, invalidated ? QStringList{} : changed);
     } catch (const std::exception &error) {
         journal_error |= !journals.isEmpty();
         sqlite3_exec(database.get(), "ROLLBACK", nullptr, nullptr, nullptr);

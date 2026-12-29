@@ -112,11 +112,18 @@ location with the regular scanner. It never creates or reconfigures a system jou
 
 A write to a watched file triggers a background check of that file. Creating, removing
 or renaming an entry also checks the affected folder. The watcher skips temporary download
-names and checks for stable file metadata over at least 450 ms before accepting a change.
+names and waits for stable metadata for at least 450 ms. Audio and video need a longer
+quiet period (2.5 seconds). On Windows, an open writer also postpones delivery.
 A writer can pause longer than that, so a later write triggers another check. If a file
 cannot be opened, the watcher retries with increasing delays. An unavailable folder or a
 missing drive is insufficient evidence of deletion. Pausing content analysis still allows
 names to update. New contents wait until analysis can resume.
+
+The local queue keeps separate work for document text, visuals, OCR and speech. New
+arrivals do not restart another recording. After an interruption, completed blocks
+stay searchable while unfinished work resumes. Changing the file invalidates its old
+results even if the replacement has the same size. Repeated decoder errors stop
+automatic retries for that version.
 
 Automatic content analysis waits for the watcher to confirm a new revision, even if a
 change to another file starts an indexing pass in the meantime. A single manual pass

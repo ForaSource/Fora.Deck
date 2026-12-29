@@ -14,6 +14,8 @@
 
 namespace file_index {
 inline constexpr int settle_ms = 450;
+inline constexpr int recording_settle_ms = 2500;
+bool being_written(const QString &path);
 using connection = std::unique_ptr<sqlite3, decltype(&sqlite3_close)>;
 connection open_index(const QString &path, bool create = false);
 void prepare_catalog(sqlite3 *db);
@@ -95,6 +97,8 @@ class FileWatch final : public QObject {
     QElapsedTimer clock;
     QHash<QString, pending_write> pending;
     void observe(const file_index::entry &item, bool indexed);
+    bool limited = false;
+    void report_coverage();
     bool cancelled() const;
     void check_roots();
     QStringList approved_volume(const QString &directory) const;
@@ -111,6 +115,8 @@ public:
 signals:
     void reconcile_required(quint64 revision, const QStringList &roots);
     void updated(quint64 revision, const QStringList &paths);
+    void folders_updated(quint64 revision);
+    void coverage(quint64 revision, int count, const QStringList &paths, bool limited);
     void failed(quint64 revision, const QString &reason);
 };
 

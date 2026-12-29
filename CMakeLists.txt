@@ -151,6 +151,7 @@ add_library(foradeck_core STATIC
         src/JournalWatch.cpp
         src/ContentModels.h src/ContentModels.cpp
         src/ContentIndex.h src/ContentIndex.cpp
+        src/ContentQueue.cpp src/ContentQueue.h
         src/DocumentReview.h src/DocumentReview.cpp
         src/StorageSurvey.h src/StorageSurvey.cpp
         src/StorageCleanup.h src/StorageCleanup.cpp

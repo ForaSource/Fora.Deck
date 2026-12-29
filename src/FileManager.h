@@ -20,6 +20,9 @@
 #include "ContentIndex.h"
 #include "SearchQuery.h"
 
+namespace content_queue {
+class Requests;
+}
 class ContentModels;
 class ContentWorker;
 class FileWatch;
@@ -93,6 +96,9 @@ struct content_scope {
     QHash<QString, int> depths{};
     content_features features{};
     QSet<QString> fresh{};
+    QSet<QString> retry{};
+    bool changed_only = false;
+    std::shared_ptr<content_queue::Requests> requests{};
     bool allows(const QString &path) const;
 };
 
@@ -139,6 +145,13 @@ class FileManager : public QObject {
     FileWatch *watch = nullptr;
     std::shared_ptr<std::atomic<quint64>> watch_generation = std::make_shared<std::atomic<quint64>>(0);
     QSet<QString> fresh_paths;
+    QSet<QString> retry_paths;
+    bool refresh_pending = false;
+    bool full_refresh = true;
+    std::shared_ptr<content_queue::Requests> requests;
+    bool watch_limit = false;
+    QStringList waiting_files;
+    int writing_files = 0;
     void stop_watching();
     void watch_folders();
     content_settings content;
@@ -243,6 +256,11 @@ public:
     void rebuild_indexes();
     static file_search_mode mode_from_setting(const QString &value);
     void rescan();
+    void rescan_source(const QString &path);
+    void prioritize(const QString &path);
+    bool limited_watch() const { return watch_limit; }
+    QStringList settling_paths() const { return waiting_files; }
+    int settling_count() const { return writing_files; }
     void shutdown();
     QStringList persisted_saved_paths() const;
     const QSet<QString> &saved_path_keys() const { return saved_keys; }

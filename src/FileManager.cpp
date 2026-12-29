@@ -27,6 +27,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include "ContentModels.h"
+#include "ContentQueue.h"
 #include "ContentVideo.h"
 #include "ContentWorker.h"
 #include "FileManager.h"
@@ -853,6 +854,9 @@ void FileManager::set_recent_filter(const QStringList &hidden_folders, const qin
 void FileManager::stop_watching() {
     ++*watch_generation;
     fresh_paths.clear();
+    waiting_files.clear();
+    watch_limit = false;
+    writing_files = 0;
     if (watch)
         QMetaObject::invokeMethod(watch, &FileWatch::stop, Qt::QueuedConnection);
 }
@@ -912,11 +916,28 @@ void FileManager::watch_folders() {
         connect(watch, &FileWatch::updated, this, [this](quint64 revision, const QStringList &paths) {
             if (revision != watch_generation->load())
                 return;
+            if (analyzing && requests && !paths.isEmpty())
+                requests->append(paths);
+            if (paths.isEmpty() || fresh_paths.size() + paths.size() > 1024)
+                full_refresh = true;
             for (const auto &path : paths)
                 if (fresh_paths.size() < 1024)
                     fresh_paths.insert(path);
             emit index_refreshed();
         });
+        connect(watch, &FileWatch::folders_updated, this, [this](quint64 revision) {
+            if (revision == watch_generation->load())
+                emit changed();
+        });
+        connect(watch, &FileWatch::coverage, this,
+                [this](quint64 revision, int count, const QStringList &paths, bool limited) {
+                    if (revision != watch_generation->load())
+                        return;
+                    waiting_files = paths;
+                    writing_files = count;
+                    watch_limit = limited;
+                    emit status_changed();
+                });
         connect(watch, &FileWatch::failed, this, [this](quint64 revision, const QString &failure) {
             if (revision != watch_generation->load())
                 return;
@@ -1062,6 +1083,7 @@ void FileManager::configure(const file_search_mode selected_mode, const QStringL
     // still revoke prior access, even if indexing had been switched off.
     if (moving)
         return;
+    retry_paths.clear();
     const bool following = content.follow_files;
     stop_watching();
     mode = selected_mode;
@@ -1374,6 +1396,13 @@ void FileManager::set_background_pause(const bool game, const bool waiting) {
         return;
     game_running = game;
     waiting_for_idle = waiting;
+    if (background_paused()) {
+        ++content_generation;
+        analyzing = false;
+        refresh_pending = false;
+        full_refresh = true;
+        requests.reset();
+    }
     refresh_content();
 }
 
@@ -1382,6 +1411,13 @@ void FileManager::pause_content(const bool paused) {
         return;
     manual_pending = false;
     content.paused = paused;
+    if (paused) {
+        ++content_generation;
+        analyzing = false;
+        refresh_pending = false;
+        full_refresh = true;
+        requests.reset();
+    }
     emit content_pause_changed(paused);
     refresh_content();
     emit content_index_changed();
@@ -1487,6 +1523,9 @@ void FileManager::clear_content_index() {
 void FileManager::reset_content(const bool clear) {
     ++content_generation;
     analyzing = false;
+    refresh_pending = false;
+    full_refresh = true;
+    requests.reset();
     progress = {};
     analysis_error.clear();
     if (language)
@@ -1521,7 +1560,13 @@ void FileManager::reset_content(const bool clear) {
 }
 
 void FileManager::refresh_content() {
-    const auto revision = ++content_generation;
+    // A watcher update appends work. Only a permission change, pause or
+    // shutdown may invalidate a decoder working on an unrelated revision.
+    if (analyzing) {
+        refresh_pending = true;
+        return;
+    }
+    const auto revision = content_generation.load();
     analyzing = content_available() && !content_paused() && !background_paused() && !scanning && !checking_links &&
                 !rescan_pending;
     emit content_status_changed();
@@ -1529,7 +1574,13 @@ void FileManager::refresh_content() {
         return;
     analysis_error.clear();
     auto area = analysis_scope();
-    area.fresh = fresh_paths;
+    area.fresh = std::exchange(fresh_paths, {});
+    area.retry = std::exchange(retry_paths, {});
+    area.fresh.unite(area.retry);
+    area.changed_only =
+        !std::exchange(full_refresh, false) && !area.fresh.isEmpty() && !content.manual && !progress.quota_reached;
+    requests = std::make_shared<content_queue::Requests>();
+    area.requests = requests;
     // Automatic analysis can wait for the watcher's next notification. A manual
     // one-off pass has no such follow-up and reads the current version directly.
     const auto watched = watch && !content.manual
@@ -1561,16 +1612,23 @@ void FileManager::refresh_content() {
                     const bool added = value.ready - value.reused > progress.ready - progress.reused;
                     progress = value;
                     analyzing = !finished;
-                    if (finished)
-                        fresh_paths.clear();
-                    if (finished && content.manual && !value.quota_reached)
+                    const bool again =
+                        finished && std::exchange(refresh_pending, false) && !value.quota_reached && failure.isEmpty();
+                    if (finished && !again && content.manual && !value.quota_reached)
                         manual_pending = true;
+                    if (finished) {
+                        requests.reset();
+                        if (!failure.isEmpty() || value.quota_reached)
+                            full_refresh = true;
+                    }
                     analysis_error = failure;
                     if (model_failed)
                         model_files->report_invalid();
                     emit content_status_changed();
                     if (first || finished || fresh_ready || (added && update_results))
                         emit content_index_changed();
+                    if (again && revision == content_generation.load())
+                        refresh_content();
                 },
                 Qt::QueuedConnection);
         };
@@ -1595,7 +1653,18 @@ void FileManager::refresh_content() {
                     if (failed || cancelled())
                         return {};
                     try {
-                        return content_video::extract(file, encoder, cancelled, &checkpoint);
+                        const auto initial = file_revision(file);
+                        QElapsedTimer clock;
+                        clock.start();
+                        const auto obsolete = [&] {
+                            if (cancelled())
+                                return true;
+                            if (clock.elapsed() < 500)
+                                return false;
+                            clock.restart();
+                            return initial != file_revision(file);
+                        };
+                        return content_video::extract(file, encoder, obsolete, &checkpoint);
                     } catch (const std::exception &) {
                         failed = true;
                         return {};
@@ -1621,6 +1690,25 @@ void FileManager::schedule_refresh() {
     refresh.start(static_cast<int>(last_refresh && elapsed > 0 ? qMax<qint64>(1, refresh_interval_ms - elapsed)
                                                                : refresh_interval_ms));
 }
+void FileManager::rescan_source(const QString &path) {
+    if (!is_enabled() || scanning || checking_sources || checking_links)
+        return;
+    const auto selected = std::ranges::find(source_states, identity(path), &file_index_source::root);
+    if (selected == source_states.end() || excluded_path(excluded_paths, selected->root) ||
+        volume_identity(selected->root) != QStringList{selected->volume_root, selected->volume_device})
+        return;
+    start_scan({selected->root});
+}
+void FileManager::prioritize(const QString &path) {
+    if (!content_available() || !analysis_scope().allows(path))
+        return;
+    const auto key = identity(path);
+    if (analyzing && requests)
+        requests->prioritize(key);
+    retry_paths.insert(key);
+    refresh_content();
+}
+
 void FileManager::rescan() {
     if (!is_enabled())
         return;
@@ -1815,6 +1903,7 @@ void prune_missing(sqlite3 *db, const QString &scope, qint64 seen, const QHash<Q
 
 void FileManager::start_scan(const QStringList &only_roots, const bool allow_volume_change, const bool use_service) {
     stop_watching();
+    full_refresh = true;
     refresh.stop();
     rescan_pending = false;
     scanning = true;

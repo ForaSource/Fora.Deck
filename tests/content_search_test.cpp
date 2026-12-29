@@ -8,6 +8,7 @@
 #include "content_search_fixture.h"
 #include "ContentIndex.h"
 #include "ContentModels.h"
+#include "ContentQueue.h"
 #include "ContentWorker.h"
 #include "file_manager_fixture.h"
 #include "FileManager.h"
@@ -26,6 +27,65 @@ class ContentSearchTest : public QObject {
     Q_OBJECT
     FileManagerFixture fixture_sources;
 private slots:
+    void arrivals_and_manual_priority_are_coalesced_independently() {
+        content_queue::Requests requests;
+        for (int i = 0; i < 10; ++i) {
+            requests.append({"first", "second"});
+            requests.prioritize("second");
+        }
+        QCOMPARE(requests.take(), QSet<QString>{"second"});
+        QCOMPARE(requests.arrivals(), (QSet<QString>{"first", "second"}));
+        QVERIFY(requests.take().isEmpty());
+        QVERIFY(requests.arrivals().isEmpty());
+    }
+
+    void queued_work_survives_restart_and_forgets_only_obsolete_revisions() {
+        namespace queue = content_queue;
+        sqlite3 *raw = nullptr;
+        QCOMPARE(sqlite3_open(":memory:", &raw), SQLITE_OK);
+        std::unique_ptr<sqlite3, decltype(&sqlite3_close)> database(raw, sqlite3_close);
+        foradeck::sqlite_execute(
+            raw,
+            "ATTACH DATABASE ':memory:' AS catalog;"
+            "CREATE TABLE catalog.files(path,scope,volume_device,revision,size,modified);"
+            "INSERT INTO catalog.files VALUES('game.mkv','a','local',1,12,100),('notes.txt','a','local',1,12,100)");
+        queue::candidate video{"game.mkv", "/", "local", 12, 100, 1, true};
+        queue::candidate text{"notes.txt", "/", "local", 12, 100, 1};
+        const auto add = [&](bool retry = false) {
+            return queue::enqueue(raw, "a", video, queue::task::speech, "voice-v1", 1, retry);
+        };
+        queue::start(raw, "a");
+        QVERIFY(add());
+        QVERIFY(!add());
+        QVERIFY(queue::enqueue(raw, "a", text, queue::task::document, "doc", 2, false));
+        auto promoted = text;
+        promoted.path = "later.txt";
+        QVERIFY(queue::enqueue(raw, "a", promoted, queue::task::document, "doc", 3, false));
+        queue::promote(raw, {promoted.path});
+        QCOMPARE(queue::take(raw, false, 1).first().path, promoted.path);
+        QCOMPARE(queue::take(raw, false, 8).first().path, text.path);
+        QCOMPARE(queue::take(raw, true, 1).first().path, video.path);
+        queue::set_state(raw, video.path, queue::state::partial, queue::reason::none, 120000, 240000);
+        foradeck::sqlite_execute(raw, "UPDATE catalog.files SET revision=2 WHERE path='notes.txt'");
+        queue::start(raw, "a");
+        QVERIFY(add());
+        {
+            foradeck::SqliteStatement jobs(raw, "SELECT path,done FROM jobs");
+            QVERIFY(jobs.next());
+            QCOMPARE(jobs.qtext(0), video.path);
+            QCOMPARE(jobs.number(1), 120000);
+            QVERIFY(!jobs.next());
+        }
+        for (int i = 0; i < 3; ++i)
+            queue::set_state(raw, video.path, queue::state::failed, queue::reason::unreadable);
+        queue::start(raw, "a");
+        QVERIFY(!add());
+        QVERIFY(add(true));
+        queue::start(raw, "revoked");
+        foradeck::SqliteStatement jobs(raw, "SELECT 1 FROM jobs");
+        QVERIFY(!jobs.next());
+    }
+
     void clear_retries_sidecars_after_database_removal() {
         const QString database = "profile/files.sqlite";
         const QString base = "profile/content-index.sqlite";
