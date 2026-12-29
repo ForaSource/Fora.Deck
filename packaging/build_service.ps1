@@ -15,17 +15,19 @@ foreach ($module in 'Microsoft.PowerShell.Security', 'Microsoft.PowerShell.Utili
     Import-Module "$PSHOME/Modules/$module/$module.psd1" -ErrorAction Stop
 }
 
-function Build-ServiceInstaller([string]$Image, [string]$Package, [string]$ProductVersion) {
+function Build-ServiceInstaller([string]$Image, [string]$Package, [string]$ProductVersion, [switch]$LocalBuild) {
     $binary = Get-Item -LiteralPath $Image
     if ($binary.VersionInfo.ProductName -cne 'Fora.Service' -or
         $binary.VersionInfo.ProductVersion -cne $ProductVersion) {
         throw 'Fora.Service version does not match the client.'
     }
     $intermediate = Join-Path (Split-Path -Parent $Package) 'wix'
+    $allowSameVersion = if ($LocalBuild) { 'yes' } else { 'no' }
     & $Wix build -arch x64 -d "ServiceVersion=$ProductVersion" -d "ServiceFile=$Image" `
+        -d "AllowSameVersionUpgrades=$allowSameVersion" `
         -intermediateFolder $intermediate -o $Package "$PSScriptRoot/fora_service.wxs"
     if ($LASTEXITCODE -ne 0) { throw 'WiX failed to build Fora.Service.msi.' }
-    & "$PSScriptRoot/check_service_layout.ps1" -Path $Package -Version $ProductVersion
+    & "$PSScriptRoot/check_service_layout.ps1" -Path $Package -Version $ProductVersion -LocalBuild:$LocalBuild
 }
 
 function Sign-LocalArtifact([string]$File, [Security.Cryptography.X509Certificates.X509Certificate2]$Certificate) {
@@ -63,9 +65,9 @@ if ($PSCmdlet.ParameterSetName -eq 'Local') {
         $now = [DateTimeOffset]::UtcNow
         $certificate = $request.CreateSelfSigned($now.AddMinutes(-5), $now.AddYears(1))
         $imageHash = Sign-LocalArtifact $image $certificate
-        Build-ServiceInstaller $image $package $Version
+        Build-ServiceInstaller $image $package $Version -LocalBuild
         $packageHash = Sign-LocalArtifact $package $certificate
-        & "$PSScriptRoot/check_service_layout.ps1" -Path $package -Version $Version
+        & "$PSScriptRoot/check_service_layout.ps1" -Path $package -Version $Version -LocalBuild
 
         # Bind both complete signed artifacts to the same client. Windows does not trust a local CA.
         $message = [Text.Encoding]::ASCII.GetBytes("Fora.Service|$Version|$packageHash|$imageHash")

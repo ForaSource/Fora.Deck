@@ -148,14 +148,18 @@ must leave ordinary scanning available without offering installation. Verify the
 **Settings → File search** without approving a machine-wide change.
 Check that a second client build with unchanged service inputs keeps the same MSI hash.
 Rebuild with changed service inputs and verify that the client rejects an earlier MSI with
-the same version. A timeout alone must not suggest replacing the installed service.
+the same version. With the new build's own verified MSI, **Update Fora.Service** must be
+available for a different registered product at the same version. A timeout with a matching
+product, a missing or unverified package and a higher installed version must not enable an update.
 When installation finishes during a file scan, the follow-up refresh must preserve the
 original drive identity unless the user explicitly requested a full refresh.
 
 Both Windows package checks reject a loose service executable and verify any configured MSI.
 The [MSI layout check](../packaging/check_service_layout.ps1) reads the generated installer tables
 without running the installer. It checks the image, folder and service permissions, startup mode,
-first-install collision guard and upgrade sequence. Distribution also requires a trusted Authenticode
+first-install collision guard and upgrade sequence. Use `-LocalBuild` to check the inclusive
+upper version bound for local updates. The default check requires an exclusive upper bound
+for distribution. Both checks require a downgrade block. Distribution also requires a trusted Authenticode
 signature and matching SHA256. A successful layout check alone does not establish trust.
 
 The same suite uses synthetic NTFS records and a simulated transport for
@@ -174,7 +178,11 @@ starting it. As a standard user, choose **Check status** and verify that the ser
 to ready without UAC. The local pipe must allow reading attributes and checking its owner
 without granting clients the right to create a server instance. A denied connection must
 leave the service registered and ordinary scanning available.
-Verify that an interrupted upgrade restores the prior service. Confirm the service stops when the
+With two different local builds of the same version, install the first and choose **Update Fora.Service**
+in the second. Cancel the prompt and check that the original product remains registered. Confirm the
+update, then check that only the second product is registered, its image matches the second package,
+the service connects and the update action disappears. Verify that an interrupted upgrade restores
+the prior service. Confirm the service stops when the
 last client leaves, remains available during another user's request, and cannot be reconfigured by a
 standard user. Recheck a revoked folder permission during enumeration. Do not use personal folders.
 

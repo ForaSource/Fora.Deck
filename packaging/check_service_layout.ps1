@@ -1,7 +1,8 @@
 #requires -Version 5.1
 param(
     [Parameter(Mandatory)][string]$Path,
-    [Parameter(Mandatory)][string]$Version
+    [Parameter(Mandatory)][string]$Version,
+    [switch]$LocalBuild
 )
 
 $ErrorActionPreference = 'Stop'
@@ -50,6 +51,19 @@ try {
         $properties.ProductVersion -cne $Version -or $properties.UpgradeCode -ine $upgrade -or
         $properties.Manufacturer -cne 'ForaSource' -or $properties.ALLUSERS -ne '1') {
         throw 'Expected a matching per-machine x64 Fora.Service package.'
+    }
+    # Windows Installer compares the first three version fields. Only local rebuilds include
+    # the upper bound in the replacement range. Higher versions must always be detect-only.
+    $rules = @(Read-InstallerRows Upgrade UpgradeCode,VersionMin,VersionMax,Language,Attributes,Remove,ActionProperty)
+    $replace = @($rules | Where-Object { $_.ActionProperty -ceq 'WIX_UPGRADE_DETECTED' })
+    $block = @($rules | Where-Object { $_.ActionProperty -ceq 'WIX_DOWNGRADE_DETECTED' })
+    $replaceFlags = if ($LocalBuild) { 1 -bor 0x200 } else { 1 }
+    if ($rules.Count -ne 2 -or $replace.Count -ne 1 -or $block.Count -ne 1 -or
+        $replace[0].UpgradeCode -ine $upgrade -or $replace[0].VersionMin -or $replace[0].VersionMax -cne $Version -or
+        $replace[0].Language -or $replace[0].Remove -or [int]$replace[0].Attributes -ne $replaceFlags -or
+        $block[0].UpgradeCode -ine $upgrade -or $block[0].VersionMin -cne $Version -or $block[0].VersionMax -or
+        $block[0].Language -or $block[0].Remove -or [int]$block[0].Attributes -ne 2) {
+        throw 'Unexpected service upgrade range or downgrade protection.'
     }
     $folder = @(Read-InstallerRows Directory Directory,Directory_Parent,DefaultDir |
         Where-Object { $_.Directory -ceq 'ServiceFolder' })

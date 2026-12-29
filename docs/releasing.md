@@ -105,7 +105,8 @@ An unrelated folder at that destination blocks the first install. The MSI restri
 the service directory and image to administrators and LocalSystem. It leaves the parent ACL intact.
 The installer registers a demand-start service in `Program Files\Fora.Service`. Its interactive users
 can query and start it. An upgrade removes the previous version inside Windows Installer's rollback
-transaction. Advance the numeric product version for each upgrade. The app verifies the pinned MSI,
+transaction. Advance the numeric product version for each release upgrade. Only local development
+packages allow replacing a different product at the same version. The app verifies the pinned MSI,
 Authenticode and product version before requesting installation. Windows Installer handles administrator
 approval. No elevated process loads the desktop application or its Qt or plugin directories.
 

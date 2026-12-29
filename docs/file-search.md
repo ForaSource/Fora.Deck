@@ -30,7 +30,10 @@ when you choose one of those actions. The service is shared by accounts on the
 computer. It starts on demand and stops after the last request has been idle for
 90 seconds. Opening Settings leaves an idle service stopped. **Check status** starts
 the installed service on demand and checks the connection without reinstalling it.
-After installation, an active file search refreshes its index in the
+Use **Update Fora.Service** to replace the installed service in one step. The service briefly
+stops for all accounts. A [development build](building.md#windows-service-in-development-builds)
+can offer this action for a different verified package with the same version number.
+After installation or an update, an active file search refreshes its index in the
 background to start following changes. You can keep searching during the refresh.
 Removing the service switches all profiles to regular scans.
 

@@ -159,6 +159,9 @@ class ServiceSettings final : public QObject {
         if (operation == action::install)
             content->addWidget(label(tr("Fora.Service reads NTFS folders in batches to measure disk space. "
                                         "File search can also follow changes when a journal is available.")));
+        else if (operation == action::update && current.different_build)
+            content->addWidget(label(tr("This will briefly stop Fora.Service and replace it for all users with the "
+                                        "build included with this app. The version number will stay the same.")));
         else
             content->addWidget(label(
                 operation == action::remove
@@ -215,6 +218,8 @@ class ServiceSettings final : public QObject {
             return tr("Removing Fora.Service…");
         if (working)
             return tr("Checking Fora.Service…");
+        if (current.different_build && allowed(action::update, current))
+            return tr("A different build of Fora.Service is installed. Choose Update Fora.Service to use this build.");
         switch (current.current) {
         case state::absent:
             if (current.local_build && current.package_unverified)
@@ -242,9 +247,6 @@ class ServiceSettings final : public QObject {
         case state::access_denied:
             return tr("Windows denied access to the Fora.Service connection. Regular scans are active.");
         case state::unavailable:
-            if (current.local_build && current.different_build)
-                return tr("The installed service is from a different build. To use this local build, remove the "
-                          "previous service here, then install Fora.Service again.");
             return tr("Fora.Service could not be verified or did not respond. Regular scans are active.");
         }
         return {};

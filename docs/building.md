@@ -68,8 +68,10 @@ without the installer or client verification data. Never start that executable d
 
 An incremental client build reuses the service package while its inputs are unchanged.
 Rebuilding the service can produce a different local package with the same version number.
-If Settings identifies a different local build, remove the old development service there
-before installing the new one. Removal affects every account on the computer.
+Open **Settings → File search → Fora.Service** in the new build and choose **Update Fora.Service**.
+Confirm the replacement and approve the Windows prompt if shown. Windows Installer replaces
+the registered service in one transaction for all accounts. The previous build of the client
+may then use local scans because it trusts a different service image.
 
 Use `-DFORADECK_LOCAL_SERVICE=OFF` for a client-only build without a local signing identity.
 Use a clean output directory when changing signing modes. The [distribution workflow](releasing.md#optional-windows-service-package)

@@ -12313,8 +12313,12 @@ References · %2   %3</source>
         <translation>Локальный пакет проверен. Установите Fora.Service, чтобы быстрее обновлять список файлов на дисках NTFS.</translation>
     </message>
     <message>
-        <source>The installed service is from a different build. To use this local build, remove the previous service here, then install Fora.Service again.</source>
-        <translation>Установлена служба из другой сборки. Чтобы подключить текущую локальную версию, удалите прежнюю службу в этом разделе и установите Fora.Service заново.</translation>
+        <source>A different build of Fora.Service is installed. Choose Update Fora.Service to use this build.</source>
+        <translation>Установлена другая сборка службы. Нажмите «Обновить Fora.Service», чтобы использовать сборку из этого приложения.</translation>
+    </message>
+    <message>
+        <source>This will briefly stop Fora.Service and replace it for all users with the build included with this app. The version number will stay the same.</source>
+        <translation>Fora.Service ненадолго остановится. Для всех пользователей компьютера будет установлена сборка службы из этого приложения. Номер версии останется прежним.</translation>
     </message>
 </context>
 <context>

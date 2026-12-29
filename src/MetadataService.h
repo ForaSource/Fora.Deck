@@ -23,7 +23,7 @@ struct availability {
     bool local_build = false;
     bool different_build = false;
 
-    void compare_products(std::wstring_view installed, std::wstring_view verified, bool same_version) {
+    constexpr void compare_products(std::wstring_view installed, std::wstring_view verified, bool same_version) {
         managed = !installed.empty();
         verified_package = !verified.empty();
         // A rebuild can change the signing identity without changing the product version.
@@ -42,7 +42,7 @@ struct preferences {
     }
 };
 
-inline bool offer(const availability &service) {
+constexpr bool offer(const availability &service) {
     return service.current == state::absent && !service.managed && service.verified_package;
 }
 
@@ -65,12 +65,14 @@ struct offer_queue {
     }
 };
 
-inline bool allowed(action operation, const availability &service) {
+constexpr bool allowed(action operation, const availability &service) {
     switch (operation) {
     case action::install:
         return offer(service);
     case action::update:
-        return service.managed && service.newer_package && service.verified_package;
+        // Only a locally signed MSI is built to replace a different product at the same version.
+        return service.managed && service.verified_package && !service.matches_package &&
+               (service.newer_package || (service.local_build && service.different_build));
     case action::remove:
         return service.managed;
     }

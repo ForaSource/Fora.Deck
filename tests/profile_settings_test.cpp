@@ -375,7 +375,7 @@ private slots:
         QCOMPARE(installed.operation, outcome::failed);
         QVERIFY(installed.after.different_build);
         QVERIFY(!allowed(action::install, installed.after));
-        QVERIFY(!allowed(action::update, installed.after));
+        QVERIFY(allowed(action::update, installed.after));
         QVERIFY(allowed(action::remove, installed.after));
         package.compare_products(L"new", L"new", true);
         QVERIFY(package.matches_package && !package.different_build);
@@ -383,6 +383,68 @@ private slots:
         QVERIFY(!package.matches_package && !package.different_build);
         package.compare_products(L"new", {}, true);
         QVERIFY(!package.verified_package && !package.different_build);
+    }
+
+    void service_update_replaces_only_a_verified_different_local_build() {
+        using namespace metadata_service;
+        constexpr auto local = [] {
+            availability service;
+            service.local_build = true;
+            service.compare_products(L"installed", L"bundled", true);
+            return service;
+        }();
+        static_assert(allowed(action::update, local));
+        static_assert(!allowed(action::install, local));
+        auto package = local;
+        for (const auto status : {state::ready, state::stopped, state::incompatible, state::unavailable}) {
+            package.current = status;
+            QVERIFY(allowed(action::update, package));
+            QVERIFY(!allowed(action::install, package));
+        }
+
+        int requests = 0;
+        int starts = 0;
+        const auto inspect = [&](bool start) {
+            starts += start;
+            return package;
+        };
+        const auto apply = [&](action operation) {
+            ++requests;
+            if (operation != action::update)
+                return outcome::failed;
+            package.compare_products(L"bundled", L"bundled", true);
+            package.current = state::ready;
+            return outcome::success;
+        };
+        const auto changed = manage(action::update, inspect, apply);
+        QCOMPARE(changed.operation, outcome::success);
+        QCOMPARE(requests, 1);
+        QCOMPARE(starts, 1);
+        QVERIFY(changed.after.matches_package);
+        QVERIFY(!allowed(action::update, changed.after));
+
+        // A timeout, another profile completing the update, or a replaced MSI cannot authorize a retry.
+        package.current = state::unavailable;
+        QCOMPARE(manage(action::update, inspect, apply).operation, outcome::failed);
+        package.compare_products(L"installed", {}, true);
+        QCOMPARE(manage(action::update, inspect, apply).operation, outcome::failed);
+        package.compare_products(L"newer", L"bundled", false);
+        QCOMPARE(manage(action::update, inspect, apply).operation, outcome::failed);
+        package.compare_products(L"installed", L"bundled", true);
+        package.local_build = false;
+        QCOMPARE(manage(action::update, inspect, apply).operation, outcome::failed);
+        QCOMPARE(requests, 1);
+        QCOMPARE(starts, 1);
+
+        package.local_build = true;
+        const auto cancelled = manage(action::update, inspect, [](action) { return outcome::cancelled; });
+        QCOMPARE(cancelled.operation, outcome::cancelled);
+        QVERIFY(cancelled.after.different_build);
+        QCOMPARE(starts, 1);
+        package.current = state::ready;
+        const auto unchanged = manage(action::update, inspect, [](action) { return outcome::success; });
+        QCOMPARE(unchanged.operation, outcome::failed);
+        QVERIFY(unchanged.after.different_build);
     }
 
     void service_management_requires_verified_registration_after_changes() {

@@ -1,8 +1,12 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <?ifndef AllowSameVersionUpgrades ?>
+    <?define AllowSameVersionUpgrades = "no" ?>
+  <?endif ?>
   <Package Name="Fora.Service" Manufacturer="ForaSource" Version="$(ServiceVersion)"
            UpgradeCode="0835AA54-F37B-4A26-99E1-F3CE5382AFD5"
            InstallerVersion="500" Scope="perMachine" Compressed="yes">
-    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer Fora.Service is installed." />
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="$(AllowSameVersionUpgrades)"
+                  DowngradeErrorMessage="A newer Fora.Service is installed." />
     <!-- A first install must not take ownership of an unrelated folder. The client also checks
          the existing installation's owner, ACL and reparse points before invoking Windows Installer. -->
     <Property Id="FORA_SERVICE_DIRECTORY" Secure="yes">
