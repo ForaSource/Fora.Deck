@@ -92,6 +92,7 @@ struct file_index_source {
     qint64 completed = 0;
     QString state;
     QStringList unavailable_directories;
+    bool journaled = false;
 };
 
 struct file_save_result {
@@ -181,7 +182,7 @@ class FileManager : public QObject {
     qint64 last_refresh = 0;
     QVector<file_index_source> source_states;
     void load_source_states();
-    void start_scan(const QStringList &only_roots = {}, bool allow_volume_change = false);
+    void start_scan(const QStringList &only_roots = {}, bool allow_volume_change = false, bool use_service = true);
     void check_sources();
     void verify_cached_links();
     void schedule_refresh();

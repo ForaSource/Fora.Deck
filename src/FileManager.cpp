@@ -31,9 +31,11 @@
 #include "ContentWorker.h"
 #include "FileManager.h"
 #include "FileWatch.h"
+#include "MetadataService.h"
 #include "PathHelpers.h"
 #include "SearchQuery.h"
 #include "SqliteHelpers.h"
+#include "VolumeIndex.h"
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -589,6 +591,8 @@ FileManager::FileManager(const QString &directory, const QStringList &saved_path
             // instead of using the primary key's bounded path range.
             "DROP INDEX IF EXISTS files_scope;"
             "CREATE TABLE IF NOT EXISTS scan_state(scope TEXT PRIMARY KEY,completed INTEGER NOT NULL);"
+            "CREATE TABLE IF NOT EXISTS index_journals(scope TEXT NOT NULL,root TEXT NOT NULL,"
+            "position BLOB NOT NULL,PRIMARY KEY(scope,root));"
             "CREATE TABLE IF NOT EXISTS index_sources(scope TEXT NOT NULL,root TEXT NOT NULL,depth INTEGER NOT NULL,"
             "volume_root TEXT NOT NULL,volume_device TEXT NOT NULL,attempted INTEGER NOT NULL,"
             "completed INTEGER NOT NULL,state TEXT NOT NULL,issues TEXT NOT NULL,PRIMARY KEY(scope,root));");
@@ -720,6 +724,20 @@ QHash<QString, QStringList> live_sources(file_search_mode mode, QStringList sele
 
 void FileManager::watch_folders() {
     auto approved = live_sources(mode, custom_roots, source_states, source_provider);
+    QHash<QString, int> journal_roots;
+#ifdef Q_OS_WIN
+    // A drive cursor can add a metadata watch, never a content grant.
+    if (!source_provider && metadata_service::enabled())
+        for (const auto &source : source_states) {
+            if (!source.journaled || source.state == "unavailable" || source.volume_device.isEmpty())
+                continue;
+            if (approved.contains(source.root) ||
+                (mode != file_search_mode::selected && source.root == source.volume_root)) {
+                approved.insert(source.root, {source.volume_root, source.volume_device});
+                journal_roots.insert(source.root, source.depth);
+            }
+        }
+#endif
     if (approved.isEmpty())
         return;
     if (!watch) {
@@ -740,13 +758,20 @@ void FileManager::watch_folders() {
             state = QCoreApplication::translate("Fora.Deck", "File index error: %1").arg(failure);
             emit status_changed();
         });
+        connect(watch, &FileWatch::reconcile_required, this, [this](quint64 revision, const QStringList &roots) {
+            // A failed journal read must not immediately try the same failing provider.
+            if (revision == watch_generation->load() && is_enabled() && !scanning && !roots.isEmpty())
+                start_scan(roots, false, false);
+        });
         watch_thread.start();
     }
     QMetaObject::invokeMethod(
         watch,
         [watch = watch, revision = watch_generation->load(), path = database_path, key = scope,
-         approved = std::move(approved),
-         excluded = excluded_paths]() mutable { watch->start(revision, path, key, std::move(approved), excluded); },
+         approved = std::move(approved), excluded = excluded_paths,
+         journal_roots = std::move(journal_roots)]() mutable {
+            watch->start(revision, path, key, std::move(approved), excluded, journal_roots);
+        },
         Qt::QueuedConnection);
 }
 
@@ -754,14 +779,17 @@ void FileManager::load_source_states() {
     source_states.clear();
     auto db = open_index(database_path);
     foradeck::SqliteStatement rows(db.get(),
-                                   "SELECT root,depth,volume_root,volume_device,attempted,completed,state,issues "
-                                   "FROM index_sources WHERE scope=? ORDER BY root");
+                                   "SELECT s.root,s.depth,s.volume_root,s.volume_device,s.attempted,s.completed,"
+                                   "s.state,s.issues,j.position IS NOT NULL "
+                                   "FROM index_sources s LEFT JOIN index_journals j ON j.root=s.root AND "
+                                   "j.scope=s.scope WHERE s.scope=? ORDER BY s.root");
     rows.bind(1, scope);
     while (rows.next()) {
-        file_index_source source{rows.qtext(0),  static_cast<int>(rows.number(1)),
-                                 rows.qtext(2),  rows.qtext(3),
-                                 rows.number(4), rows.number(5),
-                                 rows.qtext(6),  {}};
+        file_index_source source{rows.qtext(0),      static_cast<int>(rows.number(1)),
+                                 rows.qtext(2),      rows.qtext(3),
+                                 rows.number(4),     rows.number(5),
+                                 rows.qtext(6),      {},
+                                 rows.number(8) != 0};
         for (const auto &entry : QJsonDocument::fromJson(rows.qtext(7).toUtf8()).array())
             source.unavailable_directories.append(entry.toString());
         source_states.append(std::move(source));
@@ -788,6 +816,8 @@ QString FileManager::diagnostics_text() const {
                 ? QCoreApplication::translate("Fora.Deck", "Refresh required; search may be incomplete")
                 : QCoreApplication::translate("Fora.Deck", "Last scan complete");
         lines.append('\n' + QDir::toNativeSeparators(source.root) + " — " + description);
+        if (source.journaled && source.state != "unavailable")
+            lines.append(tr("NTFS changes recorded for this folder."));
         lines.append(QCoreApplication::translate("Fora.Deck", "Last attempt: %1. Last complete scan: %2.")
                          .arg(date(source.attempted), date(source.completed)));
         if (!source.unavailable_directories.isEmpty()) {
@@ -983,10 +1013,21 @@ void FileManager::verify_cached_links() {
     const auto watched = content_available() && !content_paused() && !background_paused()
                              ? live_sources(mode, custom_roots, source_states, source_provider).keys()
                              : QStringList{};
+    QStringList covered;
+#ifdef Q_OS_WIN
+    if (!source_provider && metadata_service::enabled())
+        for (const auto &source : source_states)
+            if (source.journaled && source.state == "complete" && !source.volume_device.isEmpty())
+                covered.append(source.root);
+#endif
     watcher->setFuture(QtConcurrent::run(
         &scan_pool,
-        [path = database_path, key = scope, expected, generation = scan_generation, watched,
+        [path = database_path, key = scope, expected, generation = scan_generation, watched, covered,
+         all_covered = !covered.isEmpty() && covered.size() == source_states.size(),
          area = analysis_scope()]() -> QString {
+            // The first journal poll is immediate and falls back to a scan on any gap.
+            if (all_covered)
+                return {};
             try {
                 auto db = open_index(path);
                 QStringList missing;
@@ -1002,6 +1043,11 @@ void FileManager::verify_cached_links() {
                         if (generation->load() != expected)
                             return {};
                         const auto file = rows.qtext(0);
+                        // Journal catch-up validates only changed folders. Losing the cursor
+                        // schedules an ordinary scan before the subscription resumes.
+                        if (std::ranges::any_of(covered,
+                                                [&](const QString &root) { return contains_path(root, file); }))
+                            continue;
                         // Recover edits made while closed as part of this link check.
                         // A valid change stamp also confirms the path exists. Leave
                         // larger imports to the ordinary background reconciliation.
@@ -1479,7 +1525,7 @@ void prune_missing(sqlite3 *db, const QString &scope, qint64 seen, const QHash<Q
 }
 }
 
-void FileManager::start_scan(const QStringList &only_roots, const bool allow_volume_change) {
+void FileManager::start_scan(const QStringList &only_roots, const bool allow_volume_change, const bool use_service) {
     stop_watching();
     refresh.stop();
     rescan_pending = false;
@@ -1528,8 +1574,11 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
     watcher->setFuture(QtConcurrent::run(
         &scan_pool,
         [path = database_path, scope = scope, requested_roots, selected_mode, exclusions, generation = scan_generation,
-         expected, count = indexed, only_roots, allow_volume_change, provider = source_provider,
+         expected, count = indexed, only_roots, allow_volume_change, use_service, provider = source_provider,
          inspect = inspect_index_path]() -> scan_result {
+#ifndef Q_OS_WIN
+            Q_UNUSED(use_service)
+#endif
             const auto roots = provider ? provider().first : volume_roots();
             QStringList blocked_mounts;
             if (!provider)
@@ -1643,6 +1692,15 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                 }
                 QSet<QString> changed_volumes;
                 const auto active_roots = source_roots.keys();
+                volume_index::ScanGuard exclusive(active_roots, cancelled);
+                if (cancelled())
+                    return {QCoreApplication::translate("Fora.Deck", "File indexing cancelled"), 0};
+                QHash<QString, QByteArray> next_positions;
+                foradeck::SqliteStatement incomplete(db.get(), "DELETE FROM scan_state WHERE scope=? AND "
+                                                               "EXISTS(SELECT 1 FROM index_journals WHERE scope=?)");
+                incomplete.bind(1, scope);
+                incomplete.bind(2, scope);
+                incomplete.next();
                 if (!allow_volume_change)
                     for (auto it = known_volumes.cbegin(); it != known_volumes.cend(); ++it)
                         if ((source_roots.contains(it.key()) ||
@@ -1665,6 +1723,13 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                     begin_source.bind(5, known_volumes.value(it.key()).value(1));
                     begin_source.bind(6, seen);
                     begin_source.next();
+                    // If the process dies after a batch and before completion, the next pass starts
+                    // with a fresh listing. A previous cursor must never certify a partial replacement.
+                    foradeck::SqliteStatement invalidate_position(
+                        db.get(), "DELETE FROM index_journals WHERE scope=? AND root=?");
+                    invalidate_position.bind(1, scope);
+                    invalidate_position.bind(2, it.key());
+                    invalidate_position.next();
                 }
                 QHash<QString, QStringList> selected_volumes;
                 const auto add_root = [&](const QString &root, const int depth) {
@@ -1753,6 +1818,64 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                             continue;
                         }
                     }
+#ifdef Q_OS_WIN
+                    if (use_service && !provider && !inspect && directory_volume.size() == 2 &&
+                        source_roots.contains(directory_path) && metadata_service::enabled()) {
+                        volume_index::request request{
+                            directory, volume_index::purpose::names, remaining_depth, exclusions, expected, cancelled};
+                        request.binding = file_index::journal_binding(path, scope);
+                        auto listing = volume_index::enumerate(request);
+                        if (listing) {
+                            if (volume_identity(directory) != directory_volume) {
+                                unavailable_directories.insert(directory_path);
+                                ++skipped;
+                                continue;
+                            }
+                            for (auto it = listing->directories.begin();
+                                 it != listing->directories.end() && !cancelled(); ++it) {
+                                auto &folder = it.value();
+                                if (excluded_path(exclusions, folder.path))
+                                    continue;
+                                const auto depth =
+                                    remaining_depth < 0
+                                        ? -1
+                                        : remaining_depth -
+                                              static_cast<int>(
+                                                  QDir(directory).relativeFilePath(folder.path).count('/')) -
+                                              (directory_path == it.key() ? 0 : 1);
+                                visited.insert(it.key(), depth);
+                                if (folder.skipped) {
+                                    skipped += folder.skipped;
+                                    unavailable_directories.insert(it.key());
+                                }
+                                completed_directories.insert(it.key(), directory_volume);
+                                const QDir parent(folder.path);
+                                for (const auto &item : std::as_const(folder.files)) {
+                                    if (cancelled())
+                                        break;
+                                    const auto child = parent.filePath(item.name);
+                                    if (excluded_path(exclusions, identity(child)) ||
+                                        !file_index::eligible_file(QFileInfo(child)) ||
+                                        (item.attributes & (FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_TEMPORARY |
+                                                            FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_OFFLINE)))
+                                        continue;
+                                    batch.append({identity(child), item.name, directory_volume[0], directory_volume[1],
+                                                  item.size, item.modified, item.revision});
+                                    if (batch.size() >= 256 || batch_age.elapsed() > 100)
+                                        flush();
+                                }
+                                folder.files.clear();
+                                if (batch.size() >= 256 || batch_age.elapsed() > 100)
+                                    flush();
+                            }
+                            if (!cancelled() && volume_identity(directory) == directory_volume)
+                                next_positions.insert(directory_path, listing->completion.cursor);
+                            else
+                                unavailable_directories.insert(directory_path);
+                            continue;
+                        }
+                    }
+#endif
                     std::error_code enumeration_error;
                     std::filesystem::directory_iterator entries(filesystem_path(directory), enumeration_error);
                     const std::filesystem::directory_iterator end;
@@ -1799,6 +1922,9 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                 foradeck::SqliteStatement forget(db.get(), "DELETE FROM scan_state WHERE scope<>?");
                 forget.bind(1, scope);
                 forget.next();
+                foradeck::SqliteStatement old_cursors(db.get(), "DELETE FROM index_journals WHERE scope<>?");
+                old_cursors.bind(1, scope);
+                old_cursors.next();
                 const auto completed = QDateTime::currentMSecsSinceEpoch();
                 for (auto it = source_roots.cbegin(); it != source_roots.cend(); ++it) {
                     QJsonArray issues;
@@ -1834,6 +1960,16 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                     finish_source.bind(9, scope);
                     finish_source.bind(10, it.key());
                     finish_source.next();
+                    // A partial listing retains its gaps in index_sources. The cursor
+                    // only covers the accessible portion and cannot certify a full scan.
+                    if (available && next_positions.contains(it.key())) {
+                        foradeck::SqliteStatement publish(
+                            db.get(), "INSERT OR REPLACE INTO index_journals(scope,root,position) VALUES(?,?,?)");
+                        publish.bind(1, scope);
+                        publish.bind(2, it.key());
+                        publish.bind_blob(3, next_positions.value(it.key()));
+                        publish.next();
+                    }
                 }
                 foradeck::SqliteStatement source_health(db.get(), "SELECT MIN(completed),SUM(state<>'complete') "
                                                                   "FROM index_sources WHERE scope=?");
@@ -2202,6 +2338,8 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                     (entry.volume_root.isEmpty() ||
                      volume_identity(entry.path) == QStringList{entry.volume_root, entry.volume_device}) &&
                     info.isFile() && info.isReadable();
+                if (!entry.available && !entry.saved)
+                    return false;
                 if (recent && (!entry.available || (!entry.saved && hidden_ancestor(info, roots))))
                     return false;
                 if (entry.available)

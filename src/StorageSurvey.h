@@ -1,9 +1,17 @@
 #ifndef FORADECK_STORAGE_SURVEY_H
 #define FORADECK_STORAGE_SURVEY_H
 
+#include <optional>
+
 #include "Archive.h"
 
 class QSettings;
+namespace archive::storage {
+struct space_info;
+}
+namespace volume_index {
+struct snapshot;
+}
 
 namespace storage_survey {
 struct file {
@@ -33,6 +41,13 @@ struct volume {
 };
 QVector<volume> volumes();
 
+struct measurement_cost {
+    quint64 listing_ms = 0;
+    quint64 access_ms = 0;
+    quint64 refinement_ms = 0;
+    qsizetype refined_files = 0;
+};
+
 struct snapshot {
     archive::folder root;
     QDateTime measured;
@@ -54,8 +69,15 @@ struct snapshot {
     QStringList incomplete_directories;
     qint64 root_created = 0;
     QSet<QString> excluded_mounts{};
+    QByteArray journal_cursor{};
+    bool indexed = false;
+    measurement_cost cost{};
 
     bool ready() const { return root.valid() && measured.isValid() && error.isEmpty() && !cancelled; }
+    bool complete() const {
+        return ready() && !limited && !skipped_count && skipped.isEmpty() && incomplete_directories.isEmpty();
+    }
+    QByteArray committed_cursor() const { return complete() && indexed ? journal_cursor : QByteArray{}; }
     qint64 unchecked() const { return qMax<qint64>(0, total - free - allocated); }
 };
 
@@ -96,6 +118,10 @@ bool clear_history(const QString &settings_file);
 bool recover_history(const QString &settings_file, const archive::revision &expected);
 
 namespace detail {
+using metadata_reader = std::function<archive::storage::space_info(const QString &, bool)>;
+std::optional<snapshot> index_snapshot(const archive::folder &root, const archive::storage::space_info &source,
+                                       const QSet<QString> &mounts, volume_index::snapshot index,
+                                       const archive::control &job, const metadata_reader &read);
 comparison review_with_page_limit(const QString &settings_file, const snapshot &current, bool save,
                                   const archive::control &job, int maximum_pages);
 }

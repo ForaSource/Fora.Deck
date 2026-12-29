@@ -12,6 +12,7 @@
 
 #include "file_manager_fixture.h"
 #include "FileManager.h"
+#include "FileWatch.h"
 #include "SqliteHelpers.h"
 
 namespace {
@@ -57,6 +58,46 @@ QHash<QString, qint64> directory_dates(FileManager &manager, const QString &path
 class FileManagerTest : public QObject {
     Q_OBJECT
 private slots:
+    void journal_depth_does_not_expand_a_basic_root() {
+        QVERIFY(!file_index::depth_permits("", "/folder", -1));
+        QVERIFY(!file_index::depth_permits("d:/", "d:/folder", -2));
+        QVERIFY(file_index::depth_permits("d:/", "d:/", 0));
+        QVERIFY(!file_index::depth_permits("d:/", "d:/work", 0));
+        QVERIFY(file_index::depth_permits("d:/", "d:/work", 1));
+        QVERIFY(!file_index::depth_permits("d:/", "d:/work/archive", 1));
+        QVERIFY(file_index::depth_permits("d:/work", "d:/work/archive/2025", -1));
+        QVERIFY(!file_index::depth_permits("d:/work", "d:/work-other", -1));
+        QVERIFY(!file_index::depth_permits("d:/", "e:/work", -1));
+    }
+
+    void journal_commit_is_conditional_on_the_original_scope_and_all_rows() {
+        sqlite3 *raw = nullptr;
+        QCOMPARE(sqlite3_open(":memory:", &raw), SQLITE_OK);
+        file_index::connection db(raw, sqlite3_close);
+        foradeck::sqlite_execute(raw, "CREATE TABLE index_journals(scope,root,position,PRIMARY KEY(scope,root));"
+                                      "INSERT INTO index_journals VALUES('s','a',x'01'),('s','b',x'02')");
+        const auto cursor = [&] {
+            foradeck::SqliteStatement row(raw, "SELECT position FROM index_journals WHERE scope='s' AND root='a'");
+            return row.next() ? row.blob(0) : QByteArray{};
+        };
+        const auto old = cursor();
+        const auto next = QByteArray::fromHex("03");
+        const auto running = [] { return false; };
+        const QVector<file_index::journal_update> page{{"a", old, next}, {"b", QByteArray::fromHex("02"), next}};
+        QVERIFY(!file_index::advance_journals(raw, "other", page, running));
+        int calls = 0;
+        QVERIFY(!file_index::advance_journals(raw, "s", page, [&] { return ++calls >= 3; }));
+        QCOMPARE(cursor(), old);
+        QVERIFY(!file_index::advance_journals(raw, "s", {{"a", old, next}, {"b", old, next}}, running));
+        QCOMPARE(cursor(), old);
+        QVERIFY(file_index::advance_journals(raw, "s", page, running));
+        QCOMPARE(cursor(), next);
+        QVERIFY(!file_index::advance_journals(raw, "s", page, running));
+        QCOMPARE(cursor(), next);
+        QVERIFY(file_index::journal_binding("/one/files", "s") != file_index::journal_binding("/two/files", "s"));
+        QVERIFY(file_index::journal_binding("/one/files", "s") != file_index::journal_binding("/one/files", "t"));
+    }
+
     void accepted_content_data() {
         QTest::addColumn<QString>("name");
         QTest::addColumn<QByteArray>("contents");

@@ -76,7 +76,13 @@ are literal. A filename mask such as `PDF report-??.txt` keeps its full pattern 
 
 Fora.Deck watches the selected folders and their subfolders. **Basic** also watches the
 standard Desktop, Documents and Downloads folders. Whole drives retain their scheduled
-scans. A write to a watched file triggers a background check of that file. Creating, removing
+scans. On supported local NTFS drives, a compatible **Fora.Service** also follows
+changes between scans. File search and disk measurements have independent access
+scopes and positions in the journal. If Windows has discarded earlier records,
+the journal changes or the service stops responding, Fora.Deck checks the affected
+location with the regular scanner. It never creates or reconfigures a system journal.
+
+A write to a watched file triggers a background check of that file. Creating, removing
 or renaming an entry also checks the affected folder. The watcher skips temporary download
 names and checks for stable file metadata over at least 450 ms before accepting a change.
 A writer can pause longer than that, so a later write triggers another check. If a file
@@ -98,8 +104,8 @@ less often on slow storage. This check reads folder metadata without watching th
 
 The operating system can merge events or limit the number of watches. Fora.Deck registers
 up to 4,096 directories and 4,096 individual files, prioritizing arriving files. It also
-checks watched trees at startup and normally once a minute, backing off to five minutes
-on slow storage. Use **Refresh file index** to request a full scan. A recent rename, a
+checks watched trees without a journal at startup and normally once a minute,
+backing off to five minutes on slow storage. Use **Refresh file index** to request a full scan. A recent rename, a
 busy disk or a temporarily locked file can delay the result.
 
 For developer checks, run `file_manager_test`, `core_test`, `content_search_test` and

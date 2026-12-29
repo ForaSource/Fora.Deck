@@ -2,8 +2,10 @@
 
 #include <aclapi.h>
 #include <atomic>
+#include <cstring>
 #include <msi.h>
 #include <msiquery.h>
+#include <mutex>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -139,13 +141,49 @@ bool authentic(const std::wstring &path, HANDLE file) {
     return trusted;
 }
 
+// Reuse only Authenticode validation of an unchanged, already-running image. SCM configuration,
+// directory/file ACLs, peer PID and pipe ownership are checked anew for each connection.
+bool trusted_image(const std::wstring &path, HANDLE image, DWORD running_pid) {
+    if (!machine_owned(image))
+        return false;
+    FILE_ID_INFO id{};
+    FILE_BASIC_INFO basic{};
+    LARGE_INTEGER size{};
+    if (!running_pid || !GetFileInformationByHandleEx(image, FileIdInfo, &id, sizeof(id)) ||
+        !GetFileInformationByHandleEx(image, FileBasicInfo, &basic, sizeof(basic)) || !GetFileSizeEx(image, &size))
+        return authentic(path, image);
+    struct signature {
+        DWORD pid;
+        FILE_ID_INFO file;
+        LONGLONG created, changed, written, length;
+        clock_type::time_point expires;
+    };
+    static std::mutex guard;
+    static signature recent{};
+    const auto now = clock_type::now();
+    {
+        std::lock_guard lock(guard);
+        if (now < recent.expires && running_pid == recent.pid && !std::memcmp(&id, &recent.file, sizeof(id)) &&
+            recent.created == basic.CreationTime.QuadPart && recent.changed == basic.ChangeTime.QuadPart &&
+            recent.written == basic.LastWriteTime.QuadPart && recent.length == size.QuadPart)
+            return true;
+    }
+    if (!authentic(path, image))
+        return false;
+    std::lock_guard lock(guard);
+    recent = {
+        running_pid,   id,       basic.CreationTime.QuadPart, basic.ChangeTime.QuadPart, basic.LastWriteTime.QuadPart,
+        size.QuadPart, now + 30s};
+    return true;
+}
+
 // Hold every path component against replacement through verification and the Windows Installer call.
 // Only the OS installer processes the signed cabinet. The desktop image never runs elevated.
 class VerifiedFile {
     std::vector<handle> locks;
 
 public:
-    bool open(const std::wstring &path, bool package) {
+    bool open(const std::wstring &path, bool package, DWORD running_pid = 0) {
         if (path.size() < 4 || path[1] != ':' || path[2] != '\\' ||
             GetDriveTypeW(path.substr(0, 3).c_str()) != DRIVE_FIXED)
             return false;
@@ -180,7 +218,7 @@ public:
                 !SetFilePointerEx(image, {}, nullptr, FILE_BEGIN))
                 return false;
         }
-        return (package || machine_owned(image)) && authentic(path, image);
+        return package ? authentic(path, image) : trusted_image(path, image, running_pid);
     }
 };
 
@@ -236,7 +274,13 @@ registration registered_product() {
     return {};
 }
 
-bool trusted_configuration(SC_HANDLE service) {
+bool query(SC_HANDLE service, SERVICE_STATUS_PROCESS &process) {
+    DWORD bytes = 0;
+    return QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, reinterpret_cast<BYTE *>(&process), sizeof(process),
+                                &bytes) != FALSE;
+}
+
+bool trusted_configuration(SC_HANDLE service, bool polling) {
     alignas(QUERY_SERVICE_CONFIGW) std::array<std::uint8_t, 8192> data{};
     auto *config = reinterpret_cast<QUERY_SERVICE_CONFIGW *>(data.data());
     DWORD needed = 0;
@@ -254,10 +298,12 @@ bool trusted_configuration(SC_HANDLE service) {
         (image.contains(L' ') || _wcsicmp(config->lpBinaryPathName, image.c_str()) != 0))
         return false;
     VerifiedFile binary;
-    return binary.open(image, false);
+    SERVICE_STATUS_PROCESS process{};
+    const auto running = polling && query(service, process) && process.dwCurrentState == SERVICE_RUNNING;
+    return binary.open(image, false, running ? process.dwProcessId : 0);
 }
 
-service_handle locate(bool start, state &result) {
+service_handle locate(bool start, state &result, bool polling = false) {
     result = state::unavailable;
     const service_handle manager(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT), CloseServiceHandle);
     if (!manager)
@@ -267,15 +313,9 @@ service_handle locate(bool start, state &result) {
                            CloseServiceHandle);
     if (!service && GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST)
         result = state::absent;
-    if (!service || !trusted_configuration(service.get()))
+    if (!service || !trusted_configuration(service.get(), polling))
         return {nullptr, CloseServiceHandle};
     return service;
-}
-
-bool query(SC_HANDLE service, SERVICE_STATUS_PROCESS &process) {
-    DWORD bytes = 0;
-    return QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, reinterpret_cast<BYTE *>(&process), sizeof(process),
-                                &bytes) != FALSE;
 }
 
 bool verified_server(HANDLE pipe, SC_HANDLE service) {
@@ -368,7 +408,7 @@ service_pipe::handle service_pipe::connect_service(bool start, const cancellatio
     if (!metadata_service::enabled() || (stop && stop()))
         return {};
     state result;
-    const auto service = locate(start, result);
+    const auto service = locate(start, result, true);
     if (!service)
         return {};
     return open_channel(service.get(), start, stop, result);

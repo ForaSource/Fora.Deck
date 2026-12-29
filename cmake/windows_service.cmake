@@ -3,6 +3,8 @@
 configure_file(packaging/service_version.rc.in service_version.rc @ONLY)
 add_executable(fora_service
         src/Windows/ForaService.cpp src/Windows/ServicePipe.h src/ServiceProtocol.h
+        src/NtfsRecords.h src/Windows/NtfsProvider.h src/Windows/NtfsProvider.cpp
+        src/Windows/VolumeJournal.h src/Windows/VolumeJournal.cpp
         "${CMAKE_CURRENT_BINARY_DIR}/service_version.rc")
 set_target_properties(fora_service PROPERTIES OUTPUT_NAME "Fora.Service"
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/service"

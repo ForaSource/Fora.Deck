@@ -5,12 +5,14 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QtEndian>
 #include <QtTest>
 
 #include "ArchiveStorage.h"
 #include "PathHelpers.h"
 #include "SqliteHelpers.h"
 #include "StorageSurvey.h"
+#include "VolumeIndex.h"
 
 namespace {
 using namespace storage_survey;
@@ -33,6 +35,154 @@ class StorageSurveyTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void index_keeps_ntfs_allocation_and_link_ownership() {
+        const auto id = [](quint64 object, quint64 serial = 17) {
+            QByteArray bytes(24, '\0');
+            qToLittleEndian(serial, bytes.data());
+            qToLittleEndian(object, bytes.data() + 8);
+            return bytes;
+        };
+        const archive::folder root{"C:/sample", "volume", id(1)};
+        const auto device = root.identity.first(8);
+        const auto stamp = [&](quint64 object, qint64 allocated) -> archive::storage::space_info {
+            return {{id(object), "stamp", object == 4 ? 1000000 : 0}, device, allocated, 1, 2000, 1000};
+        };
+        const auto file = [&](const QString &name, quint64 number) {
+            volume_index::file value;
+            value.name = name;
+            value.object = number;
+            value.size = 8192;
+            value.allocated = 12288;
+            value.created = 1000;
+            value.modified = 2000;
+            value.revision = 116444736030000000LL;
+            value.write_time = 116444736020000000LL;
+            value.identity = id(number);
+            value.links = 2;
+            return value;
+        };
+        volume_index::snapshot source;
+        source.completion.cursor = "verified position";
+        source.completion.folders = {root.path, root.path};
+        source.completion.refinement_ms = 7;
+        source.completion.listing_ms = 5;
+        auto &folder = source.directories[normalized_path(root.path)];
+        folder.path = root.path;
+        folder.object = 1;
+        folder.attributes = 0x10;
+        folder.created = 1000;
+        folder.empty = false;
+        folder.files = {file("z.bin", 3)};
+        folder.children = {root.path + "/nested"};
+        auto &child = source.directories[normalized_path(folder.children.constFirst())];
+        child.path = folder.children.constFirst();
+        child.object = 2;
+        child.parent = 1;
+        child.attributes = 0x10;
+        child.created = 1000;
+        child.empty = false;
+        auto sparse = file("sparse.bin", 4);
+        sparse.attributes = 0x200;
+        sparse.allocated = -1;
+        sparse.identity.clear();
+        sparse.links = 0;
+        child.files = {file("a.bin", 3), sparse};
+        QStringList reads;
+        bool deny = false;
+        const auto read = [&](const QString &path, bool directory) -> archive::storage::space_info {
+            reads.append(path);
+            if (directory && path == root.path)
+                return stamp(1, 32);
+            if (deny)
+                return {};
+            if (directory && path == child.path)
+                return stamp(2, 64);
+            if (!directory && path == child.path + "/sparse.bin")
+                return stamp(4, 512);
+            return {};
+        };
+        const auto run = [&](const archive::control &job = {}) {
+            return detail::index_snapshot(root, stamp(1, 32), {}, source, job, read);
+        };
+        auto result = run();
+        QVERIFY(result);
+        QVERIFY(!result->ready());
+        QVERIFY(result->committed_cursor().isEmpty());
+        result->measured = QDateTime::fromMSecsSinceEpoch(3000);
+        QVERIFY(result->complete() && result->indexed);
+        QCOMPARE(result->journal_cursor, source.completion.cursor);
+        QCOMPARE(result->committed_cursor(), source.completion.cursor);
+        auto cancelled = *result;
+        cancelled.cancelled = true;
+        QVERIFY(cancelled.committed_cursor().isEmpty());
+        auto incomplete = *result;
+        incomplete.incomplete_directories.append(child.path);
+        QVERIFY(incomplete.committed_cursor().isEmpty());
+        incomplete.incomplete_directories.clear();
+        incomplete.limited = true;
+        QVERIFY(incomplete.committed_cursor().isEmpty());
+        QCOMPARE(result->cost.refined_files, 1);
+        QCOMPARE(result->cost.listing_ms, 5);
+        QVERIFY(result->cost.refinement_ms >= 7);
+        QCOMPARE(result->folders.size(), 2);
+        QCOMPARE(result->files.size(), 3);
+        QCOMPARE(result->directory_bytes, 96);
+        QCOMPARE(result->linked, 1);
+        QCOMPARE(result->allocated, 32 + 64 + 12288 + 512);
+        QCOMPARE(result->folders.constFirst().allocated, result->allocated);
+        QCOMPARE(result->folders.constLast().allocated, 64 + 12288 + 512);
+        QCOMPARE(reads, QStringList({root.path, child.path, child.path + "/sparse.bin"}));
+        const auto *alias = find_file(*result, root.path + "/z.bin");
+        const auto *first = find_file(*result, child.path + "/a.bin");
+        const auto *small = find_file(*result, child.path + "/sparse.bin");
+        QVERIFY(first && alias && small);
+        QVERIFY(first->counted && !alias->counted);
+        QCOMPARE(first->revision.identity, alias->revision.identity);
+        QCOMPARE(first->revision.times, QByteArray("116444736030000000/116444736020000000"));
+        QCOMPARE(small->allocated, 512);
+        QCOMPARE(small->revision.size, 1000000);
+
+        // A replaced drive, parent or file ID must not inherit another object's cursor.
+        folder.files.first().identity = id(3, 19);
+        QVERIFY(!run());
+        folder.files.first().identity = id(3);
+        child.parent = 87;
+        QVERIFY(!run());
+        child.parent = 1;
+        child.files.first().name = "../other";
+        QVERIFY(!run());
+        child.files.first().name = "a.bin";
+        bool stopped = false;
+        QVERIFY(!run({[&] { return stopped; }, [&](const QString &, qint64) { stopped = true; }}));
+
+        reads.clear();
+        deny = true;
+        const auto restricted = run();
+        QVERIFY(restricted);
+        QCOMPARE(restricted->folders.size(), 1);
+        QCOMPARE(restricted->files.size(), 1);
+        QCOMPARE(restricted->skipped, QStringList{root.path});
+        QCOMPARE(restricted->incomplete_directories, QStringList{root.path});
+        QVERIFY(restricted->journal_cursor.isEmpty());
+        QVERIFY(!reads.contains(child.path + "/sparse.bin"));
+        deny = false;
+        child.skipped = 300;
+        const auto gaps = run();
+        QVERIFY(gaps);
+        QCOMPARE(gaps->skipped_count, 300);
+        QCOMPARE(gaps->incomplete_directories, QStringList{child.path});
+        QVERIFY(gaps->journal_cursor.isEmpty());
+        child.skipped = 0;
+        const auto mounted =
+            detail::index_snapshot(root, stamp(1, 32), {normalized_path(child.path)}, source, {}, read);
+        QVERIFY(mounted);
+        QCOMPARE(mounted->files.size(), 1);
+        QVERIFY(mounted->excluded_mounts.contains(normalized_path(child.path)));
+        QVERIFY(mounted->journal_cursor.isEmpty());
+        source.completion.cursor.clear();
+        QVERIFY(!run());
+    }
+
     void allocated_space_matches_du() {
         QTemporaryDir directory(QDir::current().filePath("space-XXXXXX"));
         QVERIFY(directory.isValid());
@@ -285,7 +435,7 @@ private slots:
             sqlite3 *db = nullptr;
             QCOMPARE(sqlite3_open(history.toUtf8().constData(), &db), SQLITE_OK);
             const auto close = qScopeGuard([&] { sqlite3_close(db); });
-            foradeck::sqlite_execute(db, "DROP TABLE folders");
+            foradeck::sqlite_execute(db, "DROP TABLE folders; DROP TABLE survey_positions");
             foradeck::SqliteStatement update(db, "UPDATE measurements SET identity=?");
             update.bind_blob(1, first.root.identity);
             QVERIFY(!update.next());

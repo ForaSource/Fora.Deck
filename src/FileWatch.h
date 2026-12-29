@@ -2,6 +2,7 @@
 #define FORADECK_FILE_WATCH_H
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -22,6 +23,15 @@ bool eligible_file(const QFileInfo &info);
 enum class availability { accepted, rejected, busy };
 availability probe_file(const QFileInfo &info);
 QStringList volume_identity(const QString &path);
+bool depth_permits(const QString &root, const QString &path, int depth);
+QByteArray journal_binding(const QString &database, const QString &scope);
+struct journal_update {
+    QString root;
+    QByteArray previous;
+    QByteArray next;
+};
+bool advance_journals(sqlite3 *db, const QString &scope, const QVector<journal_update> &updates,
+                      const std::function<bool()> &cancelled);
 
 struct entry {
     QString path, name, volume_root, volume_device;
@@ -48,6 +58,25 @@ class FileWatch final : public QObject {
     QTimer *reconcile;
     QTimer *root_check;
     QTimer *settle;
+    QTimer *journal_poll;
+    QByteArray binding;
+    struct journal_source {
+        int depth = -1;
+        QByteArray committed;
+        QByteArray next;
+        bool changed = false;
+        qint64 last_commit = 0;
+    };
+    QHash<QString, journal_source> journals;
+    QSet<QString> shallow_updates;
+    QSet<QString> recursive_updates;
+    bool journal_error = false;
+    QSet<QString> incomplete_journals;
+    void incomplete_directory(const QString &path);
+    void start_journals(const QHash<QString, int> &sources);
+    void poll_journals();
+    void commit_journals();
+    bool permits_directory(const QString &path) const;
     QHash<QString, QByteArray> directory_ids;
     QSet<QString> dirty;
     QSet<QString> touched;
@@ -70,10 +99,11 @@ class FileWatch final : public QObject {
 public:
     explicit FileWatch(std::shared_ptr<std::atomic<quint64>> current);
     void start(quint64 revision, const QString &path, const QString &key, QHash<QString, QStringList> sources,
-               const QStringList &excluded);
+               const QStringList &excluded, const QHash<QString, int> &journal_roots = {});
     void stop();
 
 signals:
+    void reconcile_required(quint64 revision, const QStringList &roots);
     void updated(quint64 revision, const QStringList &paths);
     void failed(quint64 revision, const QString &reason);
 };

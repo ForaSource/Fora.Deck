@@ -147,6 +147,13 @@ without running the installer. It checks the image, folder and service permissio
 first-install collision guard and upgrade sequence. Distribution also requires a trusted Authenticode
 signature and matching SHA256. A successful layout check alone does not establish trust.
 
+The same suite uses synthetic NTFS records and a simulated transport for
+[`VolumeIndex`](../src/VolumeIndex.h). It covers truncated records, unsupported versions,
+parent cycles, lost rename records, removed ancestors, moves during enumeration, hard links,
+permission gaps and a restart between receiving and applying a change. It also checks that
+changing the profile, user, drive, journal, folder selection or request generation cannot
+publish stale results. These cases do not require a service, a volume handle or a real scan.
+
 On an authorized disposable Windows system, verify that starting in the tray, restoring a tab,
 and both startup checks never request administrator approval. Test a signed package and an ordinary
 build without a package. Exercise both entry points in both orders with two local accounts. Check that

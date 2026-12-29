@@ -48,6 +48,8 @@ struct space_info {
     qint64 created = 0;
 };
 space_info inspect_space(const QString &path, bool directory);
+// Revalidate directory-list access when consuming a previously enumerated set of names.
+space_info inspect_listed_directory(const QString &path);
 bool open_current(QFile &input, const revision &expected);
 bool unchanged(QFile &input, const QString &path, const revision &expected);
 QByteArray digest(const QString &path, const revision &expected, const control &job);

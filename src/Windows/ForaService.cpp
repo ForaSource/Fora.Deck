@@ -8,6 +8,7 @@
 #include <thread>
 #include <winsvc.h>
 
+#include "NtfsProvider.h"
 #include "ServicePipe.h"
 
 namespace {
@@ -87,6 +88,8 @@ bool dispatch(HANDLE pipe, const bytes &request) {
         response.number(capabilities);
         return channel.send(response.buffer());
     }
+    if (command == operation::snapshot || command == operation::changes)
+        return ntfs_provider::process(command, input, channel);
     return channel.reply(status::incompatible);
 }
 

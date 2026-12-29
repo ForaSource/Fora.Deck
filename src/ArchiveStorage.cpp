@@ -88,11 +88,12 @@ revision attributes(HANDLE file, bool directory, storage::space_info *space = nu
 }
 
 revision inspect(const QString &path, bool directory, storage::space_info *space = nullptr,
-                 qint64 *created_ns = nullptr) {
+                 qint64 *created_ns = nullptr, bool require_listing = false) {
     const auto native = QDir::toNativeSeparators(path).toStdWString();
+    const auto access = FILE_READ_ATTRIBUTES | (require_listing ? FILE_LIST_DIRECTORY : 0);
     const auto file =
-        CreateFileW(native.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                    nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        CreateFileW(native.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                    OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (file == INVALID_HANDLE_VALUE)
         return {};
     const auto close = qScopeGuard([&] { CloseHandle(file); });
@@ -465,6 +466,23 @@ space_info inspect_space(const QString &path, bool directory) {
     result.created = QFileInfo(path).birthTime().toMSecsSinceEpoch();
 #endif
     return result;
+}
+
+space_info inspect_listed_directory(const QString &path) {
+#ifdef Q_OS_WIN
+    if (!ordinary_path(path))
+        return {};
+    space_info result;
+    result.revision = inspect(path, true, &result, nullptr, true);
+    if (!result.revision.valid() || !ordinary_path(path))
+        return {};
+    return result;
+#else
+    const QFileInfo directory(path);
+    if (!directory.isReadable() || !directory.isExecutable())
+        return {};
+    return inspect_space(path, true);
+#endif
 }
 
 bool open_current(QFile &input, const revision &expected) {

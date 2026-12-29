@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <deque>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QElapsedTimer>
 
@@ -8,6 +9,7 @@
 #include "FileWatch.h"
 #include "PathHelpers.h"
 #include "SqliteHelpers.h"
+#include "VolumeIndex.h"
 
 namespace {
 constexpr int maximum_directories = 4096;
@@ -60,15 +62,21 @@ bool update_subtree(sqlite3 *db, SqliteStatement &statement, const QString &scop
 }
 }
 
+QByteArray file_index::journal_binding(const QString &database, const QString &scope) {
+    return QCryptographicHash::hash(normalized_path(database).toUtf8() + '\0' + scope.toUtf8(),
+                                    QCryptographicHash::Sha256);
+}
+
 FileWatch::FileWatch(std::shared_ptr<std::atomic<quint64>> current)
     : generation(std::move(current)), debounce(new QTimer(this)), reconcile(new QTimer(this)),
-      root_check(new QTimer(this)), settle(new QTimer(this)) {
-    for (auto *timer : {debounce, reconcile, root_check, settle})
+      root_check(new QTimer(this)), settle(new QTimer(this)), journal_poll(new QTimer(this)) {
+    for (auto *timer : {debounce, reconcile, root_check, settle, journal_poll})
         timer->setSingleShot(true);
     connect(debounce, &QTimer::timeout, this, [this] { scan(false); });
     connect(reconcile, &QTimer::timeout, this, [this] { scan(true); });
     connect(root_check, &QTimer::timeout, this, &FileWatch::check_roots);
     connect(settle, &QTimer::timeout, this, &FileWatch::confirm_writes);
+    connect(journal_poll, &QTimer::timeout, this, &FileWatch::poll_journals);
 }
 
 bool FileWatch::cancelled() const {
@@ -78,6 +86,12 @@ bool FileWatch::cancelled() const {
 void FileWatch::stop() {
     debounce->stop();
     settle->stop();
+    journal_poll->stop();
+    journals.clear();
+    shallow_updates.clear();
+    recursive_updates.clear();
+    journal_error = false;
+    incomplete_journals.clear();
     reconcile->stop();
     root_check->stop();
     watcher.reset();
@@ -90,7 +104,8 @@ void FileWatch::stop() {
 }
 
 void FileWatch::start(const quint64 revision, const QString &path, const QString &key,
-                      QHash<QString, QStringList> sources, const QStringList &excluded) {
+                      QHash<QString, QStringList> sources, const QStringList &excluded,
+                      const QHash<QString, int> &journal_roots) {
     stop();
     expected = revision;
     if (cancelled())
@@ -103,6 +118,7 @@ void FileWatch::start(const quint64 revision, const QString &path, const QString
     }
     clock.start();
     scope = key;
+    binding = file_index::journal_binding(path, key);
     roots = std::move(sources);
     exclusions = excluded;
     watcher = std::make_unique<QFileSystemWatcher>();
@@ -124,6 +140,7 @@ void FileWatch::start(const quint64 revision, const QString &path, const QString
         if (!debounce->isActive())
             debounce->start(150);
     });
+    start_journals(journal_roots);
     scan(true);
     if (!cancelled())
         root_check->start(root_check_ms);
@@ -146,6 +163,8 @@ void FileWatch::check_roots() {
 }
 
 QStringList FileWatch::approved_volume(const QString &directory) const {
+    if (!permits_directory(directory))
+        return {};
     const QFileInfo info(directory);
     if (!file_index::traversable_directory(info) || !info.isReadable() ||
         normalized_path(info.canonicalFilePath()) != directory || file_index::excluded_path(exclusions, directory))
@@ -252,7 +271,16 @@ void FileWatch::scan(bool full) {
             touched.clear();
         else if (!touched.isEmpty())
             collect_writes(monitored);
-        const auto folders = full ? roots.keys() : dirty.values();
+        auto folders = full ? roots.keys() : dirty.values();
+        if (full) {
+            folders.removeIf([this](const auto &root) { return journals.contains(root); });
+            for (const auto &path : std::as_const(dirty))
+                if (!folders.contains(path))
+                    folders.append(path);
+        }
+        std::optional<volume_index::ScanGuard> exclusive;
+        if ((full || !recursive_updates.isEmpty()) && !folders.isEmpty())
+            exclusive.emplace(folders, [this] { return cancelled(); });
         dirty.clear();
         // Empty directories and folders with only unfinished downloads have no
         // catalog rows. A move still needs to release their old watches.
@@ -269,8 +297,11 @@ void FileWatch::scan(bool full) {
             if (visited.contains(directory))
                 continue;
             visited.insert(directory);
+            const bool recursive = recursive_updates.remove(directory);
             const auto volume = approved_volume(directory);
             if (volume.isEmpty()) {
+                if (!journals.isEmpty() && !absent(directory))
+                    incomplete_directory(directory);
                 refresh_results |= roots.contains(directory) && directory_ids.contains(directory);
                 retire(directory);
                 // A removed child can be confirmed only by its accessible parent. A lost
@@ -284,7 +315,8 @@ void FileWatch::scan(bool full) {
             const auto id = directory_id(directory);
             if (directory_ids.contains(directory) && directory_ids.value(directory) != id)
                 retire(directory);
-            if (!watched.contains(directory) && watched.size() < maximum_directories && watcher->addPath(directory))
+            if (!shallow_updates.contains(directory) && !watched.contains(directory) &&
+                watched.size() < maximum_directories && watcher->addPath(directory))
                 watched.insert(directory);
             if (watched.contains(directory) || roots.contains(directory))
                 directory_ids.insert(directory, id);
@@ -327,8 +359,17 @@ void FileWatch::scan(bool full) {
                 if (file_index::traversable_directory(file)) {
                     // A directory can be moved away and a replacement installed at
                     // the very same path before Qt delivers the parent notification.
-                    if (full || !watched.contains(path) || directory_ids.value(path) != directory_id(path))
+                    if (permits_directory(path) && (recursive || (!shallow_updates.contains(directory) &&
+                                                                  (full || !watched.contains(path) ||
+                                                                   directory_ids.value(path) != directory_id(path))))) {
+                        // An ACL change on an existing directory can affect inherited rights
+                        // without changing any of the child identities or watch handles.
+                        if (recursive) {
+                            recursive_updates.insert(path);
+                            shallow_updates.remove(path);
+                        }
                         queue.push_back(path);
+                    }
                     continue;
                 }
                 if (was_folder) {
@@ -342,7 +383,7 @@ void FileWatch::scan(bool full) {
                 const bool fresh = previous != item;
                 if (fresh)
                     observe(item, previous.size >= 0);
-                if (!monitored.contains(path)) {
+                if (!shallow_updates.contains(directory) && !monitored.contains(path)) {
                     if (fresh && changed.size() < maximum_files)
                         changed.append(path);
                     else if (monitored.size() + add.size() < maximum_files)
@@ -351,8 +392,10 @@ void FileWatch::scan(bool full) {
             }
             if (cancelled())
                 return;
-            if (error || approved_volume(directory) != volume)
+            if (error || approved_volume(directory) != volume) {
+                incomplete_directory(directory);
                 continue;
+            }
             for (const auto &child : std::as_const(children)) {
                 if (!absent(child))
                     continue;
@@ -410,6 +453,7 @@ void FileWatch::scan(bool full) {
         if (refresh_results && !cancelled())
             emit updated(expected, {});
     } catch (const std::exception &error) {
+        journal_error |= !journals.isEmpty();
         sqlite3_exec(database.get(), "ROLLBACK", nullptr, nullptr, nullptr);
         emit failed(expected, QString::fromUtf8(error.what()));
     }
@@ -417,7 +461,7 @@ void FileWatch::scan(bool full) {
         settle->start(settle_ms);
     // Qt can coalesce events, lose a watch on replacement, or exhaust the OS
     // budget. Also compare non-watched files, with backoff on a slow disk.
-    if (full)
+    if (full && journals.size() != roots.size())
         reconcile->start(static_cast<int>(std::clamp<qint64>(duration.elapsed() * 20, reconcile_ms, 300000)));
 }
 
@@ -491,6 +535,7 @@ void FileWatch::confirm_writes() {
         if (!cancelled() && (invalidated || !changed.isEmpty()))
             emit updated(expected, changed);
     } catch (const std::exception &error) {
+        journal_error |= !journals.isEmpty();
         sqlite3_exec(database.get(), "ROLLBACK", nullptr, nullptr, nullptr);
         emit failed(expected, QString::fromUtf8(error.what()));
     }

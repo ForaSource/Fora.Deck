@@ -2286,6 +2286,10 @@
         <source>Content search failed. Check the index and try again.</source>
         <translation>Поиск по содержимому не удался. Проверьте индекс и повторите попытку.</translation>
     </message>
+    <message>
+        <source>NTFS changes recorded for this folder.</source>
+        <translation>Изменения в этой папке отслеживаются по журналу NTFS.</translation>
+    </message>
 </context>
 <context>
     <name>Fora.Deck</name>

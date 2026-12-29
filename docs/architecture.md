@@ -143,6 +143,37 @@ and identifies the caller through [Windows impersonation](https://learn.microsof
 Closing the connection cancels the request. No profile database, plugin code or
 content decoder is loaded into the service.
 
+[`VolumeIndex`](../src/VolumeIndex.h) requests one local NTFS root at a time. Name search
+and disk measurement have independent limits and checkpoints. A drive-wide recursive pass
+uses [MFT enumeration](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_enum_usn_data)
+for directory relationships. For a selected subfolder the service enumerates only that subtree.
+Live directory listings under the caller’s token confirm the names, including hard links.
+Reparse points are never traversed. A skipped directory contributes a gap to its accessible
+parent without exposing the restricted path. Measurements request allocation and link counts
+separately. Sparse, compressed or uncertain files require a local `inspect_space` check.
+
+The service records the [journal identity](https://learn.microsoft.com/en-us/windows/win32/fileio/using-the-change-journal-identifier)
+and start position before enumeration. It reads a bounded range of
+[change records](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_read_usn_journal)
+and replaces affected listings through a fixed end position. The initial result already includes
+those replacements. A subsequent request returns the accessible parent directories that need
+rechecking. For a write to a hard-linked file, the provider also checks the parents of its
+[other names](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-findfirstfilenamew).
+Changes to the link set itself can leave the old parent unknown and require a fresh listing.
+The consumer advances its cursor only after applying that range. Replaying a range
+after a crash rechecks current metadata instead of applying byte deltas twice.
+
+The cursor binds the user, volume, root identity, creation time, operation and journal.
+The client also checks the profile and folder-selection fingerprint. A request generation
+only identifies replies to the active subscription and can change on restart. A missing or
+truncated journal, a replacement volume, an incomplete rename or an unsupported record invalidates
+incremental coverage. The service never creates or reconfigures the system journal.
+
+The transport allows up to one million files and 250,000 subdirectories per snapshot.
+The client also budgets 256 MiB for decoded entries. Long names, high directory counts,
+the 320 MiB connection budget or a timeout can require an ordinary scan before reaching
+the entry limits. Disk measurements retain their own [survey limits](storage.md).
+
 ## UI extension boundary
 
 The [plugin SDK](../sdk/foradeck/plugin_v1.h) exposes catalog collections and a

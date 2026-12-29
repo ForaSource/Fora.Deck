@@ -1,14 +1,95 @@
+#include <algorithm>
+#include <initializer_list>
 #include <limits>
 #include <QDataStream>
 #include <QKeySequence>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <utility>
+#include <vector>
 
 #include "Database.h"
 #include "MetadataService.h"
+#include "NtfsRecords.h"
+#include "PathHelpers.h"
 #include "ProfileBackup.h"
 #include "ProfileSettings.h"
+#include "VolumeIndex.h"
+
+namespace {
+using service_protocol::bytes;
+using service_protocol::Writer;
+using packet_code = service_protocol::status;
+
+Writer packet(const volume_index::request &scope, packet_code code) {
+    Writer out;
+    out.header(static_cast<std::uint32_t>(code));
+    out.wide(scope.generation);
+    return out;
+}
+
+struct sample_link {
+    ntfs_records::view name;
+    quint64 number;
+};
+
+bytes directory_packet(const volume_index::request &scope, ntfs_records::view path, quint64 object, quint64 parent,
+                       std::initializer_list<sample_link> links = {}) {
+    constexpr quint64 epoch = 116444736000000000ULL;
+    auto out = packet(scope, packet_code::batch);
+    out.text(path);
+    out.wide(object);
+    out.wide(parent);
+    out.number(ntfs_records::directory);
+    out.wide(epoch + 10000);
+    out.wide(epoch + 50000);
+    out.number(0);
+    out.number(0);
+    Writer entries;
+    for (const auto &link : links) {
+        entries.text(link.name);
+        entries.wide(link.number);
+        entries.number(0);
+        entries.wide(120);
+        entries.wide(epoch + 10000);
+        entries.wide(epoch + 30000);
+        entries.wide(epoch + 40000);
+        if (scope.selection == volume_index::purpose::space) {
+            Writer identity;
+            identity.wide(70);
+            identity.wide(link.number);
+            identity.wide(0);
+            entries.binary(identity.buffer());
+            entries.wide(4096);
+            entries.number(2);
+        }
+    }
+    out.binary(entries.buffer());
+    return out.buffer();
+}
+
+bytes changed_parent(const volume_index::request &scope, ntfs_records::view path, bool subtree) {
+    auto out = packet(scope, packet_code::dirty);
+    out.text(path);
+    out.number(subtree);
+    return out.buffer();
+}
+
+bytes complete_packet(const volume_index::request &scope) {
+    auto out = packet(scope, packet_code::complete);
+    out.binary(bytes{1, 2, 3});
+    out.wide(10);
+    out.wide(20);
+    out.wide(30);
+    return out.buffer();
+}
+
+auto response(const volume_index::request &scope, std::initializer_list<bytes> packets, const QByteArray &cursor = {}) {
+    return volume_index::detail::receive(
+        scope, cursor, [&](const auto &, const auto &accept) { return std::ranges::all_of(packets, accept); });
+}
+}
 
 class ProfileSettingsTest : public QObject {
     Q_OBJECT
@@ -168,6 +249,188 @@ private slots:
         Reader input(malformed.buffer());
         QVERIFY(input.binary(frame_limit).empty());
         QVERIFY(!input.good());
+    }
+
+    void ntfs_records_are_bounded_and_paths_cannot_escape() {
+        using namespace ntfs_records;
+        static_assert(service_protocol::fits_snapshot(1000000, 100000));
+        static_assert(!service_protocol::fits_snapshot(1000001, 0));
+        static_assert(!service_protocol::fits_snapshot(0, 250001));
+        // A V2 record with a one-character UTF-16 name, padded to the next eight-byte boundary.
+        Writer row;
+        row.wide(501);
+        row.number(64);
+        row.number(2);
+        row.wide(7);
+        row.wide(3);
+        row.wide(500);
+        row.wide(0);
+        row.number(created);
+        row.number(0);
+        row.number(0);
+        row.number(directory);
+        row.number((60u << 16) | 2);
+        row.number('a');
+        std::vector<record> entries;
+        const auto next = parse(row.buffer(), [&](record entry) {
+            entries.push_back(std::move(entry));
+            return true;
+        });
+        QVERIFY(next && *next == 501);
+        QCOMPARE(entries.size(), 1u);
+        QVERIFY(entries.front().name == u"a");
+        QCOMPARE(entries.front().object, 7u);
+        QCOMPARE(entries.front().parent, 3u);
+        QCOMPARE(entries.front().usn, 500u);
+        const auto accept = [](const record &) { return true; };
+        for (const auto [offset, value] : {std::pair{8, 0}, {8, 80}, {12, 3}, {14, 1}, {64, 3}, {66, 64}}) {
+            auto invalid = row.buffer();
+            invalid.at(offset) = static_cast<std::uint8_t>(value);
+            QVERIFY(!parse(invalid, accept));
+        }
+        auto short_row = row.buffer();
+        short_row.pop_back();
+        QVERIFY(!parse(short_row, accept));
+        QVERIFY(!parse(row.buffer(), [](const record &) { return false; }));
+        const folders tree{{7, {3, u"box"}}, {9, {7, u"child"}}, {10, {11, u"cycle"}}, {11, {10, u"loop"}}};
+        const auto resolved = resolve(tree, 3, 9);
+        QVERIFY(resolved && *resolved == u"box\\child");
+        QVERIFY(!resolve(tree, 3, 10));
+        QVERIFY(!resolve(tree, 1, 9));
+        for (const auto invalid : {u"..", u"box\\..\\outside", u"a/b", u"x:stream", u"CON.txt", u"NUL", u"drive."})
+            QVERIFY(!valid_relative(invalid));
+        QVERIFY(valid_relative(u"папка\\урок.cpp"));
+    }
+
+    void ntfs_position_is_scoped_to_user_drive_root_and_journal() {
+        using namespace ntfs_records;
+        const journal_key key{service_protocol::purpose::names, 1, {1, 9}, u"first-volume", 77, 42, 100};
+        const journal_window window{71, 2, 50};
+        const auto checkpoint = key.encode(window);
+        QVERIFY(key.resume(checkpoint, {71, 2, 99}) == 50);
+        QVERIFY(!key.resume(checkpoint, {72, 2, 99}));
+        QVERIFY(!key.resume(checkpoint, {71, 51, 99}));
+        QVERIFY(!key.resume(checkpoint, {71, 2, 49}));
+        for (int field = 0; field < 7; ++field) {
+            auto different = key;
+            switch (field) {
+            case 0:
+                different.sid = {2, 9};
+                break;
+            case 1:
+                different.serial++;
+                break;
+            case 2:
+                different.guid = u"replacement";
+                break;
+            case 3:
+                different.root++;
+                break;
+            case 4:
+                different.created++;
+                break;
+            case 5:
+                different.depth++;
+                break;
+            case 6:
+                different.selection = service_protocol::purpose::space;
+                break;
+            }
+            QVERIFY(!different.resume(checkpoint, window));
+        }
+    }
+
+    void ntfs_parent_updates_survive_moves_removals_replay_and_revocation() {
+        using namespace ntfs_records;
+        Changes range;
+        const record first{5, 1, 80, created | 1, 0, {}};
+        QVERIFY(range.include(first));
+        QVERIFY(range.include(first));
+        QCOMPARE(range.writes().size(), 1u);
+        QVERIFY(range.writes().contains(5));
+        QVERIFY(range.include({20, 2, 81, renamed_from, directory, u"old"}));
+        QVERIFY(!range.complete());
+        QVERIFY(!range.parents());
+        QVERIFY(range.include({20, 3, 82, renamed_to, directory, u"new"}));
+        QVERIFY(range.include({25, 4, 83, security, directory, u"locked"}));
+        QVERIFY(range.include({26, 40, 84, removed, 0, {}}));
+        QVERIFY(range.include({40, 41, 85, removed, directory, u"gone"}));
+        QVERIFY(range.include({41, 4, 86, removed, directory, u"parent"}));
+        const auto parents = range.parents();
+        QVERIFY(parents);
+        QCOMPARE(parents->size(), 4u);
+        QVERIFY(!parents->at(1));
+        QVERIFY(parents->at(2) && parents->at(3) && parents->at(4));
+        QVERIFY(!range.include(first));
+        Changes missing;
+        QVERIFY(!missing.include({1, 4, 2, renamed_to, 0, {}}));
+        Changes links;
+        QVERIFY(!links.include({3, 2, 100, hard_link, 0, {}}));
+    }
+
+    void ntfs_completion_replaces_old_subtree_and_retains_all_links() {
+        using namespace volume_index;
+        const request q{"C:/study", purpose::space, -1, {}, 17, {}};
+        auto gap = packet(q, packet_code::gap);
+        gap.text(u"");
+        const auto data =
+            response(q, {directory_packet(q, u"", 1, 0, {{u"removed.txt", 5}}),
+                         directory_packet(q, u"old", 2, 1, {{u"stale.txt", 6}}), changed_parent(q, u"", true),
+                         directory_packet(q, u"", 1, 0, {{u"arrived.txt", 7}, {u"second.txt", 7}}),
+                         directory_packet(q, u"moved", 2, 1), gap.buffer(), complete_packet(q)});
+        QVERIFY(data);
+        QCOMPARE(data->directories.size(), 2);
+        QVERIFY(!data->directories.contains(normalized_path("C:/study/old")));
+        const auto &root = data->directories.first();
+        QCOMPARE(root.children, QStringList{"C:/study/moved"});
+        QCOMPARE(root.skipped, 1u);
+        QCOMPARE(root.files.size(), 2);
+        QCOMPARE(root.files.at(0).name, QString("arrived.txt"));
+        QCOMPARE(root.files.at(0).identity, root.files.at(1).identity);
+        QCOMPARE(root.files.at(0).identity.size(), 24);
+        QCOMPARE(root.files.at(0).links, 2);
+        QCOMPARE(root.files.at(0).size, 120);
+        QCOMPARE(root.files.at(0).allocated, 4096);
+        QCOMPARE(root.files.at(0).modified, 3);
+        QCOMPARE(root.files.at(0).created, 1);
+        QCOMPARE(root.files.at(0).write_time, 116444736000030000LL);
+        QCOMPARE(data->completion.access_ms, 20u);
+        QCOMPARE(data->completion.refinement_ms, 30u);
+    }
+
+    void ntfs_stale_cancelled_and_partial_replies_never_advance_the_cursor() {
+        using namespace volume_index;
+        request q{"C:/study", purpose::names, 1, {"C:/study/private"}, 33, {}};
+        q.binding = "profile-one";
+        const auto listing = directory_packet(q, u"", 1, 0);
+        const auto done = complete_packet(q);
+        QVERIFY(!response(q, {listing}));
+        QVERIFY(!response(q, {listing, directory_packet(q, u"private", 2, 1), done}));
+        QVERIFY(!response(q, {listing, directory_packet(q, u"sub\\deep", 3, 2), done}));
+        QVERIFY(!response(q, {listing, directory_packet(q, u"..\\outside", 4, 1), done}));
+        QVERIFY(!response(q, {listing, directory_packet(q, u"orphan", 5, 4), done}));
+        QVERIFY(!response(q, {listing, changed_parent(q, u"missing", true), done}));
+        QVERIFY(!response(q, {listing, directory_packet(q, u"link", 6, 1, {{u"..", 7}}), done}));
+        const auto initial = response(q, {listing, done});
+        QVERIFY(initial);
+        const auto position = initial->completion.cursor;
+        QVERIFY(!position.isEmpty());
+        q.generation++;
+        QVERIFY(!response(q, {listing, done}));
+        const auto changed = changed_parent(q, u"edited", false);
+        const auto checkpoint = complete_packet(q);
+        QVERIFY(!response(q, {changed}, position));
+        const auto restarted = response(q, {changed, checkpoint}, position);
+        QVERIFY(restarted);
+        QCOMPARE(restarted->completion.folders, QStringList{"C:/study/edited"});
+        q.binding = "profile-two";
+        QVERIFY(!response(q, {changed, checkpoint}, position));
+        q.binding = "profile-one";
+        q.exclusions.clear();
+        QVERIFY(!response(q, {changed, checkpoint}, position));
+        q.exclusions.append("C:/study/private");
+        q.cancelled = [] { return true; };
+        QVERIFY(!response(q, {changed, checkpoint}, position));
     }
 
     void failed_change_restores_missing_and_existing_keys_and_can_retry() {
