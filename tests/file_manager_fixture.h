@@ -27,6 +27,8 @@ public:
         manager.inspect_index_path = std::move(observer);
     }
     static void scan(FileManager &manager, const QStringList &roots) { manager.start_scan(roots); }
+    static bool queued_refresh(const FileManager &manager) { return manager.rescan_pending; }
+    static bool permits_drive_change(const FileManager &manager) { return manager.pending_volume_change; }
 };
 
 #endif

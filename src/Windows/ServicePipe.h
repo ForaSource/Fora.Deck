@@ -16,6 +16,11 @@ namespace service_pipe {
 using namespace service_protocol;
 inline constexpr wchar_t name[] = LR"(\\.\pipe\Fora.Service.Metadata)";
 inline constexpr wchar_t service_name[] = L"Fora.Service";
+// CreateFileW also requests attribute reads. GENERIC_WRITE would let a client
+// create another server instance through the shared FILE_APPEND_DATA bit.
+inline constexpr DWORD client_access =
+    SYNCHRONIZE | READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_READ_DATA | FILE_WRITE_DATA;
+static_assert((client_access & FILE_READ_ATTRIBUTES) != 0 && (client_access & FILE_CREATE_PIPE_INSTANCE) == 0);
 using clock_type = std::chrono::steady_clock;
 using cancellation = std::function<bool()>;
 

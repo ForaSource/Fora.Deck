@@ -28,7 +28,11 @@ starting Fora.Deck in the tray never requests installation.
 installation, update or removal actions. Windows can ask for administrator approval
 when you choose one of those actions. The service is shared by accounts on the
 computer. It starts on demand and stops after the last request has been idle for
-90 seconds. Removing it switches all profiles to regular scans.
+90 seconds. Opening Settings leaves an idle service stopped. **Check status** starts
+the installed service on demand and checks the connection without reinstalling it.
+After installation, an active file search refreshes its index in the
+background to start following changes. You can keep searching during the refresh.
+Removing the service switches all profiles to regular scans.
 
 The service works with file metadata. It grants no additional folder access and does
 not enable content search. You can still change folder permissions and pause content

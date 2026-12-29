@@ -260,7 +260,8 @@ private slots:
         QCOMPARE(manage(action::install, inspect, cancel).operation, outcome::cancelled);
         QCOMPARE(elevations, 1);
         QCOMPARE(starts, 0);
-        for (const auto installed : {state::stopped, state::incompatible, state::unavailable, state::ready}) {
+        for (const auto installed :
+             {state::stopped, state::incompatible, state::unavailable, state::access_denied, state::ready}) {
             probe.current = installed;
             QVERIFY(!offer(probe));
             QCOMPARE(manage(action::install, inspect, cancel).operation, outcome::failed);
@@ -295,6 +296,35 @@ private slots:
         QCOMPARE(starts, 2);
     }
 
+    void local_service_install_requires_verified_artifacts_even_after_confirmation() {
+        using namespace metadata_service;
+        availability package;
+        package.current = state::absent;
+        package.local_build = true;
+        package.package_expected = true;
+        QVERIFY(!allowed(action::install, package));
+        package.verified_package = true;
+        QVERIFY(allowed(action::install, package));
+        int changes = 0;
+        const auto install = [&](action) {
+            ++changes;
+            return outcome::success;
+        };
+        // A replaced package must fail the second check before reaching Windows Installer.
+        package.verified_package = false;
+        package.package_unverified = true;
+        auto inspect = [&](bool) { return package; };
+        QCOMPARE(manage(action::install, inspect, install).operation, outcome::failed);
+        QCOMPARE(changes, 0);
+        package.verified_package = true;
+        package.package_unverified = false;
+        package.managed = package.matches_package = true;
+        package.current = state::unavailable;
+        QVERIFY(!allowed(action::install, package));
+        QVERIFY(!allowed(action::update, package));
+        QVERIFY(allowed(action::remove, package));
+    }
+
     void service_client_does_not_elevate_after_another_profile_installs() {
         using namespace metadata_service;
         const availability before{state::absent, true};
@@ -314,6 +344,34 @@ private slots:
         const availability incompatible{state::incompatible, true, true, true};
         QVERIFY(allowed(action::update, incompatible));
         QVERIFY(!allowed(action::install, incompatible));
+    }
+
+    void service_install_checks_the_registered_product_even_when_versions_match() {
+        using namespace metadata_service;
+        availability package;
+        package.current = state::absent;
+        package.compare_products({}, L"new", false);
+        package.local_build = true;
+        const auto inspect = [&](bool start) {
+            if (!start)
+                return package;
+            auto installed = package;
+            installed.current = state::ready;
+            installed.compare_products(L"old", L"new", true);
+            return installed;
+        };
+        const auto installed = manage(action::install, inspect, [](action) { return outcome::success; });
+        QCOMPARE(installed.operation, outcome::failed);
+        QVERIFY(installed.after.different_build);
+        QVERIFY(!allowed(action::install, installed.after));
+        QVERIFY(!allowed(action::update, installed.after));
+        QVERIFY(allowed(action::remove, installed.after));
+        package.compare_products(L"new", L"new", true);
+        QVERIFY(package.matches_package && !package.different_build);
+        package.compare_products(L"old", L"new", false);
+        QVERIFY(!package.matches_package && !package.different_build);
+        package.compare_products(L"new", {}, true);
+        QVERIFY(!package.verified_package && !package.different_build);
     }
 
     void service_management_requires_verified_registration_after_changes() {
@@ -363,6 +421,8 @@ private slots:
         QCOMPARE(handshake(bytes), state::unavailable);
         Writer rejected;
         rejected.header(static_cast<std::uint32_t>(status::denied));
+        QCOMPARE(handshake(rejected.buffer()), state::access_denied);
+        rejected.number(0);
         QCOMPARE(handshake(rejected.buffer()), state::unavailable);
         QCOMPARE(handshake({}), state::incompatible);
         auto trailing = reply.buffer();

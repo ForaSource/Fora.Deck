@@ -48,11 +48,40 @@ cmake --build cmake-build-debug --parallel 4
 ./cmake-build-debug/foradeck.exe
 ```
 
+### Windows service in development builds
+
+On native Windows x64, the application target also builds the optional service package by default,
+including in Debug. This requires Windows PowerShell 5.1 with .NET Framework 4.8 and the x64 .NET
+runtime for WiX. CMake downloads the pinned WiX 5 tool into the build directory unless you set
+`FORADECK_WIX_EXECUTABLE` to an absolute path to a verified WiX 5 installation.
+
+The build signs a copy of the service and its MSI with a temporary local identity. The build does
+not install a certificate or a service. The client verifies both file hashes against the signed
+manifest embedded in that build. Windows can still show an unknown publisher. A local signature
+does not establish the safety of a binary. If a security product blocks a file, keep it quarantined
+and investigate the detection before using the package.
+
+Build the `foradeck` target and start the executable from its build directory.
+Keep the generated `Fora.Service.msi` next to it. In **Settings → File search → Fora.Service**,
+choose **Install Fora.Service**. Building only `fora_service` produces the raw service executable
+without the installer or client verification data. Never start that executable directly.
+
+An incremental client build reuses the service package while its inputs are unchanged.
+Rebuilding the service can produce a different local package with the same version number.
+If Settings identifies a different local build, remove the old development service there
+before installing the new one. Removal affects every account on the computer.
+
+Use `-DFORADECK_LOCAL_SERVICE=OFF` for a client-only build without a local signing identity.
+Use a clean output directory when changing signing modes. The [distribution workflow](releasing.md#optional-windows-service-package)
+accepts only separately approved service packages.
+
+### Windows distribution build
+
 Configure a separate Release directory for distribution:
 
 ```powershell
 cmake -S . -B cmake-build-release -G Ninja `
-  -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$qt" `
+  -DCMAKE_BUILD_TYPE=Release -DFORADECK_LOCAL_SERVICE=OFF "-DCMAKE_PREFIX_PATH=$qt" `
   "-DCMAKE_C_COMPILER=$compiler_bin/gcc.exe" `
   "-DCMAKE_CXX_COMPILER=$compiler_bin/g++.exe" `
   -DFORADECK_NATIVE_CPU=OFF

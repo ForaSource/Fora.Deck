@@ -285,6 +285,7 @@ public:
     void rebuild_indexes();
     static file_search_mode mode_from_setting(const QString &value);
     void rescan();
+    void refresh_after_service_install();
     void rescan_source(const QString &path);
     void prioritize(const QString &path);
     bool limited_watch() const { return watch_limit; }

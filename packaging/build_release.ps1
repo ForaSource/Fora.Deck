@@ -32,6 +32,12 @@ if ((Read-Cache 'CMAKE_PROJECT_NAME') -ne 'foradeck' -or
     (Resolve-RepositoryPath (Read-Cache 'CMAKE_HOME_DIRECTORY')) -ne $repository) {
     throw 'Build directory must be configured from this Fora.Deck checkout.'
 }
+# Reject a development tree before changing its service signing configuration.
+$build_type = Read-Cache 'CMAKE_BUILD_TYPE' -Optional
+$configurations = (Read-Cache 'CMAKE_CONFIGURATION_TYPES' -Optional) -split ';'
+if ($build_type -ne 'Release' -and 'Release' -notin $configurations) {
+    throw 'Use a Release build directory or a multi-config generator with Release.'
+}
 $cmake = Read-Cache 'CMAKE_COMMAND'
 $log = Join-Path $build 'packaging-release.log'
 "Release packaging started at $([DateTime]::UtcNow.ToString('o'))" | Set-Content -LiteralPath $log -Encoding utf8
@@ -123,7 +129,10 @@ try {
     }
     $env:PATH = ($build_paths + $saved_path) -join ';'
     # The build may rerun configure; refresh the version before choosing the package name.
-    invoke_cmake -step 'Release configuration' -command_arguments @('-S', $repository, '-B', $build)
+    # A release client must never carry a development signing pin, even when reusing a local build tree.
+    # An explicitly approved production MSI still follows the separate release verification path.
+    invoke_cmake -step 'Release configuration' -command_arguments @('-S', $repository, '-B', $build,
+        '-DFORADECK_LOCAL_SERVICE=OFF')
     $cache = Get-Content -LiteralPath (Join-Path $build 'CMakeCache.txt')
     $config = Get-Content -LiteralPath "$build/packaging-config.json" -Raw | ConvertFrom-Json
     $compiler = switch ($config.compiler_id) {
@@ -140,11 +149,6 @@ try {
         if ($LASTEXITCODE -ne 0 -or $target_machine -notmatch '^x86_64-.*mingw32$') {
             throw 'Distribution requires an x86_64 MinGW target.'
         }
-    }
-    $build_type = Read-Cache 'CMAKE_BUILD_TYPE' -Optional
-    $configurations = (Read-Cache 'CMAKE_CONFIGURATION_TYPES' -Optional) -split ';'
-    if ($build_type -ne 'Release' -and 'Release' -notin $configurations) {
-        throw 'Use a Release build directory or a multi-config generator with Release.'
     }
     if ((Read-Cache 'FORADECK_NATIVE_CPU') -ne 'OFF') { throw 'Distribution requires FORADECK_NATIVE_CPU=OFF.' }
     $qt_version = $config.qt_version

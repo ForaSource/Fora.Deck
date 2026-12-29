@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cwchar>
 #include <mutex>
 #include <sddl.h>
 #include <thread>
@@ -126,10 +127,12 @@ void serve(HANDLE pipe) {
 }
 
 DWORD run() {
-    // Grant interactive users file data rights without FILE_CREATE_PIPE_INSTANCE.
+    // Keep the interactive client's ACE in sync with the rights requested by the desktop.
+    wchar_t acl[80]{};
+    if (std::swprintf(acl, std::size(acl), L"O:SYD:P(A;;GA;;;SY)(A;;0x%08lX;;;IU)", client_access) <= 0)
+        return ERROR_INVALID_ACL;
     PSECURITY_DESCRIPTOR descriptor = nullptr;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"O:SYD:P(A;;GA;;;SY)(A;;0x00120003;;;IU)",
-                                                              SDDL_REVISION_1, &descriptor, nullptr))
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(acl, SDDL_REVISION_1, &descriptor, nullptr))
         return GetLastError();
     std::unique_ptr<void, decltype(&LocalFree)> free_descriptor(descriptor, LocalFree);
     SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};

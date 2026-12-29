@@ -6,6 +6,7 @@
 #include <QTimer>
 
 #include "DesktopService.h"
+#include "NotificationBanner.h"
 #include "ProfileSettings.h"
 #include "service_settings.h"
 #include "UiHelpers.h"
@@ -20,9 +21,10 @@ class ServiceSettings final : public QObject {
     DesktopService &service;
     QPointer<QWidget> initiator;
     QPointer<QDialog> confirmation;
+    QPointer<NotificationBanner> notice;
     offer_queue offers;
     bool working = false;
-    bool managing = false;
+    std::optional<action> managing;
     bool presenting_offer = false;
     QPointer<QDialog> waiting_for;
     availability current;
@@ -34,11 +36,18 @@ class ServiceSettings final : public QObject {
 
     bool writable() const { return !service.restart_required() && !service.profile_busy() && !service.safe_mode(); }
 
+    void notify(const QString &message) {
+        if (notice && notice->parentWidget() && notice->parentWidget()->isVisible())
+            notice->show_message(message);
+        else
+            service.notify(message);
+    }
+
     void remember(bool disabled) {
         const auto saved = offers.resolve(read(), disabled);
         if (!profile_settings::apply_changes(service.settings,
                                              {{"service/offers", saved.seen}, {"service/disabled", saved.disabled}}))
-            service.notify(tr("Could not save your preference for Fora.Service."));
+            notify(tr("Could not save your preference for Fora.Service."));
     }
 
     void present_offer() {
@@ -71,39 +80,47 @@ class ServiceSettings final : public QObject {
         confirm(initiator, action::install, true);
     }
 
-    void run(std::optional<action> operation = {}) {
+    void run(std::optional<action> operation = {}, bool check_connection = false) {
         if (working)
             return;
         working = true;
-        managing = operation.has_value();
+        managing = operation;
+        if (notice)
+            notice->dismiss();
         emit changed();
         auto *watcher = new QFutureWatcher<result>(this);
         connect(watcher, &QFutureWatcher<result>::finished, this, [this, watcher, operation] {
             const auto response = watcher->result();
             watcher->deleteLater();
             working = false;
-            managing = false;
+            managing.reset();
             current = response.after;
             emit changed();
             if (operation) {
-                if (response.operation == outcome::restart_required)
-                    service.notify(
-                        tr("Restart Windows to finish changing Fora.Service. Regular scans remain available."));
-                else if (response.operation == outcome::cancelled)
-                    service.notify(tr("Cancelled. Search and drive measurements are still available."));
-                else if (response.operation == outcome::failed)
-                    service.notify(tr("Could not verify the change to Fora.Service. Check its status in File search."));
-                else
-                    service.notify(*operation == action::remove ? tr("Fora.Service removed.")
-                                                                : tr("Fora.Service is ready."));
-            }
-            if (operation)
                 offers.pending = 0;
-            else
+                if (response.operation == outcome::restart_required)
+                    notify(tr("Restart Windows to finish changing Fora.Service. Regular scans remain available."));
+                else if (response.operation == outcome::cancelled)
+                    notify(tr("Cancelled. Search and drive measurements are still available."));
+                else if (response.operation == outcome::failed && *operation != action::remove && current.managed &&
+                         current.matches_package && current.current != state::ready)
+                    notify(tr("Fora.Service is installed. Choose Check status to retry the connection."));
+                else if (response.operation == outcome::failed)
+                    notify(tr("Could not verify the change to Fora.Service. Check its status in File search."));
+                else if (*operation == action::remove)
+                    notify(tr("Fora.Service removed."));
+                else {
+                    if (writable() && service.files)
+                        service.files->refresh_after_service_install();
+                    notify(tr("Fora.Service is ready."));
+                }
+            } else {
                 present_offer();
+            }
         });
-        watcher->setFuture(QtConcurrent::run([operation] {
-            return operation ? metadata_service::change(*operation) : result{metadata_service::inspect(false)};
+        watcher->setFuture(QtConcurrent::run([operation, check_connection] {
+            return operation ? metadata_service::change(*operation)
+                             : result{metadata_service::inspect(check_connection)};
         }));
     }
 
@@ -132,7 +149,8 @@ class ServiceSettings final : public QObject {
         dialog->setWindowTitle("Fora.Service");
         ui_context context;
         context.settings = &service.settings;
-        prepare_dialog(dialog, context, {580, 325}, {360, 280});
+        const bool local = current.local_build && operation != action::remove;
+        prepare_dialog(dialog, context, {580, local ? 390 : 325}, {360, 280});
         auto *layout = new QVBoxLayout(dialog);
         layout->setContentsMargins(0, 0, 0, 0);
         auto *body = new QWidget;
@@ -151,6 +169,10 @@ class ServiceSettings final : public QObject {
         content->addWidget(label(tr("Windows may ask for administrator approval. The service runs on demand. It "
                                     "does not read file contents or change which folders you can access."),
                                  "muted"));
+        if (local)
+            content->addWidget(label(tr("This package is signed locally. Windows may show an unknown publisher. "
+                                        "Continue only if you trust the build you are using."),
+                                     "muted"));
         auto *accept = button(title(operation), operation == action::remove ? nullptr : "primary");
         accept->setObjectName("confirm_service_action");
         accept->setAutoDefault(false);
@@ -185,13 +207,27 @@ class ServiceSettings final : public QObject {
     }
 
     QString description() const {
+        if (managing == action::install)
+            return tr("Installing Fora.Service…");
+        if (managing == action::update)
+            return tr("Updating Fora.Service…");
+        if (managing == action::remove)
+            return tr("Removing Fora.Service…");
         if (working)
             return tr("Checking Fora.Service…");
         switch (current.current) {
         case state::absent:
+            if (current.local_build && current.package_unverified)
+                return tr("The service package does not match this build. Rebuild Fora.Deck to restore it.");
+            if (current.package_expected && !current.verified_package && !current.package_unverified)
+                return current.local_build
+                           ? tr("Fora.Service.msi is missing. Rebuild Fora.Deck to restore it.")
+                           : tr("Fora.Service.msi is missing. Reinstall Fora.Deck from your original package.");
             if (current.package_unverified)
                 return tr("Windows could not verify the service package. Check its source and certificate, then choose "
                           "Check status. Regular scans remain available.");
+            if (current.local_build && current.verified_package)
+                return tr("Local package verified. Install Fora.Service to speed up updates on NTFS drives.");
             return current.verified_package
                        ? tr("Optional. Update file names and drive measurements using the NTFS change journal.")
                        : tr("Regular scans are active. Installing Fora.Service requires a verified package for this "
@@ -202,7 +238,12 @@ class ServiceSettings final : public QObject {
             return tr("Ready to update file names and drive measurements on local NTFS drives.");
         case state::incompatible:
             return tr("This version of Fora.Service is incompatible. Regular scans are active.");
+        case state::access_denied:
+            return tr("Windows denied access to the Fora.Service connection. Regular scans are active.");
         case state::unavailable:
+            if (current.local_build && current.different_build)
+                return tr("The installed service is from a different build. To use this local build, remove the "
+                          "previous service here, then install Fora.Service again.");
             return tr("Fora.Service could not be verified or did not respond. Regular scans are active.");
         }
         return {};
@@ -231,6 +272,10 @@ public:
     void attach(QWidget *page) {
         auto *layout = static_cast<QVBoxLayout *>(page->layout());
         settings_section(layout, "Fora.Service");
+        auto *banner = new NotificationBanner(service.settings);
+        notice = banner;
+        layout->addWidget(banner);
+        connect(&service, &DesktopService::appearance_changed, banner, &NotificationBanner::refresh_appearance);
         auto *detail = label({}, "caption");
         detail->setObjectName("service_status");
         layout->addWidget(detail);
@@ -252,7 +297,8 @@ public:
         connect(install, &QPushButton::clicked, page, [this, page] { confirm(page, action::install, false); });
         connect(update, &QPushButton::clicked, page, [this, page] { confirm(page, action::update, false); });
         connect(remove, &QPushButton::clicked, page, [this, page] { confirm(page, action::remove, false); });
-        connect(refresh, &QPushButton::clicked, page, [this] { run(); });
+        // Only a deliberate connection check may wake an idle service from Settings.
+        connect(refresh, &QPushButton::clicked, page, [this] { run({}, true); });
         present();
         run();
     }

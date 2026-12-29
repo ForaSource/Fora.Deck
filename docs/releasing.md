@@ -77,6 +77,11 @@ MSVC needs an x64 developer shell or `-MsvcRuntimePath <CRT directory>`; the def
 
 ### Optional Windows service package
 
+The Windows release workflow and `build_release.ps1` disable local service signing in the
+distribution build directory. Without an approved MSI the desktop packages contain no service.
+A [local development signature](building.md#windows-service-in-development-builds) is never
+a release credential. Keep any flagged build out of distribution pending investigation.
+
 The per-user installer and portable ZIP work without a service. To distribute the optional NTFS provider,
 use a clean x64 Release build, WiX 5 and a trusted code-signing certificate. Keep signing credentials
 outside the project. Build `fora_service` first. Sign and verify `service/Fora.Service.exe`

@@ -2,12 +2,13 @@
 #define FORADECK_METADATA_SERVICE_H
 
 #include <cstdint>
+#include <string_view>
 
 #include "ServiceProtocol.h"
 
 namespace metadata_service {
 enum class entry : unsigned { search = 1, drives = 2 };
-enum class state { absent, stopped, ready, incompatible, unavailable };
+enum class state { absent, stopped, ready, incompatible, unavailable, access_denied };
 enum class action { install, update, remove };
 enum class outcome { success, cancelled, failed, restart_required };
 
@@ -18,6 +19,18 @@ struct availability {
     bool newer_package = false;
     bool matches_package = false;
     bool package_unverified = false;
+    bool package_expected = false;
+    bool local_build = false;
+    bool different_build = false;
+
+    void compare_products(std::wstring_view installed, std::wstring_view verified, bool same_version) {
+        managed = !installed.empty();
+        verified_package = !verified.empty();
+        // A rebuild can change the signing identity without changing the product version.
+        const bool comparable = managed && verified_package && same_version;
+        matches_package = comparable && installed == verified;
+        different_build = comparable && installed != verified;
+    }
 };
 
 struct preferences {
@@ -72,6 +85,8 @@ inline state handshake(const service_protocol::bytes &response) {
     const auto code = static_cast<status>(reply.number());
     if (code == status::incompatible)
         return state::incompatible;
+    if (code == status::denied && reply.done())
+        return state::access_denied;
     if (code != status::ready)
         return state::unavailable;
     const auto available = reply.number();

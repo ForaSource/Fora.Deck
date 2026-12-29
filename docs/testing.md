@@ -141,6 +141,17 @@ Run the [Windows package workflow](ci.md#events-and-coverage) for automated upgr
 `profile_settings_test` uses simulated service state, installer decisions and protocol replies.
 It covers the two offer orders, concurrent requests, repeated sign-in, refusal, cancellation,
 incompatible protocols, permission denial, missing replies, updates and removal without using SCM.
+For a client-only configuration, check that the application target has no service build or signing
+dependency and that no local package is installed. In a separate local build, check that the signed
+manifest covers the exact MSI and image for that configuration. A missing or mismatched package
+must leave ordinary scanning available without offering installation. Verify the status in
+**Settings → File search** without approving a machine-wide change.
+Check that a second client build with unchanged service inputs keeps the same MSI hash.
+Rebuild with changed service inputs and verify that the client rejects an earlier MSI with
+the same version. A timeout alone must not suggest replacing the installed service.
+When installation finishes during a file scan, the follow-up refresh must preserve the
+original drive identity unless the user explicitly requested a full refresh.
+
 Both Windows package checks reject a loose service executable and verify any configured MSI.
 The [MSI layout check](../packaging/check_service_layout.ps1) reads the generated installer tables
 without running the installer. It checks the image, folder and service permissions, startup mode,
@@ -158,6 +169,11 @@ On an authorized disposable Windows system, verify that starting in the tray, re
 and both startup checks never request administrator approval. Test a signed package and an ordinary
 build without a package. Exercise both entry points in both orders with two local accounts. Check that
 declining UAC keeps ordinary scans available and that a second profile can use an installed service.
+After the idle timeout, opening the settings page must report the stopped service without
+starting it. As a standard user, choose **Check status** and verify that the service returns
+to ready without UAC. The local pipe must allow reading attributes and checking its owner
+without granting clients the right to create a server instance. A denied connection must
+leave the service registered and ordinary scanning available.
 Verify that an interrupted upgrade restores the prior service. Confirm the service stops when the
 last client leaves, remains available during another user's request, and cannot be reconfigured by a
 standard user. Recheck a revoked folder permission during enumeration. Do not use personal folders.

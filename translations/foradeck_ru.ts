@@ -12017,6 +12017,14 @@ References · %2   %3</source>
         <translation>Не удалось подтвердить изменение службы. Проверьте её состояние в настройках поиска файлов.</translation>
     </message>
     <message>
+        <source>Fora.Service is installed. Choose Check status to retry the connection.</source>
+        <translation>Fora.Service установлена. Нажмите «Проверить состояние», чтобы подключиться ещё раз.</translation>
+    </message>
+    <message>
+        <source>Windows denied access to the Fora.Service connection. Regular scans are active.</source>
+        <translation>Windows не разрешила подключиться к Fora.Service. Поиск работает в обычном режиме.</translation>
+    </message>
+    <message>
         <source>Fora.Service removed.</source>
         <translation>Служба Fora.Service удалена.</translation>
     </message>
@@ -12073,6 +12081,18 @@ References · %2   %3</source>
         <translation>Проверяем Fora.Service…</translation>
     </message>
     <message>
+        <source>Installing Fora.Service…</source>
+        <translation>Устанавливаем Fora.Service…</translation>
+    </message>
+    <message>
+        <source>Updating Fora.Service…</source>
+        <translation>Обновляем Fora.Service…</translation>
+    </message>
+    <message>
+        <source>Removing Fora.Service…</source>
+        <translation>Удаляем Fora.Service…</translation>
+    </message>
+    <message>
         <source>Optional. Update file names and drive measurements using the NTFS change journal.</source>
         <translation>Служба помогает обновлять список файлов и результаты анализа дисков по журналу изменений NTFS.</translation>
     </message>
@@ -12107,6 +12127,30 @@ References · %2   %3</source>
     <message>
         <source>Windows could not verify the service package. Check its source and certificate, then choose Check status. Regular scans remain available.</source>
         <translation>Windows не удалось проверить пакет службы. Проверьте источник и сертификат пакета, затем нажмите «Проверить состояние». Обычное сканирование доступно.</translation>
+    </message>
+    <message>
+        <source>This package is signed locally. Windows may show an unknown publisher. Continue only if you trust the build you are using.</source>
+        <translation>Пакет подписан локально. Windows может показать «Неизвестный издатель». Продолжайте только в том случае, если доверяете этой сборке.</translation>
+    </message>
+    <message>
+        <source>The service package does not match this build. Rebuild Fora.Deck to restore it.</source>
+        <translation>Пакет службы не прошёл проверку. Пересоберите Fora.Deck, чтобы восстановить его.</translation>
+    </message>
+    <message>
+        <source>Fora.Service.msi is missing. Rebuild Fora.Deck to restore it.</source>
+        <translation>Файл Fora.Service.msi не найден. Пересоберите Fora.Deck, чтобы восстановить пакет.</translation>
+    </message>
+    <message>
+        <source>Fora.Service.msi is missing. Reinstall Fora.Deck from your original package.</source>
+        <translation>Файл Fora.Service.msi не найден. Переустановите Fora.Deck из исходного комплекта.</translation>
+    </message>
+    <message>
+        <source>Local package verified. Install Fora.Service to speed up updates on NTFS drives.</source>
+        <translation>Локальный пакет проверен. Установите Fora.Service, чтобы быстрее обновлять список файлов на дисках NTFS.</translation>
+    </message>
+    <message>
+        <source>The installed service is from a different build. To use this local build, remove the previous service here, then install Fora.Service again.</source>
+        <translation>Установлена служба из другой сборки. Чтобы подключить текущую локальную версию, удалите прежнюю службу в этом разделе и установите Fora.Service заново.</translation>
     </message>
 </context>
 <context>

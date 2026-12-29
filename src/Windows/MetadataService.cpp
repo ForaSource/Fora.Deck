@@ -14,11 +14,16 @@
 #include <QVersionNumber>
 #include <shlobj.h>
 #include <softpub.h>
+#include <wincrypt.h>
 #include <winsvc.h>
 #include <wintrust.h>
 
 #include "MetadataService.h"
 #include "ServicePipe.h"
+
+#ifdef FORADECK_LOCAL_SERVICE
+#include <service_package.h>
+#endif
 
 namespace {
 using namespace service_pipe;
@@ -120,6 +125,51 @@ public:
     }
 };
 
+bool matches_digest(HANDLE file, const QByteArray &expected) {
+    LARGE_INTEGER length{};
+    if (expected.size() != 64 || !GetFileSizeEx(file, &length) || length.QuadPart <= 0 ||
+        length.QuadPart > 64 * 1024 * 1024)
+        return false;
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    std::array<char, 32768> chunk{};
+    DWORD count = 0;
+    do {
+        if (!ReadFile(file, chunk.data(), static_cast<DWORD>(chunk.size()), &count, nullptr))
+            return false;
+        hash.addData(QByteArrayView(chunk.data(), count));
+    } while (count);
+    return SetFilePointerEx(file, {}, nullptr, FILE_BEGIN) && hash.result().toHex() == expected;
+}
+
+#ifdef FORADECK_LOCAL_SERVICE
+constexpr auto package_hash = local_service::package_hash;
+
+// A development certificate is never added to the Windows trust store. The client itself
+// pins the signer and checks a detached CMS signature over the exact signed MSI and EXE.
+bool local_signature() {
+    const auto signature = QByteArray::fromBase64(local_service::signature, QByteArray::AbortOnBase64DecodingErrors);
+    const auto manifest = QByteArray("Fora.Service|" FORADECK_SERVICE_VERSION "|") + local_service::package_hash + '|' +
+                          local_service::image_hash;
+    const auto *message = reinterpret_cast<const BYTE *>(manifest.constData());
+    DWORD size = static_cast<DWORD>(manifest.size());
+    CRYPT_VERIFY_MESSAGE_PARA options{};
+    options.cbSize = sizeof(options);
+    options.dwMsgAndCertEncodingType = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
+    PCCERT_CONTEXT signer = nullptr;
+    if (signature.isEmpty() ||
+        !CryptVerifyDetachedMessageSignature(&options, 0, reinterpret_cast<const BYTE *>(signature.constData()),
+                                             static_cast<DWORD>(signature.size()), 1, &message, &size, &signer) ||
+        !signer)
+        return false;
+    const auto release = qScopeGuard([&] { CertFreeCertificateContext(signer); });
+    const auto der = QByteArrayView(reinterpret_cast<const char *>(signer->pbCertEncoded), signer->cbCertEncoded);
+    return CertVerifyTimeValidity(nullptr, signer->pCertInfo) == 0 &&
+           QCryptographicHash::hash(der, QCryptographicHash::Sha256).toHex() == local_service::certificate_hash;
+}
+#else
+constexpr auto package_hash = FORADECK_SERVICE_MSI_SHA256;
+#endif
+
 bool authentic(const std::wstring &path, HANDLE file) {
     WINTRUST_FILE_INFO signed_file{};
     signed_file.cbStruct = sizeof(signed_file);
@@ -141,7 +191,16 @@ bool authentic(const std::wstring &path, HANDLE file) {
     return trusted;
 }
 
-// Reuse only Authenticode validation of an unchanged, already-running image. SCM configuration,
+bool verify_image(const std::wstring &path, HANDLE file) {
+#ifdef FORADECK_LOCAL_SERVICE
+    if (matches_digest(file, local_service::image_hash))
+        return local_signature();
+#endif
+    // A locally built client can also use an installed, trusted production service.
+    return authentic(path, file);
+}
+
+// Reuse only signature validation of an unchanged, already-running image. SCM configuration,
 // directory/file ACLs, peer PID and pipe ownership are checked anew for each connection.
 bool trusted_image(const std::wstring &path, HANDLE image, DWORD running_pid) {
     if (!machine_owned(image))
@@ -151,7 +210,7 @@ bool trusted_image(const std::wstring &path, HANDLE image, DWORD running_pid) {
     LARGE_INTEGER size{};
     if (!running_pid || !GetFileInformationByHandleEx(image, FileIdInfo, &id, sizeof(id)) ||
         !GetFileInformationByHandleEx(image, FileBasicInfo, &basic, sizeof(basic)) || !GetFileSizeEx(image, &size))
-        return authentic(path, image);
+        return verify_image(path, image);
     struct signature {
         DWORD pid;
         FILE_ID_INFO file;
@@ -168,7 +227,7 @@ bool trusted_image(const std::wstring &path, HANDLE image, DWORD running_pid) {
             recent.written == basic.LastWriteTime.QuadPart && recent.length == size.QuadPart)
             return true;
     }
-    if (!authentic(path, image))
+    if (!verify_image(path, image))
         return false;
     std::lock_guard lock(guard);
     recent = {
@@ -202,23 +261,15 @@ public:
                 break;
         }
         const auto image = locks.back().get();
-        if (package) {
-            LARGE_INTEGER length{};
-            if (!GetFileSizeEx(image, &length) || length.QuadPart <= 0 || length.QuadPart > 64 * 1024 * 1024)
-                return false;
-            QCryptographicHash hash(QCryptographicHash::Sha256);
-            std::array<char, 32768> chunk{};
-            DWORD read = 0;
-            do {
-                if (!ReadFile(image, chunk.data(), static_cast<DWORD>(chunk.size()), &read, nullptr))
-                    return false;
-                hash.addData(QByteArrayView(chunk.data(), read));
-            } while (read);
-            if (hash.result().toHex() != QByteArray(FORADECK_SERVICE_MSI_SHA256).toLower() ||
-                !SetFilePointerEx(image, {}, nullptr, FILE_BEGIN))
-                return false;
-        }
-        return package ? authentic(path, image) : trusted_image(path, image, running_pid);
+        if (!package)
+            return trusted_image(path, image, running_pid);
+        if (!matches_digest(image, QByteArray(package_hash).toLower()))
+            return false;
+#ifdef FORADECK_LOCAL_SERVICE
+        return local_signature();
+#else
+        return authentic(path, image);
+#endif
     }
 };
 
@@ -239,18 +290,20 @@ std::wstring package_property(MSIHANDLE database, const wchar_t *field) {
     return result;
 }
 
-bool trusted_package(VerifiedFile &package) {
-    if (!*FORADECK_SERVICE_MSI_SHA256)
-        return false;
+std::wstring trusted_package_id(VerifiedFile &package) {
+    if (!*package_hash)
+        return {};
     const auto path = installer_path();
     if (!package.open(path, true))
-        return false;
+        return {};
     PMSIHANDLE database;
-    return MsiOpenDatabaseW(path.c_str(), nullptr, &database) == ERROR_SUCCESS &&
-           package_property(database, L"ProductName") == L"Fora.Service" &&
-           package_property(database, L"UpgradeCode") == upgrade_code &&
-           package_property(database, L"ALLUSERS") == L"1" &&
-           package_property(database, L"ProductVersion") == QStringLiteral(FORADECK_SERVICE_VERSION).toStdWString();
+    if (MsiOpenDatabaseW(path.c_str(), nullptr, &database) != ERROR_SUCCESS ||
+        package_property(database, L"ProductName") != L"Fora.Service" ||
+        package_property(database, L"Manufacturer") != L"ForaSource" ||
+        package_property(database, L"UpgradeCode") != upgrade_code || package_property(database, L"ALLUSERS") != L"1" ||
+        package_property(database, L"ProductVersion") != QStringLiteral(FORADECK_SERVICE_VERSION).toStdWString())
+        return {};
+    return package_property(database, L"ProductCode");
 }
 
 struct registration {
@@ -351,15 +404,17 @@ handle open_channel(SC_HANDLE service, bool start, const cancellation &stop, sta
             process.dwCurrentState == SERVICE_STOP_PENDING)
             break;
         if (process.dwCurrentState == SERVICE_RUNNING) {
-            handle pipe(CreateFileW(name, SYNCHRONIZE | READ_CONTROL | FILE_READ_DATA | FILE_WRITE_DATA, 0, nullptr,
-                                    OPEN_EXISTING,
+            handle pipe(CreateFileW(name, client_access, 0, nullptr, OPEN_EXISTING,
                                     FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION, nullptr));
             if (pipe.get() != INVALID_HANDLE_VALUE) {
                 if (!verified_server(pipe.get(), service))
                     return {};
                 return pipe;
             }
-            if (GetLastError() != ERROR_PIPE_BUSY)
+            const auto error = GetLastError();
+            if (error == ERROR_ACCESS_DENIED)
+                result = state::access_denied;
+            if (error != ERROR_PIPE_BUSY)
                 break;
         }
         Sleep(50);
@@ -380,7 +435,7 @@ outcome apply(action operation) {
                                              L"REBOOT=ReallySuppress");
     } else {
         VerifiedFile package;
-        if (!trusted_package(package))
+        if (trusted_package_id(package).empty())
             return outcome::failed;
         status_code = MsiInstallProductW(installer_path().c_str(), L"REBOOT=ReallySuppress");
     }
@@ -427,15 +482,18 @@ metadata_service::availability metadata_service::inspect(bool start) {
     if (!enabled())
         return result;
     VerifiedFile package;
-    result.verified_package = trusted_package(package);
-    result.package_unverified = !result.verified_package && *FORADECK_SERVICE_MSI_SHA256 &&
-                                QFileInfo::exists(QString::fromStdWString(installer_path()));
+    const auto product = trusted_package_id(package);
     // A damaged or stopped service can still be registered with Windows Installer.
     const auto installed = registered_product();
     const auto expected = QVersionNumber::fromString(FORADECK_SERVICE_VERSION);
-    result.managed = !installed.product.empty();
+    result.compare_products(installed.product, product, installed.version == expected);
     result.newer_package = result.managed && !installed.version.isNull() && installed.version < expected;
-    result.matches_package = result.managed && installed.version == expected;
+#ifdef FORADECK_LOCAL_SERVICE
+    result.local_build = true;
+#endif
+    result.package_expected = *package_hash != '\0';
+    result.package_unverified = !result.verified_package && result.package_expected &&
+                                QFileInfo::exists(QString::fromStdWString(installer_path()));
     const auto service = locate(start, result.current);
     if (!service) {
         if (result.managed)

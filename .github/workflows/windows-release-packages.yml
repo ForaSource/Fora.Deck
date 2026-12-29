@@ -51,7 +51,7 @@ jobs:
       - name: Configure portable Release
         run: |
           $toolchain = Join-Path $env:IQTA_TOOLS 'mingw1310_64/bin'
-          cmake -S . -B build/release-mingw -G Ninja -DCMAKE_BUILD_TYPE=Release -DFORADECK_NATIVE_CPU=OFF `
+          cmake -S . -B build/release-mingw -G Ninja -DCMAKE_BUILD_TYPE=Release -DFORADECK_NATIVE_CPU=OFF -DFORADECK_LOCAL_SERVICE=OFF `
             "-DCMAKE_C_COMPILER=$toolchain/gcc.exe" "-DCMAKE_CXX_COMPILER=$toolchain/g++.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Release configuration failed.' }
 

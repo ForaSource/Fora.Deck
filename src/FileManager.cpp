@@ -1956,6 +1956,23 @@ void FileManager::rescan() {
     start_scan({}, true);
 }
 
+void FileManager::refresh_after_service_install() {
+    if (!is_enabled())
+        return;
+    // Installation can finish during the first scan. Keep its writes and any explicit
+    // refresh request, but never authorize a replacement drive on the user's behalf.
+    if (scanning) {
+        rescan_pending = true;
+        return;
+    }
+    QStringList roots;
+    for (const auto &source : source_states)
+        if (!source.journaled && source.state != "unavailable" && !source.volume_device.isEmpty())
+            roots.append(source.root);
+    if (!roots.isEmpty())
+        start_scan(roots);
+}
+
 void FileManager::check_sources() {
     if (moving)
         return;

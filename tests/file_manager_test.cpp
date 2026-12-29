@@ -953,7 +953,13 @@ private slots:
         {
             FileManager files(profile);
             FileManagerFixture::inspect(files, observe);
+            files.refresh_after_service_install();
+            QVERIFY(!files.indexing_names());
             files.configure(file_search_mode::basic);
+            // Installation completes while the first scan still owns the index.
+            files.refresh_after_service_install();
+            QVERIFY(FileManagerFixture::queued_refresh(files));
+            QVERIFY(!FileManagerFixture::permits_drive_change(files));
             QTRY_VERIFY(!files.indexing_names());
             QCOMPARE(files.sources().size(), 2);
             QVERIFY(other.load() > 0);
@@ -963,7 +969,11 @@ private slots:
             QTRY_VERIFY(!files.indexing_names() && !files.is_saving());
             QCOMPARE(other.load(), 0);
             QCOMPARE(files.persisted_saved_paths(), QStringList{first + "/one.txt"});
+            files.refresh_after_service_install();
+            QVERIFY(files.indexing_names());
             files.rescan();
+            files.refresh_after_service_install();
+            QVERIFY(FileManagerFixture::permits_drive_change(files));
             QTRY_VERIFY(!files.indexing_names());
             QVERIFY(other.load() > 0);
         }
