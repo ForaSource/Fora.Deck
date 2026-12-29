@@ -1,9 +1,11 @@
 #include <algorithm>
+#include <memory>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QHeaderView>
+#include <QImage>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QPainter>
@@ -13,18 +15,155 @@
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
 #include <QTabBar>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextDocument>
+#include <QTextEdit>
+#include <QTextTable>
 #include <QTreeWidget>
 
 #include "ai_cloud.h"
 #include "ai_service.h"
 #include "DesktopService.h"
+#include "NotificationBanner.h"
 #include "PluginManager.h"
+#include "ProfileSettings.h"
 #include "UiHelpers.h"
 
 namespace ai = foradeck::ai;
 namespace {
 using namespace ui_helpers;
 using item_list = QList<QPair<QString, QString>>;
+
+class AnswerDocument final : public QTextDocument {
+    QTextEdit &view;
+    QString previous;
+    QString previous_markdown;
+
+    // A provider reply cannot request files or network resources, even while Markdown is being parsed.
+    QVariant loadResource(int, const QUrl &) override {
+        QImage placeholder(1, 1, QImage::Format_ARGB32_Premultiplied);
+        placeholder.fill(Qt::transparent);
+        return placeholder;
+    }
+
+    void format_answer() {
+        auto shade = view.palette().color(QPalette::Text);
+        shade.setAlpha(18);
+        const auto padding = qMax(4, view.fontMetrics().height() / 3);
+        for (auto *frame : rootFrame()->childFrames()) {
+            auto *table = qobject_cast<QTextTable *>(frame);
+            if (!table)
+                continue;
+            auto style = table->format();
+            style.setWidth(QTextLength(QTextLength::PercentageLength, 100));
+            style.setTopMargin(padding);
+            style.setCellPadding(padding);
+            style.setCellSpacing(0);
+            style.setBorderCollapse(true);
+            style.setBorder(1);
+            style.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+            style.setBorderBrush(view.palette().color(QPalette::PlaceholderText));
+            table->setFormat(style);
+            for (int column = 0; column < table->columns(); ++column) {
+                auto cell = table->cellAt(0, column);
+                auto header = cell.format();
+                header.setBackground(shade);
+                cell.setFormat(header);
+                // Qt may insert an empty paragraph in the first header cell after a quote.
+                auto cursor = cell.firstCursorPosition();
+                if (cursor.block().text().isEmpty() && cursor.position() < cell.lastPosition())
+                    cursor.deleteChar();
+                auto block = cursor.blockFormat();
+                block.setTopMargin(0);
+                block.setBottomMargin(0);
+                cursor.setBlockFormat(block);
+                cursor.setPosition(cell.lastPosition(), QTextCursor::KeepAnchor);
+                QTextCharFormat bold;
+                bold.setFontWeight(QFont::Bold);
+                cursor.mergeCharFormat(bold);
+            }
+        }
+
+        QList<QTextCursor> links;
+        for (auto block = begin(); block.isValid(); block = block.next()) {
+            auto style = block.blockFormat();
+            QTextCursor cursor(block);
+            if (style.hasProperty(QTextFormat::BlockCodeFence) || style.hasProperty(QTextFormat::BlockCodeLanguage)) {
+                cursor.setBlockFormat(QTextBlockFormat{});
+                cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+                cursor.setCharFormat(QTextCharFormat{});
+            } else if (style.intProperty(QTextFormat::BlockQuoteLevel) > 0) {
+                auto quote = view.palette().color(QPalette::Link);
+                quote.setAlpha(28);
+                style.setLeftMargin(padding * 3);
+                style.setTopMargin(padding);
+                style.setBottomMargin(padding);
+                style.setBackground(quote);
+                cursor.setBlockFormat(style);
+            }
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                const auto fragment = it.fragment();
+                const auto format = fragment.charFormat();
+                if (!format.isAnchor() && !format.isImageFormat())
+                    continue;
+                cursor.setPosition(fragment.position());
+                cursor.setPosition(fragment.position() + fragment.length(), QTextCursor::KeepAnchor);
+                links.append(cursor);
+            }
+        }
+        // Keep readable captions but strip image objects and link targets before layout or copying.
+        for (auto &cursor : links) {
+            auto format = cursor.charFormat();
+            if (format.isImageFormat()) {
+                const auto caption = format.stringProperty(QTextFormat::ImageAltText);
+                cursor.removeSelectedText();
+                cursor.insertText(caption, QTextCharFormat{});
+            } else {
+                format.setAnchor(false);
+                format.clearProperty(QTextFormat::AnchorHref);
+                format.clearProperty(QTextFormat::AnchorName);
+                format.clearProperty(QTextFormat::TextToolTip);
+                format.clearProperty(QTextFormat::TextUnderlineStyle);
+                format.clearForeground();
+                cursor.setCharFormat(format);
+            }
+        }
+    }
+
+public:
+    explicit AnswerDocument(QTextEdit *editor) : QTextDocument(editor), view(*editor) {
+        setUndoRedoEnabled(false);
+        setDefaultFont(editor->font());
+        editor->setDocument(this);
+    }
+
+    void display(const QString &answer, const QString &markdown) {
+        if (answer == previous && markdown == previous_markdown)
+            return;
+        previous = answer;
+        previous_markdown = markdown;
+        if (markdown.isEmpty() || !answer.startsWith(markdown)) {
+            view.setPlainText(answer);
+            return;
+        }
+        setLayoutEnabled(false);
+        setMarkdown(markdown, MarkdownFeatures{MarkdownDialectGitHub, MarkdownNoHTML});
+        format_answer();
+        if (answer.size() > markdown.size()) {
+            // Local action outcomes must never become part of a provider's list, quote or code fence.
+            QTextCursor cursor(this);
+            cursor.movePosition(QTextCursor::End);
+            cursor.insertBlock(QTextBlockFormat{}, QTextCharFormat{});
+            auto local = answer.sliced(markdown.size());
+            if (local.startsWith('\n'))
+                local.remove(0, 1);
+            cursor.insertText(local, QTextCharFormat{});
+        }
+        setLayoutEnabled(true);
+        view.moveCursor(QTextCursor::Start);
+    }
+};
 
 QComboBox *selector(QVBoxLayout *layout, const QString &caption, const QString &name, const item_list &choices) {
     auto *box = new QComboBox;
@@ -135,11 +274,10 @@ public:
                 scheduleDelayedItemsLayout();
         });
         const auto permissions = AiService::permission_labels();
-        const QSet<QString> cloud_permissions{"apps.read",         "apps.add",       "apps.edit",
-                                              "tags.read",         "tags.edit",      "filters.edit",
-                                              "targets.edit",      "launch",         "launch.arguments",
-                                              "workspaces.edit",   "scenarios.edit", "automation.edit",
-                                              "automation.invoke", "reports",        "usage"};
+        const QSet<QString> cloud_permissions{
+            "apps.read",    "apps.add", "apps.edit",        "tags.read",       "tags.edit",       "filters.edit",
+            "targets.edit", "launch",   "launch.arguments", "workspaces.edit", "automation.edit", "automation.invoke",
+            "reports",      "usage"};
         for (const auto &[key, text] : permissions) {
             auto *entry = new QTreeWidgetItem(this, {text});
             entry->setData(0, Qt::UserRole, key);
@@ -234,7 +372,7 @@ QList<QPair<QString, QString>> AiService::permission_labels() {
             {"files.edit", AiService::tr("Save files and edit their details")},
             {"files.remove", AiService::tr("Remove saved file entries")},
             {"files.open", AiService::tr("Open files and folders")},
-            {"usage", AiService::tr("Read current CPU and memory usage")},
+            {"usage", AiService::tr("Read current CPU and memory usage and process count")},
             {"processes", AiService::tr("View running apps and their windows")},
             {"titles", AiService::tr("Read window titles and control labels")},
             {"history", AiService::tr("Read recent usage history")},
@@ -248,17 +386,45 @@ QList<QPair<QString, QString>> AiService::permission_labels() {
             {"plugins.manage", AiService::tr("Manage plugins and plugin themes")}};
 }
 
-QWidget *AiService::settings_page(const ui_context &context, QWidget *) {
+QWidget *AiService::dialog(const ui_context &context, QWidget *parent) {
     using namespace ui_helpers;
-    auto *page = new QWidget;
+    auto *window = new QDialog(parent);
+    window->setWindowTitle(tr("Artificial intelligence"));
+    const auto fit = [window, context](bool enabled) {
+        const auto center = window->frameGeometry().center();
+        if (enabled)
+            prepare_dialog(window, context, {780, 700}, {460, 420});
+        else
+            prepare_dialog(window, context, {530, 155}, {360, 140});
+        if (window->isVisible()) {
+            const auto bounds = window->screen()->availableGeometry();
+            const auto frame = window->frameGeometry();
+            const int x = qBound(bounds.left(), center.x() - frame.width() / 2,
+                                 qMax(bounds.left(), bounds.right() - frame.width() + 1));
+            const int y = qBound(bounds.top(), center.y() - frame.height() / 2,
+                                 qMax(bounds.top(), bounds.bottom() - frame.height() + 1));
+            window->move(x, y);
+        }
+    };
+    window->setProperty("fit_content", true);
+    auto *root = new QVBoxLayout(window);
+    root->setContentsMargins(14, 14, 14, 14);
+    auto *page = new QFrame;
+    page->setObjectName("ai_controls");
+    // Let popup themes style the window, while keeping credentials and consent on the trusted surface.
     page->setProperty("foradeckPluginProtected", true);
-    auto *layout = settings_layout(page, tr("Artificial intelligence"));
+    page->setProperty("card", true);
+    root->addWidget(page);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(18, 14, 18, 14);
+    layout->setSpacing(10);
     auto *ai_service =
         context.window ? context.window->findChild<AiService *>(QString{}, Qt::FindDirectChildrenOnly) : nullptr;
     auto *service = static_cast<DesktopService *>(context.service);
     if (!ai_service || service->safe_mode()) {
         layout->addWidget(label(tr("AI is unavailable in this session.")));
-        return page;
+        fit(false);
+        return window;
     }
     auto *cloud = &ai_service->cloud();
     auto *settings = &service->settings;
@@ -266,21 +432,34 @@ QWidget *AiService::settings_page(const ui_context &context, QWidget *) {
     const bool local = settings->value("ai/binding").toString() == binding;
     auto *master = new QCheckBox(tr("Enable AI"));
     master->setObjectName("ai_enabled");
-    master->setChecked(local && settings->value("ai/enabled").toBool());
-    auto *apply = button(tr("Apply AI settings"));
+    master->setChecked(local && !settings->property(ai::disable_pending).toBool() &&
+                       settings->value("ai/enabled").toBool());
+    master->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    auto *apply = button(tr("Apply AI settings"), "primary");
     apply->setObjectName("ai_apply");
+    auto *cancel = button(tr("Cancel request"));
+    cancel->setObjectName("ai_cancel");
     auto *controls = new AdaptiveToolbar;
     controls->addWidget(master, 1);
+    controls->addWidget(cancel);
     controls->addWidget(apply);
     auto *intro = label(
         tr("Ask what went wrong with a launch or get help organizing your apps. You choose what to share."), "caption");
     intro->setObjectName("ai_intro");
     layout->addWidget(intro);
     layout->addLayout(controls);
-    auto *notice = label({}, "caption");
+    auto *banner = new NotificationBanner(*settings);
+    banner->setObjectName("ai_banner");
+    ai_service->banner = banner;
+    connect(service, &DesktopService::appearance_changed, banner, &NotificationBanner::refresh_appearance);
+    layout->addWidget(banner);
+    auto *notice = label({});
+    notice->setObjectName("ai_status");
+    notice->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(notice);
     auto *tabs = new QTabBar;
     tabs->setObjectName("application_options_tabs");
+    tabs->setProperty("section_tabs", true);
     tabs->setDrawBase(false);
     tabs->setExpanding(false);
     tabs->setUsesScrollButtons(true);
@@ -293,7 +472,7 @@ QWidget *AiService::settings_page(const ui_context &context, QWidget *) {
         auto *body = new QVBoxLayout(panel);
         body->setContentsMargins(0, 8, 0, 0);
         tabs->addTab(title);
-        pages->addWidget(panel);
+        pages->addWidget(scroll(panel));
         return body;
     };
     auto *access = tab(tr("Access"));
@@ -388,6 +567,8 @@ QWidget *AiService::settings_page(const ui_context &context, QWidget *) {
     connection->addWidget(label(tr("Copy the settings into your assistant’s MCP connections. Confirm the connection in "
                                    "Fora.Deck only if you started it.")));
     auto *copy = button(tr("Copy connection settings"), nullptr, "copy");
+    copy->setIcon(
+        appearance::icon("copy", copy->palette().color(QPalette::PlaceholderText), appearance::icon_state::builtin));
     copy->setObjectName("ai_copy_connection");
     auto *show_parameters = button(tr("Show launch options"), "quiet");
     show_parameters->setCheckable(true);
@@ -405,11 +586,10 @@ QWidget *AiService::settings_page(const ui_context &context, QWidget *) {
             return;
         try {
             QApplication::clipboard()->setText(PluginManager::mcp_configuration(ai_service->endpoint()));
-            notice->setText(tr("Connection settings copied."));
+            banner->show_message(tr("Connection settings copied."));
         } catch (const std::exception &) {
-            notice->setText(tr("Could not copy the connection settings."));
+            banner->show_message(tr("Could not copy the connection settings."));
         }
-        notice->show();
     });
     auto *pair = label({});
     connection->addWidget(pair);
@@ -475,6 +655,10 @@ QWidget *AiService::settings_page(const ui_context &context, QWidget *) {
     auto *test = button(tr("Test connection"));
     test->setObjectName("ai_test");
     settings_actions(provider, {save_key, remove_key, test});
+    auto *provider_status = label({});
+    provider_status->setObjectName("ai_provider_status");
+    provider_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    provider->addWidget(provider_status);
     provider->addStretch(1);
     const auto refresh_mode = [=] {
         const auto id = ai::model_key(vendor->currentData().toString(), model->text().trimmed());
@@ -529,28 +713,48 @@ QWidget *AiService::settings_page(const ui_context &context, QWidget *) {
     events->addStretch();
 
     auto *ask = tab(tr("Ask"));
-    auto *task = selector(ask, tr("Send to the selected provider"), "ai_task",
+    auto *task = selector(ask, tr("Request type"), "ai_task",
                           {{"question", tr("Only my question")},
                            {"tags", tr("Suggest tags for selected applications")},
                            {"report", tr("Explain the last workspace run")},
                            {"usage", tr("Explain current system usage")},
                            {"task", tr("Propose actions using selected applications")}});
     auto *selection = label({}, "caption");
-    ask->addWidget(selection);
+    selection->setObjectName("ai_selection");
+    auto *review = button(tr("Show list"), "quiet");
+    review->setObjectName("ai_review_selection");
+    review->setCheckable(true);
+    auto *summary = new QHBoxLayout;
+    summary->addWidget(selection, 1);
+    summary->addWidget(review);
+    ask->addLayout(summary);
+    auto *names = new QPlainTextEdit;
+    names->setObjectName("ai_selected_names");
+    names->setAccessibleName(tr("Applications to include in this request"));
+    names->setReadOnly(true);
+    names->setFixedHeight(appearance::scaled(*settings, 96));
+    ask->addWidget(names);
     auto *prompt = new QPlainTextEdit;
     prompt->setObjectName("ai_prompt");
     prompt->setPlaceholderText(tr("Describe the task. Do not enter passwords, keys or private messages."));
-    prompt->setMaximumHeight(120);
+    prompt->setFixedHeight(appearance::scaled(*settings, 92));
+    prompt->setTabChangesFocus(true);
     field(ask, tr("Your request"), prompt);
     auto *send = button(tr("Send request"), "primary");
     send->setObjectName("ai_send");
-    auto *cancel = button(tr("Cancel request"));
-    cancel->setObjectName("ai_cancel");
-    settings_actions(ask, {send, cancel});
-    auto *output = new QPlainTextEdit;
+    auto *destination = label({}, "caption");
+    destination->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto *actions = new QHBoxLayout;
+    actions->addWidget(send);
+    actions->addWidget(destination, 1);
+    ask->addLayout(actions);
+    auto *output = new QTextEdit;
     output->setObjectName("ai_result");
     output->setReadOnly(true);
-    output->setMinimumHeight(120);
+    output->setAcceptRichText(false);
+    output->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    auto *answer = new AnswerDocument(output);
+    output->setMinimumHeight(appearance::scaled(*settings, 110));
     field(ask, tr("Answer and changes"), output);
     auto *log = tab(tr("Activity"));
     auto *activity = new QPlainTextEdit;
@@ -561,11 +765,34 @@ QWidget *AiService::settings_page(const ui_context &context, QWidget *) {
     payload->setReadOnly(true);
     payload->setAccessibleName(tr("Last request without your key"));
     auto *show_payload = button(tr("Show what was sent"), "quiet");
+    show_payload->setObjectName("ai_show_payload");
     show_payload->setCheckable(true);
     log->addWidget(show_payload, 0, Qt::AlignLeft);
     log->addWidget(payload);
+    for (auto *editor : {names, prompt, activity, payload})
+        editor->setProperty("rounded_surface", true);
     payload->hide();
-    connect(show_payload, &QPushButton::toggled, payload, &QWidget::setVisible);
+    const auto refresh_payload = [=] {
+        const bool available = cloud->has_payload();
+        show_payload->setVisible(available);
+        if (!available)
+            show_payload->setChecked(false);
+        const bool visible =
+            master->isChecked() && show_payload->isChecked() && pages->currentIndex() == pages->count() - 1;
+        if (!visible) {
+            if (!payload->document()->isEmpty())
+                payload->clear();
+            payload->setProperty("payload_revision", {});
+        } else if (payload->property("payload_revision") != QVariant::fromValue(cloud->payload_revision())) {
+            payload->setPlainText(cloud->last_payload());
+            payload->setProperty("payload_revision", QVariant::fromValue(cloud->payload_revision()));
+        }
+        payload->setVisible(visible);
+    };
+    connect(show_payload, &QPushButton::toggled, payload, refresh_payload);
+    connect(pages, &QStackedWidget::currentChanged, payload, refresh_payload);
+    connect(cloud, &AiCloud::changed, payload, refresh_payload);
+    connect(master, &QCheckBox::toggled, payload, refresh_payload);
     connect(tabs, &QTabBar::currentChanged, pages, &QStackedWidget::setCurrentIndex);
     const auto values = [=] {
         const auto name = vendor->currentData().toString();
@@ -577,19 +804,22 @@ QWidget *AiService::settings_page(const ui_context &context, QWidget *) {
                          {"ai/automatic", global->currentIndex() == 1},
                          {"ai/mcp_grants", table->selected(1)},
                          {"ai/cloud_grants", table->selected(2)},
-                         {"ai/provider", name},
-                         {"ai/model", selected},
                          {"ai/daily_limit", budget->value()}};
-        if (!selected.isEmpty())
-            data.insert(ai::model_key(name, selected), mode->currentData());
+        if (direct->isChecked()) {
+            data.insert("ai/provider", name);
+            data.insert("ai/model", selected);
+            if (!selected.isEmpty())
+                data.insert(ai::model_key(name, selected), mode->currentData());
+        }
         for (const auto &[id, box] : event_controls)
             data.insert("ai/events/" + id, box->isChecked());
         return data;
     };
-    page->setProperty("ai_original", values());
+    const auto original = std::make_shared<QVariantMap>(values());
     const auto refresh = [=] {
         const auto preferences = values();
         const auto enabled = master->isChecked();
+        intro->setVisible(!enabled);
         layout->setStretch(layout->count() - 1, enabled ? 0 : 1);
         tabs->setVisible(enabled);
         pages->setVisible(enabled);
@@ -598,75 +828,121 @@ QWidget *AiService::settings_page(const ui_context &context, QWidget *) {
             tabs->setTabVisible(index, direct->isChecked());
         if (!tabs->isTabVisible(tabs->currentIndex()))
             tabs->setCurrentIndex(0);
-        const auto dirty = preferences != page->property("ai_original").toMap();
-        page->setProperty("ai_changes", dirty ? preferences : QVariantMap{});
+        const auto dirty = preferences != *original;
         const bool valid_model = ai::valid_model(model->text().trimmed());
-        const auto valid =
-            valid_model || (model->text().trimmed().isEmpty() && (!direct->isChecked() || !master->isChecked()));
-        page->setProperty("ai_invalid", dirty && !valid);
-        apply->setVisible(enabled && dirty);
-        apply->setEnabled(dirty && valid && !service->profile_busy() && !service->restart_required());
+        const auto valid = !direct->isChecked() || valid_model;
+        const bool available = !service->profile_busy() && !service->restart_required() && !cloud->busy();
+        const auto retry = !enabled && settings->property(ai::disable_pending).toBool();
+        apply->setText(retry ? tr("Retry") : tr("Apply AI settings"));
+        apply->setVisible(retry || (enabled && dirty && !cloud->busy()));
+        apply->setEnabled((retry || (dirty && valid)) && available);
         const bool direct_ready =
-            !dirty && valid && direct->isChecked() && master->isChecked() && !cloud->busy() && key->text().isEmpty();
+            !dirty && valid && direct->isChecked() && enabled && available && key->text().isEmpty();
         send->setEnabled(direct_ready);
         test->setEnabled(direct_ready);
+        provider_status->setText(cloud->provider_status());
+        provider_status->setVisible(!dirty && !cloud->busy() && !cloud->provider_status().isEmpty());
         cancel->setVisible(cloud->busy() && !cloud->store_busy());
-        save_key->setEnabled(!key->text().trimmed().isEmpty() && !cloud->busy());
-        remove_key->setEnabled(!cloud->busy());
-        if (!valid)
+        save_key->setEnabled(!key->text().trimmed().isEmpty() && available);
+        remove_key->setEnabled(available);
+        vendor->setEnabled(!cloud->busy());
+        models->setEnabled(!cloud->busy());
+        model->setEnabled(!cloud->busy());
+        task->setEnabled(!cloud->busy());
+        destination->setText(valid_model ? vendor->currentText() + " · " + model->text().trimmed() : QString{});
+        if (retry)
+            notice->setText(tr("AI is off for this session. Retry saving to keep it off after a restart."));
+        else if (cloud->busy()) {
+            banner->dismiss();
+            notice->setText(cloud->summary());
+        } else if (service->restart_required() || service->profile_busy())
+            notice->setText(tr("Wait for the profile operation to finish or restart Fora.Deck if required."));
+        else if (!direct->isChecked() && !external->isChecked())
+            notice->setText(tr("Choose how to connect on the Access tab."));
+        else if (!valid)
             notice->setText(tr("Choose a model on the Provider tab."));
+        else if (direct->isChecked() && !key->text().isEmpty())
+            notice->setText(tr("Save or clear the key on the Provider tab before sending a request."));
         else if (dirty)
             notice->setText(tr("Apply these settings before making a request."));
         else
-            notice->setText(cloud->status().section('\n', 0, 0).left(160));
+            notice->clear();
         const auto address = ai_service->endpoint();
         copy->setEnabled(!address.isEmpty() && !dirty);
-        show_payload->setVisible(!cloud->last_payload().isEmpty());
-        if (cloud->last_payload().isEmpty())
-            show_payload->setChecked(false);
-        notice->setVisible(enabled && !notice->text().isEmpty());
+        notice->setVisible((enabled || retry) && !notice->text().isEmpty());
         if (address != endpoint->property("connection").toString()) {
             endpoint->setProperty("connection", address);
             endpoint->setText(address.isEmpty() ? QString{} : "--mcp --connect " + address);
         }
         pair->setText(ai_service->paired() ? tr("A client is connected.") : tr("No client connected."));
         disconnect->setVisible(ai_service->paired());
-        if (output->toPlainText() != cloud->status())
-            output->setPlainText(cloud->status());
+        answer->display(cloud->answer(), cloud->answer_markdown());
         activity->setPlaceholderText(tr("No actions yet."));
-        activity->setPlainText(ai_service->activity().join("\n\n"));
-        if (payload->toPlainText() != cloud->last_payload())
-            payload->setPlainText(cloud->last_payload());
+        const auto history = ai_service->activity().join("\n\n");
+        if (activity->toPlainText() != history)
+            activity->setPlainText(history);
     };
     const auto show_selection = [=] {
         const auto kind = task->currentData().toString();
-        auto ids = service->selections();
-        if (ids.isEmpty() && service->selection())
-            ids.append(service->selection());
-        QStringList names;
-        for (const auto id : ids)
-            if (const auto *app = service->model.find(id))
-                names.append(app->name);
-        selection->setText(kind == "tags" || kind == "task"
-                               ? tr("Selected applications (%1): %2").arg(names.size()).arg(names.join(", "))
-                           : kind == "report" ? tr("The report excludes application names, URLs and window titles.")
-                           : kind == "usage"  ? tr("Only aggregate measurements will be sent.")
-                                              : tr("No catalog or monitoring data will be included."));
+        const bool uses_selection = kind == "tags" || kind == "task";
+        const auto ids = uses_selection ? cloud->selected_ids() : QVector<qint64>{};
+        review->setVisible(!ids.isEmpty());
+        if (ids.isEmpty()) {
+            const QSignalBlocker blocked(review);
+            review->setChecked(false);
+        }
+        names->setVisible(review->isChecked());
+        review->setText(review->isChecked() ? tr("Hide list") : tr("Show list"));
+        if (review->isChecked()) {
+            QStringList lines;
+            lines.reserve(ids.size());
+            for (const auto id : ids)
+                if (const auto *app = service->model.find(id))
+                    lines.append(app->name);
+            const auto list = lines.join('\n');
+            if (names->toPlainText() != list)
+                names->setPlainText(list);
+        } else if (!names->document()->isEmpty())
+            names->clear();
+        if (!uses_selection)
+            selection->setText(kind == "report"  ? tr("The report excludes application names, URLs and window titles.")
+                               : kind == "usage" ? tr("Only aggregate measurements will be sent.")
+                                                 : tr("No catalog or monitoring data will be included."));
+        else if (ids.isEmpty())
+            selection->setText(kind == "tags" ? tr("Select applications in the library before asking for tags.")
+                                              : tr("No applications selected."));
+        else {
+            const auto *app = service->model.find(ids.first());
+            const auto first = app ? app->name.simplified() : QString{};
+            const auto preview = ids.size() > 1 || first.size() > 40 ? first.left(40) + "…" : first;
+            selection->setText(tr("Applications in this request (%1) — %2").arg(ids.size()).arg(preview));
+        }
     };
     connect(task, &QComboBox::currentIndexChanged, page, show_selection);
+    connect(review, &QPushButton::toggled, page, show_selection);
     connect(service, &DesktopService::selections_changed, page, show_selection);
-    connect(service, &DesktopService::selection_changed, page, show_selection);
-    show_selection();
-    connect(master, &QCheckBox::toggled, page, [=](bool enabled) {
-        if (!enabled && settings->value("ai/enabled").toBool()) {
-            settings->setValue("ai/enabled", false);
-            settings->sync();
-            ai_service->reload();
-            auto stored = page->property("ai_original").toMap();
-            stored.insert("ai/enabled", false);
-            page->setProperty("ai_original", stored);
-        }
+    connect(service, &DesktopService::selection_changed, page, [=] {
+        if (service->selections().isEmpty())
+            show_selection();
+    });
+    connect(service, &DesktopService::catalog_changed, page, show_selection);
+    const auto disable = [=] {
+        // Keep the session closed even if the shared settings cache rolls back to an enabled profile.
+        settings->setProperty(ai::disable_pending, true);
+        original->insert("ai/enabled", false);
+        ai_service->reload();
+        const auto saved = profile_settings::apply_changes(*settings, {{"ai/enabled", false}});
+        settings->setProperty(ai::disable_pending, !saved);
         refresh();
+        return saved;
+    };
+    connect(master, &QCheckBox::toggled, page, [=](bool enabled) {
+        banner->dismiss();
+        if (!enabled && (settings->value("ai/enabled").toBool() || settings->property(ai::disable_pending).toBool()))
+            disable();
+        else
+            refresh();
+        fit(enabled);
     });
     for (auto *box : {external, direct, failure, cpu, scan})
         connect(box, &QCheckBox::toggled, page, refresh);
@@ -680,30 +956,40 @@ QWidget *AiService::settings_page(const ui_context &context, QWidget *) {
     connect(ai_service, &AiService::changed, page, refresh);
     connect(cloud, &AiCloud::changed, page, refresh);
     connect(apply, &QPushButton::clicked, page, [=] {
-        const auto data = values();
-        for (auto it = data.cbegin(); it != data.cend(); ++it)
-            settings->setValue(it.key(), it.value());
-        settings->sync();
-        if (settings->status() != QSettings::NoError) {
-            settings->setValue("ai/enabled", false);
-            master->setChecked(false);
-            ai_service->reload();
-            notice->setText(tr("Settings could not be saved. AI has been turned off."));
-            notice->show();
+        if (!master->isChecked()) {
+            if (disable())
+                banner->show_message(tr("AI settings applied."));
             return;
         }
-        page->setProperty("ai_original", data);
+        const auto data = values();
+        if (!profile_settings::apply_changes(*settings, data)) {
+            {
+                const QSignalBlocker blocked(master);
+                master->setChecked(false);
+            }
+            disable();
+            fit(false);
+            banner->show_message(tr("Settings could not be saved. AI has been turned off."));
+            return;
+        }
+        settings->setProperty(ai::disable_pending, false);
+        *original = data;
         ai_service->reload();
         refresh();
-        notice->setText(tr("AI settings applied."));
-        notice->show();
+        if (!external->isChecked() || !ai_service->endpoint().isEmpty())
+            banner->show_message(tr("AI settings applied."));
     });
     connect(send, &QPushButton::clicked, page,
             [=] { cloud->ask(task->currentData().toString(), prompt->toPlainText()); });
     connect(test, &QPushButton::clicked, page, [=] { cloud->ask("test"); });
     connect(cancel, &QPushButton::clicked, cloud, &AiCloud::cancel);
+    for (auto *button : window->findChildren<QPushButton *>())
+        button->setAutoDefault(false);
+    show_selection();
+    refresh_payload();
     refresh();
+    fit(master->isChecked());
     if (master->isChecked() && direct->isChecked())
         tabs->setCurrentIndex(4);
-    return page;
+    return window;
 }

@@ -4,7 +4,6 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
-#include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGridLayout>
@@ -14,6 +13,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QScrollBar>
@@ -22,7 +22,6 @@
 #include <QStandardItemModel>
 #include <QStylePainter>
 #include <QTabBar>
-#include <QTableWidget>
 #include <QTextDocument>
 #include <QTimer>
 #include <QTreeWidget>
@@ -213,12 +212,19 @@ QDialog *add_items_dialog(const ui_context &context, QWidget *parent) {
     auto *service = static_cast<DesktopService *>(context.service);
     auto *dialog = new QDialog(parent);
     dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "Add"));
-    prepare_dialog(dialog, context, QSize(460, 215), QSize(330, 195));
+    prepare_dialog(dialog, context, QSize(460, 270), QSize(330, 235));
     auto *layout = new QVBoxLayout(dialog);
     auto *picker = button(QCoreApplication::translate("Fora.Deck", "Choose files…"), nullptr, "folder");
     auto *zone =
         new FileDropZone(picker, QCoreApplication::translate("Fora.Deck", "Drop files or applications here"), 0);
     layout->addWidget(zone, 1);
+    auto *attachments = button(QCoreApplication::translate("Fora.Deck", "Prepare attachments…"), "quiet", "copy");
+    attachments->setObjectName("add_attachments");
+    layout->addWidget(attachments);
+    QObject::connect(attachments, &QPushButton::clicked, dialog, [=] {
+        dialog->setProperty("prepare_attachments", true);
+        dialog->accept();
+    });
     auto *error = label({}, "error");
     error->hide();
     layout->addWidget(error);
@@ -234,6 +240,7 @@ QDialog *add_items_dialog(const ui_context &context, QWidget *parent) {
     const auto update_controls = [=] {
         zone->setEnabled(available());
         manual->setEnabled(available());
+        attachments->setEnabled(available());
     };
     zone->available = available;
     zone->received = [=](const QStringList &paths) {
@@ -262,21 +269,9 @@ QDialog *add_items_dialog(const ui_context &context, QWidget *parent) {
     return dialog;
 }
 
-class AddFilesDialog final : public QDialog {
-public:
-    using QDialog::QDialog;
-    bool writing = false;
-
-    void reject() override {
-        // The transaction has already been queued and cannot be cancelled by closing the form.
-        if (!writing)
-            QDialog::reject();
-    }
-};
-
 QDialog *add_files_dialog(const ui_context &context, QWidget *parent) {
     auto *service = static_cast<DesktopService *>(context.service);
-    auto *dialog = new AddFilesDialog(parent);
+    auto *dialog = new CatalogWriteDialog(parent);
     dialog->setWindowTitle(QCoreApplication::translate("Fora.Deck", "Add to My files"));
     prepare_dialog(dialog, context, QSize(630, 430), QSize(350, 320));
     auto *root = new QVBoxLayout(dialog);
@@ -516,12 +511,54 @@ public:
     }
 };
 
+// The service owns both stages. A destroyed form must not drop an already confirmed shortcut change.
+void save_with_shortcut(DesktopService *service, app_record record, const QKeySequence &sequence,
+                        const std::function<void(qint64, bool, const QString &)> &finished) {
+    struct PendingSave final : QObject {
+        using QObject::QObject;
+        qint64 application = 0;
+        quint64 shortcut = 0;
+        bool registering = false;
+        bool done = false;
+    };
+    auto *pending = new PendingSave(service);
+    const auto request = service->save_application(std::move(record));
+    QObject::connect(service, &DesktopService::application_saved, pending, [=](quint64 id, qint64 application) {
+        if (id == request)
+            pending->application = application;
+    });
+    QObject::connect(service, &DesktopService::operation_changed, pending, [=](const operation_result &result) {
+        if (pending->done)
+            return;
+        if (result.state == operation_state::loading) {
+            if (pending->registering && result.operation == "target_shortcut")
+                pending->shortcut = result.id;
+            return;
+        }
+        if (result.id != request && (!pending->shortcut || result.id != pending->shortcut))
+            return;
+        bool success = result.state == operation_state::completed;
+        auto error = result.error.user_message;
+        if (result.id == request && success) {
+            // set_target_shortcut emits loading synchronously only when a second write is required.
+            pending->registering = true;
+            success = service->set_target_shortcut(false, pending->application, sequence, error);
+            pending->registering = false;
+            if (success && pending->shortcut)
+                return;
+        }
+        pending->done = true;
+        pending->deleteLater();
+        finished(pending->application, success, error);
+    });
+}
+
 QDialog *application_editor(const ui_context &context, QWidget *const parent) {
     auto *service = static_cast<DesktopService *>(context.service);
     const auto record = context.parameters.value("record").value<app_record>();
     const bool editing = record.id > 0;
     const auto *settings = context.settings;
-    auto *dialog = new QDialog(parent);
+    auto *dialog = new CatalogWriteDialog(parent);
     dialog->setWindowTitle(editing ? QCoreApplication::translate("Fora.Deck", "Edit application")
                                    : QCoreApplication::translate("Fora.Deck", "Add application"));
     dialog->setProperty("fit_content", true);
@@ -596,6 +633,10 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
         file_layout->addWidget(browse);
     auto *path_caption =
         add_field(form_layout, QCoreApplication::translate("Fora.Deck", "Launch target"), file_row, path);
+    auto *steam_hint = label(QCoreApplication::translate(
+                                 "Fora.Deck", "The game can launch once Fora.Deck finds it in a local Steam library."),
+                             "muted");
+    form_layout->addWidget(steam_hint);
     auto *name = new QLineEdit(record.name);
     name->setObjectName("application_name");
     name->setMaxLength(256);
@@ -731,15 +772,15 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
         const QSignalBlocker blocker(profiles);
         profiles->clear();
         profiles->addItem(QCoreApplication::translate("Fora.Deck", "Configured launch arguments"), QString{});
-        auto candidate = record;
-        candidate.path = path->text();
-        candidate.target_kind = target_type->currentData().toString();
+        const auto candidate = read_target();
         for (const auto &profile : service->launch_profiles(candidate))
             profiles->addItem(profile.icon_path.isEmpty() ? appearance::icon(profile.kind == "private" ? "lock" : "app")
                                                           : QIcon(profile.icon_path),
                               profile.name, profile.id);
         if (!selected.isEmpty() && profiles->findData(selected) < 0)
-            profiles->addItem(QCoreApplication::translate("Fora.Deck", "Unavailable profile: %1").arg(selected),
+            profiles->addItem(service->launch_profiles_pending(candidate)
+                                  ? QCoreApplication::translate("Fora.Deck", "Loading…")
+                                  : QCoreApplication::translate("Fora.Deck", "Unavailable profile: %1").arg(selected),
                               selected);
         profiles->setCurrentIndex(qMax(0, profiles->findData(selected)));
         const bool has_profiles = profiles->count() > 1;
@@ -748,11 +789,12 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
         request_fit();
     };
     QObject::connect(service, &DesktopService::launch_profiles_changed, dialog, [=](const QString &changed_path) {
-        if (changed_path == path->text())
+        if (changed_path == read_target().path)
             refresh_profiles();
     });
     const auto update_target_fields = [=] {
         const auto kind = target_type->currentData().toString();
+        steam_hint->setVisible(kind == "steam");
         const bool file = kind.isEmpty() || kind == "executable" || kind == "desktop";
         (drop_zone ? static_cast<QWidget *>(drop_zone) : browse)->setVisible(file);
         browse->setEnabled(file && service->is_ready() && !service->profile_busy() && !service->restart_required() &&
@@ -968,14 +1010,17 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
     };
     const auto update_save = [=] {
         const bool available = service->is_ready() && !service->profile_busy() && !service->restart_required();
-        const bool choosing = available && !dialog->property("resolve_request_id").isValid() &&
-                              !dialog->property("save_request_id").isValid();
+        const bool choosing = available && !dialog->property("resolve_request_id").isValid() && !dialog->writing;
         if (drop_zone)
             drop_zone->setEnabled(choosing);
         else
             browse->setEnabled(choosing && Application::file_target(read_target()));
-        save->setEnabled(choosing && !dialog->property("waiting_shortcut").toBool() &&
-                         (editing || !path->text().trimmed().isEmpty()));
+        const auto candidate = read_target();
+        const bool waiting = profiles->currentData().toString().startsWith("profile:") &&
+                             Application::target_key(candidate) != Application::target_key(record) &&
+                             service->launch_profiles_pending(candidate);
+        save->setEnabled(choosing && !waiting && (editing || !path->text().trimmed().isEmpty()));
+        buttons->button(QDialogButtonBox::Cancel)->setEnabled(!dialog->writing);
     };
     const auto resolve_file = [=](const QString &file, const bool add_after_resolution) {
         path->setText(file);
@@ -995,6 +1040,10 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
         update_save();
     };
     QObject::connect(path, &QLineEdit::textChanged, dialog, update_save);
+    QObject::connect(path, &QLineEdit::editingFinished, dialog, update_save);
+    QObject::connect(profiles, &QComboBox::currentIndexChanged, dialog, update_save);
+    QObject::connect(target_type, &QComboBox::currentIndexChanged, dialog, update_save);
+    QObject::connect(service, &DesktopService::launch_profiles_changed, dialog, update_save);
     QObject::connect(path, &QLineEdit::textEdited, dialog, [=] {
         set_error({});
         if (drop_zone)
@@ -1003,7 +1052,7 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
     QObject::connect(service, &DesktopService::profile_state_changed, dialog, update_save);
     const auto can_choose = [=] {
         return service->is_ready() && !service->profile_busy() && !service->restart_required() &&
-               !dialog->property("resolve_request_id").isValid() && !dialog->property("save_request_id").isValid() &&
+               !dialog->property("resolve_request_id").isValid() && !dialog->writing &&
                Application::file_target(read_target());
     };
     const auto choose_file = [=](const QString &file) {
@@ -1057,12 +1106,20 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
                 name->setText(suggested);
                 name->setProperty("resolved_name", name->text());
             }
-            if (editing || !arguments->isModified())
+            const bool desktop = Application::target_kind(resolved) == "desktop";
+            if (!arguments->isModified() && (!desktop || arguments->text().isEmpty()))
                 arguments->setText(resolved.arguments);
-            if (editing || !directory->isModified())
+            if (!directory->isModified() && (!desktop || directory->text().isEmpty()))
                 directory->setText(resolved.working_directory);
+#ifdef Q_OS_WIN
+            if (QFileInfo(requested_path).suffix().compare("lnk", Qt::CaseInsensitive) == 0)
+                set_error(
+                    QCoreApplication::translate("Fora.Deck", "Shortcut loaded. Check its parameters and save again."));
+#endif
         });
     QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=] {
+        if (dialog->writing || dialog->property("resolve_request_id").isValid())
+            return;
         set_error({});
         app_record updated = record;
         updated.id = dialog->property("saved_application_id").isValid()
@@ -1072,10 +1129,13 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
         const auto target = read_target();
         updated.target_kind = target.target_kind;
         updated.path = target.path;
-        if (updated.target_kind != Application::target_kind(record) || updated.path != record.path) {
+        const bool changed_target = Application::target_key(updated) != Application::target_key(record);
+        if (changed_target) {
             updated.installation_directory.clear();
             updated.executable_path.clear();
             updated.icon_path.clear();
+            updated.discovery_source.clear();
+            updated.discovery_sources.clear();
         }
         updated.default_launch_profile = profiles->currentData().toString();
         updated.arguments = arguments->isEnabled() ? arguments->text() : QString{};
@@ -1093,14 +1153,24 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
             }
         }
         updated.favorite = favorite->isChecked();
-        const bool needs_resolution = !editing && Application::file_target(updated) &&
+        bool shortcut_file = false;
+#ifdef Q_OS_WIN
+        shortcut_file = Application::file_target(updated) &&
+                        QFileInfo(updated.path).suffix().compare("lnk", Qt::CaseInsensitive) == 0;
+#endif
+        const bool needs_resolution = (!editing || shortcut_file) && Application::file_target(updated) &&
                                       updated.path != dialog->property("resolved_path").toString();
         if (needs_resolution && !QFileInfo(updated.path).isAbsolute()) {
             set_error(QCoreApplication::translate("Fora.Deck", "Paste the full path or use Choose file…"));
             return;
         }
+        // A Windows shortcut is an input to the resolver, never the final executable.
+        if (needs_resolution) {
+            resolve_file(updated.path, !shortcut_file);
+            return;
+        }
         try {
-            if (updated.name.isEmpty() && !needs_resolution)
+            if (updated.name.isEmpty())
                 throw std::invalid_argument(
                     QCoreApplication::translate("Fora.Deck", "Enter an application name.").toStdString());
             Application::validate_launch_target(updated);
@@ -1108,9 +1178,22 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
             set_error(QString::fromUtf8(failure.what()));
             return;
         }
-        if (needs_resolution) {
-            resolve_file(updated.path, true);
-            return;
+        if (changed_target && !updated.default_launch_profile.isEmpty() &&
+            updated.default_launch_profile != "configured") {
+            const auto choices = service->launch_profiles(updated);
+            if (updated.default_launch_profile.startsWith("profile:") && service->launch_profiles_pending(updated)) {
+                update_save();
+                return;
+            }
+            if (std::ranges::find(choices, updated.default_launch_profile, &launch_profile::id) == choices.cend()) {
+                profiles->setCurrentIndex(0);
+                refresh_profiles();
+                show_option_error(QCoreApplication::translate(
+                                      "Fora.Deck", "The previous browser profile is unavailable for this target. "
+                                                   "Save again to use the configured arguments."),
+                                  launch_tab);
+                return;
+            }
         }
         QString shortcut_error;
         if (!service->validate_target_shortcut(false, updated.id, shortcut->keySequence(), shortcut_error)) {
@@ -1130,42 +1213,35 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
                     library_tab);
                 return;
             }
-#ifdef Q_OS_WIN
-        if (Application::file_target(updated) &&
-            QFileInfo(updated.path).suffix().compare("lnk", Qt::CaseInsensitive) == 0) {
-            resolve_file(updated.path, false);
-            set_error(
-                QCoreApplication::translate("Fora.Deck", "Shortcut loaded. Check its parameters and save again."));
-            return;
-        }
-#endif
+        dialog->writing = true;
         form->setEnabled(false);
-        dialog->setProperty("save_request_id", QVariant::fromValue(service->save_application(std::move(updated))));
         update_save();
-    });
-    QObject::connect(service, &DesktopService::application_saved, dialog, [=](quint64 request_id, qint64 id) {
-        if (request_id == dialog->property("save_request_id").toULongLong())
-            dialog->setProperty("saved_application_id", id);
+        const QPointer<CatalogWriteDialog> guard(dialog);
+        save_with_shortcut(service, std::move(updated), shortcut->keySequence(),
+                           [=](qint64 id, bool success, const QString &error) {
+                               if (!guard) {
+                                   if (!success && !error.isEmpty())
+                                       service->notify(error);
+                                   return;
+                               }
+                               guard->writing = false;
+                               if (id > 0)
+                                   guard->setProperty("saved_application_id", id);
+                               if (success) {
+                                   guard->accept();
+                                   return;
+                               }
+                               form->setEnabled(true);
+                               update_save();
+                               if (id > 0)
+                                   set_shortcut_error(error);
+                               else
+                                   set_error(error);
+                           });
     });
     QObject::connect(service, &DesktopService::operation_changed, dialog, [=](const operation_result &result) {
-        if (result.operation == "target_shortcut" && dialog->property("waiting_shortcut").toBool()) {
-            if (result.state == operation_state::loading)
-                dialog->setProperty("shortcut_request_id", QVariant::fromValue(result.id));
-            else if (result.id == dialog->property("shortcut_request_id").toULongLong()) {
-                dialog->setProperty("waiting_shortcut", false);
-                if (result.state == operation_state::completed)
-                    dialog->accept();
-                else {
-                    form->setEnabled(true);
-                    update_save();
-                    set_shortcut_error(result.error.user_message);
-                }
-            }
-            return;
-        }
-        if (result.state == operation_state::loading)
-            return;
-        if (result.id == dialog->property("resolve_request_id").toULongLong()) {
+        if (result.state != operation_state::loading &&
+            result.id == dialog->property("resolve_request_id").toULongLong()) {
             dialog->setProperty("resolve_request_id", {});
             const bool add_after_resolution = dialog->property("add_after_resolution").toBool();
             dialog->setProperty("add_after_resolution", {});
@@ -1179,29 +1255,6 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
                 set_error(result.error.user_message);
             } else if (result.state == operation_state::completed && add_after_resolution)
                 save->click();
-            return;
-        }
-        if (result.id == dialog->property("save_request_id").toULongLong()) {
-            dialog->setProperty("save_request_id", {});
-            if (result.state == operation_state::completed) {
-                QString shortcut_error;
-                const auto id = dialog->property("saved_application_id").toLongLong();
-                const bool changed = service->target_shortcut(false, id) != shortcut->keySequence();
-                dialog->setProperty("waiting_shortcut", changed);
-                if (service->set_target_shortcut(false, id, shortcut->keySequence(), shortcut_error)) {
-                    if (!changed)
-                        dialog->accept();
-                } else {
-                    dialog->setProperty("waiting_shortcut", false);
-                    form->setEnabled(true);
-                    update_save();
-                    set_shortcut_error(shortcut_error);
-                }
-            } else {
-                form->setEnabled(true);
-                update_save();
-                set_error(result.error.user_message);
-            }
         }
     });
     if (!editing)
@@ -1212,7 +1265,7 @@ QDialog *application_editor(const ui_context &context, QWidget *const parent) {
 QDialog *tag_editor(const ui_context &context, QWidget *const parent) {
     auto *service = static_cast<DesktopService *>(context.service);
     const auto old_name = context.parameters.value("tag").toString();
-    auto *dialog = new QDialog(parent);
+    auto *dialog = new CatalogWriteDialog(parent);
     dialog->setWindowTitle(old_name.isEmpty() ? QCoreApplication::translate("Fora.Deck", "Add tag")
                                               : QCoreApplication::translate("Fora.Deck", "Edit tag"));
     prepare_dialog(dialog, context, {440, 260}, {320, 220});
@@ -1240,6 +1293,8 @@ QDialog *tag_editor(const ui_context &context, QWidget *const parent) {
             {{"body", layout->itemAt(layout->indexOf(name))}, {"actions", layout->itemAt(layout->indexOf(buttons))}});
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=] {
+        if (dialog->writing)
+            return;
         const auto tag = name->text().trimmed();
         if (!valid_tag_name(tag)) {
             error->setText(
@@ -1248,17 +1303,21 @@ QDialog *tag_editor(const ui_context &context, QWidget *const parent) {
             return;
         }
         error->clear();
-        buttons->button(QDialogButtonBox::Save)->setEnabled(false);
+        dialog->writing = true;
+        buttons->setEnabled(false);
+        name->setEnabled(false);
         dialog->setProperty("save_request_id", QVariant::fromValue(service->save_tag(old_name, tag)));
     });
     QObject::connect(service, &DesktopService::operation_changed, dialog, [=](const operation_result &result) {
         if (result.id == dialog->property("save_request_id").toULongLong() &&
             result.state != operation_state::loading) {
             dialog->setProperty("save_request_id", {});
+            dialog->writing = false;
             if (result.state == operation_state::completed)
                 dialog->accept();
             else {
-                buttons->button(QDialogButtonBox::Save)->setEnabled(true);
+                buttons->setEnabled(true);
+                name->setEnabled(true);
                 error->setText(result.error.user_message);
             }
         }
@@ -1266,288 +1325,6 @@ QDialog *tag_editor(const ui_context &context, QWidget *const parent) {
     return dialog;
 }
 
-QDialog *scenario_editor(const ui_context &context, QWidget *const parent) {
-    auto *service = static_cast<DesktopService *>(context.service);
-    const auto record = context.parameters.value("scenario").value<scenario_record>();
-    auto *dialog = new QDialog(parent);
-    dialog->setWindowTitle(record.id ? QCoreApplication::translate("Fora.Deck", "Edit scenario")
-                                     : QCoreApplication::translate("Fora.Deck", "Create scenario"));
-    prepare_dialog(dialog, context, {820, 680}, {480, 420});
-    auto *root = new QVBoxLayout(dialog);
-    root->setContentsMargins(24, 24, 24, 24);
-    root->addWidget(label(dialog->windowTitle(), "heading"));
-    auto *form = new QWidget;
-    auto *form_layout = new QVBoxLayout(form);
-    form_layout->setContentsMargins(0, 8, 0, 8);
-    auto *name = new QLineEdit(record.name);
-    name->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Scenario name"));
-    name->setMaxLength(128);
-    form_layout->addWidget(label(QCoreApplication::translate("Fora.Deck", "Scenario name"), "muted"));
-    form_layout->addWidget(name);
-    form_layout->addSpacing(16);
-    form_layout->addWidget(
-        label(QCoreApplication::translate("Fora.Deck", "Applications · delay before launch"), "muted"));
-    auto *shortcut = new QKeySequenceEdit(service->target_shortcut(true, record.id));
-    shortcut->setMaximumSequenceLength(1);
-    shortcut->setObjectName("scenario_hotkey");
-    field(form_layout, QCoreApplication::translate("Fora.Deck", "Global hotkey"), shortcut);
-    if (record.id > 0)
-        form_layout->addWidget(label(QString("foradeck --scenario-id %1").arg(record.id), "muted"));
-    auto *table = new QTableWidget(0, 4);
-    table->setHorizontalHeaderLabels({QCoreApplication::translate("Fora.Deck", "Enabled"),
-                                      QCoreApplication::translate("Fora.Deck", "Application"),
-                                      QCoreApplication::translate("Fora.Deck", "Delay, s"),
-                                      QCoreApplication::translate("Fora.Deck", "Launch profile")});
-    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-    table->horizontalHeader()->setMinimumSectionSize(table->horizontalHeader()->sectionSizeHint(1));
-    table->horizontalHeader()->resizeSection(3, table->horizontalHeader()->sectionSizeHint(3));
-    table->horizontalHeader()->resizeSection(0, appearance::scaled(*context.settings, 95));
-    table->horizontalHeader()->resizeSection(2, appearance::scaled(*context.settings, 140));
-    table->verticalHeader()->hide();
-    table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    table->setSelectionMode(QAbstractItemView::SingleSelection);
-    table->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Scenario steps"));
-    table->setMinimumHeight(appearance::scaled(*context.settings, 120));
-    const auto label_step = [table](const int row) {
-        const auto number = QString::number(row + 1);
-        table->cellWidget(row, 1)->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Application for step ") +
-                                                     number);
-        table->cellWidget(row, 2)->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Delay before step ") +
-                                                     number + QCoreApplication::translate("Fora.Deck", ", seconds"));
-    };
-    // Prepare the labels once for all the application pickers in this dialog.
-    auto *choices = new QStandardItemModel(dialog);
-    const auto insert_step = [=](const int row, const scenario_step &step) {
-        table->insertRow(row);
-        auto *enabled = new QTableWidgetItem;
-        enabled->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
-        enabled->setCheckState(step.enabled ? Qt::Checked : Qt::Unchecked);
-        table->setItem(row, 0, enabled);
-        auto *apps = new QComboBox;
-        apps->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        if (!choices->rowCount()) {
-            const auto &applications = service->model.applications();
-            QHash<QString, int> names;
-            for (const auto &application : applications)
-                ++names[application.name];
-            for (const auto &application : applications) {
-                auto title = application.name;
-                if (names.value(title) > 1) {
-                    title += " · " + QDir::toNativeSeparators(Application::application_path(application));
-                    if (!application.arguments.isEmpty())
-                        title += ' ' + application.arguments;
-                    if (!application.working_directory.isEmpty())
-                        title += " · " + QDir::toNativeSeparators(application.working_directory);
-                }
-                auto *choice = new QStandardItem(title);
-                choice->setData(application.id, Qt::UserRole);
-                choice->setToolTip("<qt>" + title.toHtmlEscaped() + "</qt>");
-                choices->appendRow(choice);
-            }
-        }
-        QObject::connect(apps, &QComboBox::currentIndexChanged, apps,
-                         [apps] { apps->setToolTip(apps->currentData(Qt::ToolTipRole).toString()); });
-        apps->setModel(choices);
-        apps->setCurrentIndex(qMax(0, apps->findData(step.application_id)));
-        table->setCellWidget(row, 1, apps);
-        auto *delay = new QDoubleSpinBox;
-        delay->setDecimals(step.delay_ms % 1000 == 0 ? 0 : 3);
-        delay->setRange(0, 3600);
-        delay->setValue(step.delay_ms / 1000.0);
-        table->setCellWidget(row, 2, delay);
-        label_step(row);
-        auto *profiles = new QComboBox;
-        profiles->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Launch profile"));
-        QObject::connect(profiles, &QComboBox::currentTextChanged, profiles,
-                         [profiles](const QString &text) { profiles->setToolTip(text.toHtmlEscaped()); });
-        const auto update_profiles = [=] {
-            const auto previous = profiles->count() ? profiles->currentData().toString() : step.launch_profile;
-            profiles->clear();
-            profiles->addItem(QCoreApplication::translate("Fora.Deck", "Application default"), QString{});
-            if (const auto *application = service->model.find(apps->currentData().toLongLong()))
-                for (const auto &profile : service->launch_profiles(*application))
-                    profiles->addItem(profile.icon_path.isEmpty()
-                                          ? appearance::icon(profile.kind == "private" ? "lock" : "app")
-                                          : QIcon(profile.icon_path),
-                                      profile.name, profile.id);
-            if (!previous.isEmpty() && profiles->findData(previous) < 0)
-                profiles->addItem(QCoreApplication::translate("Fora.Deck", "Unavailable profile: %1").arg(previous),
-                                  previous);
-            profiles->setCurrentIndex(qMax(0, profiles->findData(previous)));
-        };
-        QObject::connect(apps, &QComboBox::currentIndexChanged, dialog, [=] {
-            profiles->setCurrentIndex(0);
-            update_profiles();
-        });
-        QObject::connect(service, &DesktopService::launch_profiles_changed, profiles, [=](const QString &changed_path) {
-            const auto *application = service->model.find(apps->currentData().toLongLong());
-            if (application && application->path == changed_path)
-                update_profiles();
-        });
-        update_profiles();
-        table->setCellWidget(row, 3, profiles);
-        // The table delegate also reserves horizontal padding around embedded controls.
-        const int profile_width = qMin(profiles->sizeHint().width(), appearance::scaled(*context.settings, 300));
-        table->setColumnWidth(3, qMax(table->columnWidth(3), profile_width + 20));
-        table->setRowHeight(row, qMax(apps->sizeHint().height(), delay->sizeHint().height()) + 8);
-    };
-    for (const auto &step : record.steps)
-        insert_step(table->rowCount(), step);
-    form_layout->addWidget(table, 1);
-    auto *tools = new QGridLayout;
-    auto *add = button(QCoreApplication::translate("Fora.Deck", "+ Add application"));
-    auto *remove = button(QCoreApplication::translate("Fora.Deck", "Remove step"));
-    auto *up = button(QCoreApplication::translate("Fora.Deck", "Move up"));
-    auto *down = button(QCoreApplication::translate("Fora.Deck", "Move down"));
-    tools->addWidget(add, 0, 0);
-    tools->addWidget(remove, 0, 1);
-    tools->addWidget(up, 1, 0);
-    tools->addWidget(down, 1, 1);
-    form_layout->addLayout(tools);
-    auto *body = scroll(form);
-    root->addWidget(body, 1);
-    const auto read_step = [table](const int row) {
-        auto *apps = qobject_cast<QComboBox *>(table->cellWidget(row, 1));
-        auto *delay = qobject_cast<QDoubleSpinBox *>(table->cellWidget(row, 2));
-        auto *profiles = qobject_cast<QComboBox *>(table->cellWidget(row, 3));
-        return scenario_step{apps->currentData().toLongLong(), qRound(delay->value() * 1000),
-                             table->item(row, 0)->checkState() == Qt::Checked, profiles->currentData().toString()};
-    };
-    const auto read_steps = [=] {
-        QVector<scenario_step> steps;
-        for (int row = 0; row < table->rowCount(); ++row)
-            steps.append(read_step(row));
-        return steps;
-    };
-    const auto selected_row = [table] { return table->selectionModel()->selectedRows().value(0).row(); };
-    const auto update_step_actions = [=] {
-        const auto row = selected_row();
-        remove->setEnabled(row >= 0);
-        up->setEnabled(row > 0);
-        down->setEnabled(row >= 0 && row + 1 < table->rowCount());
-    };
-    QObject::connect(table, &QTableWidget::itemSelectionChanged, dialog, update_step_actions);
-    update_step_actions();
-    QObject::connect(add, &QPushButton::clicked, dialog, [=] {
-        if (service->model.rowCount() > 0) {
-            insert_step(table->rowCount(), {});
-            table->selectRow(table->rowCount() - 1);
-        }
-    });
-    QObject::connect(remove, &QPushButton::clicked, dialog, [=] {
-        if (const auto row = selected_row(); row >= 0) {
-            table->removeRow(row);
-            for (int next = row; next < table->rowCount(); ++next)
-                label_step(next);
-            update_step_actions();
-        }
-    });
-    auto move_step = [=](const int offset) {
-        const auto row = selected_row();
-        if (row < 0 || row + offset < 0 || row + offset >= table->rowCount())
-            return;
-        // Only the moved step needs a new application picker. Its neighbour keeps its controls.
-        const auto step = read_step(row);
-        table->removeRow(row);
-        insert_step(row + offset, step);
-        label_step(row);
-        table->selectRow(row + offset);
-        update_step_actions();
-    };
-    QObject::connect(up, &QPushButton::clicked, dialog, [=] { move_step(-1); });
-    QObject::connect(down, &QPushButton::clicked, dialog, [=] { move_step(1); });
-    auto *error = label("", "error");
-    const auto set_shortcut_error = [=](const QString &details) {
-        error->setText(
-            QCoreApplication::translate("Fora.Deck", "Scenario saved. Could not change the shortcut: %1").arg(details));
-    };
-    root->addWidget(error);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
-    buttons->button(QDialogButtonBox::Save)->setText(QCoreApplication::translate("Fora.Deck", "Save"));
-    buttons->button(QDialogButtonBox::Save)->setProperty("primary", true);
-    buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("Fora.Deck", "Cancel"));
-    auto *save_and_run = button(QCoreApplication::translate("Fora.Deck", "Save and run scenario"));
-    save_and_run->setAutoDefault(false);
-    root->addWidget(save_and_run);
-    root->addWidget(buttons);
-    if (auto *presentation = service->findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
-        presentation->apply_region(
-            "editors", dialog,
-            {{"body", root->itemAt(root->indexOf(body))}, {"actions", root->itemAt(root->indexOf(buttons))}});
-    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-    auto save_scenario = [=](const bool run) {
-        scenario_record updated{dialog->property("saved_scenario_id").isValid()
-                                    ? dialog->property("saved_scenario_id").toLongLong()
-                                    : record.id,
-                                name->text().trimmed(), read_steps()};
-        QString shortcut_error;
-        if (!service->validate_target_shortcut(true, updated.id, shortcut->keySequence(), shortcut_error)) {
-            error->setText(shortcut_error);
-            return;
-        }
-        if (updated.name.isEmpty() || updated.steps.isEmpty()) {
-            error->setText(QCoreApplication::translate("Fora.Deck", "Enter a name and add an application."));
-            return;
-        }
-        dialog->setProperty("run_after_save", run);
-        error->clear();
-        buttons->button(QDialogButtonBox::Save)->setEnabled(false);
-        save_and_run->setEnabled(false);
-        dialog->setProperty("save_request_id", QVariant::fromValue(service->save_scenario(std::move(updated))));
-    };
-    QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=] { save_scenario(false); });
-    QObject::connect(save_and_run, &QPushButton::clicked, dialog, [=] { save_scenario(true); });
-    QObject::connect(service, &DesktopService::scenario_saved, dialog, [=](const quint64 request_id, const qint64 id) {
-        if (request_id == dialog->property("save_request_id").toULongLong())
-            dialog->setProperty("saved_scenario_id", id);
-    });
-    QObject::connect(service, &DesktopService::operation_changed, dialog, [=](const operation_result &result) {
-        if (result.operation == "target_shortcut" && dialog->property("waiting_shortcut").toBool()) {
-            if (result.state == operation_state::loading)
-                dialog->setProperty("shortcut_request_id", QVariant::fromValue(result.id));
-            else if (result.id == dialog->property("shortcut_request_id").toULongLong()) {
-                dialog->setProperty("waiting_shortcut", false);
-                if (result.state == operation_state::completed) {
-                    if (dialog->property("run_after_save").toBool())
-                        service->run_scenario(dialog->property("saved_scenario_id").toLongLong());
-                    dialog->accept();
-                } else {
-                    buttons->button(QDialogButtonBox::Save)->setEnabled(true);
-                    save_and_run->setEnabled(true);
-                    set_shortcut_error(result.error.user_message);
-                }
-            }
-            return;
-        }
-        if (result.id == dialog->property("save_request_id").toULongLong() &&
-            result.state != operation_state::loading) {
-            dialog->setProperty("save_request_id", {});
-            if (result.state == operation_state::completed) {
-                QString shortcut_error;
-                const auto id = dialog->property("saved_scenario_id").toLongLong();
-                const bool changed = service->target_shortcut(true, id) != shortcut->keySequence();
-                dialog->setProperty("waiting_shortcut", changed);
-                if (service->set_target_shortcut(true, id, shortcut->keySequence(), shortcut_error)) {
-                    if (!changed) {
-                        if (dialog->property("run_after_save").toBool())
-                            service->run_scenario(id);
-                        dialog->accept();
-                    }
-                } else {
-                    dialog->setProperty("waiting_shortcut", false);
-                    buttons->button(QDialogButtonBox::Save)->setEnabled(true);
-                    save_and_run->setEnabled(true);
-                    set_shortcut_error(shortcut_error);
-                }
-            } else {
-                buttons->button(QDialogButtonBox::Save)->setEnabled(true);
-                save_and_run->setEnabled(true);
-                error->setText(result.error.user_message);
-            }
-        }
-    });
-    return dialog;
-}
 }
 
 void register_editors(UiRegistry &registry) {
@@ -1555,7 +1332,6 @@ void register_editors(UiRegistry &registry) {
     registry.add_default("add_items_dialog", add_items_dialog);
     registry.add_default("add_files_dialog", add_files_dialog);
     registry.add_default("tag_editor", tag_editor);
-    registry.add_default("scenario_editor", scenario_editor);
 }
 
 void edit_application(DesktopService &service, const qint64 id, QWidget *const parent, const QString &focus_field) {

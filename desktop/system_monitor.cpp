@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <atomic>
 #include <limits>
+#include <QApplication>
 #include <QCache>
 #include <QComboBox>
 #include <QDateTime>
@@ -12,11 +13,13 @@
 #include <QHideEvent>
 #include <QJsonArray>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPointer>
 #include <QScrollBar>
 #include <QSemaphore>
 #include <QShowEvent>
 #include <QSlider>
+#include <QStackedWidget>
 #include <QStandardPaths>
 #include <QtConcurrentRun>
 #include <QThreadPool>
@@ -24,11 +27,15 @@
 #include <QTreeWidget>
 #include <QUuid>
 
+#include "ActivityHistory.h"
 #include "DesktopService.h"
 #include "Heartbeat.h"
+#include "LibraryViews.h"
 #include "PathHelpers.h"
 #include "PlatformIntegration.h"
 #include "PluginPresentation.h"
+#include "ProfileSettings.h"
+#include "SelectionButton.h"
 #include "system_monitor.h"
 #include "UiHelpers.h"
 #include "usage_charts.h"
@@ -44,6 +51,10 @@ QString message(const char *text) {
     return QCoreApplication::translate("SystemMonitor", text);
 }
 
+QString monitored_path(const app_record &record) {
+    return Application::target_kind(record) == "desktop" ? record.executable_path : Application::process_path(record);
+}
+
 struct monitored_window {
     QString id;
     workspace_window window;
@@ -53,16 +64,34 @@ bool matches(const workspace_window &selected, const workspace_window &current) 
     return same_workspace_window(selected, current) && selected.title == current.title;
 }
 
-bool manageable(const workspace_window &window) {
+bool manageable(const workspace_window &window, const monitor_environment &environment) {
     return window.handle && window.pid > 0 && window.pid <= std::numeric_limits<quint32>::max() &&
-           !window.title.isEmpty() &&
-           Heartbeat::can_control(static_cast<quint32>(window.pid), window.process_birth, window.executable);
+           window.process_birth && !window.executable.isEmpty() && !window.title.isEmpty() &&
+           environment.can_control(static_cast<quint32>(window.pid), window.process_birth, window.executable);
+}
+
+void verify_windows(QVector<workspace_window> &windows, const Heartbeat::system_sample &sample,
+                    const monitor_environment &environment) {
+    // exec can change the image without changing either PID or birth time between the two snapshots.
+    QHash<qint64, const Heartbeat::system_process *> processes;
+    processes.reserve(sample.processes.size());
+    for (const auto &process : sample.processes) {
+        const auto pid = process.sample.pid;
+        processes.insert(pid, processes.contains(pid) ? nullptr : &process);
+    }
+    windows.removeIf([&](const auto &window) {
+        const auto *process = processes.value(window.pid);
+        return !process || process->sample.start_time != window.process_birth || process->executable.isEmpty() ||
+               normalized_path(process->executable) != normalized_path(window.executable) ||
+               !manageable(window, environment);
+    });
 }
 
 struct reading {
     Heartbeat::system_sample sample;
     qint64 timestamp_ms = 0;
     qint64 monotonic_ms = 0;
+    QString library_binding;
     QVector<workspace_window> windows;
 };
 
@@ -136,6 +165,65 @@ struct app_visual {
     QIcon icon;
 };
 
+// Fetch icons lazily, so a large catalog cannot evict visible rows while filling the table.
+class RunningItem final : public QTreeWidgetItem {
+    const LibraryModel &source;
+    const qint64 id;
+
+public:
+    RunningItem(const LibraryModel &source, qint64 id) : source(source), id(id) {}
+
+    QVariant data(int column, int role) const override {
+        const auto row = source.row_for_id(id);
+        if (row < 0)
+            return {};
+        if (column < 2) {
+            const auto value = source.index(row, column).data(role);
+            return role == Qt::ToolTipRole ? value.toString().toHtmlEscaped() : value;
+        }
+        if (role == Qt::DisplayRole) {
+            const auto &record = source.at(row);
+            return column == 2 ? cpu_text(record.cpu_percent) : memory_text(record.memory_bytes);
+        }
+        return QTreeWidgetItem::data(column, role);
+    }
+};
+
+class RunningList final : public QTreeWidget {
+    void update_columns() {
+        const auto unit = qMax(1, fontMetrics().height());
+        const auto width = viewport()->width();
+        setColumnHidden(1, width < unit * 34);
+        header()->setMinimumSectionSize(unit * 5);
+        header()->resizeSection(1, qBound(unit * 7, width / 4, unit * 15));
+        header()->resizeSection(2, unit * 6);
+        header()->resizeSection(3, unit * 8);
+        // Keep the name legible alongside the favorite and icon, even at large text scales.
+        const auto available = width - columnWidth(1) - columnWidth(2) - columnWidth(3);
+        header()->resizeSection(0, qMax(available, unit * 13));
+    }
+
+    void resizeEvent(QResizeEvent *event) override {
+        QTreeWidget::resizeEvent(event);
+        update_columns();
+    }
+
+    void changeEvent(QEvent *event) override {
+        QTreeWidget::changeEvent(event);
+        if (event->type() == QEvent::FontChange)
+            update_columns();
+    }
+
+public:
+    void show_metrics(bool cpu, bool memory) {
+        if (isColumnHidden(2) == cpu || isColumnHidden(3) == memory) {
+            setColumnHidden(2, !cpu);
+            setColumnHidden(3, !memory);
+            update_columns();
+        }
+    }
+};
+
 struct executable_info {
     size_t key;
     QString name;
@@ -180,42 +268,165 @@ QVector<executable_info> read_executables(const QHash<size_t, QString> &paths) {
 class SystemMonitor::State {
 public:
     class Panel;
+    class Observations;
 
     SystemMonitor &owner;
     DesktopService &service;
     std::unique_ptr<WorkspaceWindowBackend> backend;
+    const monitor_environment environment;
     QPointer<QWidget> panel;
     bool viewing = false;
+    bool showing_applications = false;
     QHash<size_t, QString> live_paths;
     QTimer timer;
+    QTimer demand;
     QElapsedTimer clock;
     QThreadPool pool;
     UsageHistory buffer;
+    std::unique_ptr<ActivityHistory> history;
+    QString history_library;
+    struct shortcut {
+        QString name;
+        QString path;
+    };
+    QHash<QString, QVector<shortcut>> history_catalog;
+    struct observation_index {
+        ActivityHistory::Catalog catalog;
+        QHash<QString, QVector<shortcut>> shortcuts;
+    };
+    QFutureWatcher<observation_index> *indexing = nullptr;
+    bool indexed = false;
+    quint64 catalog_revision = 0;
+    quint64 history_generation = 0;
+    bool showing_history = false;
+    bool revoke_inherited_consent = false;
     QVector<monitored_window> windows;
     QStringList launches;
     std::shared_ptr<std::atomic_bool> action_pending;
+    QPointer<QMessageBox> confirmation;
+    std::shared_ptr<std::atomic_bool> confirmation_owner;
     bool observing = false;
     bool sampling = false;
     bool windows_ready = false;
     bool cpu = true;
     bool memory = true;
     quint64 generation = 0;
+    quint64 windows_generation = 0;
     qint64 requested_until = 0;
     qint64 windows_until = 0;
 
-    State(SystemMonitor &owner, DesktopService &service, std::unique_ptr<WorkspaceWindowBackend> backend)
-        : owner(owner), service(service), backend(std::move(backend)) {
+    State(SystemMonitor &owner, DesktopService &service, std::unique_ptr<WorkspaceWindowBackend> backend,
+          monitor_environment environment)
+        : owner(owner), service(service), backend(std::move(backend)), environment(std::move(environment)) {
         clock.start();
         pool.setMaxThreadCount(1);
+        timer.setParent(&owner);
+        timer.setObjectName("monitor_poll");
         timer.setInterval(UsageHistory::interval_ms);
+        demand.setSingleShot(true);
+        demand.setTimerType(Qt::PreciseTimer);
     }
+
+    qint64 elapsed_ms() const { return environment.elapsed_ms ? environment.elapsed_ms() : clock.elapsed(); }
 
     bool active() const {
         return !service.restart_required() &&
-               (viewing || observing || buffer.retention() || clock.elapsed() < requested_until);
+               (viewing || observing || buffer.retention() || elapsed_ms() < requested_until);
     }
 
-    bool need_windows() const { return viewing || clock.elapsed() < windows_until; }
+    bool writable() const {
+        return history && service.is_ready() && !service.restart_required() && !service.profile_busy() &&
+               !service.settings.property("profile_locked").toBool();
+    }
+
+    bool recording() const {
+        return writable() && !revoke_inherited_consent && history->status() == ActivityHistory::mode::recording;
+    }
+
+    void prepare_observations() {
+        if (indexing || !history || (!showing_history && !recording()))
+            return;
+        indexing = new QFutureWatcher<observation_index>(&owner);
+        QObject::connect(indexing, &QFutureWatcher<observation_index>::finished, &owner,
+                         [this, revision = catalog_revision] {
+                             auto *completed = std::exchange(indexing, nullptr);
+                             completed->deleteLater();
+                             if (revision != catalog_revision) {
+                                 // Coalesce catalog changes while a slow shortcut is resolving.
+                                 prepare_observations();
+                                 return;
+                             }
+                             if (!history || (!showing_history && !recording()))
+                                 return;
+                             auto result = completed->result();
+                             history->apply_catalog(std::move(result.catalog));
+                             history_catalog = std::move(result.shortcuts);
+                             indexed = true;
+                             ++catalog_revision;
+                             update_timer();
+                             emit owner.updated();
+                         });
+        // Keep slow files off both the GUI thread and the serial window-control executor.
+        indexing->setFuture(
+            QtConcurrent::run([records = service.model.applications(), resolve = environment.observation_path,
+                               catalog = history->prepare_catalog()]() mutable {
+                observation_index result{std::move(catalog), {}};
+                for (const auto &record : std::as_const(records)) {
+#ifdef Q_OS_LINUX
+                    const auto path = resolve ? resolve(record) : Application::observation_path(record);
+#else
+                    const auto path = resolve ? resolve(record) : monitored_path(record);
+#endif
+                    if (!path.isEmpty())
+                        result.shortcuts[result.catalog.add(path)].append(
+                            {record.name.isEmpty() ? QFileInfo(path).fileName() : record.name, path});
+                }
+                return result;
+            }));
+    }
+
+    void index_observations() {
+        history_catalog.clear();
+        indexed = false;
+        ++catalog_revision;
+        ++history_generation;
+        prepare_observations();
+    }
+
+    void sync_observations(bool catalog_changed) {
+        const auto library = service.is_ready() && !service.restart_required() ? service.library_path() : QString{};
+        if (history_library != library) {
+            ++history_generation;
+            history_library = library;
+            history.reset();
+            if (!library.isEmpty())
+                history = std::make_unique<ActivityHistory>(service.settings.fileName(), library);
+            // A third-party reset in place can keep the file ID but recreate the
+            // first-run state. Check once before the tour can be dismissed. Never
+            // revoke a fresh choice on later catalog refreshes in this session.
+            revoke_inherited_consent =
+                history && service.is_first_run() && history->status() == ActivityHistory::mode::recording;
+            catalog_changed = true;
+        }
+        if (revoke_inherited_consent && writable()) {
+            history->set_mode(ActivityHistory::mode::off);
+            revoke_inherited_consent = false;
+        }
+        if (history && !writable()) {
+            ++history_generation;
+            history->suspend();
+        }
+        if (catalog_changed)
+            index_observations();
+        else if (recording() && !indexed)
+            prepare_observations();
+        update_timer();
+        emit owner.updated();
+    }
+
+    bool need_windows() const { return viewing || elapsed_ms() < windows_until; }
+
+    bool live_windows() const { return windows_ready && need_windows() && fresh(); }
 
     bool fresh() const {
         const auto elapsed = QDateTime::currentMSecsSinceEpoch() - buffer.current().timestamp_ms;
@@ -247,39 +458,58 @@ public:
         emit owner.updated();
     }
 
-    void invalidate() {
-        ++generation;
-        live_paths.clear();
+    void clear_windows() {
+        ++windows_generation;
         windows.clear();
-        launches.clear();
         windows_ready = false;
         if (action_pending)
             action_pending->store(false);
+        if (confirmation)
+            confirmation->reject();
+    }
+
+    void invalidate() {
+        ++generation;
+        live_paths.clear();
+        launches.clear();
+        clear_windows();
+    }
+
+    void update_demand() {
+        const auto now = elapsed_ms();
+        if (now >= windows_until) {
+            windows_until = 0;
+            if (!viewing)
+                clear_windows();
+        }
+        const auto next = windows_until ? windows_until : requested_until;
+        if (now < next)
+            demand.start(static_cast<int>(qMin<qint64>(demand_ms, next - now)));
+        else
+            demand.stop();
     }
 
     void update_timer() {
         if (!viewing)
             live_paths.clear();
-        if (!need_windows()) {
-            windows.clear();
-            windows_ready = false;
+        update_demand();
+        if (!active() && !buffer.retention()) {
+            buffer = {};
+            invalidate();
         }
-        if (!active()) {
+        if (!active() && !(recording() && indexed)) {
             timer.stop();
-            if (!buffer.retention()) {
-                buffer = {};
-                invalidate();
-            }
             return;
         }
-        if (!timer.isActive())
+        const bool start = !timer.isActive();
+        if (start)
             timer.start();
-        if (!sampling && (!fresh() || (need_windows() && !windows_ready)))
+        if (!sampling && (start || (active() && (!fresh() || (need_windows() && !windows_ready)))))
             poll();
     }
 
     void poll() {
-        if (!active()) {
+        if (!active() && !(recording() && indexed)) {
             update_timer();
             return;
         }
@@ -289,26 +519,32 @@ public:
             return;
         }
         sampling = true;
-        const auto collect_windows = need_windows();
+        const auto live = active();
+        const auto collect_windows = live && need_windows();
+        const auto record = recording() && indexed;
         const auto pending_events = std::exchange(launches, {});
         auto *watcher = new QFutureWatcher<reading>(&owner);
         QObject::connect(
             watcher, &QFutureWatcher<reading>::finished, &owner,
-            [this, watcher, current = generation, collect_windows, pending_events] {
+            [this, watcher, current = generation, collect_windows, pending_events, live, record,
+             selected_history = history_generation, selected_windows = windows_generation] {
                 watcher->deleteLater();
                 sampling = false;
-                if (current != generation || !active()) {
+                const auto result = watcher->result();
+                if (record && selected_history == history_generation && recording())
+                    history->append(result.sample, result.timestamp_ms, result.monotonic_ms, result.library_binding);
+                if (!live || current != generation || !active()) {
                     update_timer();
+                    emit owner.updated();
                     return;
                 }
-                const auto result = watcher->result();
                 buffer.append(result.sample, result.timestamp_ms, result.monotonic_ms, pending_events);
                 live_paths.clear();
                 if (viewing)
                     for (const auto &process : result.sample.processes)
                         if (!process.executable.isEmpty())
                             live_paths.insert(qHash(normalized_path(process.executable)), process.executable);
-                windows_ready = collect_windows && need_windows() && fresh();
+                windows_ready = collect_windows && selected_windows == windows_generation && need_windows() && fresh();
                 QVector<monitored_window> next;
                 if (windows_ready) {
                     for (const auto &window : result.windows) {
@@ -322,17 +558,21 @@ public:
                 windows = std::move(next);
                 emit owner.updated();
             });
-        watcher->setFuture(QtConcurrent::run(&pool, [this, collect_windows, with_memory = memory, with_cpu = cpu] {
-            reading result;
-            result.timestamp_ms = QDateTime::currentMSecsSinceEpoch();
-            result.monotonic_ms = clock.elapsed();
-            result.sample = Heartbeat::sample_system(with_memory, with_cpu);
-            if (collect_windows && result.sample.available) {
-                result.windows = backend->monitor_windows();
-                result.windows.removeIf([](const auto &window) { return !manageable(window); });
-            }
-            return result;
-        }));
+        watcher->setFuture(
+            QtConcurrent::run(&pool, [this, collect_windows, with_memory = live && memory, with_cpu = live && cpu,
+                                      library = record ? history_library : QString{}] {
+                reading result;
+                result.timestamp_ms = QDateTime::currentMSecsSinceEpoch();
+                result.monotonic_ms = elapsed_ms();
+                result.sample = environment.sample_system(with_memory, with_cpu);
+                if (collect_windows && result.sample.available) {
+                    result.windows = backend->monitor_windows();
+                    verify_windows(result.windows, result.sample, environment);
+                }
+                if (!library.isEmpty())
+                    result.library_binding = ActivityHistory::library_binding(library);
+                return result;
+            }));
     }
 
     QVector<const monitored_window *> for_app(const application_load &app) const {
@@ -352,14 +592,21 @@ SystemMonitor &SystemMonitor::for_service(DesktopService &service) {
     return *new SystemMonitor(service, make_workspace_window_backend(QGuiApplication::platformName()));
 }
 
-SystemMonitor::SystemMonitor(DesktopService &service, std::unique_ptr<WorkspaceWindowBackend> backend)
-    : QObject(&service), state(std::make_unique<State>(*this, service, std::move(backend))) {
+SystemMonitor::SystemMonitor(DesktopService &service, std::unique_ptr<WorkspaceWindowBackend> backend,
+                             monitor_environment environment)
+    : QObject(&service), state(std::make_unique<State>(*this, service, std::move(backend), std::move(environment))) {
     connect(&state->timer, &QTimer::timeout, this, [this] { state->poll(); });
+    connect(&state->demand, &QTimer::timeout, this, [this] {
+        state->update_timer();
+        emit updated();
+    });
     connect(&service, &DesktopService::appearance_changed, this, [this] { state->sync_settings(); });
     connect(&service, &DesktopService::profile_state_changed, this, [this] {
+        state->sync_observations(false);
         if (state->service.restart_required())
             state->sync_settings();
     });
+    connect(&service, &DesktopService::catalog_changed, this, [this] { state->sync_observations(true); });
     connect(&service.workspace_runs(), &WorkspaceCoordinator::started, this,
             [this] { state->mark_launch("workspace"); });
     connect(&service, &DesktopService::operation_changed, this, [this](const operation_result &result) {
@@ -375,6 +622,7 @@ SystemMonitor::SystemMonitor(DesktopService &service, std::unique_ptr<WorkspaceW
             state->sync_settings();
         }
     });
+    state->sync_observations(true);
     state->sync_settings();
 }
 
@@ -382,6 +630,10 @@ SystemMonitor::~SystemMonitor() {
     if (state->action_pending) {
         state->action_pending->store(false);
         state->action_pending.reset();
+    }
+    if (state->confirmation) {
+        disconnect(state->confirmation, nullptr, this, nullptr);
+        state->confirmation->reject();
     }
     state->pool.waitForDone();
     if (state->panel) {
@@ -393,13 +645,13 @@ SystemMonitor::~SystemMonitor() {
 bool SystemMonitor::set_history_minutes(int minutes) {
     auto &service = state->service;
     if (service.restart_required() || service.profile_busy() || service.settings.property("profile_locked").toBool() ||
-        !state->buffer.set_retention(minutes))
+        !UsageHistory::valid_retention(minutes) ||
+        !profile_settings::apply_changes(service.settings, {{retention_key, minutes}}))
         return false;
-    service.settings.setValue(retention_key, minutes);
-    service.settings.sync();
+    state->buffer.set_retention(minutes);
     state->update_timer();
     emit updated();
-    return service.settings.status() == QSettings::NoError;
+    return true;
 }
 
 void SystemMonitor::set_observing(bool enabled) {
@@ -408,7 +660,9 @@ void SystemMonitor::set_observing(bool enabled) {
 }
 
 void SystemMonitor::refresh(bool include_windows) {
-    state->requested_until = state->clock.elapsed() + demand_ms;
+    // Drop an expired snapshot before extending the demand, even if its timeout is still queued.
+    state->update_demand();
+    state->requested_until = state->elapsed_ms() + demand_ms;
     if (include_windows)
         state->windows_until = state->requested_until;
     state->update_timer();
@@ -428,7 +682,7 @@ QJsonObject SystemMonitor::running(int offset, int limit, bool include_windows, 
     const auto count = ready ? current.apps.size() : 0;
     const auto first = std::clamp(qsizetype(offset), qsizetype(0), count);
     const auto last = qMin(count, first + qBound(0, limit, 100));
-    const auto show_windows = include_windows && ready && state->windows_ready;
+    const auto show_windows = include_windows && ready && state->live_windows();
     if (include_windows)
         result.insert("windows_ready", show_windows);
     for (qsizetype index = first; index < last; ++index) {
@@ -455,7 +709,7 @@ QJsonObject SystemMonitor::running(int offset, int limit, bool include_windows, 
 }
 
 QJsonObject SystemMonitor::window_preview(const QString &window_id) const {
-    if (!state->fresh() || !state->windows_ready)
+    if (!state->live_windows())
         return {};
     const auto entry = std::ranges::find(std::as_const(state->windows), window_id, &monitored_window::id);
     if (entry == state->windows.cend())
@@ -482,10 +736,17 @@ QJsonObject SystemMonitor::history(int offset, int limit, bool include_names) co
     return {{"history_minutes", state->buffer.retention()}, {"total", size}, {"offset", first}, {"samples", samples}};
 }
 
+bool SystemMonitor::cancel_action(const std::shared_ptr<std::atomic_bool> &authorized) {
+    if (!authorized || authorized != state->confirmation_owner || !state->confirmation)
+        return false;
+    state->confirmation->reject();
+    return true;
+}
+
 bool SystemMonitor::request_action(QString window_id, QString action, QWidget *parent,
                                    std::function<bool()> still_allowed, std::function<void(QJsonObject)> completed,
                                    std::shared_ptr<std::atomic_bool> authorized) {
-    if (!parent || !completed || !still_allowed || !still_allowed() || !state->fresh() || !state->windows_ready ||
+    if (!parent || !completed || !still_allowed || !still_allowed() || !state->live_windows() ||
         state->action_pending || state->service.profile_busy() ||
         (action != "activate" && action != "close" && action != "terminate"))
         return false;
@@ -504,6 +765,8 @@ bool SystemMonitor::request_action(QString window_id, QString action, QWidget *p
             return;
         current->store(false);
         state->action_pending.reset();
+        state->confirmation.clear();
+        state->confirmation_owner.reset();
         extra.insert("status", status);
         extra.insert("action", action);
         extra.insert("window_id", window_id);
@@ -511,7 +774,7 @@ bool SystemMonitor::request_action(QString window_id, QString action, QWidget *p
         completed(extra);
     };
     const auto allowed = [this, current, parent = QPointer<QWidget>(parent), still_allowed, window_id] {
-        return current->load() && parent && state->fresh() && !state->service.profile_busy() &&
+        return current->load() && parent && state->live_windows() && !state->service.profile_busy() &&
                std::ranges::find(state->windows, window_id, &monitored_window::id) != state->windows.cend() &&
                still_allowed();
     };
@@ -542,7 +805,7 @@ bool SystemMonitor::request_action(QString window_id, QString action, QWidget *p
                                             return same_workspace_window(target, value);
                                         })}};
                     if (action == "terminate") {
-                        const auto snapshot = Heartbeat::sample_system(false, false);
+                        const auto snapshot = state->environment.sample_system(false, false);
                         if (snapshot.available)
                             result.insert(
                                 "process_still_running", std::ranges::any_of(snapshot.processes, [&](const auto &item) {
@@ -556,7 +819,7 @@ bool SystemMonitor::request_action(QString window_id, QString action, QWidget *p
         });
         watcher->setFuture(QtConcurrent::run(
             &state->pool, [this, current, allowed, target, action, affected, authorized]() -> QString {
-                if (!current->load() || !manageable(target))
+                if (!current->load() || !manageable(target, state->environment))
                     return "stale";
                 const auto unchanged = [&] {
                     const auto visible = state->backend->monitor_windows();
@@ -599,8 +862,8 @@ bool SystemMonitor::request_action(QString window_id, QString action, QWidget *p
                     return "stale";
                 if (authorized && !authorized->load())
                     return "denied";
-                return Heartbeat::terminate_one(static_cast<quint32>(target.pid), target.process_birth,
-                                                target.executable)
+                return state->environment.terminate_one(static_cast<quint32>(target.pid), target.process_birth,
+                                                        target.executable)
                            ? "accepted"
                            : "failed";
             }));
@@ -624,9 +887,13 @@ bool SystemMonitor::request_action(QString window_id, QString action, QWidget *p
     prompt->button(QMessageBox::Cancel)->setText(message("Cancel"));
     prompt->setDefaultButton(QMessageBox::Cancel);
     prompt->setEscapeButton(QMessageBox::Cancel);
+    state->confirmation = prompt;
+    state->confirmation_owner = std::move(authorized);
     const auto answered = std::make_shared<bool>(false);
-    connect(prompt, &QDialog::finished, this, [dispatch, finish, answered](int choice) {
+    connect(prompt, &QDialog::finished, this, [this, dispatch, finish, answered](int choice) {
         *answered = true;
+        state->confirmation.clear();
+        state->confirmation_owner.reset();
         if (choice == QMessageBox::Yes)
             dispatch();
         else
@@ -640,6 +907,263 @@ bool SystemMonitor::request_action(QString window_id, QString action, QWidget *p
     return true;
 }
 
+class SystemMonitor::State::Observations final : public QWidget {
+    using mode = ActivityHistory::mode;
+    State &model;
+    QLabel *summary = ui_helpers::label({}, "caption");
+    QLabel *matches = ui_helpers::label({}, "muted");
+    QPushButton *toggle = ui_helpers::button({}, "primary");
+    QPushButton *pause = ui_helpers::button({});
+    QPushButton *clear = ui_helpers::button(message("Clear observations"), "quiet");
+    QPushButton *exclude = ui_helpers::button({});
+    QLineEdit *filter = new QLineEdit;
+    QTreeWidget *apps = new QTreeWidget;
+    QTreeWidget *periods = new QTreeWidget;
+    quint64 revision = 0;
+    quint64 catalog_revision = 0;
+
+    static QString instant(qint64 timestamp) {
+        return timestamp ? QDateTime::fromMSecsSinceEpoch(timestamp).toString("yyyy-MM-dd hh:mm:ss")
+                         : QStringLiteral("—");
+    }
+
+    static QString gap(qint64 milliseconds) {
+        if (milliseconds < 0)
+            return message("Clock changed");
+        const auto seconds = milliseconds / 1000;
+        return QString("%1:%2:%3")
+            .arg(seconds / 3600, 2, 10, QChar('0'))
+            .arg(seconds / 60 % 60, 2, 10, QChar('0'))
+            .arg(seconds % 60, 2, 10, QChar('0'));
+    }
+
+    QString selected() const {
+        return apps->currentItem() ? apps->currentItem()->data(0, Qt::UserRole).toString() : QString{};
+    }
+
+    void update_action() {
+        const auto path = selected();
+        exclude->setText(model.history && model.history->excluded(path) ? message("Include application")
+                                                                        : message("Exclude application"));
+        exclude->setEnabled(model.writable() && !model.history->failed() && !path.isEmpty());
+    }
+
+    void show_apps() {
+        if (!isVisible() || !model.history)
+            return;
+        const auto &history = *model.history;
+        revision = history.revision();
+        catalog_revision = model.catalog_revision;
+        const auto focused = selected();
+        const auto query = filter->text().trimmed();
+        const auto &catalog = model.history_catalog;
+        struct application {
+            QString path;
+            QString name;
+            ActivityHistory::counts total;
+        };
+        QVector<application> found;
+        for (auto it = catalog.cbegin(); it != catalog.cend(); ++it) {
+            const auto &shortcuts = it.value();
+            const auto match = std::ranges::find_if(shortcuts, [&](const shortcut &entry) {
+                return query.isEmpty() || entry.name.contains(query, Qt::CaseInsensitive) ||
+                       entry.path.contains(query, Qt::CaseInsensitive) || it.key().contains(query, Qt::CaseInsensitive);
+            });
+            if (match != shortcuts.cend())
+                found.append({it.key(), match->name, history.observed(it.key())});
+        }
+        // Keep the widget count bounded even on a large catalog. Filter all
+        // entries first so an exclusion can be made for any application.
+        const auto count = qMin<qsizetype>(found.size(), 200);
+        std::partial_sort(found.begin(), found.begin() + count, found.end(), [](const auto &a, const auto &b) {
+            if (a.total.last_start_ms != b.total.last_start_ms)
+                return a.total.last_start_ms > b.total.last_start_ms;
+            const auto order = a.name.compare(b.name, Qt::CaseInsensitive);
+            return order ? order < 0 : a.path < b.path;
+        });
+        const QSignalBlocker blocked(apps);
+        apps->clear();
+        for (qsizetype i = 0; i < count; ++i) {
+            const auto &app = found[i];
+            const auto starts = history.excluded(app.path) ? message("Excluded") : QString::number(app.total.starts);
+            auto *item = new QTreeWidgetItem(apps, {app.name, starts, instant(app.total.last_start_ms)});
+            item->setData(0, Qt::UserRole, app.path);
+            item->setToolTip(0, QDir::toNativeSeparators(app.path).toHtmlEscaped());
+            if (focused == app.path)
+                apps->setCurrentItem(item);
+        }
+        matches->setText(found.isEmpty()
+                             ? message("No matching library applications with a known executable.")
+                             : message("Showing %1 of %2 executables. Shortcuts to the same program share a count.")
+                                   .arg(count)
+                                   .arg(found.size()));
+        update_action();
+    }
+
+    void render() {
+        if (!isVisible())
+            return;
+        if (!model.history) {
+            setEnabled(false);
+            apps->clear();
+            periods->clear();
+            matches->clear();
+            summary->setText(message("Open a library to manage observations."));
+            return;
+        }
+        setEnabled(true);
+        const auto &history = *model.history;
+        const auto &spans = history.periods();
+        const bool available = model.writable() && !history.failed();
+        toggle->setEnabled(available);
+        toggle->setText(history.status() == mode::off ? message("Enable observations") : message("Turn off"));
+        pause->setVisible(history.status() != mode::off);
+        pause->setEnabled(available);
+        pause->setText(history.status() == mode::paused ? message("Resume") : message("Pause"));
+        clear->setEnabled(model.writable() && history.library_available() && !history.in_use() &&
+                          (history.failed() || !spans.isEmpty()));
+        const auto state =
+            history.in_use()
+                ? message("Another instance is using these observations. Reopen the library after it closes.")
+            : !history.library_available()
+                ? message("The library changed or is unavailable. Reopen it to manage observations.")
+            : history.failed()  ? message("Local observations are unavailable. Clear observations to reset.")
+            : !model.writable() ? message("Waiting for the profile.")
+            : history.status() == mode::off    ? message("Observations off")
+            : history.status() == mode::paused ? message("Observations paused")
+                                               : message("Observations on");
+        summary->setText(state + " · " +
+                         (spans.isEmpty() ? message("No readings yet.")
+                                          : message("Since %1 · Last reading %2")
+                                                .arg(instant(spans.front().begin_ms), instant(spans.back().end_ms))));
+        if (revision != history.revision() || catalog_revision != model.catalog_revision)
+            show_apps();
+        update_action();
+        const auto rows = qMin<qsizetype>(spans.size(), 100);
+        if (periods->topLevelItemCount() != rows)
+            periods->clear();
+        for (int i = 0; i < rows; ++i) {
+            const auto index = spans.size() - i - 1;
+            const auto &span = spans[index];
+            auto *item = periods->topLevelItem(i);
+            if (!item)
+                item = new QTreeWidgetItem(periods);
+            item->setText(0, instant(span.begin_ms));
+            item->setText(1, instant(span.end_ms));
+            item->setText(2, index ? gap(span.begin_ms - spans[index - 1].end_ms) : QStringLiteral("—"));
+        }
+    }
+
+    void changed(bool ok) {
+        ++model.history_generation;
+        if (!ok)
+            model.service.notify(message("Could not save local observations."));
+        model.update_timer();
+        emit model.owner.updated();
+    }
+
+    void showEvent(QShowEvent *event) override {
+        QWidget::showEvent(event);
+        model.showing_history = true;
+        model.index_observations();
+        render();
+        filter->setFocus();
+    }
+
+    void hideEvent(QHideEvent *event) override {
+        model.showing_history = false;
+        apps->clear();
+        periods->clear();
+        QWidget::hideEvent(event);
+    }
+
+public:
+    explicit Observations(State &state) : model(state) {
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->addWidget(ui_helpers::label(
+            message("Count new instances of library apps, including starts outside Fora.Deck. Already running apps and "
+                    "starts during gaps are skipped. The launch source is unknown."),
+            "caption"));
+        layout->addWidget(ui_helpers::label(message("Stored only on this device. No window titles, messages or command "
+                                                    "lines. Turning off keeps saved counts."),
+                                            "muted"));
+        summary->setObjectName("observation_summary");
+        layout->addWidget(summary);
+        toggle->setObjectName("observation_toggle");
+        pause->setObjectName("observation_pause");
+        clear->setObjectName("observation_clear");
+        exclude->setObjectName("observation_exclude");
+        ui_helpers::settings_actions(layout, {toggle, pause, clear});
+        filter->setObjectName("observation_filter");
+        filter->setPlaceholderText(message("Find a library app or executable"));
+        filter->setAccessibleName(filter->placeholderText());
+        filter->setClearButtonEnabled(true);
+        auto *search = new ui_helpers::AdaptiveToolbar;
+        search->addWidget(filter, 1);
+        search->addWidget(exclude);
+        layout->addLayout(search);
+        apps->setObjectName("observation_apps");
+        apps->setHeaderLabels({message("Application"), message("Observed starts"), message("Latest start seen")});
+        periods->setObjectName("observation_periods");
+        periods->setHeaderLabels({message("From"), message("To"), message("Gap before (h:mm:ss)")});
+        for (auto *tree : {apps, periods}) {
+            tree->setProperty("workspace_table", true);
+            tree->setRootIsDecorated(false);
+            tree->setUniformRowHeights(true);
+            tree->header()->setStretchLastSection(false);
+            tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+            tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+            tree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+        }
+        apps->setMinimumHeight(130);
+        periods->setMinimumHeight(90);
+        layout->addWidget(apps, 2);
+        layout->addWidget(matches);
+        layout->addWidget(ui_helpers::label(message("Observation periods · latest 100"), "caption"));
+        layout->addWidget(periods, 1);
+        connect(&model.owner, &SystemMonitor::updated, this, [this] { render(); });
+        connect(filter, &QLineEdit::textChanged, this, [this] { show_apps(); });
+        connect(apps, &QTreeWidget::itemSelectionChanged, this, [this] { update_action(); });
+        connect(toggle, &QPushButton::clicked, this, [this] {
+            if (model.writable())
+                changed(model.history->set_mode(model.history->status() == mode::off ? mode::recording : mode::off));
+        });
+        connect(pause, &QPushButton::clicked, this, [this] {
+            if (model.writable() && model.history->status() != mode::off)
+                changed(
+                    model.history->set_mode(model.history->status() == mode::paused ? mode::recording : mode::paused));
+        });
+        connect(clear, &QPushButton::clicked, this, [this] {
+            const auto current = model.history_generation;
+            if (model.writable() &&
+                ui_helpers::confirm(this, message("Clear observations"),
+                                    message("Clear observed starts and observation periods? Application exclusions and "
+                                            "the library open counter are kept."),
+                                    message("Clear")) &&
+                current == model.history_generation && model.writable())
+                changed(model.history->clear());
+        });
+        connect(exclude, &QPushButton::clicked, this, [this] {
+            if (!model.writable())
+                return;
+            const auto path = selected();
+            if (path.isEmpty())
+                return;
+            const auto current = model.history_generation;
+            const bool remove = !model.history->excluded(path);
+            if (remove && model.history->observed(path).starts &&
+                !ui_helpers::confirm(
+                    this, message("Exclude application"),
+                    message("Stop observing %1 and clear its observed starts?").arg(apps->currentItem()->text(0)),
+                    message("Exclude")))
+                return;
+            if (current == model.history_generation && model.writable() && model.history_catalog.contains(path))
+                changed(model.history->set_excluded(path, remove));
+        });
+    }
+};
+
 class SystemMonitor::State::Panel final : public QWidget {
     State &model;
     UsageCharts *charts = new UsageCharts(UsageCharts::scope::system);
@@ -650,26 +1174,91 @@ class SystemMonitor::State::Panel final : public QWidget {
     QTimer icon_update;
     QLabel *when = ui_helpers::label({}, "muted");
     QComboBox *retention = new QComboBox;
+    QPushButton *observations = ui_helpers::button(message("Observed starts"));
     QSlider *timeline = new QSlider(Qt::Horizontal);
     QPushButton *peak = ui_helpers::button(message("Peak"));
     QPushButton *launch = ui_helpers::button(message("Last launch"));
     QPushButton *live = ui_helpers::button(message("Live"));
+    SelectionButton *library = new SelectionButton(QCoreApplication::translate("Fora.Deck", "Applications"));
+    SelectionButton *processes = new SelectionButton(message("All processes"));
     QLineEdit *filter = new QLineEdit;
     QPushButton *cpu = ui_helpers::button(message("CPU"));
     QPushButton *memory = ui_helpers::button(message("Memory"));
+    LibraryFilter running;
+    RunningList *applications = new RunningList;
+    QWidget *application_actions = new QWidget;
+    QLabel *count = ui_helpers::label({}, "muted");
     QTreeWidget *table = new QTreeWidget;
     QPushButton *activate = ui_helpers::button(message("Switch to"), "primary");
     QPushButton *close_window = ui_helpers::button(message("Close window"));
     QPushButton *terminate = ui_helpers::button(message("Force quit"), "quiet");
     qint64 selected_time = 0;
     bool sort_cpu = true;
+    bool all_processes = false;
+
+    void show_applications(bool visible) {
+        if (model.showing_applications == visible)
+            return;
+        model.showing_applications = visible;
+        emit model.owner.applications_changed();
+    }
+
+    void select_application() {
+        if (!model.showing_applications)
+            return;
+        const auto *selected = applications->selectedItems().value(0);
+        const auto id = selected ? selected->data(0, LibraryModel::id_role).toLongLong() : 0;
+        model.service.select_applications(id ? QVector<qint64>{id} : QVector<qint64>{});
+        model.service.select(id);
+    }
+
+    void render_applications() {
+        if (running.text() != filter->text())
+            running.set_query(filter->text());
+        const auto &source = model.service.model;
+        QVector<int> rows;
+        rows.reserve(running.rowCount());
+        for (int i = 0; i < running.rowCount(); ++i)
+            rows.append(running.mapToSource(running.index(i, 0)).row());
+        if (model.cpu || model.memory)
+            std::ranges::stable_sort(rows, [&](int left, int right) {
+                const auto &a = source.at(left);
+                const auto &b = source.at(right);
+                return sort_cpu ? a.cpu_percent > b.cpu_percent : a.memory_bytes > b.memory_bytes;
+            });
+        const auto scroll = applications->verticalScrollBar()->value();
+        const QSignalBlocker block(applications);
+        applications->setUpdatesEnabled(false);
+        applications->show_metrics(model.cpu, model.memory);
+        QTreeWidgetItem *selected = nullptr;
+        int index = 0;
+        for (const int row : std::as_const(rows)) {
+            const auto &record = source.at(row);
+            auto *entry = applications->topLevelItem(index);
+            if (!entry || entry->data(0, LibraryModel::id_role).toLongLong() != record.id) {
+                if (entry)
+                    delete applications->takeTopLevelItem(index);
+                entry = new RunningItem(source, record.id);
+                applications->insertTopLevelItem(index, entry);
+            }
+            if (record.id == model.service.selection())
+                selected = entry;
+            ++index;
+        }
+        while (applications->topLevelItemCount() > index)
+            delete applications->takeTopLevelItem(applications->topLevelItemCount() - 1);
+        const auto target = selected ? selected : applications->topLevelItem(0);
+        if (target && (target != applications->currentItem() || !target->isSelected()))
+            applications->setCurrentItem(target);
+        applications->verticalScrollBar()->setValue(scroll);
+        applications->setUpdatesEnabled(true);
+        select_application();
+    }
 
     void index_catalog() {
         catalog.clear();
         for (const auto &record : model.service.model.applications()) {
-            const auto path = Application::target_kind(record) == "desktop" && !record.executable_path.isEmpty()
-                                  ? record.executable_path
-                                  : Application::process_path(record);
+            const auto path = monitored_path(record);
             if (path.isEmpty())
                 continue;
             const auto key = qHash(normalized_path(path));
@@ -707,20 +1296,27 @@ class SystemMonitor::State::Panel final : public QWidget {
 
     void showEvent(QShowEvent *event) override {
         QWidget::showEvent(event);
-        model.viewing = true;
+        model.viewing = !observations->isChecked();
         index_catalog();
         model.update_timer();
         render();
-        filter->setFocus();
+        if (model.viewing)
+            filter->setFocus();
+    }
+
+    void clear_readings() {
+        show_applications(false);
+        table->clear();
+        applications->clear();
+        selected_time = 0;
+        if (!model.buffer.retention())
+            visuals.clear();
     }
 
     void hideEvent(QHideEvent *event) override {
         model.viewing = false;
+        clear_readings();
         model.update_timer();
-        table->clear();
-        selected_time = 0;
-        if (!model.buffer.retention())
-            visuals.clear();
         QWidget::hideEvent(event);
     }
 
@@ -731,8 +1327,9 @@ class SystemMonitor::State::Panel final : public QWidget {
 
     QString selected_window() const {
         const auto *selected = table->currentItem();
-        return selected && selected->parent() && selected->isSelected() ? selected->data(0, Qt::UserRole).toString()
-                                                                        : QString{};
+        return model.viewing && !model.showing_applications && selected && selected->parent() && selected->isSelected()
+                   ? selected->data(0, Qt::UserRole).toString()
+                   : QString{};
     }
 
     void update_actions() {
@@ -820,6 +1417,20 @@ class SystemMonitor::State::Panel final : public QWidget {
         memory->setChecked(!sort_cpu);
         const auto known = selected_time ? sample->available : model.fresh();
         const auto inspect_windows = !selected_time && known && model.windows_ready;
+        const bool has_running = std::ranges::any_of(model.service.model.applications(), &app_record::running);
+        const bool show_library = has_running && !all_processes && !selected_time;
+        library->setEnabled(has_running && !selected_time);
+        library->setChecked(show_library);
+        processes->setChecked(!show_library);
+        applications->setVisible(show_library);
+        application_actions->setVisible(show_library);
+        table->setVisible(!show_library);
+        for (auto *button : {activate, close_window, terminate})
+            button->setVisible(!show_library);
+        filter->setPlaceholderText(show_library ? message("Find a running app or tag")
+                                                : message("Find an app, process or window"));
+        filter->setAccessibleName(filter->placeholderText());
+        show_applications(show_library);
         charts->set_system(model.buffer, selected_time, model.fresh(), model.cpu, model.memory);
         QStringList details;
         if (!known)
@@ -836,11 +1447,17 @@ class SystemMonitor::State::Panel final : public QWidget {
             if (sample->launches.contains("application"))
                 details << message("App launch requested");
         }
-        if (!selected_time && known)
+        if (!selected_time && known && !show_library)
             details << (model.windows.isEmpty() ? message("No controllable windows on this desktop")
                                                 : message("Expand an app to select a window"));
         when->setText(details.join(QStringLiteral("  ·  ")));
 
+        if (show_library) {
+            table->clear();
+            render_applications();
+            count->setText(QString::number(applications->topLevelItemCount()));
+            return;
+        }
         const auto previous = table->currentItem() ? table->currentItem()->data(0, Qt::UserRole).toString() : QString{};
         QSet<QString> expanded;
         for (int i = 0; i < table->topLevelItemCount(); ++i)
@@ -924,18 +1541,20 @@ class SystemMonitor::State::Panel final : public QWidget {
             table->setCurrentItem(selected);
         table->verticalScrollBar()->setValue(scroll);
         table->setUpdatesEnabled(true);
+        count->setText(QString::number(table->topLevelItemCount()));
         update_actions();
         load_visuals();
     }
 
 public:
-    Panel(State &state, QWidget *parent) : QWidget(parent), model(state) {
+    Panel(State &state, QWidget *parent, const ui_context *context) : QWidget(parent), model(state) {
         setObjectName("system_monitor");
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(8);
         auto *header = new ui_helpers::AdaptiveToolbar;
-        header->addWidget(ui_helpers::label(message("System activity"), "heading"), 1);
+        header->addWidget(ui_helpers::label(message("Running"), "heading"));
+        header->addWidget(count, 1);
         retention->setObjectName("monitor_history");
         retention->setAccessibleName(message("History in memory"));
         retention->setToolTip(retention->accessibleName());
@@ -943,8 +1562,34 @@ public:
         for (int minutes : {5, 15, 60})
             retention->addItem(message("History · %1 min").arg(minutes), minutes);
         header->addWidget(retention);
+        observations->setObjectName("monitor_observations");
+        observations->setCheckable(true);
+        header->addWidget(observations);
         layout->addLayout(header);
+        auto *pages = new QStackedWidget;
+        auto *readings = new QWidget;
+        pages->addWidget(readings);
+        pages->addWidget(new Observations(model));
+        layout->addWidget(pages, 1);
+        layout = new QVBoxLayout(readings);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(8);
         layout->addWidget(charts);
+        connect(observations, &QPushButton::toggled, this, [this, pages](bool show) {
+            model.viewing = isVisible() && !show;
+            if (show)
+                clear_readings();
+            retention->setVisible(!show);
+            count->setVisible(!show);
+            observations->setText(show ? message("Back to live readings") : message("Observed starts"));
+            pages->setCurrentIndex(show ? 1 : 0);
+            model.update_timer();
+            if (!show) {
+                index_catalog();
+                render();
+                filter->setFocus();
+            }
+        });
         layout->addWidget(when);
         auto *playback = new ui_helpers::AdaptiveToolbar;
         timeline->setAccessibleName(message("Time of sample"));
@@ -955,17 +1600,73 @@ public:
         playback->addWidget(live);
         layout->addLayout(playback);
 
-        auto *search = new QHBoxLayout;
+        auto *search = new ui_helpers::AdaptiveToolbar;
+        library->setObjectName("monitor_library");
+        processes->setObjectName("monitor_processes");
+        search->addWidget(library);
+        search->addWidget(processes);
+        connect(library, &QPushButton::clicked, this, [this] {
+            all_processes = false;
+            render();
+        });
+        connect(processes, &QPushButton::clicked, this, [this] {
+            all_processes = true;
+            render();
+        });
         filter->setObjectName("monitor_filter");
         filter->setClearButtonEnabled(true);
-        filter->setPlaceholderText(message("Find an app, process or window"));
-        filter->setAccessibleName(filter->placeholderText());
         search->addWidget(filter, 1);
         for (auto *sort : {cpu, memory}) {
             sort->setCheckable(true);
             search->addWidget(sort);
         }
         layout->addLayout(search);
+        running.set_section("running");
+        running.setSourceModel(&state.service.model);
+        applications->setObjectName("monitor_applications");
+        applications->setAccessibleName(library->text());
+        applications->setHeaderLabels({message("Application"), QCoreApplication::translate("Fora.Deck", "Tags"),
+                                       message("CPU"), message("Memory")});
+        setup_application_rows(*applications, &state.service);
+        applications->setMinimumHeight(132);
+        applications->header()->setStretchLastSection(false);
+        applications->header()->setSectionResizeMode(QHeaderView::Fixed);
+        applications->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+        for (const int column : {2, 3})
+            applications->headerItem()->setTextAlignment(column, Qt::AlignRight | Qt::AlignVCenter);
+        applications->header()->setSectionsClickable(true);
+        connect(applications->header(), &QHeaderView::sectionClicked, this, [this](int column) {
+            if (column == 2 || column == 3) {
+                sort_cpu = column == 2;
+                render();
+            }
+        });
+        connect(applications, &QTreeWidget::itemSelectionChanged, this, [this] { select_application(); });
+        if (context) {
+            auto *tools = new ui_helpers::AdaptiveToolbar;
+            tools->setContentsMargins(0, 0, 0, 0);
+            application_actions->setLayout(tools);
+            auto *switch_to = ui_helpers::action_button(context->actions.value("launch"));
+            switch_to->setProperty("primary", true);
+            tools->addWidget(switch_to);
+            tools->addWidget(ui_helpers::action_button(context->actions.value("details")));
+            tools->addWidget(ui_helpers::action_button(context->actions.value("terminate"), true));
+            connect(applications, &QTreeWidget::itemDoubleClicked, this, [this, context](QTreeWidgetItem *item) {
+                if (model.showing_applications && item == applications->currentItem())
+                    context->actions.value("launch")->trigger();
+            });
+            applications->setContextMenuPolicy(Qt::CustomContextMenu);
+            connect(applications, &QWidget::customContextMenuRequested, this, [this, context](const QPoint &point) {
+                auto *item = applications->itemAt(point);
+                if (!item || !model.showing_applications)
+                    return;
+                applications->setCurrentItem(item);
+                std::unique_ptr<QWidget> popup(context->registry->create("application_menu", *context, applications));
+                if (auto *menu = qobject_cast<QMenu *>(popup.get()))
+                    menu->exec(applications->viewport()->mapToGlobal(point));
+            });
+        }
+        layout->addWidget(applications, 1);
         table->setObjectName("monitor_table");
         table->setProperty("workspace_table", true);
         table->setColumnCount(3);
@@ -980,6 +1681,7 @@ public:
         layout->addWidget(table, 1);
         layout->addWidget(
             ui_helpers::label(message("— means unavailable. Shared memory may be counted more than once."), "muted"));
+        layout->addWidget(application_actions);
         ui_helpers::settings_actions(layout, {activate, close_window, terminate});
         const auto scale_icons = [this] {
             const auto size = appearance::scaled(model.service.settings, 22);
@@ -998,10 +1700,18 @@ public:
                 render();
             }
         });
+        connect(&model.service.model, &LibraryModel::dataChanged, this,
+                [this](const QModelIndex &, const QModelIndex &, const QList<int> &roles) {
+                    if (!all_processes && !selected_time &&
+                        (roles.isEmpty() || roles.contains(LibraryModel::running_role)))
+                        render();
+                });
         icon_update.setSingleShot(true);
         icon_update.setInterval(80);
         connect(&model.service.model, &LibraryModel::icon_ready, this, [this] {
-            if (model.viewing && !icon_update.isActive())
+            if (model.showing_applications)
+                applications->viewport()->update();
+            else if (model.viewing && !icon_update.isActive())
                 icon_update.start();
         });
         connect(&icon_update, &QTimer::timeout, this, [this] { render(); });
@@ -1071,19 +1781,34 @@ public:
     }
 };
 
-QWidget *SystemMonitor::create_page(QWidget *parent) {
+QLineEdit *SystemMonitor::visible_filter() const {
+    if (!state->panel || !state->panel->isVisible())
+        return nullptr;
+    auto *filter =
+        state->panel->findChild<QLineEdit *>(state->showing_history ? "observation_filter" : "monitor_filter");
+    return filter && filter->isVisible() ? filter : nullptr;
+}
+
+bool SystemMonitor::showing_applications() const {
+    return state->showing_applications;
+}
+
+QWidget *SystemMonitor::create_page(QWidget *parent, const ui_context *context) {
     if (state->panel)
         return state->panel;
-    auto *contents = new State::Panel(*state, parent);
+    auto *contents = new State::Panel(*state, parent, context);
     auto *page = ui_helpers::scroll(contents);
-    contents->setAutoFillBackground(false);
-    page->viewport()->setAutoFillBackground(false);
     page->setParent(parent);
-    page->setFocusProxy(contents->findChild<QLineEdit *>("monitor_filter"));
+    page->setFocusPolicy(Qt::NoFocus);
+    connect(qApp, &QApplication::focusChanged, page, [page, contents](QWidget *, QWidget *current) {
+        if (current && current->isVisible() && contents->isAncestorOf(current))
+            page->ensureWidgetVisible(current, 4, 4);
+    });
     state->panel = page;
     connect(page, &QObject::destroyed, this, [this] {
         state->panel.clear();
         state->viewing = false;
+        state->showing_applications = false;
         state->update_timer();
     });
     if (auto *presentation = state->service.findChild<PluginPresentation *>())

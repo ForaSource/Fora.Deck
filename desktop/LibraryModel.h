@@ -31,8 +31,13 @@ private:
     QVector<QCollatorSortKey> name_sort_keys;
     QVector<QCollatorSortKey> tag_sort_keys;
 #endif
-    mutable QCache<QString, QIcon> icons{256};
+    struct cached_icon {
+        QIcon icon;
+        bool retry;
+    };
+    mutable QCache<QString, cached_icon> icons{16 * 1024 * 1024};
     mutable QSet<QString> pending_icons;
+    QSet<QString> invalidated_icons;
     QThreadPool icon_pool;
     QTimer thumbnail_update;
     mutable bool waiting_application_icons = false;
@@ -41,7 +46,8 @@ private:
     QIcon fallback_icon(const QString &kind) const;
     QIcon application_icon(const app_record &record, const QString &key, const QString &kind) const;
     void request_icon(const app_record &record, const QString &key) const;
-    void store_icon(const QString &key, const QImage &image);
+    void invalidate_icon_failure(const QString &key);
+    void store_icon(const QString &key, const QImage &image, bool retry);
 
 public:
     enum role {
@@ -65,7 +71,7 @@ public:
     void set_process_display(bool memory, bool cpu);
     QString process_usage(const app_record &record) const;
     QIcon application_icon(const app_record &record) const;
-    QIcon file_icon(const QString &path, qint64 modified, qint64 size) const;
+    QIcon file_icon(const QString &path, qint64 modified, qint64 size, qint64 revision = 0) const;
     void retry_file_icons();
     void refresh_fallback_icons();
     int row_for_id(qint64 id) const { return rows_by_id.value(id, -1); }

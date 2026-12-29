@@ -1,13 +1,13 @@
 #include <algorithm>
 #include <QCryptographicHash>
-#include <QFileInfo>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSettings>
-#include <QSysInfo>
 
 #include "AssistantTools.h"
+#include "CatalogTypes.h"
 #include "PluginProtocol.h"
+#include "ProfileSettings.h"
 #include "WorkspaceTypes.h"
 
 namespace foradeck::ai {
@@ -28,9 +28,8 @@ QJsonObject schema(const QStringList &arguments) {
         if (key == "draft" || key == "patch" || key == "values") {
             type = {{"type", "object"}};
         } else if (key == "arguments" || key == "ids" || key == "tags" || key == "fields") {
-            type = {{"type", "array"},
-                    {"items", QJsonObject{{"type", "string"}}},
-                    {"maxItems", key == "arguments" ? 256 : 100}};
+            const auto maximum = key == "ids" ? catalog_limits::applications : key == "arguments" ? 256 : 100;
+            type = {{"type", "array"}, {"items", QJsonObject{{"type", "string"}}}, {"maxItems", maximum}};
         } else if (key == "offset" || key == "limit") {
             type = {
                 {"type", "integer"}, {"minimum", key == "limit" ? 1 : 0}, {"maximum", key == "limit" ? 100 : 1000000}};
@@ -136,7 +135,7 @@ QList<tool> registry() {
     add("scenario_status", "Check current scenario activity and step states.", {"reports"}, {});
     add("login_workspace", "Review automatic workspace playback at sign-in. enabled=false revokes it.",
         {"automation.login", "workspaces.run"}, {"id", "enabled"}, true, true);
-    add("get_system_usage", "Current system CPU percent and physical memory in bytes.", {"usage"}, {});
+    add("get_system_usage", "Current system CPU percent, physical memory in bytes and process count.", {"usage"}, {});
     add("get_running_apps", "Grouped running applications and optional window identifiers.", {"usage", "processes"},
         {"offset?", "limit?", "windows?", "titles?"});
     add("get_usage_history", "Recent in-memory samples, newest first. Gaps are unknown.", {"usage", "history"},
@@ -176,7 +175,7 @@ QList<tool> registry() {
 }
 
 QString profile_identity(const QSettings &settings) {
-    return digest(QSysInfo::machineUniqueId() + '\0' + QFileInfo(settings.fileName()).absoluteFilePath().toUtf8());
+    return profile_settings::profile_identity(settings);
 }
 
 QString model_key(const QString &provider, const QString &model) {
@@ -185,13 +184,15 @@ QString model_key(const QString &provider, const QString &model) {
 
 policy permissions(const QSettings &settings, const channel origin) {
     policy access;
-    if (!settings.value("ai/enabled", false).toBool() ||
+    if (settings.property(disable_pending).toBool() || !settings.value("ai/enabled", false).toBool() ||
         settings.value("ai/binding").toString() != profile_identity(settings))
         return access;
     const auto external = origin == channel::mcp;
     access.enabled = settings.value(external ? "ai/mcp" : "ai/cloud", false).toBool();
     const auto list = settings.value(external ? "ai/mcp_grants" : "ai/cloud_grants").toStringList();
     access.grants = QSet<QString>(list.cbegin(), list.cend());
+    if (!external)
+        access.grants.remove("scenarios.edit");
     access.automatic = settings.value("ai/automatic", false).toBool();
     // Only the configured provider and model are authoritative. MCP clientInfo is self-reported.
     if (!external) {
@@ -225,8 +226,13 @@ bool valid_identifier(const QString &value) {
 }
 
 bool contains_secret(const QString &text) {
+    // A closing JSON quote is not a value separator. Keep explicit assignments and command-line
+    // switches sensitive even when their value happens to be the name of a password tool.
     static const QRegularExpression secret(
-        R"((?:\b(?:sk-[a-zA-Z0-9_-]{10,}|gh[pousr]_[a-zA-Z0-9_]{12,}|github_pat_\w+)|(?:api[_-]?key|password|passwd|secret|access[_-]?token|token|authorization)[\s"'=:]+[^\s&,]+|https?://[^/\s@]+@))",
+        R"(\b(?:sk-[a-zA-Z0-9_-]{10,}|gh[pousr]_[a-zA-Z0-9_]{12,}|github_pat_\w+)|https?://[^/\s@]+@|)"
+        R"((?:api[_-]?key|passwd|secret|access[_-]?token|token|authorization|[-/]password|)"
+        R"(password(?![ \t]+(?:manager|safe|vault|generator)(?=[\s"'),.]|\z)))"
+        R"()(?:["']?\s*[:=]\s*|\s+)["']?[^\s"'&,]+)",
         QRegularExpression::CaseInsensitiveOption);
     return secret.match(text).hasMatch();
 }

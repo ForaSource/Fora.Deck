@@ -21,7 +21,7 @@ Do not enable telemetry, automatic login runs or paid model calls for this study
 | 2 | Run the same task from the main window with one app already open. | Reuse, unexpected duplicates, placement, wait and correction time. |
 | 3 | Repeat from quick search with `@`, first with a cold test browser and then with it open. | Compare visible windows and confirmed addresses with the run report. Record any uncertainty. |
 | 4 | Delay readiness, cancel, then try a failure. Recover just the affected part where supported. | Whether the dependent page was requested, whether the report explained the wait, and any corrections. |
-| 5 | Reposition a window and try a controlled load spike. Compare [System activity](monitoring.md) and the usual system monitor on the same task. | Time to identify the consumer. Compare the run report with the participant's explanation and, if already available, an optional synthetic AI example. |
+| 5 | Reposition a window and try a controlled load spike. Compare [Running](monitoring.md) and the usual system monitor on the same task. | Time to identify the consumer. Compare the run report with the participant's explanation and, if already available, an optional synthetic AI example. |
 | 6–7 | Give no reminders to use Fora.Deck. Log voluntary repeats across the whole week, separately from assigned runs. | Whether the need recurred, what they chose, why, and any reason to disable an existing automatic rule. |
 
 **Stop immediately** after an early dependent request, an unwanted launch, move or termination, lost work,

@@ -19,10 +19,16 @@ Startup resolves the installed profile directory from the same platform path as 
 | [`Application`](../src/Application.h) | Target resolution, discovery, launch identities, launch modes and platform-specific application behavior. |
 | [`Heartbeat`](../src/Heartbeat.h), [`WindowManager`](../src/WindowManager.h) | Process identity/monitoring and native window operations. |
 | [`FileManager`](../src/FileManager.h) | File indexing and queries, saved files, file favorites/tags and asynchronous file work. |
+| [`FileWatch`](../src/FileWatch.h), [`FileCollection`](../src/FileCollection.h) | Bounded local change detection and predicates for saved file searches. |
+| [`DocumentReview`](../src/DocumentReview.h), [`PhotoAlbums`](../src/PhotoAlbums.h) | Local document evidence, reporting periods, related references, date sources and album candidates. |
+| [`Archive`](../src/Archive.h), [`ArchiveStorage`](../src/ArchiveStorage.h) | Folder comparison, drive identity, checked writes, portable manifests, verification and recovery. |
+| [`StorageSurvey`](../src/StorageSurvey.h), [`StorageCleanup`](../src/StorageCleanup.h) | Allocation measurements, opt-in history, protected paths and confirmed recycling. |
+| [`ActivityHistory`](../src/ActivityHistory.h) | Optional local process observations with exclusions and coverage gaps. |
+| [`AttachmentSet`](../desktop/attachments.h), [`AttachmentExport`](../src/AttachmentExport.h) | Session selection, private clipboard PNGs and verified exports. |
 | [`ProfileSchema`](../src/ProfileSchema.h), [`ProfileBackup`](../src/ProfileBackup.h), [`ProfileSettings`](../src/ProfileSettings.h) | Schema validation/migration and profile backup, recovery and settings handling. |
 | [`SearchQuery`](../src/SearchQuery.h), [`LaunchIdentity`](../src/LaunchIdentity.h), [`LaunchArguments`](../src/LaunchArguments.h) | Shared search matching and launch identity/argument rules. |
 | [`DesktopService`](../desktop/DesktopService.h) | Qt-facing coordination, operation state, settings, selection, scenarios and signals consumed by the UI. |
-| [`WorkspaceCoordinator`](../desktop/WorkspaceCoordinator.h) | Preflight, confirmation, serial execution, and cancellation. A dedicated executor queries the native window backend and verifies placement. |
+| [`WorkspaceCoordinator`](../desktop/WorkspaceCoordinator.h) | Preflight, serial execution, readiness checks and cancellation. A dedicated executor queries the native window backend and verifies placement. |
 | [Recording and playback](../desktop/workspace_automation.h) | Workspace dependencies, explicit local consent, session startup and access to [native controls](../desktop/workspace_action.h). |
 | [`SystemMonitor`](../desktop/system_monitor.h) | Presents whole-system samples from Heartbeat, handles time-limited history and verifies window targets. |
 | [`AiService`](../desktop/ai_service.h) | Routes connected requests through the [tool registry](../src/AssistantTools.cpp), desktop operations and existing catalog transactions. |
@@ -88,6 +94,36 @@ without republishing the visible query. Saved-file state and file favorites/tags
 through `DesktopService`; queries receive metadata snapshots and apply tag/favorite filters before limiting results. Shared types and
 limits live in [`CatalogTypes.h`](../src/CatalogTypes.h) and
 [`OperationTypes.h`](../src/OperationTypes.h).
+
+For [smart search](usage.md#smart-search), `FileManager` takes the roots, depths and volume identities
+from the active file index or restricts content analysis to a smaller local selection.
+On restart it checks cached paths in a background worker. [ContentIndex](../src/ContentIndex.cpp) stores versioned, normalized
+visual vectors and a local SQLite FTS5 index of document text in a separate database. It joins those
+records to the current file index at query time. Document extraction and visual indexing run outside
+the filename and text-query queues. PDFium reads local PDF bytes, miniz reads selected Office and EPUB
+parts in memory, and an optional FFmpeg process supplies sampled frames and timestamps.
+[ContentOcr](../src/ContentOcr.cpp) reads bounded local images. [ContentSpeech](../src/ContentSpeech.cpp)
+feeds overlapping audio blocks to an external local recognizer. These opt-in sources use the same
+FTS index as documents and can be removed without recomputing image vectors.
+[ContentModels](../src/ContentModels.cpp) checks pinned downloads and [ContentWorker](../src/ContentWorker.cpp)
+loads the CPU runtime on demand. The desktop requests visual results explicitly. Other callers of
+`FileManager::search` retain name-only behavior by default.
+
+[File watching](file-search.md#how-updates-work) supplements scheduled scans for selected folders.
+Changes are checked against the active scope and volume before publication. A file revision travels
+with the result so [previews](../desktop/search_preview.cpp), copying and drag operations can recheck
+the current object. In quick search the synchronous application selection remains usable while
+the file query runs. A query generation prevents obsolete completions from replacing newer results.
+
+Smart folders use the existing saved-filter records. A dependent `file_collection` row holds validated
+options, including excluded paths. The index applies those restrictions before the result limit.
+Loading a rule never expands search access. Content grants, observations, storage measurements and
+archive settings stay outside [profile backups](profile.md#complete-backups).
+
+File search, process history, disk measurement and archive operations have independent access controls.
+[Portable folder backups](archives.md#make-a-portable-backup-or-transfer) use a description beside ordinary files.
+The description carries relative paths and checksums so verification and recovery work without a catalog.
+A saved comparison or matched file name alone cannot authorize an overwrite, cleanup or verification result.
 
 ## UI extension boundary
 

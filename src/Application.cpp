@@ -262,6 +262,23 @@ bool Application::definitely_removed(const app_record &record, const QStringList
     return !removal_reason(record, known_volume_roots, verified_locations).isEmpty();
 }
 
+QString Application::current_steam_manifest(const app_record &record) {
+    if (target_kind(record) != "steam" || !QFileInfo(record.installation_directory).isAbsolute())
+        return {};
+    const auto common = QFileInfo(QDir::cleanPath(record.installation_directory)).absolutePath();
+    const auto steamapps = QFileInfo(common).absolutePath();
+    if (QFileInfo(common).fileName().compare("common", path_case_sensitivity) ||
+        QFileInfo(steamapps).fileName().compare("steamapps", path_case_sensitivity))
+        return {};
+    const auto expected = normalized_path(QDir(steamapps).filePath("appmanifest_" + record.path + ".acf"));
+    if (normalized_path(record.discovery_source) == expected)
+        return record.discovery_source;
+    for (const auto &source : record.discovery_sources)
+        if (normalized_path(source) == expected)
+            return source;
+    return {};
+}
+
 QString Application::removal_reason(const app_record &record, const QStringList &known_volume_roots,
                                     const QVariantMap &verified_locations) {
     // Shell activation failures and a missing desktop shortcut alone do not prove an uninstall.
@@ -318,8 +335,8 @@ QString Application::removal_reason(const app_record &record, const QStringList 
         return readable_parent;
     };
     if (kind == "steam") {
-        const auto source = record.discovery_source;
-        if (QFileInfo(source).fileName() == "appmanifest_" + record.path + ".acf" && absent_on_local_volume(source) &&
+        const auto source = current_steam_manifest(record);
+        if (!source.isEmpty() && absent_on_local_volume(source) &&
             absent_on_local_volume(record.installation_directory))
             return QCoreApplication::translate(
                        "Fora.Deck",
@@ -591,25 +608,29 @@ QHash<QString, QVector<steam_node>> steam_appinfo(const QString &path, const QSe
             keys.append(table.string());
         }
     }
+    // Neither field of an entry header may borrow bytes from the string table.
+    const auto entries = QByteArrayView(data).first(entries_end);
+    SteamBinaryReader records(entries, nullptr, cancelled);
+    records.skip(reader.offset());
     QHash<QString, QVector<steam_node>> result;
-    while (reader.offset() < entries_end) {
+    while (records.offset() < entries_end) {
         if (cancelled.load())
             throw DiscoveryCancelled();
-        const auto app_id = reader.number<quint32>();
+        const auto app_id = records.number<quint32>();
         if (app_id == 0)
             return result;
-        const auto size = reader.number<quint32>();
+        const auto size = records.number<quint32>();
         const qsizetype header_size = magic >= 0x07564428U ? 60 : 40;
-        if (size < header_size || size > static_cast<quint64>(entries_end - reader.offset()))
+        if (size < header_size || size > entries_end - records.offset())
             throw std::invalid_argument(
                 QCoreApplication::translate("Fora.Deck", "Invalid Steam appinfo entry size").toStdString());
         const auto id = QString::number(app_id);
         if (app_ids.contains(id)) {
-            SteamBinaryReader entry(QByteArrayView(data).sliced(reader.offset() + header_size, size - header_size),
+            SteamBinaryReader entry(entries.sliced(records.offset() + header_size, size - header_size),
                                     magic == 0x07564429U ? &keys : nullptr, cancelled);
             result.insert(id, entry.object());
         }
-        reader.skip(size);
+        records.skip(size);
     }
     throw std::invalid_argument(
         QCoreApplication::translate("Fora.Deck", "Steam appinfo cache has no footer").toStdString());
@@ -684,24 +705,22 @@ void steam_apply_metadata(app_record &record, const QVector<steam_node> &tree, c
         }
     }
 }
-} // namespace
-
-QVector<app_record> Application::discover_steam(QVector<discovery_issue> &issues, const std::atomic_bool &cancelled,
-                                                const std::function<void(const discovery_progress &)> &progress) {
+QStringList steam_roots() {
     QStringList roots;
 #ifdef Q_OS_WIN
-    roots = windows_steam_roots();
+    roots = Application::windows_steam_roots();
 #else
     for (const auto &suffix : {"/.steam/steam", "/.local/share/Steam", "/.steam/root",
                                "/.var/app/com.valvesoftware.Steam/.local/share/Steam"})
         roots.append(QDir::homePath() + suffix);
 #endif
-    return discover_steam(roots, issues, cancelled, progress);
+    return roots;
 }
 
-QVector<app_record> Application::discover_steam(const QStringList &roots, QVector<discovery_issue> &issues,
-                                                const std::atomic_bool &cancelled,
-                                                const std::function<void(const discovery_progress &)> &progress) {
+QVector<app_record> discover_steam_records(const QStringList &roots, QVector<discovery_issue> &issues,
+                                           const std::atomic_bool &cancelled,
+                                           const std::function<void(const discovery_progress &)> &progress,
+                                           const QString &requested_id) {
     QStringList libraries;
     QSet<QString> library_keys;
     const auto add_library = [&](const QString &path) {
@@ -745,6 +764,12 @@ QVector<app_record> Application::discover_steam(const QStringList &roots, QVecto
         const QDir directory(QDir(library).filePath("steamapps"));
         if (directory.exists() && !QFileInfo(directory.absolutePath()).isReadable())
             issues.append({directory.absolutePath(), "Steam library is not readable"});
+        if (!requested_id.isEmpty()) {
+            const auto path = directory.filePath("appmanifest_" + requested_id + ".acf");
+            if (QFileInfo(path).isFile())
+                manifests.append(path);
+            continue;
+        }
         for (const auto &name : directory.entryList({"appmanifest_*.acf"}, QDir::Files, QDir::Name)) {
             if (cancelled.load())
                 return {};
@@ -775,7 +800,7 @@ QVector<app_record> Application::discover_steam(const QStringList &roots, QVecto
             record.target_kind = "steam";
             record.path = steam_value(state->children, "appid");
             record.name = steam_value(state->children, "name").trimmed();
-            validate_launch_target(record);
+            Application::validate_launch_target(record);
             const auto expected_file = "appmanifest_" + record.path + ".acf";
             if (QFileInfo(manifest).fileName() != expected_file)
                 throw std::invalid_argument(
@@ -849,6 +874,36 @@ QVector<app_record> Application::discover_steam(const QStringList &roots, QVecto
         progress({90, manifests.size(), manifests.size(),
                   QCoreApplication::translate("Fora.Deck", "Steam checks complete")});
     return cancelled.load() ? QVector<app_record>{} : records;
+}
+} // namespace
+
+QVector<app_record> Application::discover_steam(QVector<discovery_issue> &issues, const std::atomic_bool &cancelled,
+                                                const std::function<void(const discovery_progress &)> &progress) {
+    return discover_steam(steam_roots(), issues, cancelled, progress);
+}
+
+QVector<app_record> Application::discover_steam(const QStringList &roots, QVector<discovery_issue> &issues,
+                                                const std::atomic_bool &cancelled,
+                                                const std::function<void(const discovery_progress &)> &progress) {
+    return discover_steam_records(roots, issues, cancelled, progress, {});
+}
+
+bool Application::resolve_steam_application(app_record &record, const QStringList &roots) {
+    if (target_kind(record) != "steam")
+        return false;
+    validate_launch_target(record);
+    QVector<discovery_issue> issues;
+    const std::atomic_bool cancelled{false};
+    const auto installed =
+        discover_steam_records(roots.isEmpty() ? steam_roots() : roots, issues, cancelled, {}, record.path);
+    if (installed.isEmpty())
+        return false;
+    const auto &match = installed.front();
+    record.installation_directory = match.installation_directory;
+    record.discovery_source = match.discovery_source;
+    record.executable_path = match.executable_path;
+    record.icon_path = match.icon_path;
+    return true;
 }
 
 #include <QJsonDocument>
@@ -1088,29 +1143,20 @@ QString foradeck::workspace_browser_profile(const app_record &browser, const QSt
     return candidates.size() == 1 ? *candidates.cbegin() : QString{};
 }
 
-QVector<browser_capture_window> foradeck::saved_browser_windows(const app_record &browser, const QString &profile) {
+QVector<browser_capture_window> foradeck::saved_browser_windows(const app_record &browser, const QString &profile,
+                                                                const std::stop_token stop, const bool latest_only) {
     const auto family = Application::browser_family(browser);
     const auto root = browser_data_root(family);
-    if (root.isEmpty())
+    if (root.isEmpty() || stop.stop_requested())
         return {};
-
-    QVector<browser_capture_window> result;
+    QVector<std::pair<QString, QString>> directories;
     for (const auto &option : Application::launch_profiles(browser)) {
         if (!option.id.startsWith("profile:") || (!profile.isEmpty() && option.id != profile))
             continue;
-        // The Opera root is an alternate default layout. Prefer a readable Default session for automatic import.
-        if (option.id == "profile:." && profile.isEmpty() && !result.isEmpty())
-            continue;
         const auto name = option.id.mid(8);
-        const auto directory = family == "firefox" ? name : QDir(root).filePath(name);
-        auto windows = read_browser_session(directory, family);
-        for (auto &window : windows) {
-            window.profile_id = option.id;
-            window.source = browser_capture_source::saved_session;
-            result.append(std::move(window));
-        }
+        directories.emplaceBack(option.id, family == "firefox" ? name : QDir(root).filePath(name));
     }
-    return result;
+    return read_browser_profiles(directories, family, stop, latest_only);
 }
 
 QString foradeck::browser_devtools_file(const app_record &browser) {
@@ -1125,8 +1171,8 @@ bool Application::requires_fresh_launch(const app_record &record) {
     if (browser_family(record).isEmpty())
         return false;
     static const QRegularExpression mode_argument(
-        "(?:^|\\s)[\"']?(?:--(?:incognito|inprivate|private-window|profile-directory|user-data-dir)|-(?:private-window|"
-        "P|profile|no-remote))(?=[=\\s\"']|$)");
+        "(?:^|\\s)[\"']?(?:--(?:incognito|inprivate|guest|app(?:-id)?|no-startup-window|profile-directory|"
+        "user-data-dir)|--?private(?:-window)?|-(?:P|profile|no-remote))(?=[=\\s\"']|$)");
     return mode_argument.match(configured_arguments(record)).hasMatch();
 }
 
@@ -1192,10 +1238,9 @@ app_record Application::with_launch_profile(const app_record &record, const QStr
 }
 
 void Application::validate_workspace_browser_arguments(const app_record &record) {
-    static const QRegularExpression conflicting_option(
-        "(?:^|\\s)[\"']?(?:--(?:guest|app(?:-id)?|no-startup-window)|--?private|--)(?=[=\\s\"']|$)");
+    static const QRegularExpression end_of_options("(?:^|\\s)[\"']?--(?=[=\\s\"']|$)");
     if (!record.arguments.trimmed().isEmpty() || requires_fresh_launch(record) ||
-        conflicting_option.match(configured_arguments(record)).hasMatch())
+        end_of_options.match(configured_arguments(record)).hasMatch())
         throw std::invalid_argument(
             QCoreApplication::translate("BrowserSet", "Choose a browser entry without custom launch arguments.")
                 .toStdString());

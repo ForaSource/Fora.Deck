@@ -32,7 +32,7 @@ void Manager::initialize(const quint64 id) {
         store->consolidate_duplicate_applications();
         emit schema_changed(store->schema_version());
         emit first_run_loaded(store->is_first_run());
-        refresh();
+        refresh(true);
         monitor = new QTimer(this);
         monitor->setInterval(UsageHistory::interval_ms);
         connect(monitor, &QTimer::timeout, this, [this] { poll(); });
@@ -73,8 +73,38 @@ void Manager::restore(const quint64 id, const QString &path) {
     }
 }
 
-void Manager::refresh() {
+bool Manager::recover_package_updates() {
+#ifdef Q_OS_WIN
+    QSet<qint64> pending;
+    auto changes = Application::windows_updates(catalog.applications, {}, pending);
+    changes.removeIf([&](const path_relocation &change) {
+        const auto record =
+            std::ranges::find(std::as_const(catalog.applications), change.application_id, &app_record::id);
+        return record == catalog.applications.cend() || last_running.contains(normalized_path(change.old_path)) ||
+               Application::volume_unavailable(*record, known_volume_roots, verified_locations);
+    });
+    if (changes.isEmpty())
+        return false;
+    try {
+        store->apply_relocation(changes);
+    } catch (const std::exception &error) {
+        // A concurrent update must not prevent the rest of the library from opening.
+        emit result({next_request_id(), "recover_paths", operation_state::error,
+                     exception_error("recover_paths", error, operation_error_source::filesystem)});
+        return false;
+    }
     catalog = store->read();
+    emit notification(QCoreApplication::translate("Fora.Deck", "Application paths recovered: %1.").arg(changes.size()));
+    return true;
+#else
+    return false;
+#endif
+}
+
+void Manager::refresh(const bool check_updates) {
+    catalog = store->read();
+    if (check_updates)
+        recover_package_updates();
     for (auto &record : catalog.applications) {
         record.running = last_running.contains(normalized_path(Application::process_path(record)));
     }
@@ -138,6 +168,10 @@ void Manager::poll(const bool force) {
     Heartbeat::process_snapshot processes;
     try {
         if (check_availability) {
+            // Explicit polls also run inside cancellable scans and client requests. Only the timer
+            // independently follows Windows package registrations while the library stays open.
+            if (!force && store && recover_package_updates())
+                emit loaded(catalog);
             // Share volume probes within this pass; removal checks read the current volume independently.
             QHash<QString, QStorageInfo> poll_volumes;
             for (auto &record : catalog.applications) {
@@ -205,7 +239,7 @@ void Manager::poll(const bool force) {
             availability_invalidated = false;
             availability_age.restart();
         }
-        processes = Heartbeat::sample_processes(catalog.applications, monitor_memory, monitor_cpu);
+        processes = process_sampler(catalog.applications, monitor_memory, monitor_cpu);
         paths.clear();
         for (auto it = processes.cbegin(); it != processes.cend(); ++it)
             paths.insert(it.key());
@@ -286,19 +320,39 @@ void Manager::poll(const bool force) {
 void Manager::save_application(const app_record &record, const catalog_write_check &check) {
     const auto current = std::ranges::find_if(std::as_const(this->catalog.applications),
                                               [&](const app_record &item) { return item.id == record.id; });
-    const bool resolve =
-        Application::file_target(record) &&
-        (record.id == 0 || (current != this->catalog.applications.cend() && current->path != record.path));
+    const auto kind = Application::target_kind(record);
+    const bool changed = !record.id || (current != catalog.applications.cend() &&
+                                        (current->path != record.path || Application::target_kind(*current) != kind));
+    auto saved = record;
+    const auto resolve = [&] {
+        if (kind == "steam") {
+            saved.discovery_sources.clear();
+            saved.discovery_source.clear();
+            Application::resolve_steam_application(saved, steam_roots);
+        } else {
+            const auto target = Application::resolve_application(record.path);
+            if (kind == "desktop") {
+                // Exec may be empty for D-Bus activation. Never replace the user's arguments or working directory.
+                saved.executable_path = target.executable_path;
+                saved.discovery_source = target.discovery_source;
+                saved.discovery_sources = target.discovery_sources;
+            }
+        }
+        Database::validate_application(saved);
+    };
     auto guarded = check;
-    if (resolve && guarded.validate) {
-        guarded.validate = [validate = check.validate, &record](const catalog_snapshot &snapshot) {
-            validate(snapshot);
-            Application::resolve_application(record.path);
-        };
-    } else if (resolve) {
-        Application::resolve_application(record.path);
+    if (changed && (Application::file_target(record) || kind == "steam")) {
+        if (check.validate) {
+            // Resolve an external draft only after the transactional permission and conflict check.
+            guarded.validate = [validate = check.validate, &resolve](const catalog_snapshot &snapshot) {
+                validate(snapshot);
+                resolve();
+            };
+        } else {
+            resolve();
+        }
     }
-    const auto id = this->store->save_application(record, guarded);
+    const auto id = this->store->save_application(saved, guarded);
     this->refresh();
     emit this->application_saved(this->request_id, id);
 }
@@ -324,8 +378,6 @@ void Manager::remove_applications(const QVector<qint64> &ids, const bool remembe
 }
 
 void Manager::undo_removal(const catalog_write_check &check) {
-    if (!this->store->can_undo_removal())
-        return;
     this->store->undo_removal(check);
     emit this->undo_changed(this->store->can_undo_removal());
     this->refresh();
@@ -642,12 +694,14 @@ void Manager::preview_profile(const QString &path) {
     emit this->profile_inspected(this->request_id, path, ProfileBackup::inspect(path));
 }
 
-void Manager::preview_paths(const QString &old_root, const QString &new_root) {
-    emit this->paths_inspected(this->request_id, this->store->preview_relocation(old_root, new_root));
+void Manager::preview_paths(const QString &old_root, const QString &new_root,
+                            const std::function<bool(const path_relocation &)> &transferred) {
+    emit this->paths_inspected(this->request_id, this->store->preview_relocation(old_root, new_root, transferred));
 }
 
-void Manager::recover_paths(const QVector<path_relocation> &changes) {
-    this->store->apply_relocation(changes);
+void Manager::recover_paths(const QVector<path_relocation> &changes,
+                            const std::function<bool(const path_relocation &)> &transferred) {
+    this->store->apply_relocation(changes, transferred);
     this->refresh();
     emit this->notification(
         QCoreApplication::translate("Fora.Deck", "Application paths recovered: %1.").arg(changes.size()));
@@ -681,11 +735,14 @@ void Manager::launch_record(const qint64 id, const Application::launch_mode mode
                 (context.origin == launch_origin::scenario && once->arguments) || browser_set ||
                 mode == Application::launch_mode::elevated || expected.id != it->id ||
                 expected.configuration_id != it->configuration_id || expected.target_id != it->target_id ||
+                expected.installation_directory != it->installation_directory ||
                 expected.executable_path != it->executable_path || expected.name != it->name ||
                 expected.path != it->path || expected.target_kind != it->target_kind ||
                 expected.arguments != it->arguments || expected.working_directory != it->working_directory ||
                 expected.default_launch_profile != it->default_launch_profile)
-                throw std::invalid_argument("Launch target changed");
+                throw std::invalid_argument(
+                    QCoreApplication::translate("Workspaces", "Application configuration changed. Run preflight again.")
+                        .toStdString());
         }
         const auto selected_profile = profile.isEmpty() ? it->default_launch_profile : profile;
         const bool custom = once && once->arguments.has_value();
@@ -704,8 +761,10 @@ void Manager::launch_record(const qint64 id, const Application::launch_mode mode
         if ((context.generation && token->load() != context.generation) || (once && !once->allowed->load()))
             throw DiscoveryCancelled();
         const auto process_id = launch_action(record, effective_mode);
-        // Ошибка истории не должна превращать успешный запуск в неуспешный или повторный.
+        // A history write failure cannot roll back a successful launch.
         emit this->launched(id, {this->request_id, operation, operation_state::completed, {}}, context, process_id);
+        if (mode == Application::launch_mode::activate_only)
+            return;
         try {
             this->store->record_launch(id);
             this->refresh();
@@ -790,6 +849,9 @@ void Manager::preview_files(const QStringList &paths, const std::shared_ptr<disc
 bool Manager::cleanup_candidate(const app_record &record) const {
     if (record.available || record.volume_unavailable)
         return false;
+    if (Application::target_kind(record) == "steam" &&
+        !Application::definitely_removed(record, known_volume_roots, verified_locations))
+        return false;
     const auto has_icon = QFileInfo(record.icon_path).isAbsolute()
                               ? !QImage(record.icon_path).isNull()
                               : QFileInfo(Application::process_path(record)).isFile();
@@ -810,6 +872,15 @@ void Manager::review_inventory(const discovery_inventory &inventory,
     QSet<QString> found;
     QSet<QString> saved_configurations;
     QSet<QString> offered_targets;
+    QSet<qint64> pending;
+    QVector<path_relocation> updates;
+#ifdef Q_OS_WIN
+    if (!cancelled->additions_only && monitor_state == operation_state::ready)
+        updates = Application::windows_updates(catalog.applications, inventory.records, pending);
+#endif
+    QSet<QString> updated_paths;
+    for (const auto &change : std::as_const(updates))
+        updated_paths.insert(normalized_path(change.new_path));
     for (const auto &record : std::as_const(catalog.applications)) {
         saved_configurations.insert(Application::launch_key(record));
         offered_targets.insert(Application::target_key(record));
@@ -821,6 +892,8 @@ void Manager::review_inventory(const discovery_inventory &inventory,
         const auto configuration = Application::launch_key(record);
         const auto target = Application::target_key(record);
         found.insert(configuration);
+        if (Application::target_kind(record) == "executable" && updated_paths.contains(normalized_path(record.path)))
+            continue;
         // Keep exact matches for discovery metadata updates, even when the user has several variants.
         if (saved_configurations.contains(configuration) || !offered_targets.contains(target)) {
             records.append(record);
@@ -838,7 +911,7 @@ void Manager::review_inventory(const discovery_inventory &inventory,
         if (cancelled->additions_only)
             break;
         check_cancel();
-        if (monitor_state != operation_state::ready || record.running ||
+        if (monitor_state != operation_state::ready || record.running || pending.contains(record.id) ||
             found.contains(Application::launch_key(record)) ||
             Application::discovery_incomplete_for(record, inventory.incomplete_sources))
             continue;
@@ -853,7 +926,7 @@ void Manager::review_inventory(const discovery_inventory &inventory,
     }
     check_cancel();
     defer_result = true;
-    emit inventory_ready(request_id, records, removed, cleanup, issues);
+    emit inventory_ready(request_id, records, removed, cleanup, issues, updates);
 }
 
 discovery_changes Manager::prepare_discovery_changes(const inventory_choices &inventory,
@@ -872,13 +945,38 @@ discovery_changes Manager::prepare_discovery_changes(const inventory_choices &in
     QHash<qint64, const app_record *> current;
     for (const auto &record : std::as_const(catalog.applications))
         current.insert(record.id, &record);
+    QSet<qint64> pending;
+#ifdef Q_OS_WIN
+    // A package can finish installing while the user is reviewing other applications.
+    QHash<qint64, QString> registered;
+    if (!inventory.updates.isEmpty() || !inventory.confirmed_removals.isEmpty() ||
+        !inventory.cleanup_candidates.isEmpty())
+        for (const auto &update : Application::windows_updates(catalog.applications, {}, pending))
+            registered.insert(update.application_id, update.new_path);
+#endif
+    for (const auto &change : inventory.updates) {
+        const auto *record = current.value(change.application_id);
+        if (!record || record->running || record->available || record->path != change.old_path ||
+            record->configuration_id != change.expected_configuration_id ||
+            record->working_directory != change.old_directory || !regular_update_target(change.new_path) ||
+            (!change.new_directory.isEmpty() && !QFileInfo(change.new_directory).isDir()) ||
+            Application::volume_unavailable(*record, known_volume_roots, verified_locations))
+            continue;
+#ifdef Q_OS_WIN
+        if (change.old_path.contains("/WindowsApps/", Qt::CaseInsensitive) &&
+            registered.value(change.application_id) != change.new_path)
+            continue;
+#endif
+        changes.updates.append(change);
+    }
     const auto recheck = [&](const QVector<app_record> &candidates, const bool automatic) {
         for (const auto &before : candidates) {
             if (control.phase.load() == discovery_phase::cancelling)
                 throw DiscoveryCancelled();
             const auto *record = current.value(before.id);
             const auto key = Application::launch_key(before);
-            if (!record || record->running || found.contains(key) || Application::launch_key(*record) != key ||
+            if (!record || record->running || pending.contains(before.id) || found.contains(key) ||
+                Application::launch_key(*record) != key ||
                 record->installation_directory != before.installation_directory ||
                 record->executable_path != before.executable_path ||
                 record->discovery_source != before.discovery_source)
@@ -897,6 +995,34 @@ discovery_changes Manager::prepare_discovery_changes(const inventory_choices &in
     return changes;
 }
 
+#ifdef Q_OS_LINUX
+namespace {
+QString local_desktop_executable(const QString &path) {
+    // Imported cards can refer to an unavailable drive or a different machine.
+    const QFileInfo entry(path);
+    if (!path.startsWith('/') || path.startsWith("//") || !entry.isFile() || !entry.isReadable())
+        return {};
+    const auto resolved = entry.canonicalFilePath();
+    if (resolved.isEmpty())
+        return {};
+    const QStorageInfo volume(resolved);
+    static const QSet<QByteArray> local_types{"ext2",  "ext3", "ext4", "btrfs", "xfs",     "zfs",  "f2fs",
+                                              "ntfs3", "ntfs", "vfat", "exfat", "overlay", "tmpfs"};
+    if (!volume.isValid() || !volume.isReady() || !local_types.contains(volume.fileSystemType().toLower()))
+        return {};
+    try {
+        return Application::resolve_application(path).executable_path;
+    } catch (const std::invalid_argument &) {
+        // A missing Exec target or invalid local entry does not invalidate a portable card.
+        return {};
+    } catch (const std::runtime_error &) {
+        // The entry can disappear between review and import.
+        return {};
+    }
+}
+}
+#endif
+
 void Manager::apply_catalog_preview(const QVector<app_record> &applications, QVector<discovery_issue> issues,
                                     const std::shared_ptr<discovery_control> &cancelled,
                                     const import_conflict_policy policy,
@@ -905,7 +1031,29 @@ void Manager::apply_catalog_preview(const QVector<app_record> &applications, QVe
     catalog_import_result count;
     try {
         auto changes = inventory ? prepare_discovery_changes(*inventory, *cancelled) : discovery_changes{};
-        count = this->store->import_records(applications, cancelled.get(), report_progress, &issues, policy,
+        auto selected = applications;
+#ifdef Q_OS_LINUX
+        if (!inventory) {
+            // Read only approved JSON targets, before opening the write transaction. File picks already have a source.
+            QHash<QString, QString> executables;
+            for (qsizetype index = 0; index < applications.size(); ++index) {
+                if (cancelled && cancelled->phase.load() == discovery_phase::cancelling)
+                    throw DiscoveryCancelled();
+                const auto &record = applications.at(index);
+                if (!record.executable_path.isEmpty() || !record.discovery_source.isEmpty() ||
+                    !record.discovery_sources.isEmpty() || Application::target_kind(record) != "desktop")
+                    continue;
+                if (!executables.contains(record.path))
+                    executables.insert(record.path, local_desktop_executable(record.path));
+                const auto executable = executables.value(record.path);
+                if (!executable.isEmpty()) {
+                    selected[index].executable_path = executable;
+                    selected[index].discovery_source = record.path;
+                }
+            }
+        }
+#endif
+        count = this->store->import_records(selected, cancelled.get(), report_progress, &issues, policy,
                                             inventory ? &changes : nullptr);
     } catch (const DiscoveryCancelled &) {
         const auto message =
@@ -923,17 +1071,19 @@ void Manager::apply_catalog_preview(const QVector<app_record> &applications, QVe
         emit this->discovery_report_ready(discovery_details(message, issues));
         throw;
     }
-    const auto message = discovery_summary(
-        count.added, issues,
-        inventory ? QCoreApplication::translate("Fora.Deck", "Scan complete. Removed: %1.").arg(count.removed)
-                  : QCoreApplication::translate("Fora.Deck", "Import complete. Updated: %1.").arg(count.updated));
+    auto status = inventory
+                      ? QCoreApplication::translate("Fora.Deck", "Scan complete. Removed: %1.").arg(count.removed)
+                      : QCoreApplication::translate("Fora.Deck", "Import complete. Updated: %1.").arg(count.updated);
+    if (inventory && count.updated)
+        status += " " + QCoreApplication::translate("Fora.Deck", "Application paths recovered: %1.").arg(count.updated);
+    const auto message = discovery_summary(count.added, issues, status);
     emit this->discovery_report_ready(discovery_details(message, issues));
     if (count.removed) {
         emit discovery_dismissed({});
         emit undo_changed(store->can_undo_removal());
     }
     if (inventory) {
-        if (!quiet || count.added || count.removed)
+        if (!quiet || count.added || count.removed || count.updated)
             emit notification(message);
     } else if (!quiet) {
         emit notification(
@@ -961,6 +1111,11 @@ void Manager::restore_profile(const QString &path, const QString &database_path,
                               const bool old_autostart) {
     if (this->monitor)
         this->monitor->stop();
+    // Undo belongs to this connection, even if recovery later reopens the original profile.
+    if (store && store->can_undo_removal()) {
+        emit discovery_dismissed({});
+        emit undo_changed(false);
+    }
     this->store.reset();
     try {
         if (!settings_ok)
@@ -977,7 +1132,7 @@ void Manager::restore_profile(const QString &path, const QString &database_path,
                     .toStdString());
     } catch (...) {
         const auto failure = std::current_exception();
-        // Восстановление возвращает прежний профиль до повторного открытия соединения.
+        // Recovery can retain a committed replacement. Reopen whichever profile it selected.
         try {
             ProfileBackup::recover(database_path, settings_path);
             this->initialize(library_id);

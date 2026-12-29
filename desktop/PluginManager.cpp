@@ -44,6 +44,7 @@
 #include "PluginApi.h"
 #include "PluginManager.h"
 #include "PluginRunner.h"
+#include "ProfileBackup.h"
 #include "ProfileSettings.h"
 #include "UiHelpers.h"
 
@@ -88,17 +89,8 @@ QLabel *market_badge() {
 }
 
 QLabel *plugin_icon(const QString &name, int size, const QImage &image = {}) {
-    auto *icon = new QLabel;
+    auto *icon = ui_helpers::icon_badge(name, size, image);
     icon->setObjectName("plugin_icon");
-    icon->setAlignment(Qt::AlignCenter);
-    icon->setFixedSize(size, size);
-    const int glyph = size * 3 / 5;
-    if (image.isNull()) {
-        icon->setProperty("accent_icon", name);
-        icon->setPixmap(appearance::icon(name, icon->palette().color(QPalette::Link)).pixmap(glyph, glyph));
-    } else {
-        icon->setPixmap(QIcon(QPixmap::fromImage(image)).pixmap(QSize(glyph, glyph), icon->devicePixelRatioF()));
-    }
     return icon;
 }
 
@@ -277,6 +269,16 @@ void show_authoring_tools(DesktopService &service, QWidget *parent) {
         picker->setAcceptMode(QFileDialog::AcceptSave);
         picker->setDefaultSuffix("md");
         QObject::connect(picker, &QFileDialog::fileSelected, dialog, [dialog, &service](const QString &path) {
+            if (service.library_path().isEmpty()) {
+                service.notify(message("Could not save the plugin guide."));
+                return;
+            }
+            try {
+                ProfileBackup::validate_output_path(path, service.library_path(), service.settings.fileName());
+            } catch (const std::exception &error) {
+                service.notify(QString::fromUtf8(error.what()));
+                return;
+            }
             QFile guide(":/authoring/docs/plugin-authoring.md");
             const auto bytes = guide.open(QIODevice::ReadOnly) ? guide.readAll() : QByteArray{};
             QSaveFile file(path);
@@ -319,7 +321,6 @@ void show_authoring_tools(DesktopService &service, QWidget *parent) {
     }
     auto *area = ui_helpers::scroll(body);
     area->setObjectName("plugin_authoring_content");
-    body->setAutoFillBackground(false);
     layout->addWidget(area, 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
@@ -520,10 +521,15 @@ void setup_market(PluginPage *page, PluginMarket &market, QListWidget *list, con
 QString approval_path(const DesktopService &service) {
     return QFileInfo(service.settings.fileName()).dir().filePath("plugin-authorizations.ini");
 }
+}
 
 // QSettings remembers the first error for the object's lifetime. Use a fresh writer
 // for each attempt; same-process readers share the INI cache even when sync fails.
-bool save_approvals(const QSettings &approvals, const QVariantMap &changes) {
+bool PluginManager::save_approvals(const QVariantMap &changes) {
+    // Syncing a directory in place of the INI can discard unrelated approvals from the shared cache.
+    const QFileInfo file(approvals.fileName());
+    if (file.exists() && !file.isFile())
+        return false;
     QVariantMap previous;
     for (auto it = changes.cbegin(); it != changes.cend(); ++it)
         previous.insert(it.key(), approvals.value(it.key()));
@@ -538,13 +544,23 @@ bool save_approvals(const QSettings &approvals, const QVariantMap &changes) {
         }
     };
     apply(changes);
-    writer.sync();
-    if (writer.status() == QSettings::NoError)
-        return true;
+    if (!allow_approval_write || allow_approval_write()) {
+        writer.sync();
+        if (writer.status() == QSettings::NoError)
+            return true;
+    }
     apply(previous);
     return false;
 }
 
+QVariantMap PluginManager::revoked_approvals(const plugin_package &package) const {
+    QVariantMap changes;
+    for (const auto *key : {"enabled", "digest", "grants"})
+        changes.insert(setting_key(package, key), QVariant{});
+    return changes;
+}
+
+namespace {
 QString collection_name(const QString &name) {
     if (name == "catalog.applications")
         return message("Applications");
@@ -651,6 +667,7 @@ PluginManager::PluginManager(DesktopService &service, QWidget &window, const boo
     approvals.setFallbacksEnabled(false);
     if (service.settings.value(profile_settings::plugin_cleanup_pending).toBool())
         clear_profile_approvals();
+    native_plugin_image::retry_pending(approvals);
     connect(&market, &PluginMarket::downloaded, this,
             [this](const auto &plugin, const QByteArray &entry, const QByteArray &license) {
                 const auto check = std::exchange(market_approval, {});
@@ -683,6 +700,7 @@ PluginManager::PluginManager(DesktopService &service, QWidget &window, const boo
             profile_suspended = false;
             synchronize();
         }
+        emit status_changed();
     });
     connect(&catalog, &PluginCatalog::collection_changed, this,
             [this](const QString &collection, const bool sensitive_only) {
@@ -702,10 +720,9 @@ PluginManager::PluginManager(DesktopService &service, QWidget &window, const boo
     connect(&presentation, &PluginPresentation::changed, this, &PluginManager::update_presentation,
             Qt::QueuedConnection);
     connect(&service, &DesktopService::appearance_changed, this, [this] {
-        if (this->service.settings.contains(plugin_theme_key) && approvals.contains(legacy_theme_key)) {
-            approvals.remove(legacy_theme_key);
-            approvals.sync();
-        }
+        if (this->service.settings.contains(plugin_theme_key) && approvals.contains(legacy_theme_key) &&
+            !save_approvals({{legacy_theme_key, QVariant{}}}))
+            this->service.notify(message("Could not save plugin settings."));
         update_presentation();
     });
     connect(&presentation, &PluginPresentation::interaction, this, [this](const QString &id, const QJsonObject &data) {
@@ -741,11 +758,12 @@ void PluginManager::clear_profile_approvals() {
     const QFileInfo file(approvals.fileName());
     approvals.sync();
     const auto keys = approvals.allKeys();
+    const auto images = native_plugin_image::cleanup_key(approvals);
     if (approvals.status() == QSettings::NoError && (!file.exists() || (file.isFile() && file.isReadable()))) {
         for (const auto &key : keys) {
             const bool market_record = key.startsWith("packages/") && key.count('/') == 2 &&
                                        (key.endsWith("/market_digest") || key.endsWith("/market_author"));
-            if (key != external_manifests_key && !market_record)
+            if (key != external_manifests_key && !market_record && key != images)
                 approvals.remove(key);
         }
         approvals.sync();
@@ -868,11 +886,10 @@ void PluginManager::install(const foradeck::market_plugin &plugin, const QByteAr
         return;
     }
     // Installation never inherits grants from a previously removed copy, even with identical bytes.
-    approvals.remove("packages/" + package.id);
-    approvals.setValue(setting_key(package, "market_digest"), package.digest.toHex());
-    approvals.setValue(setting_key(package, "market_author"), plugin.author);
-    approvals.sync();
-    if (approvals.status() != QSettings::NoError) {
+    auto changes = revoked_approvals(package);
+    changes.insert(setting_key(package, "market_digest"), package.digest.toHex());
+    changes.insert(setting_key(package, "market_author"), plugin.author);
+    if (!save_approvals(changes)) {
         foradeck::remove_market_plugin(package, profile_directory);
         service.notify(message("Could not save plugin settings."));
         return;
@@ -923,14 +940,12 @@ bool PluginManager::restore_entry(const plugin_package &package, const foradeck:
         !unchanged("LICENSE", license))
         return false;
     // Clear grants before the entry becomes discoverable. Rename never overwrites an existing file.
-    QVariantMap revoked;
-    for (const auto *key : {"enabled", "digest", "grants"})
-        revoked.insert(setting_key(package, key), QVariant{});
-    return save_approvals(approvals, revoked) && can_restore(package) &&
+    return save_approvals(revoked_approvals(package)) && can_restore(package) &&
            QFile::rename(QFileInfo(verified.manifest_path).dir().filePath("main.js"), folder.filePath("main.js"));
 }
 
-void PluginManager::uninstall(const plugin_package &package, const std::function<bool()> &current) {
+PluginManager::change_result PluginManager::uninstall(const plugin_package &package,
+                                                      const std::function<bool()> &current) {
     const auto copy = plugin_background::copy_path(profile_directory, package.id);
     const bool has_image = !copy.isEmpty() && QFileInfo::exists(copy);
     const auto prompt = has_image ? message("Remove %1, its files and its saved background copy from this profile?")
@@ -939,24 +954,43 @@ void PluginManager::uninstall(const plugin_package &package, const std::function
         !ui_helpers::confirm(&window, message("Uninstall plugin"), prompt.arg(package.display_name(interface_language)),
                              message("Uninstall")) ||
         !can_install() || (current && !current()))
-        return;
+        return {};
     if (package.digest.isEmpty() ||
-        approvals.value(setting_key(package, "market_digest")).toByteArray() != package.digest.toHex() ||
-        !foradeck::remove_market_plugin(package, profile_directory)) {
+        approvals.value(setting_key(package, "market_digest")).toByteArray() != package.digest.toHex()) {
         service.notify(message("Could not uninstall the plugin. Check its files and refresh."));
-        return;
+        return {.running = sessions.contains(package.id), .failed = true};
     }
-    if (has_image &&
-        (copy != plugin_background::copy_path(profile_directory, package.id) || !plugin_background::remove_copy(copy)))
+    // Keep ownership metadata until the directory is gone, so a failed removal can be retried.
+    if (package.kind == plugin_kind::javascript)
+        stop(package.id);
+    if (!save_approvals(revoked_approvals(package))) {
+        const auto failure = message("Could not save plugin settings. Check the settings again after restarting.");
+        errors.insert(package.id, failure);
+        service.notify(failure);
+        emit status_changed();
+        return {.running = sessions.contains(package.id), .failed = true};
+    }
+    if (!foradeck::remove_market_plugin(package, profile_directory)) {
+        service.notify(message("Could not uninstall the plugin. Check its files and refresh."));
+        emit status_changed();
+        return {.saved = true, .running = sessions.contains(package.id), .failed = true};
+    }
+    const bool removed_copy = !has_image || (copy == plugin_background::copy_path(profile_directory, package.id) &&
+                                             plugin_background::remove_copy(copy));
+    if (!removed_copy)
         service.notify(message("Could not remove the background copy."));
-    approvals.remove("packages/" + package.id);
-    approvals.sync();
+    const bool saved = save_approvals(
+        {{setting_key(package, "market_digest"), QVariant{}}, {setting_key(package, "market_author"), QVariant{}}});
+    if (!saved)
+        service.notify(message("Could not save plugin settings."));
     errors.remove(package.id);
     if (service.settings.value(plugin_theme_key).toString() == package.id)
         service.settings.remove(plugin_theme_key);
     refresh();
     if (sessions.contains(package.id))
         service.notify(message("Restart to apply the change."));
+    return {
+        .saved = saved, .running = sessions.contains(package.id), .removed = true, .failed = !saved || !removed_copy};
 }
 
 void PluginManager::add_external_manifest(const QString &path) {
@@ -984,16 +1018,7 @@ void PluginManager::add_external_manifest(const QString &path) {
 }
 
 bool PluginManager::save_external_manifests(const QStringList &paths) {
-    if (profile_invalidated || profile_suspended || service.profile_busy())
-        return false;
-    const auto previous = approvals.value(external_manifests_key);
-    approvals.setValue(external_manifests_key, paths);
-    approvals.sync();
-    if (approvals.status() != QSettings::NoError) {
-        if (previous.isValid())
-            approvals.setValue(external_manifests_key, previous);
-        else
-            approvals.remove(external_manifests_key);
+    if (!can_install() || !save_approvals({{external_manifests_key, paths}})) {
         service.notify(message("Could not save plugin settings."));
         return false;
     }
@@ -1038,11 +1063,12 @@ void PluginManager::start(const plugin_package &package) {
             }
         });
         connect(current->runner.get(), &PluginRunner::failed, this, [this, id, active](const QString &reason) {
-            QTimer::singleShot(0, this, [this, id, active, reason] {
-                if (!*active)
-                    return;
-                errors.insert(id, reason);
-                stop(id);
+            if (!*active)
+                return;
+            errors.insert(id, reason);
+            QTimer::singleShot(0, this, [this, id, active] {
+                if (*active)
+                    stop(id);
             });
         });
         connect(current->runner.get(), &PluginRunner::message, this,
@@ -1073,8 +1099,9 @@ void PluginManager::start(const plugin_package &package) {
                             });
                 });
         sessions.emplace(id, session);
-        if (!current->runner->start(entry)) {
-            errors.insert(id, message("Could not start the isolated JavaScript plugin."));
+        if (!(start_script ? start_script(*current->runner, entry) : current->runner->start(entry))) {
+            if (!errors.contains(id))
+                errors.insert(id, message("Could not start the isolated JavaScript plugin."));
             stop(id);
         }
         emit status_changed();
@@ -1083,7 +1110,7 @@ void PluginManager::start(const plugin_package &package) {
 
     attempted_native.insert(id);
     QString error;
-    current->native_loader = load_native_plugin(entry, error);
+    current->native_loader = load_native_plugin(entry, error, &approvals);
     if (!current->native_loader) {
         errors.insert(id, error);
         emit status_changed();
@@ -1219,10 +1246,13 @@ void PluginManager::request(const QString &id, const QString &method, const QJso
                  session.package.display_name(interface_language) + " (" + session.package.id + ")");
 }
 
-void PluginManager::set_enabled(const QString &id, const bool enabled, const std::function<bool()> &current) {
+PluginManager::change_result PluginManager::set_enabled(const QString &id, const bool enabled,
+                                                        const std::function<bool()> &current) {
     const auto index = std::ranges::find(packages, id, &plugin_package::id);
-    if (index == packages.end() || !index->error.isEmpty() || profile_invalidated || profile_suspended)
-        return;
+    if (index == packages.end() || !index->error.isEmpty() || !can_install()) {
+        emit status_changed();
+        return {};
+    }
     const auto package = *index;
     const auto enabled_key = setting_key(package, "enabled");
     QVariantMap changes{{enabled_key, enabled}};
@@ -1237,27 +1267,25 @@ void PluginManager::set_enabled(const QString &id, const bool enabled, const std
             consent.setTextFormat(Qt::PlainText);
             consent.setDefaultButton(QMessageBox::Cancel);
             consent.setEscapeButton(QMessageBox::Cancel);
-            if (consent.exec() != QMessageBox::Yes || profile_invalidated || profile_suspended) {
+            if (consent.exec() != QMessageBox::Yes || !can_install()) {
                 emit status_changed();
-                return;
+                return {};
             }
         }
         changes.insert(setting_key(package, "grants"), QVariant{});
         changes.insert(setting_key(package, "digest"), package.digest.toHex());
     }
     if (current && !current())
-        return;
+        return {};
     if (package.kind == plugin_kind::javascript && !enabled)
         stop(id);
-    if (!save_approvals(approvals, changes)) {
-        // A failed write must not grant a new approval or restart a stopped script.
-        if (!enabled)
-            approvals.setValue(enabled_key, false);
+    if (!save_approvals(changes)) {
+        // Keep the durable value visible for a retry. The error blocks automatic restart.
         const auto failure = message("Could not save plugin settings. Check the settings again after restarting.");
         errors.insert(id, failure);
         service.notify(failure);
         emit status_changed();
-        return;
+        return {.running = sessions.contains(id), .failed = true};
     }
     errors.remove(id);
     if (package.kind == plugin_kind::javascript) {
@@ -1267,9 +1295,14 @@ void PluginManager::set_enabled(const QString &id, const bool enabled, const std
         attempted_native.insert(id);
     }
     emit status_changed();
+    return {.saved = true, .running = sessions.contains(id)};
 }
 
 void PluginManager::edit_permissions(const plugin_package &package, QWidget *parent) {
+    if (!can_install()) {
+        service.notify(message("Could not save plugin permissions."));
+        return;
+    }
     QDialog dialog(parent);
     dialog.setObjectName("plugin_permissions");
     dialog.setWindowTitle(message("Plugin permissions"));
@@ -1370,40 +1403,54 @@ void PluginManager::edit_permissions(const plugin_package &package, QWidget *par
     buttons->button(QDialogButtonBox::Save)->setText(message("Save"));
     buttons->button(QDialogButtonBox::Save)->setProperty("primary", true);
     buttons->button(QDialogButtonBox::Cancel)->setText(message("Cancel"));
+    auto *warning = plain_label({});
+    warning->setObjectName("plugin_permissions_error");
+    warning->setProperty("status_kind", "warning");
+    warning->hide();
+    layout->addWidget(warning);
     layout->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        const auto failure = set_grants(package, draft);
+        if (failure.isEmpty()) {
+            dialog.accept();
+            return;
+        }
+        warning->setText(failure);
+        warning->show();
+    });
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     presentation.apply_palette(&dialog);
     const auto available = dialog.screen()->availableGeometry().size() - QSize(32, 64);
     dialog.resize(QSize(appearance::scaled(service.settings, 540), appearance::scaled(service.settings, 300))
                       .boundedTo(available));
-    if (dialog.exec() == QDialog::Accepted)
-        set_grants(package, draft);
+    dialog.exec();
 }
 
-void PluginManager::set_grants(const plugin_package &package, const QSet<QString> &values) {
+QString PluginManager::set_grants(const plugin_package &package, const QSet<QString> &values) {
     const auto entry = std::ranges::find(packages, package.id, &plugin_package::id);
     if (entry == packages.end() || entry->digest != package.digest || !approved(*entry) ||
-        entry->kind != plugin_kind::javascript || profile_invalidated || profile_suspended || service.profile_busy() ||
-        values == grants(*entry))
-        return;
-    const auto key = setting_key(package, "grants");
-    const auto previous = approvals.value(key);
-    approvals.setValue(key, QStringList(values.cbegin(), values.cend()));
-    approvals.sync();
-    if (approvals.status() != QSettings::NoError) {
-        if (previous.isValid())
-            approvals.setValue(key, previous);
-        else
-            approvals.remove(key);
-        errors.insert(package.id,
-                      message("Could not save plugin permissions. Check the settings again after restarting."));
+        entry->manifest_path != package.manifest_path || entry->kind != plugin_kind::javascript)
+        return message("Plugin files changed. Review the package before enabling it.");
+    const auto previous = grants(*entry);
+    if (values == previous && !errors.contains(package.id))
+        return {};
+    const bool revoking = !values.contains(previous);
+    if (!can_install() ||
+        !save_approvals({{setting_key(package, "grants"), QStringList(values.cbegin(), values.cend())}})) {
+        const auto failure = message("Could not save plugin permissions. Check the settings again after restarting.");
+        if (revoking) {
+            // Block queued synchronization until a successful retry, even after the profile becomes idle.
+            errors.insert(package.id, failure);
+            stop(package.id);
+        }
         emit status_changed();
-        return;
+        return failure;
     }
+    errors.remove(package.id);
     stop(package.id);
     synchronize();
     emit status_changed();
+    return {};
 }
 
 void PluginManager::update_presentation() {
@@ -1568,8 +1615,7 @@ QWidget *PluginManager::create_page(QWidget *parent) {
                 content->addWidget(divider());
                 auto *toggle = new QCheckBox(native ? message("Enable after restart") : message("Enabled"), details);
                 toggle->setChecked(enabled);
-                toggle->setEnabled(!profile_invalidated && package.error.isEmpty() &&
-                                   (!service.safe_mode() || enabled));
+                toggle->setEnabled(can_install() && package.error.isEmpty() && (!service.safe_mode() || enabled));
                 connect(toggle, &QCheckBox::toggled, this, [this, id](bool value) { set_enabled(id, value); });
                 auto *activation = new QHBoxLayout;
                 activation->addWidget(toggle);
@@ -1596,7 +1642,7 @@ QWidget *PluginManager::create_page(QWidget *parent) {
                 if (!native && approved(package)) {
                     auto *permissions = ui_helpers::button(message("Permissions…"), nullptr, "lock");
                     permissions->setObjectName("edit_plugin_permissions");
-                    permissions->setEnabled(!profile_invalidated && !profile_suspended);
+                    permissions->setEnabled(can_install());
                     connect(permissions, &QPushButton::clicked, this,
                             [this, package, page] { edit_permissions(package, page); });
                     content->addWidget(permissions, 0, Qt::AlignLeft);
@@ -1654,7 +1700,7 @@ QWidget *PluginManager::create_page(QWidget *parent) {
                 } else if (approvals.value(external_manifests_key).toStringList().contains(path)) {
                     auto *remove = ui_helpers::button(message("Remove manifest from list"), "quiet", "trash");
                     remove->setObjectName("remove_plugin_manifest");
-                    remove->setEnabled(!profile_invalidated && !profile_suspended);
+                    remove->setEnabled(can_install());
                     connect(remove, &QPushButton::clicked, this, [this, path] {
                         const bool running_native = std::ranges::any_of(sessions, [&](const auto &entry) {
                             const auto &active = entry.second->package;
@@ -1681,7 +1727,7 @@ QWidget *PluginManager::create_page(QWidget *parent) {
             selector->setCurrentIndex(qMax(0, selector->findData(approvals.value(setting))));
             connect(selector, &QComboBox::activated, this, [this, selector, setting](int) {
                 const auto previous = approvals.value(setting);
-                if (!can_install() || !save_approvals(approvals, {{setting, selector->currentData()}})) {
+                if (!can_install() || !save_approvals({{setting, selector->currentData()}})) {
                     selector->setCurrentIndex(qMax(0, selector->findData(previous)));
                     service.notify(
                         message("Could not save plugin settings. Check the settings again after restarting."));

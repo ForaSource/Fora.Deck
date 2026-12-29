@@ -25,6 +25,10 @@ struct scan_result {
     std::vector<scan_issue> issues;
 };
 
+bool RegistryTargets::OrdinalLess::operator()(const std::wstring &left, const std::wstring &right) const {
+    return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+}
+
 constexpr wchar_t app_paths_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths";
 
 struct RegistryKey {
@@ -90,10 +94,12 @@ std::wstring read_string(const HKEY key, const wchar_t *const name, const regist
 
 template <class Visitor>
 void visit_subkeys(const registry_scope scope, const wchar_t *const branch, std::vector<scan_issue> &issues,
-                   const Visitor &visitor) {
+                   const RegistryTargets &targets, const Visitor &visitor) {
     const HKEY root = scope == registry_scope::current_user ? HKEY_CURRENT_USER : HKEY_LOCAL_MACHINE;
     // These flags are ignored on 32-bit Windows, so duplicate entries are possible.
     for (REGSAM view : {KEY_WOW64_64KEY, KEY_WOW64_32KEY}) {
+        if (targets.cancelled())
+            return;
         registry_source source{scope, view, branch};
         RegistryKey parent;
         auto status = RegOpenKeyExW(root, branch, 0, KEY_READ | view, &parent.handle);
@@ -104,7 +110,7 @@ void visit_subkeys(const registry_scope scope, const wchar_t *const branch, std:
             continue;
         }
         // A subkey name fits in 256 characters including the null terminator.
-        for (DWORD index = 0;; ++index) {
+        for (DWORD index = 0; !targets.cancelled(); ++index) {
             wchar_t name[256]{};
             DWORD length = static_cast<DWORD>(std::size(name));
             status = RegEnumKeyExW(parent.handle, index, name, &length, nullptr, nullptr, nullptr, nullptr);
@@ -114,6 +120,8 @@ void visit_subkeys(const registry_scope scope, const wchar_t *const branch, std:
                 issues.push_back({source, L"RegEnumKeyExW", status});
                 break;
             }
+            if (targets.cancelled())
+                return;
             registry_source child_source{scope, view, std::wstring(branch) + L"\\" + std::wstring(name, length)};
             RegistryKey child;
             status = RegOpenKeyExW(parent.handle, name, 0, KEY_READ | view, &child.handle);
@@ -123,7 +131,8 @@ void visit_subkeys(const registry_scope scope, const wchar_t *const branch, std:
                 issues.push_back({child_source, L"RegOpenKeyExW", status});
                 continue;
             }
-            visitor(child.handle, std::wstring(name, length), child_source);
+            if (!targets.cancelled())
+                visitor(child.handle, std::wstring(name, length), child_source);
         }
     }
 }
@@ -146,19 +155,11 @@ std::wstring trim_path(std::wstring value) {
     return value;
 }
 
-void append_unique(std::vector<discovered_application> &target, discovered_application entry) {
-    const auto duplicate = std::find_if(target.begin(), target.end(), [&](const discovered_application &existing) {
-        return equal_ignore_case(existing.executable.native(), entry.executable.native());
-    });
-    if (duplicate == target.end())
-        target.push_back(std::move(entry));
-}
-
-void scan_app_paths(const registry_scope scope, scan_result &result) {
-    visit_subkeys(scope, app_paths_key, result.issues,
+void scan_app_paths(const registry_scope scope, scan_result &result, RegistryTargets &targets) {
+    visit_subkeys(scope, app_paths_key, result.issues, targets,
                   [&](const HKEY key, const std::wstring &, const registry_source &source) {
                       auto value = trim_path(read_string(key, nullptr, source, result.issues));
-                      if (value.empty())
+                      if (value.empty() || targets.cancelled())
                           return;
                       std::filesystem::path path(value);
                       // Windows дополняет отсутствующее расширение App Paths суффиксом .exe.
@@ -177,12 +178,13 @@ void scan_app_paths(const registry_scope scope, scan_result &result) {
                       }
                       if ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
                           return;
-                      append_unique(result.entries, {std::move(path)});
+                      if (targets.accept(path.native()))
+                          result.entries.push_back({std::move(path)});
                   });
 }
 
 std::vector<::Application> make_applications(scan_result scan, std::vector<scan_issue> *const issues,
-                                             const registry_progress &progress) {
+                                             const registry_progress &progress, const std::atomic_bool &cancelled) {
     if (issues) {
         issues->insert(issues->end(), std::make_move_iterator(scan.issues.begin()),
                        std::make_move_iterator(scan.issues.end()));
@@ -192,6 +194,8 @@ std::vector<::Application> make_applications(scan_result scan, std::vector<scan_
     if (progress && !progress(0, scan.entries.size()))
         return {};
     for (const auto &entry : scan.entries) {
+        if (cancelled.load())
+            return {};
         // The Application constructor reads the EXE name itself.
         applications.emplace_back(entry.executable);
         if (progress && !progress(applications.size(), scan.entries.size()))
@@ -204,11 +208,20 @@ std::vector<::Application> make_applications(scan_result scan, std::vector<scan_
 
 std::vector<::Application> scan_registry_applications(std::vector<scan_issue> *const issues,
                                                       const registry_progress &progress) {
+    const std::atomic_bool cancelled{false};
+    return scan_registry_applications(issues, progress, cancelled);
+}
+
+std::vector<::Application> scan_registry_applications(std::vector<scan_issue> *const issues,
+                                                      const registry_progress &progress,
+                                                      const std::atomic_bool &cancelled) {
     detail::scan_result scan;
-    detail::scan_app_paths(registry_scope::current_user, scan);
-    detail::scan_app_paths(registry_scope::local_machine, scan);
-    // Deduplicate paths before creating Application objects.
-    return detail::make_applications(std::move(scan), issues, progress);
+    detail::RegistryTargets targets(cancelled);
+    detail::scan_app_paths(registry_scope::current_user, scan, targets);
+    detail::scan_app_paths(registry_scope::local_machine, scan, targets);
+    if (cancelled.load())
+        return {};
+    return detail::make_applications(std::move(scan), issues, progress, cancelled);
 }
 
 } // namespace foradeck

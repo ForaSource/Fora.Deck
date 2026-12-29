@@ -10,7 +10,6 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSet>
-#include <QStringDecoder>
 #include <QtEndian>
 
 #include "PluginPackage.h"
@@ -164,15 +163,7 @@ plugin_package inspect_package(const QString &manifest_path, QByteArray *entry_b
         return result;
     const auto bytes = package_file(directory, plugin_entry_name(result.kind),
                                     result.kind == plugin_kind::javascript ? script_limit : library_limit);
-    QStringDecoder utf8(QStringDecoder::Utf8);
-    if (result.kind == plugin_kind::javascript) {
-        const QString decoded = utf8(bytes);
-        if (decoded.contains(QChar::Null)) {
-            result.error = message("Missing or invalid plugin entry.");
-            return result;
-        }
-    }
-    if (bytes.isNull() || utf8.hasError()) {
+    if (bytes.isNull() || (result.kind == plugin_kind::javascript && (!bytes.isValidUtf8() || bytes.contains('\0')))) {
         result.error = message("Missing or invalid plugin entry.");
         return result;
     }

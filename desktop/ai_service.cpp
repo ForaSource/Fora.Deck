@@ -10,6 +10,7 @@
 #include "ai_review.h"
 #include "ai_service.h"
 #include "DesktopService.h"
+#include "NotificationBanner.h"
 #include "PluginProtocol.h"
 #include "system_monitor.h"
 #include "UiHelpers.h"
@@ -25,7 +26,7 @@ QString receipt_key(ai::channel origin, const QString &id) {
 }
 
 QDialog *approval_dialog(DesktopService &service, QWidget &window, const QString &title, const QString &message,
-                         const QString &summary, const QString &details = {}) {
+                         const QString &summary, const QJsonObject &details = {}) {
     auto *dialog = new QDialog(&window);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setProperty("foradeckPluginProtected", true);
@@ -59,6 +60,7 @@ AiService::AiService(DesktopService &service, QWidget &window)
     : QObject(&window), service(service), window(window), monitor(SystemMonitor::for_service(service)),
       catalog(service, &window), file_salt(QUuid::createUuid().toRfc4122()) {
     provider = new AiCloud(*this, service, monitor);
+    connect(provider, &AiCloud::finished, this, &AiService::notify);
     server.setSocketOptions(QLocalServer::UserAccessOption);
     server.setMaxPendingConnections(1);
     connect(&server, &QLocalServer::newConnection, this, &AiService::accept_client);
@@ -79,16 +81,9 @@ AiService::AiService(DesktopService &service, QWidget &window)
         auto work = worker_requests.take(result.id);
         if (!work)
             return;
-        if (result.state == operation_state::completed) {
-            QJsonObject data{{"status", "applied"}};
-            if (!work->targets.isEmpty()) {
-                QJsonArray outcomes;
-                for (const auto &id : std::as_const(work->targets))
-                    outcomes.append(QJsonObject{{"id", id}, {"status", "applied"}});
-                data.insert("items", outcomes);
-            }
-            finish(work, data);
-        } else
+        if (result.state == operation_state::completed)
+            finish(work, {{"status", "applied"}});
+        else
             finish(work, {{"code", result.state == operation_state::cancelled ? "cancelled" : "operation_failed"}});
     });
     connect(&service, &DesktopService::application_launch_finished, this,
@@ -146,6 +141,13 @@ QString AiService::source(channel origin) const {
                                                                           : QStringLiteral("Claude");
 }
 
+void AiService::notify(const QString &message) {
+    if (banner && banner->window()->isVisible())
+        banner->show_message(message);
+    else
+        service.notify(message);
+}
+
 void AiService::reload() {
     server.close();
     connection_id.clear();
@@ -153,6 +155,8 @@ void AiService::reload() {
     provider->cancel();
     cancel_cloud();
     receipts.clear();
+    detailed_receipts.clear();
+    retained_targets = 0;
     reports.clear();
     provider->configure();
     if (!service.safe_mode() && !service.profile_busy() && !service.restart_required() &&
@@ -161,7 +165,7 @@ void AiService::reload() {
         if (server.listen("foradeck-ai-" + id))
             connection_id = id;
         else
-            service.notify(tr("Could not start the local AI connection."));
+            notify(tr("Could not start the local AI connection."));
     }
     emit changed();
 }
@@ -314,6 +318,38 @@ void AiService::log(const job &work, const QJsonObject &result) {
     emit changed();
 }
 
+void AiService::retain_targets(const job &work) {
+    if (work->targets.isEmpty())
+        return;
+    if (work->origin != channel::mcp || work->outcome.value("status") != "applied") {
+        work->targets = QVector<qint64>{};
+        return;
+    }
+    work->targets.squeeze();
+    retained_targets += work->targets.size();
+    detailed_receipts.enqueue(work);
+    while (retained_targets > target_budget) {
+        auto oldest = detailed_receipts.dequeue();
+        retained_targets -= oldest->targets.size();
+        oldest->outcome.insert("itemCount", oldest->targets.size());
+        oldest->outcome.insert("itemsExpired", true);
+        oldest->targets = QVector<qint64>{};
+    }
+}
+
+QJsonObject AiService::receipt(const job &work) {
+    if (work->outcome.isEmpty())
+        return {{"status", "pending"}, {"requestId", work->id}};
+    auto result = work->outcome;
+    if (!work->targets.isEmpty()) {
+        QJsonArray items;
+        for (const auto id : std::as_const(work->targets))
+            items.append(QJsonObject{{"id", QString::number(id)}, {"status", "applied"}});
+        result.insert("items", items);
+    }
+    return result;
+}
+
 void AiService::finish(const job &work, QJsonObject data) {
     if (!work->outcome.isEmpty())
         return;
@@ -325,18 +361,22 @@ void AiService::finish(const job &work, QJsonObject data) {
     if (data.isEmpty())
         data = {{"code", "unavailable"}};
     work->outcome = data;
+    retain_targets(work);
     auto complete = std::move(work->completed);
     log(work, data);
     if (complete)
-        complete(data);
+        complete(receipt(work));
 }
 
 void AiService::cancel(const job &work, const QString &reason) {
     if (!work->outcome.isEmpty())
         return;
     const auto waiting = work->dialog || (catalog.confirmation && catalog.confirmation_session == work->active);
-    work->interruption = waiting || reason == "revoked" ? reason : QStringLiteral("unconfirmed");
+    // Closing a monitor prompt can complete the request synchronously.
+    work->interruption = reason;
     work->active->store(false);
+    if (!monitor.cancel_action(work->active) && !waiting && reason != "revoked")
+        work->interruption = QStringLiteral("unconfirmed");
     if (work->dialog)
         work->dialog->reject();
     catalog.cancel_inactive();
@@ -367,8 +407,7 @@ void AiService::request(channel origin, const QString &name, QJsonObject args, c
             return completed({{"code", "unknown_request"}});
         if (name == "foradeck_cancel_request")
             cancel(previous, "cancelled");
-        return completed(previous->outcome.isEmpty() ? QJsonObject{{"status", "pending"}, {"requestId", id}}
-                                                     : previous->outcome);
+        return completed(receipt(previous));
     }
     const auto *entry = ai::find_tool(name);
     if (!entry)
@@ -383,8 +422,7 @@ void AiService::request(channel origin, const QString &name, QJsonObject args, c
         if (previous->fingerprint != fingerprint || previous->access != access ||
             previous->profile != service.catalog_profile_revision->load())
             return completed({{"code", "request_conflict"}});
-        return completed(previous->outcome.isEmpty() ? QJsonObject{{"status", "pending"}, {"requestId", id}}
-                                                     : previous->outcome);
+        return completed(receipt(previous));
     }
     if (entry->write && (service.saving_catalog() || service.profile_busy() ||
                          std::ranges::any_of(receipts, [](const auto &item) { return item->outcome.isEmpty(); })))
@@ -418,10 +456,9 @@ void AiService::confirm(const job &work, const QJsonObject &details, std::functi
         apply();
         return;
     }
-    auto *dialog = approval_dialog(
-        service, window, tr("Review AI action"), source(work->origin) + " · " + ai_review::action(work->entry->name),
-        ai_review::summary(details),
-        details.isEmpty() ? QString{} : QString::fromUtf8(QJsonDocument(details).toJson(QJsonDocument::Indented)));
+    auto *dialog = approval_dialog(service, window, tr("Review AI action"),
+                                   source(work->origin) + " · " + ai_review::action(work->entry->name),
+                                   ai_review::summary(details), details);
     work->dialog = dialog;
     dialog->setObjectName("ai_confirm");
     connect(dialog, &QDialog::finished, this, [this, work, apply = std::move(apply)](int decision) {

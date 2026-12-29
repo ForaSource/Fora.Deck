@@ -6,13 +6,16 @@
 #include <QJsonDocument>
 #include <QtConcurrentRun>
 #include <QUuid>
+#include <type_traits>
 
 #include "ai_service.h"
 #include "DesktopService.h"
 #include "Manager.h"
 #include "PluginManager.h"
+#include "ProfileSettings.h"
 #include "system_monitor.h"
 #include "workspace_automation.h"
+#include "WorkspaceCoordinator.h"
 
 namespace ai = foradeck::ai;
 namespace {
@@ -70,16 +73,24 @@ template <typename Steps> QJsonArray launch_targets(const DesktopService &servic
     for (const auto &step : steps) {
         if (!step.enabled || !step.application_id)
             continue;
-        if (const auto *app = service.model.find(step.application_id))
-            targets.append(QJsonObject{
-                {"id", QString::number(app->id)},
-                {"name", app->name},
-                {"path", app->path},
-                {"targetKind", app->target_kind},
-                {"configuration", QString::number(app->configuration_id)},
-                {"arguments", app->arguments},
-                {"directory", app->working_directory},
-                {"profile", step.launch_profile.isEmpty() ? app->default_launch_profile : step.launch_profile}});
+        if (const auto *app = service.model.find(step.application_id)) {
+            QJsonObject target{{"id", QString::number(app->id)},
+                               {"name", app->name},
+                               {"path", app->path},
+                               {"targetKind", app->target_kind},
+                               {"configuration", QString::number(app->configuration_id)},
+                               {"arguments", app->arguments},
+                               {"directory", app->working_directory}};
+            if constexpr (std::is_same_v<typename Steps::value_type, workspace_item>) {
+                target.insert("profile", workspace_launch_profile(step, *app));
+                if (step.browser_set)
+                    target.insert("privateWindow", step.browser_set->private_window);
+            } else {
+                target.insert("profile",
+                              step.launch_profile.isEmpty() ? app->default_launch_profile : step.launch_profile);
+            }
+            targets.append(target);
+        }
     }
     return targets;
 }
@@ -322,20 +333,24 @@ void AiService::file_request(const job &work, const QJsonObject &args) {
             files->is_favorite(path) != favorite)
             return finish(work, error("stale_target"));
         if (name == "foradeck_open_file") {
-            if (!FileManager::can_open(path) || !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
+            // Only a local user can approve an old link whose original drive is unknown.
+            if (!files->saved_volume_bindings().contains(path))
+                return finish(work, error("stale_target"));
+            if (!files->can_open_match(path, {}, {}, false, 0, 0) ||
+                !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
                 return finish(work, error("open_failed"));
             service.record_file_use(path);
             return finish(work, status("accepted"));
         }
         if (name == "foradeck_edit_file") {
-            const auto values = args.contains("tags") ? strings(args.value("tags")) : tags;
+            const auto supplied = args.contains("tags") ? strings(args.value("tags")) : tags;
             const auto star = args.value("favorite").toBool(favorite);
             if ((args.contains("tags") && !work->access.allows("tags.edit")) ||
-                !std::ranges::all_of(values, valid_tag_name))
+                !std::ranges::all_of(supplied, valid_tag_name))
                 return finish(work, error("invalid_input"));
+            const auto values = FileManager::normalized_tags(supplied);
             files->update_metadata(path, values, star);
-            service.settings.sync();
-            return finish(work, service.settings.status() == QSettings::NoError && files->tags_for(path) == values &&
+            return finish(work, profile_settings::sync(service.settings) && files->tags_for(path) == values &&
                                         files->is_favorite(path) == star
                                     ? status("applied")
                                     : error("store_error"));
@@ -351,6 +366,15 @@ void AiService::file_request(const job &work, const QJsonObject &args) {
             },
             work->active);
     });
+}
+
+QJsonObject AiService::usage_summary(const QJsonObject &snapshot) {
+    // Both recipients get the same aggregate sample. History and launch activity require separate grants.
+    QJsonObject result;
+    for (const auto *key :
+         {"available", "timestamp_ms", "cpu_percent", "memory_bytes", "total_memory_bytes", "process_count", "gap"})
+        result.insert(key, snapshot.value(key));
+    return result;
 }
 
 void AiService::dispatch(const job &work, const QJsonObject &args) {
@@ -424,7 +448,7 @@ void AiService::dispatch(const job &work, const QJsonObject &args) {
         const auto windows = args.value("windows").toBool();
         monitor.refresh(windows);
         return reply(action == "get_system_usage"
-                         ? monitor.summary()
+                         ? usage_summary(monitor.summary())
                          : monitor.running(offset, limit, windows, args.value("titles").toBool()));
     }
     if (action.endsWith("_window")) {
@@ -560,20 +584,25 @@ void AiService::dispatch(const job &work, const QJsonObject &args) {
         if (tags.isEmpty() || ids.isEmpty() || !std::ranges::all_of(tags, valid_tag_name))
             return invalid();
         QVector<qint64> selected;
+        selected.reserve(ids.size());
         QJsonArray names;
-        QVector<app_record> before;
+        const bool preview = !access.automatic || work->entry->protected_action;
+        QHash<qint64, app_record> before;
+        before.reserve(ids.size());
         for (const auto &key : ids) {
             const auto *app = service.model.find(numeric_id(key));
             if (!app)
                 return stale();
-            if (selected.contains(app->id))
+            if (before.contains(app->id))
                 continue;
             selected.append(app->id);
-            work->targets.append(key);
-            names.append(
-                QJsonObject{{"id", key}, {"name", app->name}, {"currentTags", QJsonArray::fromStringList(app->tags)}});
-            before.append(*app);
+            if (preview)
+                names.append(QJsonObject{
+                    {"id", key}, {"name", app->name}, {"currentTags", QJsonArray::fromStringList(app->tags)}});
+            before.insert(app->id, *app);
         }
+        if (work->origin == channel::mcp)
+            work->targets = selected;
         return confirm(
             work, {{"applications", names}, {"addTags", args.value("tags")}}, [this, work, selected, before, tags] {
                 const auto request =
@@ -584,12 +613,18 @@ void AiService::dispatch(const job &work, const QJsonObject &args) {
                         };
                         const auto validate = [&](const catalog_snapshot &snapshot) {
                             check_active();
-                            for (const auto &app : before) {
-                                const auto found = std::ranges::find(snapshot.applications, app.id, &app_record::id);
-                                if (found == snapshot.applications.cend() || found->name != app.name ||
-                                    found->tags != app.tags || found->configuration_id != app.configuration_id)
+                            qsizetype matched = 0;
+                            for (const auto &app : snapshot.applications) {
+                                const auto found = before.constFind(app.id);
+                                if (found == before.cend())
+                                    continue;
+                                if (found->name != app.name || found->tags != app.tags ||
+                                    found->configuration_id != app.configuration_id)
                                     throw DiscoveryCancelled();
+                                ++matched;
                             }
+                            if (matched != before.size())
+                                throw DiscoveryCancelled();
                         };
                         manager.update_metadata(selected, tags, {}, -1, {validate, check_active});
                     });
@@ -806,9 +841,11 @@ void AiService::dispatch(const job &work, const QJsonObject &args) {
             const auto live = std::ranges::find(items, before.id, &saved_filter::id);
             if (live == items.cend() || live->name != before.name || live->query != before.query ||
                 live->section != before.section || live->tag != before.tag || live->sort_mode != before.sort_mode ||
-                live->sort_order != before.sort_order)
+                live->sort_order != before.sort_order || live->collection != before.collection)
                 return stale();
-            service.apply_filter(*live);
+            if (live->collection && (live->collection->paused || !service.files->is_enabled()))
+                return reply(error("unavailable"));
+            service.apply_filter(before);
             reply(status("applied"));
         });
     }
@@ -850,30 +887,19 @@ void AiService::dispatch(const job &work, const QJsonObject &args) {
             work, {{"before", previous}, {"patch", values}}, [this, previous, values, plugins, work, reply, stale] {
                 if (preference_values(service) != previous || !valid_preferences(values, plugins, work->access))
                     return stale();
-                const QHash<QString, QString> keys{
-                    {"theme", "appearance/theme"},     {"pluginTheme", "appearance/plugin_theme"},
-                    {"relaunch", "behavior/relaunch"}, {"overlayRows", "search/overlay_rows"},
-                    {"cpu", "monitoring/cpu"},         {"memory", "monitoring/memory"}};
-                QVariantMap old;
-                for (auto it = values.begin(); it != values.end(); ++it) {
-                    if (keys.contains(it.key())) {
-                        const auto key = keys.value(it.key());
-                        old.insert(key, service.settings.value(key));
-                        service.settings.setValue(key, it.value().toVariant());
-                    }
-                }
-                service.settings.sync();
-                if (service.settings.status() != QSettings::NoError ||
-                    (values.contains("historyMinutes") &&
-                     !monitor.set_history_minutes(values.value("historyMinutes").toInt()))) {
-                    for (auto it = old.cbegin(); it != old.cend(); ++it)
-                        if (it.value().isValid())
-                            service.settings.setValue(it.key(), it.value());
-                        else
-                            service.settings.remove(it.key());
-                    service.settings.sync();
+                const QHash<QString, QString> keys{{"theme", "appearance/theme"},
+                                                   {"pluginTheme", "appearance/plugin_theme"},
+                                                   {"relaunch", "behavior/relaunch"},
+                                                   {"overlayRows", "search/overlay_rows"},
+                                                   {"cpu", "monitoring/cpu"},
+                                                   {"memory", "monitoring/memory"},
+                                                   {"historyMinutes", "monitoring/history_minutes"}};
+                QVariantMap changes;
+                for (auto it = values.begin(); it != values.end(); ++it)
+                    changes.insert(keys.value(it.key()), it.value().toVariant());
+                if (!profile_settings::apply_changes(service.settings, changes))
                     return reply(error("store_error"));
-                }
+                // SystemMonitor applies retention on appearance_changed, after all preferences are durable.
                 service.sync_process_monitoring();
                 emit service.appearance_changed();
                 reply(status("applied"));
@@ -978,22 +1004,26 @@ void AiService::dispatch(const job &work, const QJsonObject &args) {
                 };
                 if (!guard())
                     return stale();
-                if (action == "uninstall_plugin") {
+                const bool removing = action == "uninstall_plugin";
+                if (removing) {
                     if (plugins->approvals.value(plugins->setting_key(package, "market_digest")).toByteArray() !=
                             package.digest.toHex() ||
                         package.digest.isEmpty())
                         return reply(error("not_market_package"));
-                    plugins->uninstall(package, guard);
-                    return reply(
-                        std::ranges::none_of(plugins->packages, [&](const auto &item) { return item.id == package.id; })
-                            ? status("removed")
-                            : error("declined_or_failed"));
                 }
                 const auto wanted = args.value("enabled").toBool();
-                plugins->set_enabled(package.id, wanted, guard);
-                if (enabled(package) != wanted)
-                    return reply(error("declined_or_failed"));
-                reply(status(package.kind == foradeck::plugin_kind::native ? "restart_required" : "preference_saved"));
+                const auto change =
+                    removing ? plugins->uninstall(package, guard) : plugins->set_enabled(package.id, wanted, guard);
+                if (!change.failed && !change.saved)
+                    return reply(status("cancelled"));
+                QJsonObject result{{"saved", change.saved}, {"running", change.running}, {"removed", change.removed}};
+                if (change.failed || !change.saved)
+                    result.insert("code", !change.saved ? "store_error" : "uninstall_failed");
+                else
+                    result.insert("status", removing                                        ? "removed"
+                                            : package.kind == foradeck::plugin_kind::native ? "restart_required"
+                                                                                            : "preference_saved");
+                reply(result);
             });
     }
     reply(error("unknown_tool"));

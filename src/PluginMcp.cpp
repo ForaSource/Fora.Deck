@@ -304,13 +304,19 @@ public:
                 if (connection.isEmpty() || !name.startsWith("foradeck_") || name.size() > 80)
                     return bad_params();
                 const auto reply = exchange(name, params.value("arguments").toObject());
-                return success(tool_result(reply, reply.contains("code")));
+                return success(foradeck::detail::desktop_tool_result(reply));
             }
             return success(call_tool(*entry, params.value("arguments").toObject()));
         }
         return error(id, -32601, "Method not found");
     }
 };
+}
+
+QJsonObject foradeck::detail::desktop_tool_result(const QJsonObject &reply) {
+    const auto status = reply.value("status").toString();
+    const auto failed = reply.contains("code") || status == "failed" || status == "denied" || status == "stale";
+    return tool_result(reply, failed);
 }
 
 int foradeck::run_plugin_mcp(const QString &connection) {

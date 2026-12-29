@@ -93,12 +93,7 @@ struct x11_desktop {
     QVector<xcb_window_t> windows;
 };
 
-struct x11_window {
-    workspace_window window;
-    QMargins decorations;
-    bool maximized_horz = false;
-    bool maximized_vert = false;
-};
+using workspace_detail::x11_window;
 
 quint64 process_birth(const QByteArray &proc) {
     QFile stat_file(QFile::decodeName(proc + "/stat"));
@@ -197,7 +192,8 @@ public:
         if (!state || !state->supported.contains(atoms.active_window))
             return false;
         const auto active = property32(root, atoms.active_window, XCB_ATOM_WINDOW);
-        return verified_window(window, *state) &&
+        const auto current = verified_window(window, *state);
+        return current && unchanged_workspace_window(window, current->window) &&
                send_message(static_cast<xcb_window_t>(window.handle), atoms.active_window,
                             {2, XCB_CURRENT_TIME, active.value(0)});
     }
@@ -236,42 +232,54 @@ public:
                                  [&frame](const auto &monitor) { return monitor.work_area.contains(frame); }))
             return false;
         auto current = verified_window(window, *state);
-        if (!current)
+        if (!current || !unchanged_workspace_window(window, current->window))
             return false;
         if (current->window.maximized == maximized && current->maximized_horz == current->maximized_vert &&
             current->window.frame == frame)
             return true;
 
         const auto id = static_cast<xcb_window_t>(window.handle);
-        if (current->maximized_horz || current->maximized_vert) {
-            if (!send_message(id, atoms.state, {0, atoms.maximized_horz, atoms.maximized_vert, 2}))
-                return false;
-            // The normal window can have different frame extents after the WM removes maximization.
-            for (int attempt = 0; attempt < 20; ++attempt) {
-                current = verified_window(window, *state);
-                if (!current || (!current->maximized_horz && !current->maximized_vert))
+        const auto allowed = [&](bool restoring) { return can_move(id, maximized, restoring); };
+        const auto change_state = [&](bool add, bool horizontal, bool vertical) {
+            const auto first = horizontal ? atoms.maximized_horz : atoms.maximized_vert;
+            const auto second = horizontal && vertical ? atoms.maximized_vert : xcb_atom_t{XCB_NONE};
+            return send_message(id, atoms.state, {add ? 1U : 0U, first, second, 2});
+        };
+        const auto inspect = [&](bool wait_for_normal) {
+            auto observed = verified_window(window, *state);
+            for (int attempt = 0; wait_for_normal && observed && attempt < 20; ++attempt) {
+                if (!observed->maximized_horz && !observed->maximized_vert)
                     break;
                 QThread::msleep(10);
+                observed = verified_window(window, *state);
             }
-            if (!current || current->maximized_horz || current->maximized_vert)
+            return observed;
+        };
+        const auto move = [&](const x11_window &normal, const QRect &client) {
+            const auto latest = inspect(false);
+            if (!latest || latest->maximized_horz || latest->maximized_vert ||
+                !unchanged_workspace_window(normal.window, latest->window))
                 return false;
-        }
-
-        // Some window managers advertise resize only after leaving the maximized state.
-        if (!can_move(id, maximized))
+            // Static gravity specifies the client origin. The caller uses the decorated frame.
+            constexpr uint32_t flags = XCB_GRAVITY_STATIC | (0xf << 8) | (2 << 12);
+            if (!send_message(id, atoms.moveresize_window,
+                              {flags, static_cast<uint32_t>(client.x()), static_cast<uint32_t>(client.y()),
+                               static_cast<uint32_t>(client.width()), static_cast<uint32_t>(client.height())}))
+                return false;
+            if ((!current->maximized_horz && !current->maximized_vert) || normal.window.frame == frame)
+                return true;
+            // XCB acknowledges delivery even if the WM ignores the request.
+            for (int attempt = 0; attempt < 20; ++attempt) {
+                QThread::msleep(10);
+                const auto observed = inspect(false);
+                if (!observed || observed->window.title != normal.window.title)
+                    return false;
+                if (observed->window.frame != normal.window.frame)
+                    return true;
+            }
             return false;
-        const auto client = frame.marginsRemoved(current->decorations);
-        if (!client.isValid() || client.width() > std::numeric_limits<uint16_t>::max() ||
-            client.height() > std::numeric_limits<uint16_t>::max())
-            return false;
-        // Static gravity specifies the client origin. The caller uses the decorated frame.
-        constexpr uint32_t flags = XCB_GRAVITY_STATIC | (0xf << 8) | (2 << 12);
-        if (!send_message(id, atoms.moveresize_window,
-                          {flags, static_cast<uint32_t>(client.x()), static_cast<uint32_t>(client.y()),
-                           static_cast<uint32_t>(client.width()), static_cast<uint32_t>(client.height())}))
-            return false;
-        return !maximized || (verified_window(window, *state) &&
-                              send_message(id, atoms.state, {1, atoms.maximized_horz, atoms.maximized_vert, 2}));
+        };
+        return workspace_detail::place_x11_window(*current, frame, maximized, allowed, change_state, inspect, move);
     }
 
 private:
@@ -451,11 +459,13 @@ private:
                state.supported.contains(atoms.maximized_horz) && state.supported.contains(atoms.maximized_vert);
     }
 
-    bool can_move(xcb_window_t id, bool maximized) const {
+    bool can_move(xcb_window_t id, bool maximized, bool restoring) const {
         const auto allowed = property32(id, atoms.allowed_actions, XCB_ATOM_ATOM);
-        return allowed.isEmpty() || (allowed.contains(atoms.action_move) && allowed.contains(atoms.action_resize) &&
-                                     (!maximized || (allowed.contains(atoms.action_maximize_horz) &&
-                                                     allowed.contains(atoms.action_maximize_vert))));
+        // Some window managers advertise resize only after leaving the maximized state.
+        return allowed.isEmpty() ||
+               (allowed.contains(atoms.action_move) && (restoring || allowed.contains(atoms.action_resize)) &&
+                (!maximized ||
+                 (allowed.contains(atoms.action_maximize_horz) && allowed.contains(atoms.action_maximize_vert))));
     }
 
     quint32 local_pid(xcb_window_t id) const {

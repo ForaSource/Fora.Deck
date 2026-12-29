@@ -21,6 +21,7 @@
 #include "Application.h"
 #include "Heartbeat.h"
 #include "PathHelpers.h"
+#include "ProcessIdentity.h"
 
 namespace {
 using unique_handle = std::unique_ptr<void, decltype(&CloseHandle)>;
@@ -137,7 +138,7 @@ template <typename Visitor> bool visit_processes(Visitor visitor) {
         return false;
     do {
         if (entry.th32ProcessID)
-            visitor(entry.th32ProcessID, QString::fromWCharArray(entry.szExeFile));
+            visitor(entry.th32ProcessID, QString::fromWCharArray(entry.szExeFile), entry.th32ParentProcessID);
     } while (Process32NextW(snapshot.get(), &entry));
     return GetLastError() == ERROR_NO_MORE_FILES;
 }
@@ -188,9 +189,7 @@ bool logon_session(HANDLE process, LUID &session) {
 
 unique_handle verified_target(DWORD pid, quint64 start_time, const QString &executable, DWORD access) {
     unique_handle target(nullptr, &CloseHandle);
-    DWORD shell_pid = 0;
-    GetWindowThreadProcessId(GetShellWindow(), &shell_pid);
-    if (!pid || !start_time || executable.isEmpty() || pid == GetCurrentProcessId() || pid == shell_pid)
+    if (!pid || !start_time || executable.isEmpty())
         return target;
     target.reset(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | access, FALSE, pid));
     using critical_query = BOOL(WINAPI *)(HANDLE, PBOOL);
@@ -198,11 +197,24 @@ unique_handle verified_target(DWORD pid, quint64 start_time, const QString &exec
         std::bit_cast<critical_query>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "IsProcessCritical"));
     BOOL system = TRUE;
     LUID ours{}, other{};
-    DWORD session = 0;
-    if (!target || !critical || !critical(target.get(), &system) || system || !ProcessIdToSessionId(pid, &session) ||
-        !session || !logon_session(GetCurrentProcess(), ours) || !logon_session(target.get(), other) ||
-        ours.HighPart != other.HighPart || ours.LowPart != other.LowPart ||
-        read_sample(target.get(), pid, false, false).start_time != start_time ||
+    DWORD session = 0, current_session = 0, shell_pid = 0;
+    const auto self = GetCurrentProcessId();
+    const auto shell = GetShellWindow();
+    if (!target || (shell && !GetWindowThreadProcessId(shell, &shell_pid)) || !critical ||
+        !critical(target.get(), &system) || !ProcessIdToSessionId(pid, &session) ||
+        !ProcessIdToSessionId(self, &current_session) || !logon_session(GetCurrentProcess(), ours) ||
+        !logon_session(target.get(), other)) {
+        target.reset();
+        return target;
+    }
+    const foradeck::windows_process_identity identity{pid,
+                                                      self,
+                                                      shell_pid,
+                                                      session,
+                                                      current_session,
+                                                      ours.HighPart == other.HighPart && ours.LowPart == other.LowPart,
+                                                      system != FALSE};
+    if (!identity.controllable() || read_sample(target.get(), pid, false, false).start_time != start_time ||
         !check_process_handle(target.get(), QDir::toNativeSeparators(executable).toStdWString()).first)
         target.reset();
     return target;
@@ -229,7 +241,7 @@ Heartbeat::process_snapshot Heartbeat::sample_processes(const QVector<app_record
     if (names.isEmpty()) {
         return paths;
     }
-    const bool success = visit_processes([&](DWORD pid, const QString &name) {
+    const bool success = visit_processes([&](DWORD pid, const QString &name, DWORD) {
         if (!names.contains(name.toCaseFolded()))
             return;
         const unique_handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid),
@@ -272,15 +284,18 @@ Heartbeat::system_sample Heartbeat::sample_system(const bool memory, const bool 
         result.total_memory_bytes = static_cast<qint64>(status.ullTotalPhys);
         result.memory_bytes = static_cast<qint64>(status.ullTotalPhys - status.ullAvailPhys);
     }
-    result.available = visit_processes([&](DWORD pid, const QString &name) {
+    FILETIME before{};
+    GetSystemTimeAsFileTime(&before);
+    result.birth_cutoff = ticks(before);
+    result.available = visit_processes([&](DWORD pid, const QString &name, DWORD parent_pid) {
         const unique_handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid), &CloseHandle);
         if (!process) {
-            result.processes.append({{pid}, name, {}});
+            result.processes.append({{pid}, name, {}, parent_pid});
             return;
         }
         const auto path = process_path(process.get());
-        result.processes.append(
-            {read_sample(process.get(), pid, memory, cpu), path.isEmpty() ? name : QFileInfo(path).fileName(), path});
+        result.processes.append({read_sample(process.get(), pid, memory, cpu),
+                                 path.isEmpty() ? name : QFileInfo(path).fileName(), path, parent_pid});
     });
     if (!result.available)
         return {};
@@ -301,41 +316,10 @@ void Heartbeat::terminate_application(const app_record &application) {
     QStringList errors;
     for (auto it = processes.cbegin(); it != processes.cend(); ++it) {
         for (const auto &sample : it.value()) {
-            const auto fail = [&](const DWORD error) {
-                errors.append(
-                    QCoreApplication::translate("Fora.Deck", "PID %1: %2")
-                        .arg(sample.pid)
-                        .arg(QString::fromStdString(std::system_category().message(static_cast<int>(error)))));
-            };
-            if (sample.pid == GetCurrentProcessId()) {
-                errors.append(QCoreApplication::translate("Fora.Deck", "Fora.Deck cannot terminate itself here."));
-                continue;
-            }
-            const unique_handle process(
-                OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, sample.pid),
-                &CloseHandle);
-            if (!process) {
-                const auto error = GetLastError();
-                if (error != ERROR_INVALID_PARAMETER)
-                    fail(error);
-                continue;
-            }
-            if (WaitForSingleObject(process.get(), 0) == WAIT_OBJECT_0)
-                continue;
-            FILETIME created{}, exited{}, kernel{}, user{};
-            if (!GetProcessTimes(process.get(), &created, &exited, &kernel, &user)) {
-                fail(GetLastError());
-                continue;
-            }
-            const auto start_time = (quint64(created.dwHighDateTime) << 32) | created.dwLowDateTime;
-            if (!sample.start_time || start_time != sample.start_time)
-                continue;
-            const auto [alive, error] =
-                check_process_handle(process.get(), QDir::toNativeSeparators(it.key()).toStdWString());
-            if (error)
-                fail(error);
-            else if (alive && !TerminateProcess(process.get(), 1))
-                fail(GetLastError());
+            if (!terminate_one(sample.pid, sample.start_time, it.key()))
+                errors.append(QCoreApplication::translate("Fora.Deck",
+                                                          "PID %1: the process is protected, unavailable or changed.")
+                                  .arg(sample.pid));
         }
     }
     if (!errors.isEmpty())

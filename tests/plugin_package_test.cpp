@@ -192,6 +192,40 @@ private slots:
         network.respond("MIT");
         QCOMPARE(downloaded.size(), 1);
         QVERIFY(!market.busy());
+        for (const auto *name : {"main.js", "LICENSE"}) {
+            for (const auto &problem : {QStringLiteral("missing"), QStringLiteral("invalid"),
+                                        QStringLiteral("duplicate"), QStringLiteral("absent")}) {
+                auto damaged = tree;
+                for (qsizetype i = 0; i < damaged.size(); ++i) {
+                    auto file = damaged.at(i).toObject();
+                    if (!file.value("path").toString().endsWith(name))
+                        continue;
+                    if (problem == "duplicate")
+                        damaged.append(file);
+                    else if (problem == "absent")
+                        damaged.removeAt(i);
+                    else {
+                        if (problem == "missing")
+                            file.remove("sha");
+                        else
+                            file.insert("sha", QString(40, 'x'));
+                        damaged[i] = file;
+                    }
+                    break;
+                }
+                const auto bytes = QJsonDocument(QJsonObject{{"truncated", false}, {"tree", damaged}}).toJson();
+                market.refresh();
+                network.respond(bytes);
+                QCOMPARE(network.requests.size(), 1);
+                QCOMPARE(network.requests.first()->url().host(), QStringLiteral("forasource.github.io"));
+                network.respond({});
+                QCOMPARE(market.plugins().size(), 1);
+                QCOMPARE(market.plugins().first().hashes.value(name), blob_id(files.value(name)));
+                QVERIFY(market.plugins().first().read_only);
+                market.refresh();
+                complete();
+            }
+        }
         for (const auto &failure :
              {QByteArray(""), QByteArray("{}"), QByteArray(R"({"truncated":true,"tree":[]})"), index}) {
             market.refresh();
@@ -254,8 +288,10 @@ private slots:
         QJsonArray tree;
         for (const auto *id : {"vendor.plugin", "..", "nested/sub", "../other", "a\\b"}) {
             for (const auto *name : {"manifest.json.in", "CMakeLists.txt", "README.md", "LICENSE"})
-                tree.append(QJsonObject{
-                    {"path", QString("plugins/%1/%2").arg(id, name)}, {"mode", "100644"}, {"type", "blob"}});
+                tree.append(QJsonObject{{"path", QString("plugins/%1/%2").arg(id, name)},
+                                        {"mode", "100644"},
+                                        {"type", "blob"},
+                                        {"sha", QString::fromLatin1(blob_id(name))}});
         }
         const auto plugins =
             market_index(QJsonDocument(QJsonObject{{"truncated", false}, {"tree", tree}}).toJson(), error);
@@ -274,6 +310,7 @@ private slots:
         QCOMPARE(source.author, QStringLiteral("Someone"));
         QCOMPARE(source.package.kind, plugin_kind::native);
         QTemporaryDir profile;
+        QVERIFY(profile.isValid());
         QVERIFY(!install_market_plugin(source, "code", "license", profile.path(), {}).error.isEmpty());
         QVERIFY(scan_plugin_packages(profile.path()).isEmpty());
     }
@@ -301,6 +338,7 @@ private slots:
         QVERIFY(!install_market_plugin(plugin, "changed", license, profile.path(), {}).error.isEmpty());
         QVERIFY(scan_plugin_packages(profile.path()).isEmpty());
         QTemporaryDir external;
+        QVERIFY(external.isValid());
         QVERIFY(write_file(external.filePath("manifest.json"), json));
         QVERIFY(write_file(external.filePath("main.js"), entry));
         QVERIFY(!install_market_plugin(plugin, entry, license, profile.path(), {external.filePath("manifest.json")})
@@ -330,6 +368,7 @@ private slots:
 
     void reads_localized_plugin_and_theme_names() {
         QTemporaryDir profile;
+        QVERIFY(profile.isValid());
         const auto path = profile.filePath("manifest.json");
         QVERIFY(write_file(profile.filePath("main.js"), "/* theme */"));
         QVERIFY(write_file(path, R"({"id":"example","name":"Example","name_ru":"Пример",
@@ -410,6 +449,7 @@ private slots:
 
     void accepts_only_declared_entry_bytes() {
         QTemporaryDir profile;
+        QVERIFY(profile.isValid());
         const QDir root(profile.path());
         QVERIFY(root.mkpath("addons/example"));
         const auto directory = root.filePath("addons/example/");
@@ -428,6 +468,7 @@ private slots:
 
     void rejects_incompatible_native_abi_before_reading_entry() {
         QTemporaryDir profile;
+        QVERIFY(profile.isValid());
         const auto path = QDir(profile.path()).filePath("manifest.json");
         QVERIFY(write_file(
             path, R"({"id":"example","name":"Example","version":"1.0","api_version":1,"kind":"cpp","abi":"wrong"})"));
@@ -439,6 +480,7 @@ private slots:
 
     void duplicate_package_ids_are_rejected() {
         QTemporaryDir profile;
+        QVERIFY(profile.isValid());
         const QDir root(profile.path());
         for (const auto &folder : {QStringLiteral("first"), QStringLiteral("second")}) {
             QVERIFY(root.mkpath("addons/" + folder));
@@ -457,15 +499,21 @@ private slots:
 
     void rejects_non_utf8_scripts() {
         QTemporaryDir profile;
+        QVERIFY(profile.isValid());
         const QDir root(profile.path());
         QVERIFY(root.mkpath("addons/example"));
         const auto directory = root.filePath("addons/example/");
         QVERIFY(write_file(directory + "manifest.json",
                            R"({"id":"example","name":"Example","version":"1.0","api_version":1,"kind":"js"})"));
-        QVERIFY(write_file(directory + "main.js", QByteArray::fromHex("c328")));
-        const auto packages = foradeck::scan_plugin_packages(profile.path());
-        QCOMPARE(packages.size(), 1);
-        QVERIFY(!packages.front().error.isEmpty());
+        for (const auto *suffix : {"c328", "c3", "e282", "00", "e282ac"}) {
+            const auto bytes = "// " + QByteArray::fromHex(suffix);
+            QVERIFY(write_file(directory + "main.js", bytes));
+            const auto packages = foradeck::scan_plugin_packages(profile.path());
+            QCOMPARE(packages.size(), 1);
+            const bool valid = QByteArrayView(suffix) == "e282ac";
+            QCOMPARE(packages.front().error.isEmpty(), valid);
+            QCOMPARE(foradeck::verified_plugin_entry(packages.front()), valid ? bytes : QByteArray{});
+        }
     }
 };
 

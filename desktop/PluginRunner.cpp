@@ -198,14 +198,35 @@ struct PluginRunner::platform_state {
 };
 
 #ifdef Q_OS_LINUX
-PluginRunner::PluginRunner(QObject *parent)
-#ifdef FORADECK_BWRAP_EXECUTABLE
-    : PluginRunner({QStringLiteral(FORADECK_BWRAP_EXECUTABLE)}, parent){}
-#else
-    : PluginRunner({QStringLiteral("/usr/bin/bwrap"), QStringLiteral("/bin/bwrap")}, parent) {
+QStringList PluginRunner::launcher_paths(const QString &configured) {
+    return configured.isEmpty() ? QStringList{"/usr/bin/bwrap", "/bin/bwrap"} : QStringList{configured};
 }
+
+QString PluginRunner::sandbox_launcher(const std::function<QString(const QString &)> &resolve) const {
+    // A sandbox launcher runs before isolation. Do not accept it from the user's PATH.
+    for (const auto &candidate : sandbox_launchers) {
+        const QFileInfo file(candidate);
+        const auto path = resolve                                ? resolve(candidate)
+                          : file.isFile() && file.isExecutable() ? file.canonicalFilePath()
+                                                                 : QString{};
+        if (!path.isEmpty())
+            return path;
+    }
+    return {};
+}
+
+namespace {
+#ifdef FORADECK_BWRAP_EXECUTABLE
+const QString configured_launcher = QStringLiteral(FORADECK_BWRAP_EXECUTABLE);
+#else
+const QString configured_launcher;
 #endif
-      PluginRunner::PluginRunner(QStringList sandbox_launchers, QObject * parent)
+}
+
+PluginRunner::PluginRunner(QObject *parent) : PluginRunner(launcher_paths(configured_launcher), parent) {
+}
+
+PluginRunner::PluginRunner(QStringList sandbox_launchers, QObject *parent)
     : QObject(parent), sandbox_launchers(std::move(sandbox_launchers)) {
 #else
 PluginRunner::PluginRunner(QObject *parent) : QObject(parent) {
@@ -280,16 +301,7 @@ QString PluginRunner::configure_process() {
 #if !((defined(__x86_64__) && !defined(__ILP32__)) || defined(__aarch64__))
     return tr("JavaScript plugin isolation is not supported on this Linux architecture.");
 #endif
-    // A sandbox launcher runs before isolation. Do not accept it from the user's PATH.
-    QString bwrap;
-    for (const auto &candidate : sandbox_launchers) {
-        const QFileInfo file(candidate);
-        if (file.isFile() && file.isExecutable()) {
-            bwrap = file.canonicalFilePath();
-            if (!bwrap.isEmpty())
-                break;
-        }
-    }
+    const auto bwrap = sandbox_launcher();
     if (bwrap.isEmpty())
         return tr("Bubblewrap is missing or not executable. Install bubblewrap to run JavaScript plugins.");
     QStringList arguments = {"--unshare-all",

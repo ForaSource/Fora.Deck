@@ -27,6 +27,12 @@ The **Update channel** defaults to **Stable**, which considers published release
 **Preview** also considers pre-releases. Versions use Semantic Versioning; downgrades are not offered.
 Drafts and unsupported version tags are ignored. Switching channels cancels the current check/download and clears its available installer.
 
+If GitHub limits API requests, Fora.Deck retries once without a token. **Stable** checks the project's
+[latest release link](https://github.com/ForaSource/Fora.Deck/releases/latest).
+**Preview** compares the versions in the [public feed of recent releases](https://github.com/ForaSource/Fora.Deck/releases.atom).
+Updates found through these links open the release page after confirmation. The links do not include
+the installer size and SHA-256 needed for an in-app installation. If both checks fail, try again later.
+
 Results are cached for the current application session: 60 seconds without a token or 5 seconds with one, measured from completion.
 Errors and cancellations use the same interval. Repeated clicks can show the cached result without another request;
 reading the result does not extend its lifetime. Each channel and authentication identity has a separate cache entry.

@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QJSEngine>
 #include <QLabel>
 #include <QLayout>
 #include <QListWidget>
@@ -37,14 +38,19 @@
 #include "PluginMarket.h"
 #include "PluginPackage.h"
 #include "PluginPresentation.h"
+#include "PluginRunner.h"
 
 class PluginJavaScriptTest : public QObject {
     Q_OBJECT
     static bool can_run_javascript() {
 #ifdef Q_OS_LINUX
+        const auto launcher = PluginRunner().sandbox_launcher();
+        if (launcher.isEmpty())
+            return false;
         QProcess probe;
-        probe.start("/usr/bin/bwrap", {"--unshare-all", "--unshare-user", "--disable-userns", "--as-pid-1", "--uid",
-                                       "65534", "--gid", "65534", "--ro-bind", "/", "/", "--", "/usr/bin/true"});
+        probe.start(launcher, {"--unshare-all", "--unshare-user", "--disable-userns", "--as-pid-1", "--die-with-parent",
+                               "--new-session", "--uid", "65534", "--gid", "65534", "--ro-bind", "/", "/", "--",
+                               "/usr/bin/true"});
         return probe.waitForFinished(3000) && probe.exitStatus() == QProcess::NormalExit && probe.exitCode() == 0;
 #else
         return true;
@@ -52,6 +58,29 @@ class PluginJavaScriptTest : public QObject {
     }
 
 private slots:
+    void page_examples_explain_missing_features_on_older_hosts() {
+        const QDir examples(QString::fromUtf8(SAMPLE_JS_DIR));
+        for (const auto &name : QStringList{"javascript-pages", "short-search"}) {
+            QFile script(examples.filePath("../" + name + "/main.js"));
+            QVERIFY(script.open(QIODevice::ReadOnly));
+            const auto code = QString::fromUtf8(script.readAll());
+            for (const bool describe : {false, true}) {
+                QJSEngine engine;
+                const auto setup = QStringLiteral(R"(
+                    var message;
+                    var foradeck = {ui: {panels: {publish: panel => message = panel.elements[0].text}}};
+                )");
+                QVERIFY(!engine.evaluate(setup).isError());
+                if (describe)
+                    QVERIFY(!engine.evaluate("foradeck.describe = () => ({then: done => done({features: []})});")
+                                 .isError());
+                const auto result = engine.evaluate(code);
+                QVERIFY2(!result.isError(), qPrintable(result.toString()));
+                QVERIFY(engine.globalObject().property("message").toString().contains("ui.pages"));
+            }
+        }
+    }
+
     void theme_background_is_chosen_locally_and_resettable() {
         if (!can_run_javascript())
             QSKIP("This environment cannot create the required bubblewrap namespaces");
@@ -276,6 +305,12 @@ private slots:
         QVERIFY(picker);
         QVERIFY(dialog->property("foradeckPluginThemeScope").isValid());
         QVERIFY(!picker->property("foradeckPluginThemeScope").isValid());
+        QTRY_VERIFY(!service.library_path().isEmpty());
+        const auto protected_path = profile.filePath("activity-test.json");
+        QVERIFY(!QFileInfo::exists(protected_path));
+        emit picker->fileSelected(protected_path);
+        QVERIFY(dialog->isVisible());
+        QVERIFY(!QFileInfo::exists(protected_path));
         picker->reject();
         QVERIFY(dialog->isVisible());
         QVERIFY(!QFileInfo::exists(path));
@@ -692,6 +727,15 @@ private slots:
             QVERIFY(market && page);
             auto *list = page->findChild<QListWidget *>("plugin_list");
             QVERIFY(list && list->count() == 0);
+            auto *manager = window.findChild<PluginManager *>();
+            QVERIFY(manager);
+            manager->allow_approval_write = [] { return false; };
+            emit market->downloaded(plugin, script, license);
+            QVERIFY(foradeck::scan_plugin_packages(profile.path()).isEmpty());
+            QCOMPARE(settings.value(prefix + "grants").toStringList(), QStringList{"catalog.tags.read"});
+            QVERIFY(settings.value(prefix + "enabled").toBool());
+            QVERIFY(!settings.contains(prefix + "market_digest"));
+            manager->allow_approval_write = {};
             emit market->downloaded(plugin, script, license);
             QTRY_COMPARE(list->count(), 1);
             QCOMPARE(list->currentItem()->text(), QStringLiteral("Theme"));
@@ -713,6 +757,7 @@ private slots:
                     QVERIFY(service.reset_settings());
                 } else {
                     QTemporaryDir backups;
+                    QVERIFY(backups.isValid());
                     const auto path = backups.filePath("backup.foradeckprofile");
                     QVERIFY(service.backup_profile(path));
                     QTRY_VERIFY(!service.profile_busy() && QFile::exists(path));
@@ -812,8 +857,27 @@ private slots:
         answer(QMessageBox::Cancel);
         remove->click();
         QVERIFY(QFileInfo::exists(copy));
-        answer(QMessageBox::Yes);
-        remove->click();
+        if (profile_change.isEmpty() && !missing_entry) {
+            auto *manager = window.findChild<PluginManager *>();
+            QVERIFY(manager);
+            const auto package = manager->packages.first();
+            manager->allow_approval_write = [] { return false; };
+            answer(QMessageBox::Yes);
+            const auto refused = manager->uninstall(package);
+            QVERIFY(refused.failed && !refused.saved && !refused.removed);
+            QVERIFY(QFileInfo::exists(package.manifest_path));
+            int writes = 0;
+            manager->allow_approval_write = [&] { return ++writes == 1; };
+            answer(QMessageBox::Yes);
+            const auto partial = manager->uninstall(package);
+            manager->allow_approval_write = {};
+            QVERIFY(partial.failed && !partial.saved && partial.removed && !partial.running);
+            QVERIFY(!manager->approvals.contains(prefix + "digest"));
+            QVERIFY(manager->approvals.contains(prefix + "market_digest"));
+        } else {
+            answer(QMessageBox::Yes);
+            remove->click();
+        }
         QTRY_COMPARE(page->findChild<QListWidget *>("plugin_list")->count(), 0);
         QVERIFY(foradeck::scan_plugin_packages(profile.path()).isEmpty());
         QVERIFY(!QFileInfo::exists(copy));
@@ -940,8 +1004,94 @@ private slots:
         }
     }
 
+    void permissions_remain_editable_and_revoked_sessions_stop_until_retry() {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        const auto path = QDir(QString::fromUtf8(SAMPLE_JS_DIR)).filePath("manifest.json");
+        const auto package = foradeck::read_plugin_package(path);
+        QVERIFY2(package.error.isEmpty(), qPrintable(package.error));
+        const auto prefix = "packages/" + package.id + "/";
+        const auto settings_path = profile.filePath("plugin-authorizations.ini");
+        DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+        QWidget window;
+        PluginManager manager(service, window);
+        QTRY_VERIFY(service.is_ready());
+        int starts = 0;
+        manager.start_script = [&](PluginRunner &, const QByteArray &) {
+            ++starts;
+            return true;
+        };
+        manager.allow_approval_write = [] { return false; };
+        QVERIFY(!manager.save_external_manifests({path}));
+        QVERIFY(manager.packages.isEmpty());
+        QVERIFY(!manager.approvals.contains("sources/external_manifests"));
+        manager.allow_approval_write = {};
+        QVERIFY(manager.save_external_manifests({path}));
+        QVERIFY(manager.set_enabled(package.id, true).saved);
+        QVERIFY(manager.set_grants(package, {"workspaces.read"}).isEmpty());
+        QCOMPARE(starts, 2);
+        auto *page = manager.create_page(&window);
+        const auto busy = [&](bool active) {
+            service.profile_status = active ? operation_state::loading : operation_state::ready;
+            emit service.profile_state_changed();
+        };
+        busy(true);
+        auto *area = page->findChild<QScrollArea *>("plugin_details");
+        QVERIFY(area);
+        const auto edit = [area] { return area->widget()->findChild<QPushButton *>("edit_plugin_permissions"); };
+        const auto remove = [area] { return area->widget()->findChild<QPushButton *>("remove_plugin_manifest"); };
+        QVERIFY(edit() && !edit()->isEnabled());
+        QVERIFY(remove() && !remove()->isEnabled());
+        busy(false);
+        QVERIFY(edit() && edit()->isEnabled());
+        QVERIFY(remove() && remove()->isEnabled());
+        QTimer::singleShot(0, page, [&] {
+            auto *dialog = page->findChild<QDialog *>("plugin_permissions");
+            QVERIFY(dialog);
+            auto reject = qScopeGuard([dialog] { dialog->reject(); });
+            auto *read = dialog->findChild<QCheckBox *>("workspaces.read");
+            auto *error = dialog->findChild<QLabel *>("plugin_permissions_error");
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            QVERIFY(read && read->isChecked() && buttons && error);
+            read->setChecked(false);
+            auto *save = buttons->button(QDialogButtonBox::Save);
+            busy(true);
+            save->click();
+            QVERIFY(dialog->isVisible() && error->isVisible() && !error->text().isEmpty());
+            QVERIFY(!manager.sessions.contains(package.id));
+            busy(false);
+            manager.synchronize();
+            QCOMPARE(starts, 2);
+            manager.allow_approval_write = [] { return false; };
+            save->click();
+            QVERIFY(dialog->isVisible() && !read->isChecked());
+            QVERIFY(!manager.sessions.contains(package.id));
+            QVERIFY(manager.grants(package).contains("workspaces.read"));
+            manager.allow_approval_write = {};
+            save->click();
+            QCOMPARE(dialog->result(), int(QDialog::Accepted));
+            reject.dismiss();
+        });
+        edit()->click();
+        QCOMPARE(starts, 3);
+        QVERIFY(manager.sessions.contains(package.id));
+        QVERIFY(manager.grants(package).isEmpty());
+        QVERIFY(QSettings(settings_path, QSettings::IniFormat).value(prefix + "grants").toStringList().isEmpty());
+        // A start failure may arrive synchronously, before start() itself returns false.
+        QVERIFY(manager.set_enabled(package.id, false).saved);
+        manager.start_script = [](PluginRunner &runner, const QByteArray &) {
+            emit runner.failed("Bubblewrap is missing");
+            return false;
+        };
+        QVERIFY(manager.set_enabled(package.id, true).saved);
+        QTRY_VERIFY(std::ranges::any_of(area->widget()->findChildren<QLabel *>(),
+                                        [](const auto *label) { return label->text() == "Bubblewrap is missing"; }));
+        QVERIFY(!manager.sessions.contains(package.id));
+    }
+
     void permission_presets_and_manual_changes_are_staged_until_saved() {
         QTemporaryDir profile;
+        QVERIFY(profile.isValid());
         const QDir root(profile.path());
         QVERIFY(root.mkpath("addons/sample"));
         const QDir target(root.filePath("addons/sample"));
@@ -1022,7 +1172,7 @@ private slots:
                 approvals.sync();
                 QVERIFY(approvals.value(prefix + "grants").toStringList().isEmpty());
                 if (save)
-                    dialog->accept();
+                    save_button->click();
                 else
                     dialog->reject();
                 reject.dismiss();
@@ -1290,7 +1440,8 @@ foradeck.ui.themes.publish({icons: {color: "#303070"}, palette: {
         {
             Database database(profile.filePath("foradeck.db"));
             workspace_record workspace;
-            workspace.name = "JavaScript fixture workspace";
+            workspace.name =
+                QStringLiteral("JavaScript fixture workspace \U0001f469\u200d\U0001f4bb\U0001bca0\U0001bca3");
             workspace_item item;
             item.kind = workspace_item_kind::url;
             item.target = "https://example.invalid/";
@@ -1315,7 +1466,7 @@ foradeck.ui.themes.publish({icons: {color: "#303070"}, palette: {
         };
         const auto shows_workspace = [page] {
             for (const auto *label : page->findChildren<QLabel *>())
-                if (label->text() == "JavaScript fixture workspace")
+                if (label->text() == QStringLiteral("JavaScript fixture workspace \U0001f469\U0001f4bb"))
                     return true;
             return false;
         };
@@ -1323,6 +1474,8 @@ foradeck.ui.themes.publish({icons: {color: "#303070"}, palette: {
         QVERIFY(!shows_workspace());
         enable_control()->setChecked(true);
         QTRY_VERIFY(shows_workspace());
+        QCOMPARE(service.catalog().workspaces.first().name,
+                 QStringLiteral("JavaScript fixture workspace \U0001f469\u200d\U0001f4bb\U0001bca0\U0001bca3"));
         auto *settings_action = window.findChild<QAction *>("settings");
         auto *presentation = service.findChild<PluginPresentation *>();
         QVERIFY(settings_action && presentation);

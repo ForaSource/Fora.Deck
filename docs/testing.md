@@ -27,6 +27,12 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 | --- | --- |
 | `catalog_test` | JSON import preview, malformed records and limits, metadata transfer, skip/replace conflicts, bulk edits, undo after deletion or conflicting edits, and transactional recovery of moved applications. |
 | `file_manager_test` | File eligibility, names and masks with tags, exclusions, saved paths, batch skips and rollback, queued saves during shutdown, favorites and metadata, and added dates from an older index. |
+| `search_results_test` | Selection on late answers, combined results, recent items, clipboard formats, previews, PDF locations and video seeking. |
+| `organizer_test`, `document_review_test` | Overview thumbnails and drive cards, recent file filters, live rules, overlapping folders, exclusions, document evidence, competing candidates, periods, corrections and offline copies. |
+| `attachments_test` | Temporary PNG lifetime, stale selections, destination conflicts, duplicate names, cancellation and ZIP contents where supported. |
+| `archive_test`, `archive_view_test`, `photo_albums_test` | Exact comparisons, hard links, existing albums, date conflicts, offline and incomplete copies, restore and path recovery. |
+| `storage_survey_test`, `storage_view_test`, `storage_cleanup_test` | Allocations, nested folder navigation, incomplete trees, renames, growth, opt-in snapshots, protected objects, cancellation and trash handling. |
+| `desktop_file_test` | Folder permission changes, OCR to attachment, live updates, file actions and selection, My files, favorites and tags. |
 | `desktop_motion_test` | First-run tour dismissal and replay across restarts, sidebar tag customization across renames and restarts, drop routing in the add forms, cancellation before confirmation, isolation of asynchronous results, saving the quick-search row count, settings page layout, and update progress and cancellation. |
 | `launch_test` | Argument parsing, scenario preflight, workspace launch dispatch and cancellation, history on success or failure, and process monitoring using the test process itself. |
 | `profile_settings_test` | Typed settings in backups, malformed values, retention of the destination's credential marker, and preservation of previous settings during restore. |
@@ -37,8 +43,8 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 | `plugin_native_test` | C++ approval and loading with a shared profile staging fixture, ignoring original UI modules, and rejecting an unsafe temporary directory on Linux. |
 | `mcp_test` | Runs the actual `--mcp` process with isolated data directories. Checks handshake and discovery, descriptors, resource access, SDK parity, frame bounds and error recovery. |
 | `assistant_test` | Checks tool grants, a paired stdio client, transactional edits, one-time arguments, deduplication, cancellation, settings and local response fixtures for both providers. |
-| `automation_test` | Covers recording controls, readiness, dependencies, sign-in consent, migration and restoration. Windows also uses two disposable native clients. |
-| `system_monitor_test` | Exercises whole-system sampling, package energy deltas, chart visibility, process identity, bounded history, window selection and action checks with controlled child processes. |
+| `automation_test` | Covers recording controls, readiness, dependencies, sign-in consent, migration and restoration with simulated clients. |
+| `system_monitor_test` | Exercises sampling, package energy deltas, chart visibility, process identity, bounded history, window selection and actions with controlled process samples and window backends. |
 | `plugin_manual_test` (Windows) | Compares the manual beside `foradeck.exe` byte for byte with the [plugin authoring guide](plugin-authoring.md). |
 
 The interactive checks below cover OS integrations such as installers, mounted drives and desktop sessions.
@@ -47,7 +53,16 @@ The interactive checks below cover OS integrations such as installers, mounted d
 
 `core_test` exercises schema migration, workspace edits, seeding and restoring complete backups and deleted app
 references. Recovery fixtures cover interrupted and committed restores, repeat recovery, a busy profile and
-file replacement failures. They check SQLite integrity and links to applications, scenarios and browser sets.
+file replacement failures. They check SQLite integrity and links to applications, original scenario records and browser sets.
+
+For the [scenario upgrade](profile.md#upgrading-launch-scenarios), use a disposable older profile.
+Include a repeated app, a disabled step, a browser profile and a name already used by a workspace.
+Check the copied resources and name. Confirm that a scenario with a delay and one with 33 steps
+remain in the profile without creating workspaces. With harmless test apps, start the original delayed
+scenario using `foradeck --scenario-id ID` and choose **Workspaces → Cancel run**. Verify that pending
+steps stay closed. Delete one copy and restart to check that it stays deleted. Repeat the upgrade with a
+backup of the older profile.
+
 `workspaces_test` uses a fake window backend for capture confidence, normalized geometry,
 preflight, typed resource dispatch, ambiguity, PID filtering, cancellation, stale results and readiness timeouts.
 `desktop_motion_test` exercises `@` search through the quick-search keyboard path and imports saved sessions from fixtures.
@@ -66,17 +81,24 @@ for release verification.
 ## Automation, activity and AI
 
 Use the [recording walkthrough](automation.md), [activity checks](monitoring.md) and [AI command reference](assistant.md#command-reference)
-with a temporary profile. On Windows run the two UI Automation clients in an unlocked session without covering
-their windows. A restrictive sandbox can prevent the current-user local server from listening. Verify this
+with a temporary profile. For a separate manual Windows check, use a disposable client in an unlocked session
+and keep its window visible. A restrictive sandbox can prevent the current-user local server from listening. Verify this
 separately before diagnosing an MCP failure. Run the permission page in both languages and themes. Confirm that
 disabling AI during a request closes the connection and that restoring a backup grants no AI or login access.
 The tests use synthetic responses and never need a provider key. A live provider check is a separate, billable
 opt-in action. Record human trials separately using the [pilot worksheet](pilot.md).
 
+Linux CTest runs the native system sample separately as `system_sample_integration`. The regular monitor
+suite uses fixed process snapshots and window backends for action checks. Keep the build directory under
+your home directory so cleanup fixtures run outside protected system paths such as `/var`.
+
 On Linux with XCB, RandR and XRes, use a dedicated local X11 display with an EWMH window manager and run
 `FORADECK_TEST_X11_WINDOWS=1 QT_QPA_PLATFORM=xcb ./cmake-build-linux-debug/tests/system_monitor_test native_x11_window_pair`.
 This moves a fixture window, rejects a stale process identity and closes each of its two windows independently.
 The Wayland backend test verifies its launch-only limits separately.
+On Windows, open two disposable windows in one application. In Running, request a close for one
+window and cancel the confirmation. Verify both remain open. Confirm a second request and check that
+only the selected window closes.
 
 ## Startup checks
 
@@ -95,15 +117,17 @@ For Xvfb install `xvfb`, `xauth`, `dbus-x11` and Qt xcb runtime dependencies. Of
 Use the [Windows packager](releasing.md#windows-packages), unpack its entire ZIP to a writable directory with Unicode/spaces, then check the unpacked application root:
 
 ```powershell
-./.github/scripts/check_package.ps1 -PackagePath 'path/to/unpacked/Fora.Deck' -Compiler mingw
+./.github/scripts/check_package.ps1 -PackagePath 'path/to/unpacked/Fora.Deck' -Compiler mingw -BuildPath cmake-build-release
 Get-FileHash 'path/to/package.zip' -Algorithm SHA256
 ```
 
-For MSVC use `-Compiler msvc`. Compare hashes with the output's `SHA256SUMS.txt`. The script checks dependencies, matching Qt sources, licenses and compiler runtime, then starts a copy with Qt/toolchain paths removed, from another working directory. It checks portable/installed startup modes and preservation of sentinel profile files; the original unpacked package is not modified. Logs go to `build/package-check/`.
+Use the build directory that produced the ZIP. Its `packaging-config.json` records whether smart search
+was built and the expected SHA256 hashes for ONNX Runtime and PDFium. For MSVC use `-Compiler msvc`.
+Compare hashes with the output's `SHA256SUMS.txt`. The script checks dependencies, matching Qt sources, licenses and compiler runtime, then starts a copy with Qt/toolchain paths removed, from another working directory. It checks portable/installed startup modes and preservation of sentinel profile files. The original unpacked package is preserved. Logs go to `build/package-check/`.
 
 Before public distribution, use a clean Windows system without Qt or the compiler toolchain and a backed-up/test profile:
 
-1. Launch portable normally. Add an application, tag and scenario, change a setting, exit fully through the tray menu and restart. Check persistence under `data/` beside the executable.
+1. Launch portable normally. Add an application, tag it and save a workspace that opens it. Change a setting, exit fully through the tray menu and restart. Check persistence under `data/` beside the executable.
 2. Move the complete portable directory to another Unicode/space path. Check launch and persistence independent of the current working directory.
 3. Run `--check-startup` and confirm existing data is unchanged. With write permission removed from a disposable portable directory, normal startup must report failure instead of silently selecting another profile.
 4. Install the setup EXE without administrator privileges. Confirm the installed directory has no `portable.flag` and uses the installed profile locations in the [profile guide](profile.md). Check persistence, upgrade and uninstall without losing the user profile.
@@ -123,6 +147,9 @@ and headless Weston. It then removes the package and checks that the executable 
 See [the compatibility baseline](releasing.md#linux-compatibility-baseline).
 
 Check discovery, launching, process status, tray behavior and autostart on the target desktop. X11 hotkeys/window activation and Wayland compositor restrictions need their own sessions; an offscreen run cannot establish them. Check DPI and multiple monitors where relevant.
+Open the system software manager from both the AppImage and the installed build. Check the manager's
+`LD_LIBRARY_PATH`, `QT_PLUGIN_PATH` and `QT_QPA_PLATFORM_PLUGIN_PATH` against the original desktop
+environment, including unset and explicitly empty values.
 
 ## Import and scanning
 
@@ -132,8 +159,48 @@ Use a disposable profile or copy. Catalog JSON format 1 contains applications an
 2. In a multi-entry JSON file, make the second `favorite` a string or its path relative. The error should identify the entry/field and import nothing, including the first entry. Also check invalid tags, NUL, empty names, invalid root JSON, unsupported version and wrong `applications` type.
 3. Scan twice and inspect added/duplicate/skipped/error counts. Open and copy details from the library and settings; reasons should identify sources and full paths.
 4. Cancel discovery and, separately, candidate saving before commit. Compare data with the original: no partial additions should remain. Retry immediately. Cancellation is unavailable during commit; a late request must not be reported as a rollback.
+5. On Windows, save an application from a versioned package in a workspace in a temporary profile.
+   After an update removes the old EXE, reopen the library. Verify that the original card points to the
+   installed version, the workspace can use it and capturing its window finds the existing card. Check a
+   separate helper in the same package as well. A repeat scan should offer neither a duplicate nor removal.
 
 ## Search and files
+
+For [smart search](usage.md#smart-search), `content_search_test` exercises folder boundaries, image decoding,
+cache reuse and invalidation. `content_formats_test` creates small documents and checks text matches, invalid inputs,
+program-file exclusions and reindexing after edits. Restart with an unchanged, an edited and a removed document.
+Check the reuse count and confirm that the original scope did not trigger a new full scan.
+In a disposable profile, enable Basic, leave Smart search unrestricted, download the model and
+search for an image with a numeric filename in both windows. Switch between names and descriptions,
+change the query while the first result is pending, then pause, clear and disable indexing. Confirm
+that a stale selection cannot be opened, and that filename search and favorites still work.
+
+Optional CPU integration cases use `FORADECK_SIGLIP_FIXTURES` pointing to a private fixture directory
+with the three verified files under `model/` and the reference photos under `photos/` (dog and balloon
+as `0332.jpg`, two partial matches and one unrelated image). For the video cases, provide a silent clip
+under `video/0481.mp4` with a two-second black intro followed by that image until second eight. Additional
+containers with the same scene can be placed in the same folder. Run `content_formats_test`, `content_search_test` and
+`desktop_motion_test smart_search_uses_both_windows` directly. Set `FORADECK_TEST_PLANE` to the absolute path
+of a test photo of an airplane to exercise Russian and English queries in both search windows.
+Set `FORADECK_TEST_OCR=1` on a machine with local English OCR to run the synthetic screenshot checks.
+`desktop_file_test screenshot_to_attachment` creates three long filenames with distinct Client, Editor and
+Server errors. A fourth file arrives while the query is visible. The test covers direct OCR consent
+and the action offered after a name search, including cancellation and changing the proposed folder.
+Check both search windows, including the difference between copying a selected query and copying a local file. Run `file_manager_test` with
+`FORADECK_TEST_LARGE_WATCH=1` for the larger watch fixture.
+
+For a native transfer check, open a local draft in a separate application that accepts file URLs.
+Use a disposable image and document, including a non-ASCII filename. Drag the image from the
+library, quick search and the F3 preview. Add both files to the attachment set and drag a row into
+the draft. Repeat with **Ctrl+C** and paste. Verify the received bytes, the original paths and the
+presence of both originals. Discard the draft without sending anything. Run the prefilled attachment
+and smart folder checks with a screen reader active to exercise selection at window creation.
+
+Verify that removing a sample restores the previous query, a manual pause survives game exit and
+resuming a partly indexed clip keeps earlier moments. Test a real multilingual Whisper model separately.
+The separate network check is opt-in.
+Set `FORADECK_TEST_MODEL_DOWNLOAD=1` and `QTEST_FUNCTION_TIMEOUT=1500000`, then run
+`content_search_test install_from_pinned_source` directly to allow time for the 1.43 GiB transfer.
 
 Use a disposable profile and a small folder of documents, images, unsupported executables, and hidden/build subdirectories.
 
@@ -143,31 +210,58 @@ Use a disposable profile and a small folder of documents, images, unsupported ex
    excluded files must stay absent. In Files mode an empty query should show eligible indexed files.
 3. Switch file search Off during scanning, then back to Basic or Full. Off must stop indexing; enabled modes must resume it. Change the query and folder scope while work is pending;
    old results must not overwrite the new query or scope. Check Basic depth limits and recursive standard/additional folders.
-   Confirm Full is marked not recommended. The Applications / Files choice must appear in both search surfaces only in Basic and Full.
+   Confirm Full is marked not recommended. The Applications / Files choice must appear in both search surfaces for any enabled mode.
+   With Selected folders only, check that an unrelated sibling stays outside the index. Simply visiting
+   Smart search must not authorize reading document contents.
    Change it with a query and a pending file request: Applications shows only applications, Files shows only files, and both windows stay synchronized.
-   With an empty file query, check indexed results, favorites and recent usage. Check list/cards views, the result count,
-   sorting, tag editing, `#tag`/`-#tag` with names, extensions and masks, and sidebar tags/favorites without leaving file mode.
+   With an empty quick search, check recent items, hidden locations and clearing. In All, verify that
+   delayed file results keep the current application selected. In the main window, check indexed results and favorites. Check list/cards views, the result count,
+   sorting, tag editing, `#tag`/`-#tag` with names, extensions and masks, sidebar tags and the **Favorites only** star without leaving file mode.
    Restart a disposable profile and verify file tags/favorites persist independently of My files. Check both switch directions,
    rapid reversal, resizing, disabled animations and a pending search; file actions must never target the selected application.
    Check associated-application icons and portrait/landscape image previews in the list, cards and quick search, including
    EXIF rotation, transparency, unsupported/corrupt images, Unicode paths and files removed while loading. Scroll through
    more than 32 uncached entries and switch modes during loading; icons must keep updating without moving selection.
    Check default extension groups (case-insensitive alphabetical order) and newest-added-first order inside each group,
-   both with and without a query and in quick search. Check extension/date columns, their headers and the sort menu.
+   in the main file list. Check the sort menu and visible date header. Extensions stay in the file name.
    Refresh an old index twice: migration must retain its files and added dates must remain unchanged by the second scan.
    Check equal dates, unknown dates, saved files outside the current scan scope, and changing paths while date lookup is pending.
-   In file mode, the main workspace hides application rows and keeps the details pane with a neutral placeholder.
-   Check the placeholder with an empty application list; switching modes must not move the mode choice.
+   In file mode, the main workspace hides application rows. Check that the details pane collapses
+   when selection clears. Switching modes must keep the mode choice reachable.
    Disable indexing while files are selected:
    both mode controls must disappear and application search must return. Re-enable indexing and check the choice again.
    Search during scanning and keep a query open: progress and application discovery must not move its results.
    Add a matching document and refresh the index. The new match should appear after the scan without retyping the query;
    a still-matching selection should remain selected.
-   Restart after a completed scan: the cached index must be searchable without another scan before six hours; manual refresh must bypass the interval.
-4. Save a result to My files, restart, and check persistence. Removing it from My files must keep the disk file.
+   Restart after a completed scan. The cached index should remain searchable during background reconciliation.
+   Manual refresh must bypass the full-scan interval.
+4. Save a result to **My files → Saved**, restart, and check persistence. Removing it from Saved must keep the disk file.
    Open files to check usage ordering, then clear usage history. Restore a full profile backup and confirm saved paths and history return.
 5. Check keyboard result actions, calculator copying, and direct folder browsing separately from indexed search.
    Exit while scanning and restart; verify shutdown and subsequent indexing without using the normal profile as a fixture.
+
+## Folder comparisons and recovery
+
+Use disposable files and a separate temporary profile. Open **My files → Backup and restore** and try
+each task. Check that the form asks only for the folders it needs. Change a path or use **All tasks**
+to switch tasks and confirm that read permission resets. Declining a read or cancelling a copy must
+leave the originals and existing destination files intact.
+
+1. Compare 120 pictures with 84 byte-identical copies under different names, 11 resized candidates and
+   25 missing files. Inspect the proposed paths and size. Only missing files should be selected automatically.
+   Choose **Remember these folders…**. Check both paths, cancel and confirm that protection settings
+   are unchanged. Repeat with **Save** and verify both paths under **Folder protection**.
+2. Disconnect the destination, replace its mount with another volume and reconnect the original. Check
+   that no old report confirms a live copy. Repeat with low space, a name conflict and a concurrent edit.
+3. Make a folder backup on a second physical device. On another computer with an empty profile,
+   disconnect the source, verify the backup and restore to an empty folder. Compare every byte, including
+   zero-length files. Check that an absent empty directory or modified file prevents a complete result.
+   Interrupt a separate backup after the description is written. Check the incomplete backup and use
+   **Resume this backup**. Confirm that only missing files with unchanged originals are offered.
+4. Measure an isolated tree before and after controlled growth, a rename and a move. Compare allocated
+   space with the operating system. Confirm that inaccessible data stays separate and that protected
+   paths cannot enter the trash review. Use a disposable user and an isolated trash directory for any
+   actual recycling. Check that cancelling or losing trash access leaves the files in place.
 
 ## Updates
 
@@ -186,6 +280,9 @@ Use [the update guide](updates.md) for channels, installer eligibility and expec
 ## Optional local profiling
 
 The optional timing tools run separately from CTest and are excluded from installation.
+The poll tool reports the number of distinct paths and fails if sampling fails. The monitor tool measures
+idle usage with the panel hidden and live usage with the panel visible. Each retention period starts with
+an empty history. The output includes visibility and the number of updates during the measurement.
 
 ```sh
 cmake --preset linux-debug -DFORADECK_BUILD_BENCHMARKS=ON

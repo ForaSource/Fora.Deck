@@ -7,9 +7,16 @@ for your first search. If you already use a release candidate, see [upgrading to
 
 | Guide | Contents |
 | --- | --- |
-| [User guide](usage.md) | Search, file indexing, shortcuts, Linux setup, scenarios and workspaces. |
+| [User guide](usage.md) | Search, [smart search for document text and visual scenes](usage.md#smart-search), file indexing, shortcuts, Linux setup and [workspaces](usage.md#workspaces). |
+| [File search](file-search.md) | Connect folders, follow new files, search by date and hide recent items. |
+| [Results and previews](search-results.md) | Combined quick search, context, PDF pages, video frames and distinct copy actions. |
+| [Attachments](attachments.md) | Find a screenshot, prepare clipboard images and share a set as files, a folder or a ZIP. |
+| [My files → Smart folders](organizer.md) | Smart folders, photo collections, document checklists, references and report years. |
+| [My files → Backup and restore](archives.md) | Compare folders, find duplicates, protect originals, review albums and create, check or restore a backup. |
+| [My files → Drives](storage.md) | Free space, folder and type breakdowns, measurement history and growth. |
+| [Cleanup review](storage-cleanup.md) | Protected files, space estimates, confirmation and the system trash. |
 | [Record actions](automation.md) | Record a client action, check readiness and choose which resources wait. |
-| [System activity](monitoring.md) | Process groups, current load, optional history and safe window controls. |
+| [Running](monitoring.md) | Process groups, current load, optional history and safe window controls. |
 | [AI and connected MCP](assistant.md) | Permissions, confirmation, cloud providers, request limits and the [command reference](assistant.md#command-reference). |
 | [Catalog management](catalog.md) | Discovery, import/export, duplicate handling, bulk editing, and removal. |
 | [Profiles and recovery](profile.md) | Storage modes, complete backups, moved applications, and diagnostics. |

@@ -22,6 +22,7 @@ public:
         process_sample sample;
         QString name;
         QString executable;
+        quint32 parent_pid = 0;
     };
     struct energy_counter {
         double joules;
@@ -36,6 +37,8 @@ public:
         qint64 total_memory_bytes = -1;
         QVector<system_process> processes;
         package_energy packages;
+        // Timestamp immediately before enumeration, in process_sample::start_time units.
+        quint64 birth_cutoff = 0;
     };
     static system_sample sample_system(bool memory, bool cpu);
     static bool can_control(quint32 pid, quint64 start_time, const QString &executable);
@@ -74,6 +77,8 @@ public:
     static constexpr qsizetype max_bytes = 64 * 1024 * 1024;
     static constexpr size_t max_samples = 3600 * 1000 / interval_ms;
 
+    static bool continuous(qint64 wall_delta, qint64 elapsed);
+    static bool valid_retention(int minutes);
     bool set_retention(int minutes);
     void disable_metrics(bool memory, bool cpu);
     int retention() const { return minutes; }

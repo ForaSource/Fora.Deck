@@ -1,25 +1,30 @@
 #ifndef FORADECK_GITHUB_TOKEN_STORE_H
 #define FORADECK_GITHUB_TOKEN_STORE_H
 
+#include <optional>
 #include <QObject>
 #include <QSettings>
 
-namespace QKeychain {
-class Job;
-}
-
 class ProfileSecretStore : public QObject {
     Q_OBJECT
+    friend class GithubTokenStore;
+
 public:
     enum class account { github, openai, anthropic };
 
-private:
+protected:
     enum class operation { read, write, remove };
+    enum class outcome { success, missing, failure };
+    virtual void dispatch(operation action, const QString &service, const QString &key, const QString &token);
+    void complete(outcome result, const QString &value = {});
+
+private:
     QSettings &settings;
     const account provider;
-    bool busy = false;
-    QString service_name() const;
-    void start_job(QKeychain::Job *job, operation action);
+    std::optional<operation> active;
+    QString message;
+    QString migrated_profile() const;
+    void start_job(operation action, const QString &token = {});
 
 public:
     static bool pending_changes(const QSettings &settings);
@@ -27,7 +32,8 @@ public:
     ProfileSecretStore(QSettings &settings, account provider, QObject *parent = nullptr);
     QString credential_key() const;
     bool has_github_token() const;
-    bool is_busy() const { return busy; }
+    bool is_busy() const { return active.has_value(); }
+    QString pending_message() const { return message; }
     void read();
     void save(const QString &token);
     void remove();
@@ -40,7 +46,9 @@ signals:
 };
 
 class GithubTokenStore : public ProfileSecretStore {
+    Q_OBJECT
 public:
+    static GithubTokenStore *for_profile(QSettings &settings, QObject &service);
     explicit GithubTokenStore(QSettings &settings, QObject *parent = nullptr)
         : ProfileSecretStore(settings, account::github, parent) {}
     bool has_token() const { return has_github_token(); }

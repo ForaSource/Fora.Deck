@@ -237,6 +237,9 @@ try {
     $notices = [Collections.Generic.List[string]]::new()
     $notices.Add('Fora.Deck by ForaSource is distributed under the MIT license; see LICENSE.')
     $notices.Add('Inter is distributed under SIL OFL 1.1; see licenses/inter/OFL.txt.')
+    if (Test-Path -LiteralPath "$package/onnxruntime.dll") {
+        $notices.Add('Smart search uses ONNX Runtime, PDFium and miniz. See licenses/onnxruntime, licenses/pdfium and licenses/miniz.')
+    }
     $notices.Add("Qt $qt_version is dynamically linked under LGPLv3; see licenses/qtbase and sources/.")
     $notices.Add('You may replace the Qt DLLs/plugins with compatible modified builds. Reverse engineering for debugging those modifications is permitted.')
     if (Test-Path -LiteralPath "$package/opengl32sw.dll" -PathType Leaf) {
@@ -316,7 +319,7 @@ Keep this folder writable. Move the whole folder to move the program and data.
 The installer uses the Windows user profile and preserves data on uninstall.
 This build has no digital signature. See licenses/, sources/ and THIRD_PARTY_NOTICES.txt.
 "@ | Set-Content -LiteralPath "$package/README.txt" -Encoding utf8
-    & "$repository/.github/scripts/check_package.ps1" -PackagePath $package -Compiler $compiler
+    & "$repository/.github/scripts/check_package.ps1" -PackagePath $package -Compiler $compiler -BuildPath $build
     New-Item -ItemType Directory -Path $output | Out-Null
     if ($Installer) {
         & $InnoCompiler /Qp "/DAppVersion=$version" "/DNumericVersion=$($config.windows_numeric_version)" "/DCompiler=$compiler" "/DPackageDir=$package" "/DOutputDir=$output" "$PSScriptRoot/foradeck.iss"

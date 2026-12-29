@@ -20,10 +20,11 @@ Cancelling before commit leaves the catalog unchanged. Search and select/clear c
 retaining hidden selections.
 Rejected files have a reason.
 
-At normal startup, Fora.Deck checks selected discovery sources in the background. The **New applications** window still
-requires **Add selected** to add any new configurations. Existing ones retain their names, tags, favorites, history, and
-launch options. After the reviews, discovery commits location and source updates, selected additions, and checked
-removals together. When nothing needs confirmation, discovery updates existing records and applies the removal
+At normal startup, Fora.Deck checks selected discovery sources in the background. If you are connecting a folder,
+searching files or working in another section, the startup review waits until you return to the application list.
+The **New applications** window requires **Add selected** to add any new configurations.
+Existing ones retain their names, tags, favorites, history, and launch options. After the reviews, discovery commits
+location and source updates, selected additions, and checked removals together. When nothing needs confirmation, discovery updates existing records and applies the removal
 settings below automatically. Once the commit starts, it cannot be cancelled.
 Startup checks do not show manual scan progress or scan-result notifications; actual catalog changes produce a brief count notification.
 The `--check-startup` maintenance command uses a temporary profile and does not scan the computer.
@@ -55,7 +56,8 @@ Confirmed uninstall removal supports undo and does not prevent a later reinstall
 During startup and manual scans it removes unavailable catalog entries whose icon is missing, including stale Windows app entries.
 Running applications and entries on unavailable or changed volumes are kept, including Steam games on disconnected
 drives. Cleanup rechecks the volume before removing an entry. The removal supports undo and allows later rediscovery.
-Availability refreshes only update statuses. For moved targets, use [path recovery](profile.md#moved-applications).
+On Windows, Fora.Deck also checks for [application updates that changed the executable path](profile.md#moved-applications)
+before cleanup. A recognized update keeps the existing card and its workspace links.
 
 ## Duplicates and scan reports
 
@@ -76,7 +78,8 @@ is normalized to that folder.
 
 When opening the library or applying path recovery, cards with the same launch configuration and default browser profile
 are consolidated. The oldest compatible card keeps its ID. Alternate names, aliases, tags, favorites, launch history and
-discovery sources are retained, and workspace and scenario references follow the remaining card. A shortcut is transferred
+discovery sources are retained. Workspaces and [older launch scenarios](profile.md#upgrading-launch-scenarios)
+now reference the remaining card. A shortcut is transferred
 when only one of the cards has one. Two separate shortcuts or metadata that exceeds catalog limits keep the cards separate.
 
 Discovery prefers a matching Start menu shortcut over an App Paths record, preserving shortcut arguments. It offers at
@@ -109,7 +112,7 @@ the matching card's name, aliases, tags, favorite, and default launch profile wh
 history, and links. For repeated configurations within one file, the first selected entry wins with skip and the last wins
 with replacement.
 
-JSON does not transfer the complete profile. Use a [`.foradeckprofile` backup](profile.md) for settings, scenarios, global hotkeys,
+JSON does not transfer the complete profile. Use a [`.foradeckprofile` backup](profile.md) for settings, workspaces, global hotkeys,
 unused tags, saved filter records, saved file paths, and usage history.
 
 ## Bulk editing and removal
@@ -122,6 +125,7 @@ Leave the dash in place to keep those assignments. Choose **Save** to apply chan
 Use the **Favorites** submenu to add or remove all selected applications from favorites.
 
 Removal confirms the entry count and deletes catalog entries only. **Undo removal** restores the last deletion in the
-current session, including metadata, scenario steps, and unchanged workspace links. Undo is available from
+current session, including metadata and unchanged workspace links. Undo is available from
 **Library actions** after the notification disappears, and directly from the notification banner while it is visible.
-It refuses to overwrite conflicting new entries or linked scenarios that have changed since removal.
+In profiles with older launch scenarios, Undo also restores the removed steps. It refuses to overwrite
+conflicting new entries or linked scenarios that have changed since removal.

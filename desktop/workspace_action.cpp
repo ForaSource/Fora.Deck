@@ -7,17 +7,8 @@
 #endif
 
 #include <QCoreApplication>
-#include <QCryptographicHash>
-#include <QDir>
 
 #include "workspace_action.h"
-
-QString workspace_application_key(const QString &executable) {
-    if (executable.isEmpty())
-        return {};
-    const auto path = QDir::fromNativeSeparators(executable).toCaseFolded();
-    return QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex());
-}
 
 #ifdef Q_OS_WIN
 #include "native_dpi_scope.h"

@@ -94,6 +94,17 @@ jobs:
           cd release/linux
           sha256sum --check SHA256SUMS.txt
 
+      - name: Upload Linux packaging diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux-diagnostics-${{ github.run_attempt }}
+          path: |
+            cmake-build-linux-release/CMakeFiles/CMakeConfigureLog.yaml
+            cmake-build-linux-release/PreinstallOutput.log
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Upload Linux packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

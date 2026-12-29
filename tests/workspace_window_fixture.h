@@ -12,10 +12,12 @@ class FakeBackend final : public WorkspaceWindowBackend {
 
 public:
     bool ignore_placement = false;
+    std::atomic_int activation_count{0};
     std::atomic_int placement_count{0};
     quint32 destination_dpi = 0;
     bool defer_dpi = false;
     std::optional<workspace_desktop> transient;
+    std::optional<workspace_window> appearing_on_activation;
     QPoint manual_offset;
     explicit FakeBackend(workspace_desktop desktop) : desktop(std::move(desktop)) {}
     void windows(QVector<workspace_window> windows) {
@@ -33,6 +35,9 @@ public:
     }
     bool activate(const workspace_window &window) override {
         std::scoped_lock guard(lock);
+        ++activation_count;
+        if (appearing_on_activation)
+            desktop.windows.append(*appearing_on_activation);
         return std::ranges::any_of(desktop.windows,
                                    [&](const auto &candidate) { return same_workspace_window(window, candidate); });
     }

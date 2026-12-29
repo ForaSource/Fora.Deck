@@ -7,12 +7,14 @@
 #include <memory>
 #include <QScopeGuard>
 #include <stdexcept>
+#include <time.h>
 #include <utility>
 
 #include "Application.h"
 #include "LaunchArguments.h"
 #include "LinuxProcessor.h"
 #include "PathHelpers.h"
+#include "ProcessIdentity.h"
 
 std::uint32_t Application::get_pid() const noexcept {
     if (!this->process_handle) {
@@ -49,6 +51,7 @@ std::uint32_t Application::launch(const std::wstring &arguments, const std::file
 
 #include <algorithm>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
@@ -151,18 +154,32 @@ QString unescape_value(const QString &value) {
     return result;
 }
 
-desktop_entry read_entry(const QString &path) {
+QByteArray desktop_contents(const QString &path) {
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+    if (!file.open(QIODevice::ReadOnly))
         throw std::runtime_error(QCoreApplication::translate("Fora.Deck", "Could not read %1: %2")
                                      .arg(path, file.errorString())
                                      .toStdString());
-    if (file.size() > 4 * 1024 * 1024)
+    constexpr auto limit = 4 * 1024 * 1024;
+    const auto bytes = file.read(limit + 1);
+    if (file.error() != QFileDevice::NoError)
+        throw std::runtime_error(file.errorString().toStdString());
+    if (bytes.size() > limit)
         throw std::runtime_error(
             QCoreApplication::translate("Fora.Deck", "The .desktop file is too large.").toStdString());
+    return bytes;
+}
+
+desktop_entry read_entry(const QString &path, const QByteArray &approved_digest = {}) {
+    // Validate the same snapshot that supplies Exec, Path and Terminal.
+    const auto bytes = desktop_contents(path);
+    if (!approved_digest.isEmpty() && QCryptographicHash::hash(bytes, QCryptographicHash::Sha256) != approved_digest)
+        throw std::runtime_error(
+            QCoreApplication::translate("Workspaces", "Application configuration changed. Run preflight again.")
+                .toStdString());
     desktop_entry entry{absolute_path(path), {}};
     bool in_entry = false;
-    const auto lines = QString::fromUtf8(file.readAll()).split('\n');
+    const auto lines = QString::fromUtf8(bytes).split('\n');
     for (auto line : lines) {
         if (line.endsWith('\r'))
             line.chop(1);
@@ -425,17 +442,108 @@ QStringList terminal_command(const QStringList &command) {
             .toStdString());
 }
 
-struct process_identity {
+struct catalog_identity {
     QString executable;
     QStringList arguments;
+    QSet<qsizetype> file_arguments;
     QString flatpak_id;
     QString snap_name;
     quint32 dbus_pid = 0;
+    bool interpreter = false;
     bool script = false;
+    bool script_identified = false;
 };
 
-process_identity application_identity(const app_record &record) {
-    process_identity result;
+QByteArray read_process_data(const QString &path, const qint64 limit) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return file.read(limit);
+}
+
+bool unwrap_environment(QStringList &command, QString &directory, QString &search_path) {
+    if (command.isEmpty())
+        return false;
+    if (QFileInfo(command.front()).fileName() != "env")
+        return true;
+    command.removeFirst();
+    bool options = true;
+    bool directory_changed = false;
+    QString env_directory;
+    while (!command.isEmpty()) {
+        const auto argument = command.front();
+        if (options && (argument == "--" || argument == "-")) {
+            if (argument == "-")
+                search_path.clear();
+            options = false;
+            command.removeFirst();
+        } else if (options && (argument == "-C" || argument == "--chdir")) {
+            if (command.size() < 2)
+                return false;
+            command.removeFirst();
+            env_directory = command.takeFirst();
+            directory_changed = true;
+        } else if (options && (argument.startsWith("--chdir=") || argument.startsWith("-C"))) {
+            env_directory = argument.mid(argument.startsWith("--chdir=") ? 8 : 2);
+            directory_changed = true;
+            command.removeFirst();
+        } else if (options && (argument == "-u" || argument == "--unset")) {
+            if (command.size() < 2)
+                return false;
+            command.removeFirst();
+            if (command.takeFirst() == "PATH")
+                search_path.clear();
+        } else if (options && (argument.startsWith("--unset=") || argument.startsWith("-u"))) {
+            if (argument == "--unset=PATH" || argument == "-uPATH")
+                search_path.clear();
+            command.removeFirst();
+        } else if (options && (argument == "-i" || argument == "--ignore-environment")) {
+            search_path.clear();
+            command.removeFirst();
+        } else if (options && argument.startsWith('-')) {
+            return false;
+        } else if (argument.contains('=')) {
+            if (argument.startsWith("PATH="))
+                search_path = argument.mid(5);
+            options = false;
+            command.removeFirst();
+        } else {
+            break;
+        }
+    }
+    if (directory_changed) {
+        if (env_directory.isEmpty())
+            return false;
+        // GNU env applies the final -C once, relative to its launch directory.
+        directory = QDir(directory).absoluteFilePath(env_directory);
+    }
+    return !command.isEmpty();
+}
+
+QString wrapped_executable(const QString &program, const QString &directory, const QString &search_path) {
+    if (program.isEmpty() || program.contains(QChar::Null))
+        return {};
+    if (program.contains('/'))
+        return executable_path(QDir(directory).absoluteFilePath(program));
+    // An unset PATH is implementation-defined for env. Never fall back to Fora.Deck's PATH.
+    if (search_path.isNull())
+        return {};
+    for (const auto &component : search_path.split(':')) {
+        const auto root = QDir(directory).absoluteFilePath(component);
+        const auto candidate = executable_path(QDir(root).filePath(program));
+        if (!candidate.isEmpty())
+            return candidate;
+    }
+    return {};
+}
+
+bool shared_interpreter(const QString &program) {
+    return program.startsWith("python") || program == "perl" || program == "ruby" || program == "node" ||
+           program == "java" || program == "bash" || program == "dash" || program == "zsh" || program == "sh";
+}
+
+catalog_identity application_identity(const app_record &record, const foradeck::process_file_reader &read_file) {
+    catalog_identity result;
     const auto &path = record.path;
     auto directory = record.working_directory;
     QStringList command{path};
@@ -466,66 +574,53 @@ process_identity application_identity(const app_record &record) {
         directory = QFileInfo(path).absolutePath();
     }
     command.append(user_arguments(record.arguments));
-    if (QFileInfo(command.front()).fileName() == "env") {
-        command.removeFirst();
-        bool options = true;
-        bool directory_changed = false;
-        QString env_directory;
-        while (!command.isEmpty()) {
-            const auto argument = command.front();
-            if (options && (argument == "--" || argument == "-")) {
-                options = false;
-                command.removeFirst();
-            } else if (options && (argument == "-C" || argument == "--chdir")) {
-                if (command.size() < 2)
-                    return {};
-                command.removeFirst();
-                env_directory = command.takeFirst();
-                directory_changed = true;
-            } else if (options && (argument.startsWith("--chdir=") || argument.startsWith("-C"))) {
-                env_directory = argument.mid(argument.startsWith("--chdir=") ? 8 : 2);
-                directory_changed = true;
-                command.removeFirst();
-            } else if (options && (argument == "-u" || argument == "--unset")) {
-                if (command.size() < 2)
-                    return {};
-                command.removeFirst();
-                command.removeFirst();
-            } else if (options && argument.startsWith('-')) {
-                command.removeFirst();
-            } else if (argument.contains('=')) {
-                options = false;
-                command.removeFirst();
-            } else {
-                break;
+    auto search_path = qEnvironmentVariable("PATH");
+    const bool wrapped = QFileInfo(command.front()).fileName() == "env";
+    if (!unwrap_environment(command, directory, search_path))
+        return result;
+    result.executable =
+        wrapped ? wrapped_executable(command.front(), directory, search_path) : executable_path(command.front());
+    const auto program = QFileInfo(command.front()).fileName();
+    if (!result.executable.isEmpty()) {
+        result.executable = canonical_path(result.executable);
+        const auto prefix = read_file(result.executable, 4096);
+        if (prefix.startsWith("#!")) {
+            auto interpreter = foradeck::script_command(prefix);
+            if (!unwrap_environment(interpreter, directory, search_path))
+                return {};
+            result.arguments = interpreter.mid(1);
+            result.arguments.append(result.executable);
+            result.script = true;
+            const auto image = wrapped_executable(interpreter.front(), directory, search_path);
+            result.executable = image.isEmpty() ? QString{} : canonical_path(image);
+        } else {
+            result.arguments = command.mid(1);
+        }
+        // A shared interpreter can be a symlink to a differently named runtime, or vice versa.
+        result.interpreter =
+            result.script || shared_interpreter(program) || shared_interpreter(QFileInfo(result.executable).fileName());
+    }
+    // Resolve expected paths once, in the launch directory. A process may change its cwd later.
+    if (result.interpreter) {
+        // A later argument may refer to a data file shared by several scripts. It cannot
+        // establish the script's identity if the script itself is missing or ambiguous.
+        qsizetype script_index = result.script ? result.arguments.size() - 1 : -1;
+        for (qsizetype index = 0; index < result.arguments.size(); ++index) {
+            auto &argument = result.arguments[index];
+            if (argument.startsWith('-'))
+                continue;
+            if (script_index == -1)
+                script_index = index;
+            if (argument.isEmpty())
+                continue;
+            const QFileInfo candidate(QDir(directory).absoluteFilePath(argument));
+            if (candidate.isFile()) {
+                argument = canonical_path(candidate.absoluteFilePath());
+                result.file_arguments.insert(index);
             }
         }
-        if (directory_changed) {
-            if (env_directory.isEmpty())
-                return {};
-            // GNU env applies the final -C once, relative to its launch directory.
-            directory = QDir(directory.isEmpty() ? QDir::currentPath() : directory).absoluteFilePath(env_directory);
-        }
+        result.script_identified = result.file_arguments.contains(script_index);
     }
-    if (command.isEmpty())
-        return {};
-    result.executable = executable_path(command.front());
-    if (!result.executable.isEmpty()) {
-        QFile executable(result.executable);
-        result.script = executable.open(QIODevice::ReadOnly) && executable.read(2) == "#!";
-        result.executable = canonical_path(result.executable);
-    }
-    result.arguments = command.mid(1);
-    // Resolve file arguments in the same directory used at launch, not Fora.Deck's directory.
-    const QDir working_directory(directory.isEmpty() ? QDir::currentPath() : directory);
-    for (auto &argument : result.arguments) {
-        if (argument.isEmpty() || argument.startsWith('-') || QFileInfo(argument).isAbsolute())
-            continue;
-        const QFileInfo candidate(working_directory.filePath(argument));
-        if (candidate.isFile())
-            argument = canonical_path(candidate.absoluteFilePath());
-    }
-    const auto program = QFileInfo(command.front()).fileName();
     if (program == "flatpak" && result.flatpak_id.isEmpty()) {
         const auto run = command.indexOf("run");
         for (auto index = run + 1; run >= 0 && index < command.size(); ++index) {
@@ -555,80 +650,80 @@ QString process_executable(const QString &process_directory) {
     return path.isEmpty() ? QString{} : canonical_path(path);
 }
 
-QStringList process_arguments(const QString &process_directory) {
-    QFile command_line(process_directory + "/cmdline");
-    if (!command_line.open(QIODevice::ReadOnly))
-        return {};
-    const auto raw_arguments = command_line.read(1024 * 1024).split('\0');
-    QStringList result;
-    for (const auto &argument : raw_arguments)
-        result.append(QString::fromLocal8Bit(argument));
-    if (!result.isEmpty() && result.back().isEmpty())
-        result.removeLast();
-    return result;
-}
+struct process_data {
+    quint32 pid;
+    QString directory;
+    QString executable;
+    const foradeck::process_file_reader &read_file;
+    std::optional<QStringList> command;
+    std::optional<QList<QByteArray>> flatpak;
+    std::optional<QString> cwd;
+    QHash<qsizetype, QString> argument_paths;
 
-bool matches_process(const process_identity &identity, const QString &process_directory, const QString &executable,
-                     const QStringList &arguments) {
-    if (identity.dbus_pid && QFileInfo(process_directory).fileName().toUInt() == identity.dbus_pid)
-        return true;
-    if (!identity.flatpak_id.isEmpty()) {
-        QFile info(process_directory + "/root/.flatpak-info");
-        if (info.open(QIODevice::ReadOnly)) {
-            const auto contents = info.read(64 * 1024);
-            return contents.split('\n').contains("name=" + identity.flatpak_id.toUtf8());
-        }
-        return false;
-    }
-    if (!identity.snap_name.isEmpty())
-        return executable.startsWith("/snap/" + identity.snap_name + '/');
-    if (identity.executable.isEmpty())
-        return false;
-    if (identity.executable == executable) {
-        // Many applications share an interpreter; distinguish them by the script being launched.
-        const auto program = QFileInfo(identity.executable).fileName();
-        if (program.startsWith("python") || program == "perl" || program == "ruby" || program == "node" ||
-            program == "java" || program == "bash" || program == "dash" || program == "zsh" || program == "sh") {
-            if (arguments.size() <= identity.arguments.size())
-                return false;
-            for (qsizetype index = 0; index < identity.arguments.size(); ++index) {
-                const auto &expected = identity.arguments[index];
-                auto actual = arguments[index + 1];
-                if (QFileInfo(expected).isAbsolute() && QFileInfo(expected).isFile()) {
-                    if (QFileInfo(actual).isRelative())
-                        actual = QFileInfo(process_directory + "/cwd").symLinkTarget() + '/' + actual;
-                    if (canonical_path(actual) != canonical_path(expected))
-                        return false;
-                } else if (actual != expected) {
-                    return false;
-                }
+    process_data(quint32 pid, const QString &directory, const foradeck::process_file_reader &read_file)
+        : pid(pid), directory(directory), executable(process_executable(directory)), read_file(read_file) {}
+
+    const QStringList &arguments() {
+        if (!command) {
+            command.emplace();
+            constexpr auto limit = 1024 * 1024;
+            const auto contents = read_file(directory + "/cmdline", limit + 1);
+            if (contents.size() <= limit && contents.endsWith('\0')) {
+                auto parts = contents.split('\0');
+                parts.removeLast();
+                for (const auto &part : std::as_const(parts))
+                    command->append(QString::fromLocal8Bit(part));
             }
+        }
+        return *command;
+    }
+
+    bool matches(const catalog_identity &identity, const bool for_termination) {
+        if (identity.dbus_pid && pid == identity.dbus_pid)
             return true;
+        if (!identity.flatpak_id.isEmpty()) {
+            if (!flatpak)
+                flatpak = read_file(directory + "/root/.flatpak-info", 64 * 1024).split('\n');
+            return flatpak->contains("name=" + identity.flatpak_id.toUtf8());
+        }
+        if (!identity.snap_name.isEmpty())
+            return executable.startsWith("/snap/" + identity.snap_name + '/');
+        if (identity.executable.isEmpty() || identity.executable != executable)
+            return false;
+        if (!identity.interpreter)
+            return true;
+        if (for_termination && !identity.script_identified)
+            return false;
+        const auto &argv = arguments();
+        if (argv.size() <= identity.arguments.size())
+            return false;
+        for (qsizetype index = 0; index < identity.arguments.size(); ++index) {
+            const auto &expected = identity.arguments[index];
+            const auto &actual = argv[index + 1];
+            if (!identity.file_arguments.contains(index)) {
+                if (actual != expected)
+                    return false;
+                continue;
+            }
+            const bool relative = QFileInfo(actual).isRelative();
+            // A process can change its cwd, and a symlink can be retargeted after the interpreter read it.
+            // Only a direct absolute argument is strong enough for a destructive action.
+            if (for_termination && (relative || actual != expected))
+                return false;
+            if (!argument_paths.contains(index)) {
+                if (relative && !cwd)
+                    cwd = QFileInfo(directory + "/cwd").symLinkTarget();
+                if (relative && cwd->isEmpty())
+                    return false;
+                const auto path = relative ? QDir(*cwd).filePath(actual) : actual;
+                argument_paths.insert(index, QFileInfo(path).canonicalFilePath());
+            }
+            if (argument_paths.value(index) != expected)
+                return false;
         }
         return true;
     }
-    // For an executable script, /proc/exe points to the interpreter; the script path remains in argv.
-    if (identity.script)
-        return foradeck::script_process_matches(QFileInfo(process_directory).fileName().toUInt(),
-                                                filesystem_path(identity.executable));
-    return false;
-}
-
-QSet<quint32> matching_pids(const process_identity &identity) {
-    QSet<quint32> result;
-    const QDir proc("/proc");
-    for (const auto &name : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-        bool numeric = false;
-        const auto process_id = name.toUInt(&numeric);
-        if (!numeric || process_id == 0)
-            continue;
-        const auto directory = proc.filePath(name);
-        const auto executable = process_executable(directory);
-        if (!executable.isEmpty() && matches_process(identity, directory, executable, process_arguments(directory)))
-            result.insert(process_id);
-    }
-    return result;
-}
+};
 
 QString desktop_escape(QString value) {
     value.replace('\\', "\\\\");
@@ -648,10 +743,11 @@ QString exec_quote(QString value) {
 }
 
 Heartbeat::process_sample read_process_sample(const quint32 pid, const bool memory, const bool cpu,
-                                              QString *name = nullptr) {
+                                              QString *name = nullptr, quint32 *parent_pid = nullptr,
+                                              const QDir &proc = QDir("/proc")) {
     Heartbeat::process_sample sample;
     sample.pid = pid;
-    QFile stat_file("/proc/" + QString::number(pid) + "/stat");
+    QFile stat_file(proc.filePath(QString::number(pid) + "/stat"));
     if (!stat_file.open(QIODevice::ReadOnly))
         return sample;
     const auto stat = stat_file.read(8192);
@@ -665,6 +761,8 @@ Heartbeat::process_sample read_process_sample(const quint32 pid, const bool memo
     const auto fields = stat.mid(end + 1).simplified().split(' ');
     if (fields.size() < 22)
         return sample;
+    if (parent_pid)
+        *parent_pid = fields[1].toUInt();
     bool valid = false;
     sample.start_time = fields[19].toULongLong(&valid);
     if (!valid)
@@ -769,12 +867,19 @@ Heartbeat::system_sample Heartbeat::sample_system(const bool memory, const bool 
         read_system_memory(result);
     if (cpu)
         read_system_cpu(result);
+    // Linux /proc/<pid>/stat publishes start time in ticks since boot, including sleep.
+    timespec boot{};
+    const auto ticks = sysconf(_SC_CLK_TCK);
+    if (ticks > 0 && clock_gettime(CLOCK_BOOTTIME, &boot) == 0)
+        result.birth_cutoff =
+            quint64(boot.tv_sec) * quint64(ticks) + quint64(boot.tv_nsec) * quint64(ticks) / 1000000000;
     for (const auto &entry : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Unsorted)) {
         const auto pid = entry.toUInt();
         if (!pid)
             continue;
         QString name;
-        const auto reading = read_process_sample(pid, memory, cpu, &name);
+        quint32 parent_pid = 0;
+        const auto reading = read_process_sample(pid, memory, cpu, &name, &parent_pid);
         if (!reading.start_time)
             continue;
         const auto path = QFileInfo(proc.filePath(entry + "/exe")).symLinkTarget();
@@ -784,7 +889,7 @@ Heartbeat::system_sample Heartbeat::sample_system(const bool memory, const bool 
             name = QFileInfo(path).fileName();
         }
         name.removeIf([](QChar ch) { return ch.category() == QChar::Other_Control; });
-        result.processes.append({reading, name.isEmpty() ? entry : name, path});
+        result.processes.append({reading, name.isEmpty() ? entry : name, path, parent_pid});
     }
     result.available = !result.processes.isEmpty();
     return result;
@@ -820,15 +925,21 @@ bool Heartbeat::terminate_one(quint32 pid, quint64 start_time, const QString &ex
            syscall(SYS_pidfd_send_signal, descriptor, SIGKILL, nullptr, 0) == 0;
 }
 
-Heartbeat::process_snapshot Heartbeat::sample_processes(const QVector<app_record> &applications, const bool memory,
-                                                        const bool cpu) {
-    if (!QFileInfo("/proc/self/exe").exists())
-        throw std::runtime_error(
-            QCoreApplication::translate("Fora.Deck", "The /proc filesystem is unavailable: process state is unknown.")
-                .toStdString());
-    process_snapshot result;
+bool foradeck::script_process_matches(const std::uint32_t process_id, const std::filesystem::path &expected_path) {
+    app_record record;
+    record.path = path_text(expected_path);
+    const process_file_reader read_file = read_process_data;
+    const auto identity = application_identity(record, read_file);
+    process_data process(process_id, "/proc/" + QString::number(process_id), read_file);
+    return identity.script && process.matches(identity, false);
+}
+
+Heartbeat::process_snapshot foradeck::sample_catalog_processes(const QVector<app_record> &applications, bool memory,
+                                                               bool cpu, bool for_termination, const QDir &proc,
+                                                               const process_file_reader &read_file) {
+    Heartbeat::process_snapshot result;
     QHash<QByteArray, QString> steam_paths;
-    QVector<QPair<QString, process_identity>> identities;
+    QVector<QPair<QString, catalog_identity>> identities;
     for (const auto &application : applications) {
         const auto path = Application::process_path(application);
         if (path.isEmpty())
@@ -839,47 +950,57 @@ Heartbeat::process_snapshot Heartbeat::sample_processes(const QVector<app_record
             continue;
         }
         try {
-            identities.append({absolute_path(path), application_identity(application)});
+            identities.append({absolute_path(path), application_identity(application, read_file)});
         } catch (const std::exception &) {
             // A deleted or corrupted entry must not prevent monitoring the other applications.
         }
     }
-    const QDir proc("/proc");
+    if (identities.isEmpty() && steam_paths.isEmpty())
+        return {};
     for (const auto &name : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         bool numeric = false;
         const auto pid = name.toUInt(&numeric);
         if (!numeric || !pid)
             continue;
         const auto directory = proc.filePath(name);
-        const auto sample = read_process_sample(pid, memory, cpu);
+        const auto sample = read_process_sample(pid, memory, cpu, nullptr, nullptr, proc);
+        if (!sample.start_time)
+            continue;
         QSet<QString> matched_paths;
         // Proton's /proc/exe can name a Wine host; Steam identifies the game in its environment.
         if (!steam_paths.isEmpty()) {
-            QFile environment_file(directory + "/environ");
-            if (environment_file.open(QIODevice::ReadOnly)) {
-                const auto environment = environment_file.read(64 * 1024);
-                const auto entries = environment.split('\0');
-                for (qsizetype index = 0; index + 1 < entries.size(); ++index)
-                    if (const auto found = steam_paths.constFind(entries[index]); found != steam_paths.cend())
-                        matched_paths.insert(*found);
-            }
+            const auto entries = read_file(directory + "/environ", 64 * 1024).split('\0');
+            for (qsizetype index = 0; index + 1 < entries.size(); ++index)
+                if (const auto found = steam_paths.constFind(entries[index]); found != steam_paths.cend())
+                    matched_paths.insert(*found);
         }
-        const auto executable = process_executable(directory);
-        if (!executable.isEmpty()) {
-            const auto arguments = process_arguments(directory);
+        if (!identities.isEmpty()) {
+            process_data process(pid, directory, read_file);
             for (const auto &[path, identity] : identities) {
-                if (!matched_paths.contains(path) && matches_process(identity, directory, executable, arguments))
+                if (!process.executable.isEmpty() && !matched_paths.contains(path) &&
+                    process.matches(identity, for_termination))
                     matched_paths.insert(path);
             }
         }
         // Reject a PID that was recycled while identity and measurements were read.
-        if (matched_paths.isEmpty() || !sample.start_time ||
-            read_process_sample(pid, false, false).start_time != sample.start_time)
+        if (matched_paths.isEmpty() ||
+            read_process_sample(pid, false, false, nullptr, nullptr, proc).start_time != sample.start_time)
             continue;
         for (const auto &path : matched_paths)
             result[normalized_path(path)].append(sample);
     }
     return result;
+}
+
+Heartbeat::process_snapshot Heartbeat::sample_processes(const QVector<app_record> &applications, const bool memory,
+                                                        const bool cpu) {
+    if (applications.isEmpty())
+        return {};
+    if (!QFileInfo("/proc/self/exe").exists())
+        throw std::runtime_error(
+            QCoreApplication::translate("Fora.Deck", "The /proc filesystem is unavailable: process state is unknown.")
+                .toStdString());
+    return foradeck::sample_catalog_processes(applications, memory, cpu, false, QDir("/proc"), read_process_data);
 }
 
 void Heartbeat::terminate_application(const app_record &application) {
@@ -912,13 +1033,18 @@ void Heartbeat::terminate_application(const app_record &application) {
         }
         if (descriptors.isEmpty())
             continue;
-        const auto verified = sample_processes({application}, false, false);
+        const auto verified =
+            foradeck::sample_catalog_processes({application}, false, false, true, QDir("/proc"), read_process_data);
         QHash<quint32, quint64> start_times;
         for (const auto &sample : verified.value(it.key()))
             start_times.insert(sample.pid, sample.start_time);
         for (const auto &[descriptor, sample] : descriptors) {
-            if (start_times.value(sample.pid) != sample.start_time)
+            if (start_times.value(sample.pid) != sample.start_time) {
+                errors.append(
+                    QCoreApplication::translate("Fora.Deck", "PID %1: process identity could not be verified.")
+                        .arg(sample.pid));
                 continue;
+            }
             if (syscall(SYS_pidfd_send_signal, descriptor, SIGKILL, nullptr, 0) < 0 && errno != ESRCH)
                 errors.append(QCoreApplication::translate("Fora.Deck", "PID %1: %2")
                                   .arg(sample.pid)
@@ -929,10 +1055,14 @@ void Heartbeat::terminate_application(const app_record &application) {
         throw std::runtime_error(errors.join('\n').toStdString());
 }
 
+QByteArray Application::desktop_digest(const QString &path) {
+    return QCryptographicHash::hash(desktop_contents(path), QCryptographicHash::Sha256);
+}
+
 QString Application::validate_desktop_launch(const app_record &record) {
     if (QFileInfo(record.path).suffix() != "desktop")
         return {};
-    const auto entry = read_entry(record.path);
+    const auto entry = read_entry(record.path, record.approved_desktop_digest);
     if (!dbus_service(entry).isEmpty()) {
         if (can_activate_dbus(record))
             return {};
@@ -969,6 +1099,9 @@ QString Application::new_instance_error(const app_record &record) {
 }
 
 qint64 Application::launch_application(const app_record &record, const launch_mode mode) {
+    if (mode == launch_mode::activate_only)
+        throw std::runtime_error(
+            QCoreApplication::translate("Workspaces", "The existing window could not be activated.").toStdString());
     validate_launch_target(record);
     if (mode == launch_mode::elevated)
         throw std::invalid_argument(
@@ -994,7 +1127,7 @@ qint64 Application::launch_application(const app_record &record, const launch_mo
     QStringList command;
     QString directory = record.working_directory;
     if (QFileInfo(record.path).suffix() == "desktop") {
-        const auto entry = read_entry(record.path);
+        const auto entry = read_entry(record.path, record.approved_desktop_digest);
         validate_entry(entry);
         if (mode != launch_mode::new_instance && can_activate_dbus(record) && activate_dbus(entry))
             return 0;
@@ -1033,6 +1166,40 @@ qint64 Application::launch_application(const app_record &record, const launch_mo
     return pid;
 }
 
+QString Application::observation_path(const app_record &record) {
+    if (target_kind(record) != "desktop")
+        return process_path(record);
+    auto path = record.executable_path;
+    if (QFileInfo(path).fileName() == "env") {
+        // Old catalog entries store the wrapper as executable_path. Resolve the
+        // shortcut itself without reading command lines from unrelated processes.
+        if (!QFileInfo(record.path).isFile())
+            return {};
+        try {
+            const auto entry = read_entry(record.path);
+            auto command = entry_command(entry);
+            auto directory = record.working_directory.isEmpty() ? entry.values.value("Path") : record.working_directory;
+            auto search_path = qEnvironmentVariable("PATH");
+            if (command.isEmpty() || QFileInfo(command.front()).fileName() != "env" ||
+                !unwrap_environment(command, directory, search_path))
+                return {};
+            path = wrapped_executable(command.front(), directory, search_path);
+        } catch (const std::exception &) {
+            return {};
+        }
+    }
+    // A shared runtime cannot identify a particular script or package. Check
+    // the real executable as well, since /proc reports the resolved image.
+    const auto runtime = [](const QString &name) {
+        return shared_interpreter(name) || name == "env" || name == "flatpak" || name == "snap" || name == "busybox";
+    };
+    const QFileInfo program(path);
+    if (runtime(program.fileName()) || path.startsWith("/snap/bin/") ||
+        (program.isSymLink() && runtime(QFileInfo(program.canonicalFilePath()).fileName())))
+        return {};
+    return path;
+}
+
 QString Application::configured_arguments(const app_record &record) {
     if (target_kind(record) == "desktop")
         return read_entry(record.path).values.value("Exec") + ' ' + record.arguments;
@@ -1056,7 +1223,7 @@ app_record Application::resolve_application(const QString &path) {
         const auto entry = read_entry(result.path);
         validate_entry(entry);
         result.name = localized_value(entry, "Name");
-        result.working_directory = entry.values.value("Path");
+        // Path belongs to the desktop entry. An explicit override disables D-Bus activation.
         if (!entry.values.value("Exec").isEmpty())
             result.executable_path = executable_path(entry_command(entry).front());
     } else {
@@ -1248,5 +1415,10 @@ QString Application::icon_name(const QString &path) {
     return localized_value(read_entry(path), "Icon");
 }
 QSet<quint32> Application::matching_processes(const app_record &record) {
-    return matching_pids(application_identity(record));
+    QSet<quint32> result;
+    const auto processes = Heartbeat::sample_processes({record}, false, false);
+    for (const auto &samples : processes)
+        for (const auto &sample : samples)
+            result.insert(sample.pid);
+    return result;
 }

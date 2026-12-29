@@ -9,6 +9,7 @@
 class QSettings;
 
 namespace foradeck::ai {
+inline constexpr auto disable_pending = "aiDisablePending";
 enum class channel { mcp, cloud };
 
 struct policy {
@@ -52,8 +53,10 @@ struct cloud_answer {
 };
 
 bool valid_model(const QString &model);
+enum class payload_error { none, invalid, task_too_long, input_too_large, sensitive_input };
 QJsonObject cloud_payload(const QString &provider, const QString &model, const QString &task,
-                          const QJsonObject &context, const QStringList &actions, const policy &access);
+                          const QJsonObject &context, const QStringList &actions, const policy &access,
+                          payload_error *error = nullptr);
 std::optional<cloud_answer> parse_answer(const QString &provider, const QByteArray &json, const QStringList &offered,
                                          const policy &access);
 }

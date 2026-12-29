@@ -63,6 +63,8 @@ public:
     bool has_background(const QString &region) const;
     void paint_background(QWidget &target, const QString &region) const;
     static QJsonObject widget_palette(const QWidget &widget);
+    static bool protected_subtree(const QWidget *widget);
+    static void refresh_accent_icons(QWidget *root);
     QMap<QString, Page> pages() const;
     QWidget *create_panel(const QString &plugin, QWidget *parent, const QString &page = {}) const;
 

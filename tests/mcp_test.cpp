@@ -6,6 +6,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "PluginMcp.h"
 #include "PluginProtocol.h"
 
 namespace {
@@ -73,6 +74,18 @@ class McpTest final : public QObject {
     }
 
 private slots:
+    void connected_actions_preserve_status_and_mark_failures() {
+        for (const auto &status : QStringList{"failed", "denied", "stale", "accepted", "pending", "cancelled"}) {
+            QJsonObject reply{{"status", status}};
+            const auto result = foradeck::detail::desktop_tool_result(reply);
+            const bool failed = status == "failed" || status == "denied" || status == "stale";
+            QCOMPARE(result.value("isError"), failed);
+            QCOMPARE(result.value("structuredContent").toObject(), reply);
+            reply.insert("code", "operation_failed");
+            QVERIFY(foradeck::detail::desktop_tool_result(reply).value("isError").toBool());
+        }
+    }
+
     void rejects_mixed_desktop_commands() {
         exchange({}, {"--mcp", "--check-startup"}, 2);
         QVERIFY(replies.isEmpty());

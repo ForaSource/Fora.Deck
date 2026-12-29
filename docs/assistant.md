@@ -6,14 +6,15 @@ from a local MCP client. All three are optional. [Workspaces](usage.md#workspace
 
 ## Choose access first
 
-1. Open **Settings → Artificial intelligence** or use the tray menu. Turn on **Enable AI**.
+1. In **Library**, click the sparkle icon beside the favorites star, or choose **Artificial intelligence**
+   from the tray menu. Both open the same window. Turn on **Enable AI**.
 2. Choose **Ask OpenAI or Claude from Fora.Deck**, **Connect an assistant from another app**, or both.
    Each connection has its own access menu. Choose **Explain launches and system activity** to get help
    with a run, or **View apps and manage tags** to organize your library.
 3. Keep **Confirm each change** to review suggestions first. For finer control, open **Choose individual
    permissions**. Type to filter the list. Use the arrow keys to select a column and Space to toggle a permission.
-4. Choose **Apply AI settings**. For cloud access, first select a provider and model. The ordinary
-   **Save** button also applies pending preferences. Key management and turning off AI take effect immediately.
+4. For cloud access, first select a provider and model. Choose **Apply AI settings** to save changes
+   without closing the window. Key management and turning off AI take effect immediately.
 
 A denied permission takes precedence over automatic approval. The global rule applies to MCP, including unknown
 models. A client-supplied name cannot establish model identity. A direct connection can override the default for
@@ -113,14 +114,28 @@ revocation or disconnect can leave the outcome unknown. A launch is never automa
    The operating system credential store must be available and unlocked. Keys are separated by provider
    and profile path. There is no plaintext fallback, export through MCP or fallback to another account.
 3. Apply the preferences. **Test connection** sends a small check to the chosen model and can incur a charge.
-4. In **Ask**, choose a scope, review the selected applications and send the request. **Only my question**
+   Check the result in the AI window. It remains on **Provider** after the notification disappears.
+4. In **Ask**, choose a request type, review the selected applications and send the request. **Only my question**
    includes no catalog data. **Suggest tags** sends selected IDs and names, plus tags if granted.
    **Explain the last workspace run** sends a completed, label-free report. **Explain current system usage**
-   sends aggregate measurements. Open **System activity** first if measurements are unavailable.
-5. For **Propose actions**, select up to 100 applications and describe one task, such as creating a workspace
+   sends aggregate measurements. Open **Running** first if measurements are unavailable.
+5. For **Propose actions**, describe one task, such as creating a workspace
    with a manual readiness check on the first application. The selected entries provide ID and name context.
-   Permitted proposals can add an app, tag, filter, workspace or scenario, edit a selected card, assign tags or
+   Permitted proposals can add an app, tag, filter or workspace, edit a selected card, assign tags or
    request a launch. Review the local result below the model's answer.
+
+To work with existing applications, select them in **Library** before opening the AI window. For example,
+choose **View apps and manage tags** under **Access**, apply the preferences, then choose **Suggest tags
+for selected applications** under **Ask**. Use **Show list** to check the names. **Send request**
+includes the entire selection in one request. A larger selection can cost more. The provider may reject
+input that exceeds the model's context window or truncate its answer. Fora.Deck does not automatically
+split the selection or retry the request.
+
+The window shows when Fora.Deck is reading the key, connecting or waiting for the provider. If preparation
+fails, the message explains why nothing was sent. After sending, use **Cancel request** to stop waiting.
+You can read the result in **Answer and changes** after the notification disappears. Answers display
+Markdown tables, block quotes, bold and italic text. Code appears as plain text. Links are inactive
+and images are not loaded. Fora.Deck appends the local outcome of each action as plain text.
 
 The provider adapters accept [OpenAI Responses function calls](https://developers.openai.com/api/docs/guides/function-calling)
 or [Claude Messages tool calls](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview).
@@ -138,7 +153,7 @@ the cloud column. Events are explanation-only.
 | --- | --- | --- |
 | Failed or partial workspace run | Sanitized report | Once after final checks for the run |
 | Sustained CPU usage | Aggregate measurements | At least 85% for 20 seconds, once until CPU falls below 75% |
-| New applications | Up to 100 new names and IDs | Once after a scan has added entries |
+| New applications | Names and IDs of all newly added applications | Once after a scan has added entries |
 
 A one-minute cooldown applies across automatic events. Busy or ineligible events are skipped. The default daily
 limit is 20 attempted requests for this profile, including tests and manual requests. The configurable range
@@ -160,7 +175,7 @@ Other paged lists use `offset` and `limit`. Use `fields` to explicitly request p
 | Saved filters · PluginCatalog / DesktopService | `list_filters`, `get_filter`, `add_filter`, `edit_filter`, `remove_filter`, `apply_filter` | Filter read, edit and removal permissions. Applying also needs navigation access. |
 | Discovery and health · DesktopService | `discover`, `discovery_status`, `cancel_discovery`, `refresh_availability` | Scan access. Review candidates in the app. Paths require separate access. An assisted scan adds new entries without cleaning up or changing existing ones. Cancel before the changes are saved. |
 | Launch, shortcuts and folders · Manager / Application | `launch`, `list_launch_profiles`, `open_folder`, `get_shortcut`, `set_shortcut` | Separate launch, one-time arguments, profiles, folder and shortcut rights. Use `kind` of `app` or `scenario` and a portable key sequence. Platform registration can fail. |
-| Workspaces · WorkspaceCoordinator | `list_workspaces`, `get_workspace`, `add_workspace`, `edit_workspace`, `remove_workspace`, `check_workspace`, `run_workspace`, `cancel_workspace`, `recheck_tabs`, `login_workspace` | Resource edits also require automation editing. Execution checks each resource type. Preflight can ask the user to select a window. An optional `itemId` limits a retry to an eligible step. Login and native actions require additional grants. |
+| Workspaces · WorkspaceCoordinator | `list_workspaces`, `get_workspace`, `add_workspace`, `edit_workspace`, `remove_workspace`, `check_workspace`, `run_workspace`, `cancel_workspace`, `recheck_tabs`, `login_workspace` | Resource edits also require automation editing. Execution checks each resource type and skips ambiguous window matches. An optional `itemId` limits a retry to an eligible step. Login and native actions require additional grants. |
 | Scenarios · DesktopService | `list_scenarios`, `get_scenario`, `add_scenario`, `edit_scenario`, `remove_scenario`, `run_scenario`, `cancel_scenario`, `scenario_status` | Separate read, edit, removal, run and reporting rights. Launch permission is required to start a scenario. |
 | Reports · WorkspaceCoordinator | `get_run_report`, `list_run_reports` | Read reports. Includes up to ten recent completed runs while reporting access is enabled. Reapplying AI settings clears the list. |
 | My files · FileManager | `list_files`, `save_file`, `edit_file`, `remove_file`, `open_file`, `open_url` | Saved entries support favorites and tags. Removing an entry leaves the file on disk. Opening documents and HTTP(S) links requires review. |

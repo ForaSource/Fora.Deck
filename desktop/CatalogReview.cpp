@@ -14,7 +14,7 @@
 
 #include "CatalogReview.h"
 #include "DesktopService.h"
-#include "PathHelpers.h"
+#include "editors.h"
 #include "UiHelpers.h"
 
 namespace {
@@ -111,7 +111,7 @@ void show_catalog_review(const ui_context &context) {
     auto *tools = new QHBoxLayout;
     auto *all = button(QCoreApplication::translate("Fora.Deck", "Select all"));
     auto *none = button(QCoreApplication::translate("Fora.Deck", "Clear selection"));
-    auto *count = label({});
+    auto *count = label({}, "muted");
     tools->addWidget(all);
     tools->addWidget(none);
     tools->addWidget(count, 1);
@@ -154,26 +154,37 @@ void show_catalog_review(const ui_context &context) {
         table->setColumnHidden(1, false);
         table->setColumnWidth(1, appearance::scaled(*context.settings, 300));
     }
-    QSet<QString> known;
+    QHash<QString, import_match> known;
     for (const auto &record : service->catalog().applications)
-        known.insert(launch_configuration_key(record.path, record.arguments, record.working_directory));
+        known[Application::launch_key(record)].add(record.id, record.default_launch_profile);
+    bool ambiguous_matches = false;
     for (int row = 0; row < records.size(); ++row) {
         const auto &record = records[row];
-        const bool duplicate =
-            known.contains(launch_configuration_key(record.path, record.arguments, record.working_directory));
+        const auto match = known.constFind(Application::launch_key(record));
         auto *name = new QTableWidgetItem(record.name);
         name->setFlags(name->flags() | Qt::ItemIsUserCheckable);
         name->setCheckState(removal ? Qt::Unchecked : Qt::Checked);
-        if (duplicate && !removal)
-            name->setToolTip(
-                QCoreApplication::translate("Fora.Deck", "This launch configuration is already in the library."));
+        if (match != known.cend() && !removal) {
+            if (service->is_json_preview() && !match->replacement_id(record.default_launch_profile)) {
+                ambiguous_matches = true;
+                name->setCheckState(Qt::Unchecked);
+                name->setFlags(name->flags() & ~Qt::ItemIsUserCheckable);
+                name->setToolTip(QCoreApplication::translate(
+                    "Fora.Deck", "Several cards match. No unique profile was found, so replacement will be skipped."));
+            } else {
+                name->setToolTip(
+                    QCoreApplication::translate("Fora.Deck", "This launch configuration is already in the library."));
+            }
+        }
         table->setItem(row, 0, name);
+        auto target = QDir::toNativeSeparators(Application::application_path(record));
+        if (Application::target_kind(record) == "steam")
+            target = "Steam AppID " + record.path + (target.isEmpty() ? QString{} : " · " + target);
         const QStringList values{removal ? record.removal_reason
                                  : record.discovery_source.isEmpty()
                                      ? QCoreApplication::translate("Fora.Deck", "JSON catalog")
                                      : record.discovery_source,
-                                 QDir::toNativeSeparators(Application::application_path(record)), record.arguments,
-                                 QDir::toNativeSeparators(record.working_directory)};
+                                 target, record.arguments, QDir::toNativeSeparators(record.working_directory)};
         for (int column = 1; column < 5; ++column) {
             auto *item = new QTableWidgetItem(values[column - 1]);
             item->setToolTip(item->text());
@@ -183,6 +194,7 @@ void show_catalog_review(const ui_context &context) {
     layout->addWidget(table, 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     auto *confirm = buttons->button(QDialogButtonBox::Ok);
+    confirm->setProperty(removal ? "danger" : "primary", true);
     auto *cancel = buttons->button(QDialogButtonBox::Cancel);
     const auto update_count = [=] {
         int selected = 0;
@@ -202,7 +214,7 @@ void show_catalog_review(const ui_context &context) {
     const auto set_visible_checked = [=](const Qt::CheckState state) {
         const QSignalBlocker blocker(table);
         for (int row = 0; row < table->rowCount(); ++row)
-            if (!table->isRowHidden(row))
+            if (!table->isRowHidden(row) && table->item(row, 0)->flags().testFlag(Qt::ItemIsUserCheckable))
                 table->item(row, 0)->setCheckState(state);
         update_count();
     };
@@ -234,8 +246,10 @@ void show_catalog_review(const ui_context &context) {
     policy->setVisible(service->is_json_preview());
     layout->addWidget(policy);
     if (service->is_json_preview()) {
-        const auto notice = QCoreApplication::translate(
+        auto notice = QCoreApplication::translate(
             "Fora.Deck", "Replaces names, search aliases, tags, favorites and default launch profiles.");
+        if (ambiguous_matches)
+            notice += ' ' + QCoreApplication::translate("Fora.Deck", "Replacement skips ambiguous matches.");
         auto *details = label(notice, "muted");
         details->hide();
         layout->addWidget(details);
@@ -320,7 +334,7 @@ void show_application_tags(const ui_context &context) {
         return;
     const auto *settings = context.settings;
     const auto title = QCoreApplication::translate("Fora.Deck", "Tags");
-    auto *dialog = new QDialog(context.window);
+    auto *dialog = new CatalogWriteDialog(context.window);
     dialog->setObjectName("application_tags_dialog");
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(title);
@@ -346,10 +360,15 @@ void show_application_tags(const ui_context &context) {
         single ? single->name : QCoreApplication::translate("Fora.Deck", "Selected applications: %1").arg(ids.size()),
         "muted"));
     QHash<QString, qsizetype> assignments;
-    for (const auto id : ids)
-        if (const auto *record = service->model.find(id))
+    for (const auto id : ids) {
+        if (const auto *record = service->model.find(id)) {
+            QSet<QString> keys;
             for (const auto &tag : record->tags)
-                ++assignments[tag_name_key(tag)];
+                keys.insert(tag_name_key(tag));
+            for (const auto &key : std::as_const(keys))
+                ++assignments[key];
+        }
+    }
 
     auto *search = new QLineEdit;
     search->setPlaceholderText(QCoreApplication::translate("Fora.Deck", "Search tags"));
@@ -372,8 +391,13 @@ void show_application_tags(const ui_context &context) {
         return item;
     };
     bool mixed = false;
+    QSet<QString> displayed;
     for (const auto &tag : service->catalog().tags) {
-        const auto assigned = assignments.value(tag_name_key(tag));
+        const auto key = tag_name_key(tag);
+        if (displayed.contains(key))
+            continue;
+        displayed.insert(key);
+        const auto assigned = assignments.value(key);
         const auto state = assigned == 0 ? Qt::Unchecked : assigned == ids.size() ? Qt::Checked : Qt::PartiallyChecked;
         add_row(tag, state);
         mixed |= state == Qt::PartiallyChecked;
@@ -506,7 +530,7 @@ void show_application_tags(const ui_context &context) {
     });
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=] {
-        if (!stage_tags())
+        if (dialog->writing || !stage_tags())
             return;
         QStringList add_tags;
         QStringList remove_tags;
@@ -521,8 +545,9 @@ void show_application_tags(const ui_context &context) {
             dialog->accept();
             return;
         }
+        dialog->writing = true;
         contents->setEnabled(false);
-        save->setEnabled(false);
+        buttons->setEnabled(false);
         set_error({});
         dialog->setProperty("save_request_id",
                             QVariant::fromValue(service->update_metadata(ids, add_tags, remove_tags, -1)));
@@ -530,11 +555,13 @@ void show_application_tags(const ui_context &context) {
     QObject::connect(service, &DesktopService::operation_changed, dialog, [=](const operation_result &result) {
         if (result.id != dialog->property("save_request_id").toULongLong() || result.state == operation_state::loading)
             return;
+        dialog->setProperty("save_request_id", {});
+        dialog->writing = false;
         if (result.state == operation_state::completed)
             dialog->accept();
         else {
             contents->setEnabled(true);
-            save->setEnabled(true);
+            buttons->setEnabled(true);
             set_error(result.error.user_message);
         }
     });

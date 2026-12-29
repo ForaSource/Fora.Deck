@@ -8,6 +8,7 @@ const faviconBudget = 120 * 1024;
 const tabPermission = { permissions: ["tabs"] };
 const encoder = new TextEncoder();
 let capturePort;
+let captureRevision = 0;
 
 async function rasterFavicon(source) {
   if (!source.startsWith("data:image/svg+xml") || typeof Image === "undefined") return source;
@@ -30,7 +31,10 @@ async function snapshotWindows() {
   let bytes = 0;
   let count = 0;
   let truncated = false;
-  for (const window of await api.windows.getAll({ populate: true, windowTypes: ["normal"] })) {
+  const candidates = await api.windows.getAll({ populate: true, windowTypes: ["normal"] });
+  // The byte or tab budget can run out before the window limit.
+  candidates.sort((a, b) => Number(!!b.focused) - Number(!!a.focused));
+  for (const window of candidates) {
     if (window.incognito || window.type !== "normal") continue;
     if (windows.length === 64) {
       truncated = true;
@@ -94,39 +98,74 @@ async function snapshotWindows() {
   return { windows, truncated, favicons };
 }
 
-async function syncCapture() {
+function disconnectCapture(port) {
+  if (!port) return;
+  if (capturePort === port) capturePort = undefined;
+  try {
+    port.disconnect();
+  } catch {
+    // The native host may have already closed its end.
+  }
+}
+
+async function syncCapture(allowRetry = true) {
+  const revision = ++captureRevision;
   try {
     const { shareCaptureTabs } = await api.storage.local.get("shareCaptureTabs");
     const enabled = shareCaptureTabs && await api.permissions.contains(tabPermission);
+    if (revision !== captureRevision) return;
     if (!enabled) {
-      capturePort?.disconnect();
-      capturePort = undefined;
+      disconnectCapture(capturePort);
       await api.alarms.clear(captureAlarm);
       return;
     }
     if (!await api.alarms.get(captureAlarm)) await api.alarms.create(captureAlarm, { periodInMinutes: 1 });
     const browser = await browserFamily(api);
-    if (!browser || capturePort) return;
+    if (revision !== captureRevision || !browser || capturePort) return;
     const port = api.runtime.connectNative(host);
     capturePort = port;
+    const release = () => {
+      if (capturePort !== port) return;
+      capturePort = undefined;
+      if (!allowRetry) return;
+      // Retry once. A later alarm, user action or permission change supersedes this attempt.
+      const current = captureRevision;
+      setTimeout(() => {
+        if (current === captureRevision && !capturePort) return syncCapture(false);
+      }, 1000);
+    };
+    const send = (message) => {
+      if (capturePort !== port) return;
+      try {
+        port.postMessage(message);
+      } catch {
+        release();
+        disconnectCapture(port);
+      }
+    };
     port.onDisconnect.addListener(() => {
       void api.runtime.lastError;
-      if (capturePort === port) capturePort = undefined;
+      release();
     });
     port.onMessage.addListener(async (request) => {
-      if (request?.op !== "capture" || !/^[0-9a-f]{16}$/.test(request.code)) return;
+      if (capturePort !== port || request?.op !== "capture" || !/^[0-9a-f]{16}$/.test(request.code)) return;
+      const envelope = { version: 1, browser, code: request.code };
+      let response = { op: "capture_error", ...envelope };
       try {
         const { shareCaptureTabs } = await api.storage.local.get("shareCaptureTabs");
         if (capturePort !== port || !shareCaptureTabs || !await api.permissions.contains(tabPermission)) return;
         const snapshot = await snapshotWindows();
-        if (capturePort === port && await api.permissions.contains(tabPermission)) {
-          port.postMessage({ op: "capture_snapshot", version: 1, browser, code: request.code, ...snapshot });
+        const current = await api.storage.local.get("shareCaptureTabs");
+        if (current.shareCaptureTabs && await api.permissions.contains(tabPermission)) {
+          response = { op: "capture_snapshot", ...envelope, ...snapshot };
         }
       } catch {
-        // The request belongs to this open capture dialog; a closed port discards it.
+        // Keep the error response free of tab data and API exception details.
+      } finally {
+        send(response);
       }
     });
-    port.postMessage({ op: "subscribe_capture", version: 1, browser });
+    send({ op: "subscribe_capture", version: 1, browser });
   } catch {
     // A later alarm or a toolbar click can reconnect the native host after setup.
   }
@@ -146,9 +185,14 @@ api.runtime.onInstalled.addListener(async ({ reason }) => {
   }
   await syncCapture();
 });
-api.permissions.onRemoved.addListener(syncCapture);
+api.permissions.onRemoved.addListener((removed) => {
+  if (removed?.permissions?.includes("tabs")) disconnectCapture(capturePort);
+  return syncCapture();
+});
 api.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.shareCaptureTabs) syncCapture();
+  if (area !== "local" || !changes.shareCaptureTabs) return;
+  if (!changes.shareCaptureTabs.newValue) disconnectCapture(capturePort);
+  return syncCapture();
 });
 api.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === captureAlarm) syncCapture();

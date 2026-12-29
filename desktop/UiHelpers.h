@@ -1,12 +1,14 @@
 #ifndef FORADECK_UI_HELPERS_H
 #define FORADECK_UI_HELPERS_H
 
+#include <functional>
 #include <initializer_list>
 #include <QDialog>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QEvent>
 #include <QFrame>
+#include <QImage>
 #include <QLabel>
 #include <QMessageBox>
 #include <QMimeData>
@@ -18,13 +20,51 @@
 #include <QUrl>
 #include <QVariantAnimation>
 #include <QVBoxLayout>
+#include <utility>
 
 #include "appearance.h"
 #include "localization.h"
 #include "PlatformIntegration.h"
+#include "PluginPresentation.h"
 #include "UiRegistry.h"
 
 namespace ui_helpers {
+// A recipient can request the actual data after the originating dialog closes.
+// Check every format, including file manager copy instructions and plain text.
+class FileMimeData final : public QMimeData {
+    const std::function<bool()> current;
+
+protected:
+    QVariant retrieveData(const QString &type, QMetaType preferred) const override {
+        return current() ? QMimeData::retrieveData(type, preferred) : QVariant{};
+    }
+
+public:
+    explicit FileMimeData(std::function<bool()> check) : current(std::move(check)) {}
+};
+
+// The recipient owns the data. A file manager must treat pasting these URLs as a copy.
+inline QMimeData *file_mime_data(const QStringList &paths, std::function<bool()> current) {
+    QList<QUrl> urls;
+    for (const auto &path : paths) {
+        if (!QDir::isAbsolutePath(path) || path.startsWith(':') || path.contains(QChar::Null))
+            return nullptr;
+        urls.append(QUrl::fromLocalFile(path));
+    }
+    if (urls.isEmpty())
+        return nullptr;
+    auto *data = new FileMimeData(std::move(current));
+    data->setUrls(urls);
+#ifdef Q_OS_LINUX
+    QByteArray copied("copy");
+    for (const auto &url : std::as_const(urls))
+        copied += '\n' + url.toEncoded();
+    data->setData("x-special/gnome-copied-files", copied);
+    data->setData("application/x-kde-cutselection", "0");
+#endif
+    return data;
+}
+
 inline QStringList local_drop_paths(const QDropEvent &event) {
     if (!event.possibleActions().testFlag(Qt::CopyAction) || !event.mimeData()->hasUrls())
         return {};
@@ -398,6 +438,22 @@ inline QLabel *label(const QString &text, const char *const property = nullptr) 
         result->setProperty(property, true);
     return result;
 }
+
+inline QLabel *icon_badge(const QString &name, int size, const QImage &image = {}) {
+    auto *icon = new QLabel;
+    icon->setProperty("icon_badge", true);
+    icon->setAlignment(Qt::AlignCenter);
+    icon->setFixedSize(size, size);
+    const int glyph = size * 3 / 5;
+    if (image.isNull()) {
+        icon->setProperty("accent_icon", name);
+        icon->setPixmap(appearance::icon(name, icon->palette().color(QPalette::Link)).pixmap(glyph, glyph));
+    } else {
+        icon->setPixmap(QIcon(QPixmap::fromImage(image)).pixmap(QSize(glyph, glyph), icon->devicePixelRatioF()));
+    }
+    return icon;
+}
+
 inline QVBoxLayout *settings_layout(QWidget *page, const QString &title) {
     auto *layout = new QVBoxLayout(page);
     layout->setContentsMargins(20, 14, 20, 18);
@@ -437,29 +493,34 @@ inline QPushButton *button(const QString &text, const char *const property = nul
     }
     return result;
 }
-inline QPushButton *action_button(QAction *const action, const bool quiet = false, const QString &text = {}) {
+inline QPushButton *action_button(QAction *const action, const bool quiet = false, const QString &text = {},
+                                  const bool primary = false) {
     auto *result = button(text.isNull() ? action->text() : text, quiet ? "quiet" : nullptr);
-    result->setIcon(action->icon());
-    result->setEnabled(action->isEnabled());
-    result->setToolTip(action->toolTip());
+    if (primary)
+        result->setProperty("primary", true);
     result->setProperty("icon_only", !text.isNull() && text.isEmpty());
-    if (result->property("icon_only").toBool()) {
+    if (result->property("icon_only").toBool())
         result->setFixedWidth(qRound(qMax(14, result->font().pixelSize()) * 44 / 14.0));
-        result->setAccessibleName(action->text());
-    }
     result->setIconSize(QSize(qRound(qMax(14, result->font().pixelSize()) * 20 / 14.0),
                               qRound(qMax(14, result->font().pixelSize()) * 20 / 14.0)));
     QObject::connect(result, &QPushButton::clicked, action, &QAction::trigger);
-    QObject::connect(action, &QAction::changed, result, [action, result, text] {
+    const auto refresh = [action, result, text] {
         result->setText(text.isNull() ? action->text() : text);
         result->setEnabled(action->isEnabled());
-        result->setIcon(result->property("primary").toBool()
-                            ? appearance::icon(action->property("appearance_icon").toString(), QColor("#181A1D"))
-                            : action->icon());
+        const auto icon_name = action->property("appearance_icon");
+        if (result->property("primary").toBool() && !icon_name.toString().isEmpty()) {
+            result->setProperty("appearance_icon", icon_name);
+            const QColor themed(PluginPresentation::widget_palette(*result).value("accentText").toString());
+            result->setIcon(appearance::icon(icon_name.toString(), themed.isValid() ? themed : QColor("#181A1D")));
+        } else {
+            result->setIcon(action->icon());
+        }
         result->setToolTip(action->toolTip());
         if (result->property("icon_only").toBool())
             result->setAccessibleName(action->text());
-    });
+    };
+    refresh();
+    QObject::connect(action, &QAction::changed, result, refresh);
     return result;
 }
 inline QScrollArea *scroll(QWidget *const contents) {
@@ -467,6 +528,9 @@ inline QScrollArea *scroll(QWidget *const contents) {
     result->setWidgetResizable(true);
     result->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     result->setWidget(contents);
+    // setWidget enables automatic filling with the shell color, even inside a dialog or a card.
+    result->viewport()->setAutoFillBackground(false);
+    contents->setAutoFillBackground(false);
     return result;
 }
 inline void field(QVBoxLayout *const layout, const QString &name, QWidget *const control) {
@@ -510,14 +574,15 @@ inline void open_dialog(const QString &id, const ui_context &context) {
     if (auto *dialog = qobject_cast<QDialog *>(widget)) {
         if (!dialog->property("fit_content").toBool()) {
             // This limit also applies to dialogs replaced by plugins.
-            const auto available = dialog->screen()->availableGeometry().size() - QSize(32, 64);
+            const auto available = (dialog->screen()->availableGeometry().size() - QSize(32, 64)).expandedTo({1, 1});
             const auto size_key = "dialogs/" + id + "/size";
-            const auto saved = context.settings->value(size_key).toSize();
+            const auto saved = context.settings->value(size_key).toSize().boundedTo(available);
+            auto size = dialog->size();
             if (saved.isValid() && !saved.isEmpty())
-                dialog->resize(appearance::scaled(*context.settings, saved.width()),
-                               appearance::scaled(*context.settings, saved.height()));
+                size = QSize(appearance::scaled(*context.settings, saved.width()),
+                             appearance::scaled(*context.settings, saved.height()));
             dialog->setMinimumSize(dialog->minimumSize().boundedTo(available));
-            dialog->resize(dialog->size().boundedTo(available));
+            dialog->resize(size.boundedTo(available));
             dialog->setSizeGripEnabled(true);
             QObject::connect(dialog, &QDialog::finished, dialog, [dialog, settings = context.settings, size_key] {
                 if (settings->property("profile_locked").toBool())

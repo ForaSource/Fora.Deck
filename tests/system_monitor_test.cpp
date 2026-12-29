@@ -5,30 +5,54 @@
 #include <algorithm>
 #include <cstdio>
 #include <QApplication>
+#include <QCryptographicHash>
+#include <QElapsedTimer>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QSemaphore>
 #include <QSlider>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTreeWidget>
 #include <QUuid>
+#include <stdexcept>
 #include <thread>
 
+#include "ActivityHistory.h"
 #include "appearance.h"
+#include "Application.h"
 #include "Database.h"
+#include "desktop_fixture.h"
 #include "DesktopService.h"
 #include "Heartbeat.h"
+#include "PathHelpers.h"
 #include "PluginPresentation.h"
+#include "ProfileSettings.h"
 #include "system_monitor.h"
 #include "usage_charts.h"
 #include "WorkspaceCoordinator.h"
+#ifdef Q_OS_WIN
+#include "Windows/ProcessIdentity.h"
+#elif defined(Q_OS_LINUX)
+#include "Linux/ProcessIdentity.h"
+#endif
 
 namespace {
+bool system_integration_enabled() {
+#ifdef Q_OS_WIN
+    // The existing Windows CI job exercises the native sampler and the private desktop.
+    if (qgetenv("GITHUB_ACTIONS") == "true")
+        return true;
+#endif
+    return qEnvironmentVariableIntValue("FORADECK_TEST_SYSTEM_INTEGRATION") == 1;
+}
+
 #ifdef _WIN32
 int window_fixture(const QString &name) {
     // Keep both fixture windows on a private desktop. No test ever switches the user's input desktop.
@@ -111,13 +135,23 @@ public:
 
 struct fixture {
     QTemporaryDir directory;
-    QString path = directory.filePath("library.db");
+    const QString path = directory.isValid() && !directory.path().isEmpty()
+                             ? directory.filePath("library.db")
+                             : throw std::runtime_error("Cannot create the temporary monitor profile");
     Database db{path};
     QMainWindow main;
     fixture() {
         QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
         settings.setValue("onboarding/completed", false);
         settings.sync();
+        if (settings.status() != QSettings::NoError)
+            throw std::runtime_error("Cannot initialize the temporary monitor profile");
+    }
+
+    static desktop_environment isolated_environment() {
+        auto environment = fixture_environment();
+        environment.window_backend = std::make_unique<FixtureWindows>();
+        return environment;
     }
 };
 
@@ -139,7 +173,134 @@ class SystemMonitorTest : public QObject {
     Q_OBJECT
 
 private slots:
+#ifdef Q_OS_WIN
+    void protected_processes_are_not_controllable() {
+        const foradeck::windows_process_identity ordinary{44, 12, 16, 1, 1, true, false};
+        QVERIFY(ordinary.controllable());
+        auto candidate = ordinary;
+        candidate.pid = ordinary.shell;
+        QVERIFY(!candidate.controllable());
+        candidate.pid = ordinary.self;
+        QVERIFY(!candidate.controllable());
+        candidate = ordinary;
+        candidate.critical = true;
+        QVERIFY(!candidate.controllable());
+        candidate = ordinary;
+        candidate.session = 2;
+        QVERIFY(!candidate.controllable());
+        candidate = ordinary;
+        candidate.same_logon = false;
+        QVERIFY(!candidate.controllable());
+    }
+#elif defined(Q_OS_LINUX)
+    void catalog_processes_require_unambiguous_script_paths() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QDir root(directory.path());
+        const QDir proc(root.filePath("proc"));
+        QVERIFY(root.mkpath("a"));
+        QVERIFY(root.mkpath("b"));
+        const auto write = [](const QString &path, const QByteArray &contents) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+        };
+        const auto python = root.filePath("a/runtime");
+        const auto other_python = root.filePath("b/python");
+        const auto script = root.filePath("a/run.py");
+        const auto second = root.filePath("a/other.py");
+        const auto data = root.filePath("input");
+        for (const auto &path : {python, other_python, script, second, data, root.filePath("b/run.py")}) {
+            QVERIFY(write(path, "fixture"));
+            QVERIFY(QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        }
+        QVERIFY(QFile::link(python, root.filePath("a/python")));
+        const auto entry = [&](const QString &name, const QString &command) {
+            app_record record;
+            record.path = root.filePath(name + ".desktop");
+            record.working_directory = root.filePath("a");
+            const auto text =
+                "[Desktop Entry]\nType=Application\nName=Test\nExec=env \"PATH=" + record.working_directory +
+                "\" python " + command + '\n';
+            if (!write(record.path, text.toUtf8()))
+                return app_record{};
+            return record;
+        };
+        const auto run = entry("run", "run.py");
+        const auto other = entry("other", "other.py");
+        const auto missing = entry("missing", "missing.py \"" + data + "\"");
+        QVERIFY(!run.path.isEmpty() && !other.path.isEmpty() && !missing.path.isEmpty());
+        QHash<QString, QByteArray> commands;
+        const auto process = [&](const QString &pid, const QString &image, const QByteArray &arguments) {
+            const QDir folder(proc.filePath(pid));
+            QVERIFY(proc.mkpath(pid));
+            QVERIFY(write(folder.filePath("stat"),
+                          pid.toUtf8() + " (process) S " + QByteArray("0 ").repeated(18) + "100 0 0\n"));
+            QVERIFY(QFile::link(image, folder.filePath("exe")));
+            QVERIFY(QFile::link(root.filePath("a"), folder.filePath("cwd")));
+            commands.insert(folder.filePath("cmdline"), QByteArray("python") + '\0' + arguments + '\0');
+        };
+        process("11", python, "run.py"); // May have changed cwd from b to a.
+        process("12", other_python, script.toUtf8());
+        process("13", python, script.toUtf8());
+        process("14", python, QByteArray("missing.py") + '\0' + data.toUtf8());
+        const auto alias = root.filePath("alias.py");
+        QVERIFY(QFile::link(script, alias));
+        process("16", python, alias.toUtf8());
+        QHash<QString, int> reads;
+        const auto reader = [&](const QString &path, qint64) {
+            ++reads[path];
+            return commands.value(path, "fixture");
+        };
+        const auto sample = [&](const QVector<app_record> &records, bool strict) {
+            return foradeck::sample_catalog_processes(records, false, false, strict, proc, reader);
+        };
+        QVERIFY(sample({}, false).isEmpty());
+        QVERIFY(reads.isEmpty());
+        const auto visible = sample({run, other, missing}, false);
+        QCOMPARE(visible.value(normalized_path(run.path)).size(), 3);
+        QCOMPARE(visible.value(normalized_path(missing.path)).size(), 1);
+        QCOMPARE(reads.value(proc.filePath("11/cmdline")), 1);
+        QCOMPARE(reads.value(proc.filePath("12/cmdline")), 0);
+        QCOMPARE(reads.value(proc.filePath("13/cmdline")), 1);
+        const auto eligible = sample({run, other, missing}, true);
+        QCOMPARE(eligible.size(), 1);
+        const auto verified = eligible.value(normalized_path(run.path));
+        QCOMPARE(verified.size(), 1);
+        QCOMPARE(verified.front().pid, 13U);
+
+        app_record first_script;
+        first_script.path = script;
+        app_record second_script;
+        second_script.path = second;
+        const auto interpreter = "#!" + QFile::encodeName(python) + '\n';
+        commands.insert(script, interpreter);
+        commands.insert(second, interpreter);
+        process("15", python, script.toUtf8());
+        app_record flatpak;
+        flatpak.path = root.filePath("flatpak.desktop");
+        app_record other_flatpak;
+        other_flatpak.path = root.filePath("other-flatpak.desktop");
+        const auto flatpak_entry = QByteArray("[Desktop Entry]\nType=Application\nName=Test\nX-Flatpak=");
+        QVERIFY(write(flatpak.path, flatpak_entry + "org.example.Program\n"));
+        QVERIFY(write(other_flatpak.path, flatpak_entry + "org.example.Other\n"));
+        commands.insert(proc.filePath("12/root/.flatpak-info"), "[Application]\nname=org.example.Program\n");
+        reads.clear();
+        const auto multiple = sample({first_script, second_script, flatpak, other_flatpak}, true);
+        QCOMPARE(multiple.size(), 2);
+        QCOMPARE(multiple.value(normalized_path(flatpak.path)).size(), 1);
+        QCOMPARE(multiple.value(normalized_path(script)).size(), 2);
+        QCOMPARE(reads.value(script), 1);
+        QCOMPARE(reads.value(second), 1);
+        QCOMPARE(reads.value(proc.filePath("13/cmdline")), 1);
+        QCOMPARE(reads.value(proc.filePath("12/cmdline")), 0);
+        for (const auto *pid : {"11", "12", "13", "14", "15", "16"})
+            QCOMPARE(reads.value(proc.filePath(QString::fromLatin1(pid) + "/root/.flatpak-info")), 1);
+    }
+#endif
+
     void sample_with_empty_catalog() {
+        if (!system_integration_enabled())
+            QSKIP("Native sampling requires FORADECK_TEST_SYSTEM_INTEGRATION=1.");
         const auto all = Heartbeat::sample_system(true, true);
         QVERIFY(all.available);
         QVERIFY(all.memory_bytes > 0);
@@ -169,6 +330,704 @@ private slots:
             QCOMPARE(row.sample.cpu_seconds, -1.0);
             QCOMPARE(row.sample.memory_bytes, -1);
         }
+    }
+
+    void observations_require_explicit_consent_and_identify_instances() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto settings = directory.filePath("settings.ini");
+        const auto library = directory.filePath("catalog.db");
+        Database database(library);
+        const auto program = directory.filePath("private-browser");
+        const auto editor = directory.filePath("private-editor");
+        auto sample = snapshot(1);
+        sample.birth_cutoff = 200;
+        sample.processes = {{{1, 150}, "Private window title", program},
+                            {{2, 60}, "Old launcher", "/launch/launcher"},
+                            {{3, 10}, "Unavailable", {}}};
+        const auto original_files = QDir(directory.path()).entryList(QDir::Files);
+        ActivityHistory history(settings, library);
+        history.set_catalog({program, editor, program});
+        history.append(sample, 1000, 1000);
+        QCOMPARE(history.status(), ActivityHistory::mode::off);
+        QVERIFY(history.periods().isEmpty());
+        QCOMPARE(QDir(directory.path()).entryList(QDir::Files), original_files);
+        QVERIFY(history.set_mode(ActivityHistory::mode::recording));
+        history.append(sample, 2000, 2000);
+        QCOMPARE(history.observed(program).starts, 0);
+        // Two independent instances launched by another app. A duplicate row,
+        // a child and a grandchild via a helper all share the same two starts.
+        sample.processes.append({{4, 201}, "Browser", program, 2});
+        sample.processes.append({{5, 202}, "Browser", program, 2});
+        sample.processes.append(sample.processes.last());
+        sample.processes.append({{6, 203}, "Browser", program, 4});
+        sample.processes.append({{7, 204}, "Other helper", "/app/helper", 5});
+        sample.processes.append({{8, 205}, "Browser", program, 7});
+        sample.processes.append({{9, 0}, "Protected", program});
+        sample.processes.append({{10, 206}, "Editor", editor, 4});
+        sample.processes.append({{11, 198}, "Already running but missed", editor});
+        sample.processes[2].executable = program;
+        sample.birth_cutoff = 210;
+        history.append(sample, 4000, 4000);
+        QCOMPARE(history.observed(program).starts, 2);
+        QCOMPARE(history.observed(editor).starts, 1);
+        QCOMPARE(history.observed(program).last_start_ms, 4000);
+        history.append(sample, 5000, 5000);
+        QCOMPARE(history.observed(program).starts, 2);
+        sample.processes[0].sample.start_time = 220;
+        sample.birth_cutoff = 230;
+        history.append(sample, 6000, 6000);
+        QCOMPARE(history.observed(program).starts, 3);
+        QCOMPARE(history.observed(program).last_start_ms, 6000);
+        QCOMPARE(history.periods().size(), 1);
+        QCOMPARE(history.periods().front().begin_ms, 2000);
+        QCOMPARE(history.periods().front().end_ms, 6000);
+        // An unavailable snapshot, sleep, time reversal and a paused profile
+        // all reset the baseline. None of these are evidence of a launch.
+        history.append({}, 7000, 7000);
+        sample.processes[0].sample.start_time = 240;
+        history.append(sample, 8000, 8000);
+        sample.processes[0].sample.start_time = 250;
+        history.append(sample, 90000, 9000);
+        sample.processes[0].sample.start_time = 260;
+        history.append(sample, 85000, 10000);
+        history.suspend();
+        sample.processes[0].sample.start_time = 270;
+        history.append(sample, 86000, 11000);
+        QCOMPARE(history.observed(program).starts, 3);
+        QCOMPARE(history.periods().size(), 5);
+        sample.processes[0].sample.start_time = 280;
+        history.append(sample, 92500, 13500);
+        QCOMPARE(history.observed(program).starts, 3);
+        QCOMPARE(history.periods().size(), 6);
+        sample.processes[0].sample.start_time = 290;
+        history.append(sample, 95010, 16000);
+        QCOMPARE(history.observed(program).starts, 4);
+        QCOMPARE(history.periods().size(), 6);
+        QVERIFY(!history.failed());
+    }
+
+    void observations_stay_local_across_restart_pause_exclusion_and_clear() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto settings = directory.filePath("settings.ini");
+        const auto library = directory.filePath("catalog.db");
+        Database database(library);
+        const auto program = directory.filePath("private-browser");
+        const auto editor = directory.filePath("private-editor");
+        auto sample = snapshot(1);
+        sample.processes = {{{1, 1}, "Private conversation", program}};
+        {
+            ActivityHistory first(settings, library);
+            first.set_catalog({program, editor});
+            QVERIFY(first.set_mode(ActivityHistory::mode::recording));
+            first.append(sample, 1000, 1000);
+            sample.processes.append({{2, 3}, "Private conversation", program});
+            sample.processes.append({{3, 4}, "Saved correspondence", editor});
+            first.append(sample, 2000, 2000);
+            QCOMPARE(first.observed(program).starts, 1);
+            QCOMPARE(first.observed(editor).starts, 1);
+        }
+        // The local grant is omitted from a portable settings backup.
+        QVERIFY(profile_settings::read(settings).isEmpty());
+        const auto stored = QDir(directory.path()).entryList({"activity-*.json"}, QDir::Files);
+        QCOMPARE(stored.size(), 1);
+        {
+            QFile file(directory.filePath(stored.front()));
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const auto body = file.readAll();
+            for (const auto *value : {"private-browser", "private-editor", "conversation", "correspondence", "pid",
+                                      "parent_pid", "command", "title", "executable"})
+                QVERIFY2(!body.contains(value), value);
+            QVERIFY(!body.contains(directory.path().toUtf8()));
+        }
+        {
+            Database other(directory.filePath("other.db"));
+            ActivityHistory other_library(settings, other.path());
+            QVERIFY(!other_library.failed());
+            QCOMPARE(other_library.status(), ActivityHistory::mode::off);
+            QVERIFY(other_library.periods().isEmpty());
+            ActivityHistory other_profile(directory.filePath("different.ini"), library);
+            QCOMPARE(other_profile.status(), ActivityHistory::mode::off);
+            QVERIFY(other_profile.periods().isEmpty());
+        }
+        {
+            ActivityHistory second(settings, library);
+            QCOMPARE(second.status(), ActivityHistory::mode::recording);
+            second.set_catalog({program, editor});
+            sample.processes.append({{4, 5}, "Browser", program});
+            second.append(sample, 3000, 1000);
+            QCOMPARE(second.observed(program).starts, 1);
+            QCOMPARE(second.periods().size(), 2);
+            QVERIFY(second.set_excluded(program, true));
+            QVERIFY(second.excluded(program));
+            QCOMPARE(second.observed(program).starts, 0);
+            second.append(sample, 4000, 2000);
+            sample.processes.append({{5, 6}, "Browser", program});
+            sample.processes.append({{6, 7}, "Editor", editor});
+            second.append(sample, 5000, 3000);
+            QCOMPARE(second.observed(program).starts, 0);
+            QCOMPARE(second.observed(editor).starts, 2);
+            QVERIFY(second.set_mode(ActivityHistory::mode::paused));
+            second.append(sample, 6000, 4000);
+            QCOMPARE(second.periods().back().end_ms, 5000);
+        }
+        {
+            ActivityHistory third(settings, library);
+            third.set_catalog({program, editor});
+            QCOMPARE(third.status(), ActivityHistory::mode::paused);
+            QVERIFY(third.excluded(program));
+            QCOMPARE(third.observed(editor).starts, 2);
+            QVERIFY(third.set_mode(ActivityHistory::mode::recording));
+            third.append(sample, 7000, 1000);
+            sample.processes.append({{7, 8}, "Editor", editor});
+            third.append(sample, 8000, 2000);
+            QCOMPARE(third.observed(editor).starts, 3);
+            // A queued background write must not bring back cleared data.
+            QVERIFY(third.clear());
+            QVERIFY(third.periods().isEmpty());
+        }
+        ActivityHistory cleared(settings, library);
+        cleared.set_catalog({program, editor});
+        QVERIFY(cleared.periods().isEmpty());
+        QCOMPARE(cleared.observed(editor).starts, 0);
+        QVERIFY(cleared.excluded(program));
+        QVERIFY(cleared.set_excluded(program, false));
+        QVERIFY(!cleared.excluded(program));
+        QVERIFY(cleared.set_mode(ActivityHistory::mode::off));
+        cleared.append(sample, 9000, 1000);
+        QVERIFY(cleared.periods().isEmpty());
+    }
+
+    void observations_do_not_follow_a_replacement_database() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto settings = directory.filePath("settings.ini");
+        const auto library = directory.filePath("catalog.db");
+        const auto replacement = directory.filePath("replacement.db");
+        const auto program = QCoreApplication::applicationFilePath();
+        auto sample = snapshot(1);
+        {
+            Database database(library);
+            ActivityHistory history(settings, library);
+            history.set_catalog({program});
+            QVERIFY(history.set_mode(ActivityHistory::mode::recording));
+            history.append(sample, 1000, 1000);
+            sample.processes.append({{5, 200}, "Editor", program});
+            history.append(sample, 2000, 2000);
+            QCOMPARE(history.observed(program).starts, 1);
+            app_record record;
+            record.name = "Editor";
+            record.path = program;
+            const auto id = database.save_application(record);
+            database.record_launch(id);
+            database.complete_first_run();
+        }
+        {
+            Database reopened(library);
+            QCOMPARE(reopened.read().applications.first().launch_count, 1);
+            ActivityHistory history(settings, library);
+            QCOMPARE(history.status(), ActivityHistory::mode::recording);
+            QCOMPARE(history.observed(program).starts, 1);
+        }
+        QSettings local(settings, QSettings::IniFormat);
+        const auto grants = local.allKeys().filter("/recording");
+        QCOMPARE(grants.size(), 1);
+        local.remove(grants.first());
+        local.sync();
+        {
+            ActivityHistory history(settings, library);
+            QCOMPARE(history.status(), ActivityHistory::mode::off);
+            QCOMPARE(history.observed(program).starts, 1);
+            QVERIFY(history.set_mode(ActivityHistory::mode::recording));
+        }
+        {
+            Database fresh(replacement);
+            fresh.complete_first_run();
+        }
+        const auto recovery = Database::restore_backup(replacement, library);
+        QVERIFY(!recovery.isEmpty());
+        {
+            ActivityHistory restored(settings, library);
+            QVERIFY(!restored.failed());
+            QCOMPARE(restored.status(), ActivityHistory::mode::off);
+            QVERIFY(restored.periods().isEmpty());
+            QCOMPARE(restored.observed(program).starts, 0);
+            QVERIFY(restored.set_mode(ActivityHistory::mode::recording));
+            restored.append(sample, 3000, 0);
+        }
+        QVERIFY(QFile::rename(library, library + ".replacement"));
+        QVERIFY(QFile::rename(QDir(recovery).filePath("previous.db"), library));
+        ActivityHistory original(settings, library);
+        QCOMPARE(original.observed(program).starts, 1);
+        QCOMPARE(original.periods().first().begin_ms, 1000);
+        QVERIFY(profile_settings::read(settings).isEmpty());
+    }
+
+    void a_live_library_swap_stops_observations_and_preserves_old_totals() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto library = directory.filePath("catalog.db");
+        const auto saved = directory.filePath("saved.db");
+        const auto settings = directory.filePath("settings.ini");
+        const auto program = directory.filePath("browser");
+        {
+            ActivityHistory missing(settings, library);
+            QVERIFY(!missing.library_available());
+            QVERIFY(!missing.set_mode(ActivityHistory::mode::recording));
+            QVERIFY(!missing.clear());
+        }
+        {
+            Database database(library);
+            database.complete_first_run();
+        }
+        {
+            ActivityHistory first(settings, library);
+            first.set_catalog({program});
+            QVERIFY(first.set_mode(ActivityHistory::mode::recording));
+            auto sample = snapshot(1);
+            first.append(sample, 1000, 1000);
+            sample.processes.append({{5, 200}, "Browser", program});
+            first.append(sample, 2000, 2000);
+            QCOMPARE(first.observed(program).starts, 1);
+            QVERIFY(QFile::rename(library, saved));
+            Database replacement(library);
+            sample.processes.append({{6, 250}, "Browser", program});
+            first.append(sample, 3000, 3000);
+            QCOMPARE(first.status(), ActivityHistory::mode::off);
+            QVERIFY(!first.library_available());
+            QCOMPARE(first.observed(program).starts, 1);
+            QVERIFY(!first.set_mode(ActivityHistory::mode::recording));
+            ActivityHistory other(settings, library);
+            QCOMPARE(other.status(), ActivityHistory::mode::off);
+            QCOMPARE(other.observed(program).starts, 0);
+        }
+        QVERIFY(QFile::rename(library, library + ".replacement"));
+        QVERIFY(QFile::rename(saved, library));
+        ActivityHistory original(settings, library);
+        QVERIFY(original.library_available());
+        QCOMPARE(original.status(), ActivityHistory::mode::off);
+        QCOMPARE(original.observed(program).starts, 1);
+        QCOMPARE(original.periods().last().end_ms, 2000);
+    }
+
+    void legacy_observations_require_fresh_consent_without_losing_counts() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        Database database(directory.filePath("library.db"));
+        QSettings local(directory.filePath("settings.ini"), QSettings::IniFormat);
+        const auto hash = [](const QByteArray &v) {
+            return QString::fromLatin1(QCryptographicHash::hash(v, QCryptographicHash::Sha256).toHex());
+        };
+        const auto scope =
+            hash(normalized_path(local.fileName()).toUtf8() + '\0' + normalized_path(database.path()).toUtf8());
+        const auto token = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        local.setValue("observations/" + scope, token);
+        local.setValue("observations/" + scope + "/recording", true);
+        local.sync();
+        const auto salt = profile_settings::profile_identity(local).toUtf8() + scope.toUtf8() + token.toUtf8();
+        const auto program = directory.filePath("program");
+        const auto excluded = directory.filePath("excluded");
+        const QJsonObject old{
+            {"format", 1},
+            {"owner", hash(salt)},
+            {"mode", "recording"},
+            {"totals", QJsonObject{{hash(salt + normalized_path(program).toUtf8()), QJsonArray{2, 2000}}}},
+            {"excluded", QJsonArray{hash(salt + normalized_path(excluded).toUtf8())}},
+            {"periods", QJsonArray{QJsonValue(QJsonArray{1000, 2000})}}};
+        QFile file(directory.filePath("activity-" + scope + ".json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write(QJsonDocument(old).toJson()) > 0);
+        file.close();
+        {
+            ActivityHistory history(local.fileName(), database.path());
+            QVERIFY(!history.failed());
+            QCOMPARE(history.status(), ActivityHistory::mode::off);
+            QCOMPARE(history.observed(program).starts, 2);
+            QVERIFY(history.excluded(excluded));
+            QVERIFY(history.set_mode(ActivityHistory::mode::recording));
+        }
+        ActivityHistory reopened(local.fileName(), database.path());
+        QCOMPARE(reopened.status(), ActivityHistory::mode::recording);
+        QCOMPARE(reopened.observed(program).starts, 2);
+        QVERIFY(reopened.excluded(excluded));
+    }
+
+    void exclusions_do_not_interrupt_other_apps_or_count_a_known_child() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        Database database(directory.filePath("catalog.db"));
+        const auto program = directory.filePath("browser");
+        const auto editor = directory.filePath("editor");
+        ActivityHistory history(directory.filePath("settings.ini"), database.path());
+        history.set_catalog({program, editor});
+        QVERIFY(history.set_mode(ActivityHistory::mode::recording));
+        auto sample = snapshot(1);
+        sample.birth_cutoff = 100;
+        sample.processes = {{{2, 90}, "Browser", program}};
+        history.append(sample, 1000, 1000);
+        sample.birth_cutoff = 140;
+        sample.processes = {{{2, 90}, "Restricted", {}}, {{3, 110}, "Browser", program, 2}};
+        history.append(sample, 2000, 2000);
+        QCOMPARE(history.observed(program).starts, 0);
+        sample.birth_cutoff = 160;
+        sample.processes = {{{2, 0}, "Restricted", {}}, {{4, 150}, "Browser", program, 2}};
+        history.append(sample, 3000, 3000);
+        QCOMPARE(history.observed(program).starts, 0);
+        QVERIFY(history.set_excluded(program, true));
+        sample.birth_cutoff = 180;
+        sample.processes = {{{5, 170}, "Editor", editor}};
+        history.append(sample, 4000, 4000);
+        QCOMPARE(history.observed(editor).starts, 1);
+        QVERIFY(history.set_excluded(program, false));
+        sample.birth_cutoff = 200;
+        sample.processes = {{{6, 185}, "Browser", program}, {{7, 190}, "Editor", editor}};
+        history.append(sample, 5000, 5000);
+        QCOMPARE(history.observed(editor).starts, 2);
+        QCOMPARE(history.observed(program).starts, 0);
+        sample.birth_cutoff = 220;
+        sample.processes.append({{8, 205}, "Browser", program});
+        history.append(sample, 6000, 6000);
+        QCOMPARE(history.observed(program).starts, 1);
+        QCOMPARE(history.periods().size(), 1);
+    }
+
+#ifdef Q_OS_LINUX
+    void observations_share_aliases_and_ignore_unrelated_wrappers() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        Database database(directory.filePath("library.db"));
+        const auto program = QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath();
+        const auto alias = directory.filePath("shortcut");
+        QVERIFY(QFile::link(program, alias));
+        QFile entry(directory.filePath("launch.desktop"));
+        const auto command = [&](const QString &target) {
+            if (!entry.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                return false;
+            const auto data = QString("[Desktop Entry]\nType=Application\nName=Sample\nExec=%1\n").arg(target).toUtf8();
+            const auto written = entry.write(data);
+            entry.close();
+            return written == data.size();
+        };
+        QVERIFY(command("env QA=1 \"" + alias + "\""));
+        const auto record = Application::resolve_application(entry.fileName());
+        QCOMPARE(QFileInfo(record.executable_path).fileName(), QString("env"));
+        QCOMPARE(Application::observation_path(record), alias);
+        ActivityHistory history(directory.filePath("settings.ini"), database.path());
+        const auto paths = history.set_catalog({program, alias, Application::observation_path(record)});
+        QCOMPARE(paths, QStringList({program, program, program}));
+        QVERIFY(history.set_excluded(alias, true));
+        QVERIFY(history.excluded(program));
+        QVERIFY(history.set_mode(ActivityHistory::mode::recording));
+        auto sample = snapshot(1);
+        history.append(sample, 1000, 1000);
+        sample.processes.append({{5, 200}, "Sample", program});
+        history.append(sample, 2000, 2000);
+        QCOMPARE(history.observed(program).starts, 0);
+        QVERIFY(history.set_excluded(program, false));
+        QVERIFY(!history.excluded(alias));
+        history.append(sample, 3000, 3000);
+        sample.processes.append({{6, 210}, "Sample", program});
+        sample.processes.append({{7, 220}, "Unrelated", record.executable_path});
+        history.append(sample, 4000, 4000);
+        QCOMPARE(history.observed(program).starts, 1);
+        QCOMPARE(history.observed(alias).starts, 1);
+        QCOMPARE(history.observed(record.executable_path).starts, 0);
+        QVERIFY(command("env -S ambiguous-command"));
+        QVERIFY(Application::observation_path(record).isEmpty());
+        QVERIFY(command("env QA=1 /bin/sh other-script"));
+        QVERIFY(Application::observation_path(record).isEmpty());
+        const auto wrapper = directory.filePath("runtime");
+        QVERIFY(QFile::link("/bin/sh", wrapper));
+        QVERIFY(command("env QA=1 \"" + wrapper + "\" other-script"));
+        QVERIFY(Application::observation_path(record).isEmpty());
+    }
+#endif
+
+    void observations_handle_a_large_catalog_and_process_birth() {
+        QTemporaryDir directory(QDir::current().filePath("observation-XXXXXX"));
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("library-application");
+        QStringList catalog{path};
+        auto synthetic = snapshot(1);
+        for (int i = 0; i < 10000; ++i) {
+            const auto app = directory.filePath(QString("program-%1").arg(i));
+            catalog.append(app);
+            if (i < 1000)
+                synthetic.processes.append({{quint32(i + 100), quint64(i + 200)}, "App", app});
+        }
+        Database database(directory.filePath("library.db"));
+        ActivityHistory history(directory.filePath("settings.ini"), database.path());
+        history.set_catalog(catalog);
+        QVERIFY(history.set_mode(ActivityHistory::mode::recording));
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 1; i <= 20; ++i)
+            history.append(synthetic, 1000 * i, 1000 * i);
+        qInfo("20 readings of 1,000 processes against 10,001 library paths: %lld ms",
+              static_cast<long long>(timer.elapsed()));
+        QCOMPARE(history.observed(catalog.back()).starts, 0);
+        history.suspend();
+        auto initial = snapshot(22);
+        initial.birth_cutoff = 100;
+        history.append(initial, 22000, 22000);
+        auto next = snapshot(24);
+        next.birth_cutoff = 200;
+        next.processes.append({{42, 150}, "Fixture", path, 1});
+        history.append(next, 24000, 24000);
+        QCOMPARE(history.observed(path).starts, 1);
+        history.append(next, 26000, 26000);
+        QCOMPARE(history.observed(path).starts, 1);
+    }
+
+    void observations_do_not_restore_a_stale_writers_consent() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto settings = directory.filePath("settings.ini");
+        const auto library = directory.filePath("catalog.db");
+        Database database(library);
+        {
+            ActivityHistory first(settings, library);
+            ActivityHistory second(settings, library);
+            QVERIFY(first.set_mode(ActivityHistory::mode::recording));
+            first.append(snapshot(1), 1000, 1000);
+            QVERIFY(!second.set_mode(ActivityHistory::mode::recording));
+            ActivityHistory racing(settings, library);
+            QCOMPARE(racing.status(), ActivityHistory::mode::off);
+            QVERIFY(racing.in_use());
+            QVERIFY(!racing.clear());
+            QVERIFY(first.set_mode(ActivityHistory::mode::paused));
+        }
+        ActivityHistory restored(settings, library);
+        QCOMPARE(restored.status(), ActivityHistory::mode::paused);
+        QCOMPARE(restored.periods().size(), 1);
+    }
+
+    void failed_observation_changes_do_not_restart_recording_data() {
+        QTest::addColumn<QString>("action");
+        QTest::addColumn<QString>("checkpoint");
+        for (const auto *action : {"pause", "off", "exclude", "clear"}) {
+            QTest::newRow(action) << QString::fromLatin1(action) << QString{};
+            QTest::addRow("pending-checkpoint-%s", action) << QString::fromLatin1(action) << QString("pending");
+            QTest::addRow("reported-checkpoint-%s", action) << QString::fromLatin1(action) << QString("reported");
+        }
+    }
+
+    void failed_observation_changes_do_not_restart_recording() {
+        QFETCH(QString, action);
+        QFETCH(QString, checkpoint);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto settings = directory.filePath("settings.ini");
+        const auto library = directory.filePath("catalog.db");
+        Database database(library);
+        {
+            ActivityHistory first(settings, library);
+            const auto program = directory.filePath("program");
+            first.set_catalog({program});
+            QVERIFY(first.set_mode(ActivityHistory::mode::recording));
+            const auto paths = QDir(directory.path()).entryList({"activity-*.json"}, QDir::Files);
+            QCOMPARE(paths.size(), 1);
+            const auto path = directory.filePath(paths.front());
+            // Make only the history file unavailable. The local permission can still be revoked.
+            QVERIFY(QFile::rename(path, path + ".saved"));
+            QVERIFY(QDir().mkdir(path));
+            if (!checkpoint.isEmpty()) {
+                // The first sample schedules a checkpoint. The next edit must drain
+                // that failed write before the next poll can report its error.
+                first.append(snapshot(1), 1000, 1000);
+                QCOMPARE(first.status(), ActivityHistory::mode::recording);
+                QCOMPARE(first.periods().size(), 1);
+                if (checkpoint == "reported") {
+                    // A poll can discover the error while a confirmation is open.
+                    QTRY_VERIFY((first.append(snapshot(2), 2000, 2000), first.failed()));
+                    QCOMPARE(first.status(), ActivityHistory::mode::off);
+                }
+            }
+            if (action == "pause")
+                QVERIFY(!first.set_mode(ActivityHistory::mode::paused));
+            else if (action == "off")
+                QVERIFY(!first.set_mode(ActivityHistory::mode::off));
+            else if (action == "exclude")
+                QVERIFY(!first.set_excluded(program, true));
+            else
+                QVERIFY(!first.clear());
+            QVERIFY(QDir().rmdir(path));
+            QVERIFY(QFile::rename(path + ".saved", path));
+        }
+        ActivityHistory recovered(settings, library);
+        QVERIFY(!recovered.failed());
+        QVERIFY(recovered.status() != ActivityHistory::mode::recording);
+        QVERIFY(recovered.set_mode(ActivityHistory::mode::recording));
+    }
+
+    void reused_parent_pid_does_not_duplicate_a_child_start() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto program = directory.filePath("browser");
+        Database database(directory.filePath("catalog.db"));
+        ActivityHistory history(directory.filePath("settings.ini"), database.path());
+        history.set_catalog({program});
+        QVERIFY(history.set_mode(ActivityHistory::mode::recording));
+        auto sample = snapshot(1);
+        sample.birth_cutoff = 200;
+        sample.processes = {{{4, 195}, "Browser", program}};
+        history.append(sample, 1000, 1000);
+        sample.birth_cutoff = 250;
+        sample.processes = {{{4, 230}, "Other", "/other"}, {{5, 210}, "Child", program, 4}};
+        history.append(sample, 2000, 2000);
+        QCOMPARE(history.observed(program).starts, 0);
+    }
+
+    void first_run_needs_new_consent_even_after_skipping_the_tour() {
+        fixture test;
+        const auto settings = test.directory.filePath("settings.ini");
+        const auto program = test.directory.filePath("example");
+        // Recreate the state after an external in-place reset. The file identity
+        // still matches a prior grant, but the library is back at first run.
+        QVERIFY(test.db.is_first_run());
+        {
+            ActivityHistory previous(settings, test.path);
+            previous.set_catalog({program});
+            QVERIFY(previous.set_mode(ActivityHistory::mode::recording));
+            auto sample = snapshot(1);
+            previous.append(sample, 1000, 1000);
+            sample.processes.append({{5, 200}, "Example", program});
+            previous.append(sample, 2000, 2000);
+            QCOMPARE(previous.observed(program).starts, 1);
+        }
+        {
+            DesktopService service(nullptr, test.directory.path(), test.path, {}, fixture::isolated_environment());
+            install_fixture_monitor(service);
+            SystemMonitor::for_service(service);
+            QTRY_VERIFY(service.is_ready());
+            QVERIFY(service.is_first_run());
+            // These are the two operations performed when dismissing the tour.
+            service.complete_first_run();
+            service.complete_onboarding();
+            QTRY_VERIFY(!test.db.is_first_run());
+            emit service.catalog_changed();
+            // The test only needs the library, never the regular startup scan.
+            service.settings.setValue("onboarding/completed", false);
+        }
+        {
+            ActivityHistory after_skip(settings, test.path);
+            QCOMPARE(after_skip.status(), ActivityHistory::mode::off);
+            QCOMPARE(after_skip.periods().size(), 1);
+            QCOMPARE(after_skip.observed(program).starts, 1);
+        }
+        for (int launch = 0; launch < 2; ++launch) {
+            DesktopService service(nullptr, test.directory.path(), test.path, {}, fixture::isolated_environment());
+            install_fixture_monitor(service);
+            auto &monitor = SystemMonitor::for_service(service);
+            QTRY_VERIFY(service.is_ready());
+            QVERIFY(!service.is_first_run());
+            auto *panel = monitor.create_page(&test.main);
+            test.main.setCentralWidget(panel);
+            test.main.resize(900, 650);
+            test.main.show();
+            auto *manage = panel->findChild<QPushButton *>("monitor_observations");
+            auto *toggle = panel->findChild<QPushButton *>("observation_toggle");
+            auto *pause = panel->findChild<QPushButton *>("observation_pause");
+            auto *periods = panel->findChild<QTreeWidget *>("observation_periods");
+            QVERIFY(manage && toggle && pause && periods);
+            manage->click();
+            QTRY_VERIFY(toggle->isVisible());
+            if (!launch) {
+                QVERIFY(!pause->isVisible());
+                toggle->click();
+            }
+            QTRY_VERIFY(pause->isVisible());
+            QTRY_COMPARE_WITH_TIMEOUT(periods->topLevelItemCount(), 2 + launch, 6000);
+        }
+        ActivityHistory resumed(settings, test.path);
+        QCOMPARE(resumed.status(), ActivityHistory::mode::recording);
+        QCOMPARE(resumed.observed(program).starts, 1);
+    }
+
+    void observation_panel_respects_profile_lock_and_separates_chart_history() {
+        fixture test;
+        DesktopService service(nullptr, test.directory.path(), test.path, {}, fixture::isolated_environment());
+        install_fixture_monitor(service);
+        QTRY_VERIFY(service.is_ready());
+        app_record record;
+        record.id = 1;
+        record.name = "An application";
+        record.path = QCoreApplication::applicationFilePath();
+        auto alias = record;
+        alias.id = 2;
+        alias.name = "Another shortcut";
+        service.model.replace({record, alias});
+        auto &monitor = SystemMonitor::for_service(service);
+        QVERIFY(!monitor.visible_filter());
+        auto *panel = monitor.create_page(&test.main);
+        test.main.setCentralWidget(panel);
+        test.main.resize(900, 650);
+        test.main.show();
+        auto *manage = panel->findChild<QPushButton *>("monitor_observations");
+        auto *toggle = panel->findChild<QPushButton *>("observation_toggle");
+        auto *pause = panel->findChild<QPushButton *>("observation_pause");
+        auto *clear = panel->findChild<QPushButton *>("observation_clear");
+        auto *exclude = panel->findChild<QPushButton *>("observation_exclude");
+        auto *apps = panel->findChild<QTreeWidget *>("observation_apps");
+        auto *periods = panel->findChild<QTreeWidget *>("observation_periods");
+        QVERIFY(manage && toggle && pause && clear && exclude && apps && periods);
+        manage->click();
+        QTRY_VERIFY(toggle->isVisible());
+        QCOMPARE(monitor.visible_filter(), panel->findChild<QLineEdit *>("observation_filter"));
+        periods->setFocus();
+        QTRY_VERIFY(periods->hasFocus());
+        QTest::keyClick(periods, Qt::Key_Tab);
+        QTRY_VERIFY(manage->hasFocus());
+        QTRY_VERIFY(!manage->visibleRegion().isEmpty());
+        QTRY_COMPARE(apps->topLevelItemCount(), 1);
+        monitor.visible_filter()->setText(alias.name);
+        QCOMPARE(apps->topLevelItemCount(), 1);
+        QCOMPARE(apps->topLevelItem(0)->text(0), alias.name);
+        monitor.visible_filter()->clear();
+        QVERIFY(!pause->isVisible());
+        QCOMPARE(periods->topLevelItemCount(), 0);
+        QVERIFY(QDir(test.directory.path()).entryList({"activity-*.json"}, QDir::Files).isEmpty());
+        service.settings.setProperty("profile_locked", true);
+        emit service.profile_state_changed();
+        QVERIFY(!toggle->isEnabled());
+        service.settings.setProperty("profile_locked", false);
+        emit service.profile_state_changed();
+        QVERIFY(toggle->isEnabled());
+        apps->setCurrentItem(apps->topLevelItem(0));
+        QVERIFY(exclude->isEnabled());
+        exclude->click();
+        QVERIFY(apps->topLevelItem(0)->text(1) != "0");
+        exclude->click();
+        QCOMPARE(apps->topLevelItem(0)->text(1), QString("0"));
+        toggle->click();
+        // This profile has not completed the tour. A grant made in this session
+        // must survive both catalog and profile updates.
+        QVERIFY(service.is_first_run());
+        emit service.catalog_changed();
+        emit service.profile_state_changed();
+        QVERIFY(pause->isVisible());
+        QTRY_COMPARE_WITH_TIMEOUT(periods->topLevelItemCount(), 1, 6000);
+        QCOMPARE(monitor.history(0, 10).value("total").toInt(), 0);
+        QVERIFY(!monitor.summary().value("available").toBool());
+        pause->click();
+        pause->click();
+        QTRY_COMPARE_WITH_TIMEOUT(periods->topLevelItemCount(), 2, 6000);
+        pause->click();
+        QTimer::singleShot(0, [] {
+            if (auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+                dialog->done(QMessageBox::Yes);
+        });
+        clear->click();
+        QCOMPARE(periods->topLevelItemCount(), 0);
+        toggle->click();
+        QVERIFY(!pause->isVisible());
+        manage->click();
+        QTRY_VERIFY(panel->findChild<QTreeWidget *>("monitor_table")->isVisible());
+        QCOMPARE(monitor.visible_filter(), panel->findChild<QLineEdit *>("monitor_filter"));
+        test.main.hide();
+        QVERIFY(!monitor.visible_filter());
+        QVERIFY(!monitor.set_history_minutes(-1));
     }
 
     void power_uses_matching_package_counters() {
@@ -322,9 +1181,166 @@ private slots:
         QVERIFY(!charts.isVisible());
     }
 
+    void system_charts_wrap_and_follow_keyboard_focus() {
+        fixture test;
+        DesktopService service(nullptr, test.directory.path(), test.path, {}, fixture::isolated_environment());
+        install_fixture_monitor(service);
+        QTRY_VERIFY(service.is_ready());
+        service.settings.setValue("appearance/text_scale", 130);
+        appearance::apply(service.settings);
+        auto *panel = SystemMonitor::for_service(service).create_page(&test.main);
+        test.main.setCentralWidget(panel);
+        test.main.resize(383, 518);
+        test.main.show();
+        auto *cpu = panel->findChild<QAbstractButton *>("monitor_cpu_chart");
+        auto *memory = panel->findChild<QAbstractButton *>("monitor_memory_chart");
+        QVERIFY(cpu && memory);
+        auto *charts = cpu->parentWidget();
+        QTRY_VERIFY(memory->y() > cpu->geometry().bottom());
+        QTRY_VERIFY(charts->rect().contains(memory->geometry()));
+        cpu->setFocus();
+        QTRY_VERIFY(cpu->hasFocus() && !cpu->visibleRegion().isEmpty());
+        QTest::keyClick(cpu, Qt::Key_Tab);
+        QTRY_VERIFY(memory->hasFocus() && !memory->visibleRegion().isEmpty());
+        QTest::keyClick(memory, Qt::Key_Space);
+        QTRY_VERIFY(memory->isChecked() && !cpu->isVisible());
+        QTRY_COMPARE(memory->height(), memory->sizeHint().height());
+        QTRY_VERIFY(charts->rect().contains(memory->geometry()) && !memory->visibleRegion().isEmpty());
+        QTest::keyClick(memory, Qt::Key_Space);
+        QTRY_VERIFY(!memory->isChecked() && cpu->isVisible());
+        QTest::keyClick(memory, Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_VERIFY(cpu->hasFocus() && !cpu->visibleRegion().isEmpty());
+        test.main.resize(1200, 800);
+        QTRY_COMPARE(memory->y(), cpu->y());
+        QTRY_COMPARE(charts->height(), cpu->sizeHint().height());
+        QVERIFY(charts->rect().contains(memory->geometry()));
+        QVERIFY(!cpu->geometry().intersects(memory->geometry()));
+    }
+
+    void running_library_rows_follow_usage_selection_and_scope() {
+        fixture test;
+        DesktopService service(nullptr, test.directory.path(), test.path, {}, fixture::isolated_environment());
+        install_fixture_monitor(service);
+        QTRY_VERIFY(service.is_ready());
+        app_record studio;
+        studio.id = 1;
+        studio.name = "Studio";
+        studio.path = QCoreApplication::applicationFilePath();
+        studio.running = true;
+        studio.favorite = true;
+        studio.tags = {"design"};
+        studio.cpu_percent = 15.0;
+        studio.memory_bytes = 1024 * 1024;
+        auto player = studio;
+        player.id = 2;
+        player.name = "Player";
+        player.favorite = false;
+        player.tags = {"music"};
+        player.cpu_percent = 7.0;
+        player.memory_bytes *= 3;
+        auto stopped = studio;
+        stopped.id = 3;
+        stopped.name = "Stopped";
+        stopped.running = false;
+        service.model.replace({studio, player, stopped});
+        auto &monitor = SystemMonitor::for_service(service);
+        auto *panel = monitor.create_page(&test.main);
+        test.main.setCentralWidget(panel);
+        test.main.resize(1100, 780);
+        test.main.show();
+        auto *library = panel->findChild<QPushButton *>("monitor_library");
+        auto *processes = panel->findChild<QPushButton *>("monitor_processes");
+        auto *apps = panel->findChild<QTreeWidget *>("monitor_applications");
+        auto *table = panel->findChild<QTreeWidget *>("monitor_table");
+        auto *timeline = panel->findChild<QSlider *>();
+        QVERIFY(library && processes && apps && table && timeline);
+        QTRY_VERIFY(monitor.showing_applications() && library->isChecked() && apps->isVisible());
+        QVERIFY(!table->isVisible());
+        QCOMPARE(apps->topLevelItemCount(), 2);
+        QCOMPARE(apps->columnCount(), 4);
+        auto *first = apps->topLevelItem(0);
+        QCOMPARE(first->text(0), studio.name);
+        QVERIFY(!first->icon(0).isNull());
+        QVERIFY(first->data(0, LibraryModel::favorite_role).toBool());
+        QCOMPARE(first->data(1, LibraryModel::tags_role).toStringList(), studio.tags);
+        QCOMPARE(first->text(2), QLocale().toString(studio.cpu_percent, 'f', 1) + '%');
+        QCOMPARE(first->text(3), QLocale().formattedDataSize(studio.memory_bytes, 1));
+        test.main.resize(410, 650);
+        QTRY_VERIFY(apps->isColumnHidden(1));
+        QVERIFY(apps->columnWidth(0) >= apps->fontMetrics().height() * 13);
+        test.main.resize(1100, 780);
+        QTRY_VERIFY(!apps->isColumnHidden(1));
+        QCOMPARE(service.selection(), studio.id);
+        apps->setCurrentItem(apps->topLevelItem(1));
+        QCOMPARE(service.selection(), player.id);
+        player.cpu_percent = 31.0;
+        service.model.update_state({player});
+        QCOMPARE(apps->topLevelItem(0)->text(0), player.name);
+        QCOMPARE(apps->currentItem(), apps->topLevelItem(0));
+        QCOMPARE(service.selections(), QVector<qint64>{player.id});
+        monitor.visible_filter()->setText("#design");
+        QCOMPARE(apps->topLevelItemCount(), 1);
+        QCOMPARE(service.selection(), studio.id);
+        monitor.visible_filter()->setText("#missing");
+        QCOMPARE(apps->topLevelItemCount(), 0);
+        QCOMPARE(service.selection(), 0);
+        monitor.visible_filter()->clear();
+        processes->click();
+        QVERIFY(!monitor.showing_applications() && table->isVisible() && !apps->isVisible());
+        library->click();
+        QVERIFY(monitor.showing_applications() && !table->isVisible());
+        service.settings.setValue("monitoring/cpu", false);
+        emit service.appearance_changed();
+        QVERIFY(apps->isColumnHidden(2) && !apps->isColumnHidden(3));
+        QVERIFY(monitor.set_history_minutes(5));
+        QTRY_VERIFY_WITH_TIMEOUT(timeline->maximum() > 0, 8000);
+        timeline->setValue(0);
+        QVERIFY(!monitor.showing_applications() && table->isVisible() && !library->isEnabled());
+        timeline->setValue(timeline->maximum());
+        QVERIFY(monitor.showing_applications() && library->isChecked());
+        studio.running = false;
+        player.running = false;
+        service.model.update_state({studio, player});
+        QVERIFY(!monitor.showing_applications() && table->isVisible() && !library->isEnabled());
+        test.main.hide();
+        QVERIFY(!monitor.showing_applications());
+    }
+
+    void running_star_updates_the_selected_library_record() {
+        fixture test;
+        auto environment = fixture::isolated_environment();
+        environment.process_sampler = fixture_running_processes;
+        DesktopService service(nullptr, test.directory.path(), test.path, {}, std::move(environment));
+        install_fixture_monitor(service);
+        QTRY_VERIFY(service.is_ready());
+        app_record record;
+        record.name = "Studio";
+        record.path = QCoreApplication::applicationFilePath();
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.model.rowCount(), 1);
+        QTRY_VERIFY(service.model.at(0).running);
+        auto &monitor = SystemMonitor::for_service(service);
+        auto *panel = monitor.create_page(&test.main);
+        test.main.setCentralWidget(panel);
+        test.main.resize(960, 720);
+        test.main.show();
+        auto *apps = panel->findChild<QTreeWidget *>("monitor_applications");
+        QVERIFY(apps);
+        QTRY_VERIFY(apps->isVisible() && apps->currentItem());
+        const auto id = service.model.at(0).id;
+        QVERIFY(!service.model.at(0).favorite);
+        const auto row = apps->visualItemRect(apps->currentItem());
+        QTest::mouseClick(apps->viewport(), Qt::LeftButton, Qt::NoModifier,
+                          QPoint(row.left() + appearance::scaled(service.settings, 20), row.center().y()));
+        QTRY_VERIFY(service.model.at(0).favorite);
+        QTRY_VERIFY(apps->currentItem() && apps->currentItem()->data(0, LibraryModel::favorite_role).toBool());
+        QCOMPARE(service.selection(), id);
+    }
+
     void empty_catalog_live_history_and_page() {
         fixture test;
-        DesktopService service(nullptr, test.directory.path(), test.path);
+        DesktopService service(nullptr, test.directory.path(), test.path, {}, fixture::isolated_environment());
+        install_fixture_monitor(service, false);
         QTRY_VERIFY(service.is_ready());
         QVERIFY(service.catalog().applications.isEmpty());
         auto &monitor = SystemMonitor::for_service(service);
@@ -399,36 +1415,150 @@ private slots:
         monitor.set_observing(false);
     }
 
+    void window_samples_require_the_same_image_and_expire_while_observing() {
+        fixture test;
+        DesktopService service(nullptr, test.directory.path(), test.path, {}, fixture::isolated_environment());
+        QTRY_VERIFY(service.is_ready());
+        const auto path = test.directory.filePath("program");
+        auto backend = std::make_unique<FixtureWindows>();
+        backend->target = {11, 42, 150, path, "Transient title", {}, false, false, false};
+        std::atomic_bool same_image{false};
+        std::atomic<qint64> elapsed{100};
+        monitor_environment environment;
+        environment.elapsed_ms = [&] { return elapsed.load(); };
+        environment.sample_system = [&](bool, bool) {
+            auto sample = snapshot(1);
+            sample.processes = {{{42, 150}, "Program", same_image ? path : path + ".other"}};
+            return sample;
+        };
+        environment.can_control = [](quint32, quint64, const QString &) { return true; };
+        environment.terminate_one = [](quint32, quint64, const QString &) { return false; };
+        SystemMonitor monitor(service, std::move(backend), std::move(environment));
+        monitor.refresh(true);
+        QTRY_VERIFY(monitor.running(0, 1, true).value("windows_ready").toBool());
+        QVERIFY(first_window(monitor, true).isEmpty());
+        auto *panel = monitor.create_page(&test.main);
+        test.main.setCentralWidget(panel);
+        test.main.show();
+        auto *table = panel->findChild<QTreeWidget *>("monitor_table");
+        auto *observations = panel->findChild<QPushButton *>("monitor_observations");
+        auto *timer = monitor.findChild<QTimer *>("monitor_poll");
+        QVERIFY(table && observations && timer);
+        QTRY_COMPARE(table->topLevelItemCount(), 1);
+        QCOMPARE(table->topLevelItem(0)->childCount(), 0);
+
+        same_image = true;
+        QVERIFY(QMetaObject::invokeMethod(timer, "timeout"));
+        QTRY_COMPARE(table->topLevelItem(0)->childCount(), 1);
+        QCOMPARE(table->topLevelItem(0)->child(0)->text(0), QString("Transient title"));
+        const auto id = first_window(monitor, true).value("window_id").toString();
+        QVERIFY(!id.isEmpty());
+        monitor.set_observing(true);
+        observations->click();
+        QCOMPARE(table->topLevelItemCount(), 0);
+        QVERIFY(!monitor.window_preview(id).isEmpty());
+        elapsed = 30101;
+        monitor.refresh(false);
+        QVERIFY(timer->isActive());
+        QVERIFY(monitor.window_preview(id).isEmpty());
+        monitor.refresh(true);
+        QTRY_VERIFY(!first_window(monitor, true).isEmpty());
+        // A fresh request must not revive the opaque ID of the expired snapshot.
+        QVERIFY(monitor.window_preview(id).isEmpty());
+        QCOMPARE(table->topLevelItemCount(), 0);
+
+        observations->click();
+        QVERIFY(monitor.set_history_minutes(5));
+        auto *timeline = panel->findChild<QSlider *>();
+        QVERIFY(timeline);
+        QVERIFY(QMetaObject::invokeMethod(timer, "timeout"));
+        QTRY_VERIFY(timeline->maximum() > 0);
+        timeline->setValue(0);
+        QCOMPARE(table->topLevelItem(0)->childCount(), 0);
+        observations->click();
+        observations->click();
+        QCOMPARE(timeline->value(), timeline->maximum());
+        QTRY_COMPARE(table->topLevelItem(0)->childCount(), 1);
+    }
+
+    void observations_discard_a_slow_result_after_a_catalog_change() {
+        fixture test;
+        DesktopService service(nullptr, test.directory.path(), test.path, {}, fixture::isolated_environment());
+        QTRY_VERIFY(service.is_ready());
+        app_record record;
+        record.id = 1;
+        record.name = "Previous";
+        record.path = test.directory.filePath("previous");
+        service.model.replace({record});
+        const auto started = std::make_shared<QSemaphore>();
+        const auto resume = std::make_shared<QSemaphore>();
+        const auto release = qScopeGuard([resume] { resume->release(); });
+        const auto on_gui = std::make_shared<std::atomic_bool>(false);
+        monitor_environment environment;
+        environment.sample_system = [](bool, bool) { return snapshot(1); };
+        environment.can_control = [](quint32, quint64, const QString &) { return false; };
+        environment.terminate_one = environment.can_control;
+        environment.observation_path = [=, gui = QThread::currentThread()](const app_record &item) {
+            if (QThread::currentThread() == gui)
+                on_gui->store(true);
+            if (item.id == 1) {
+                started->release();
+                if (!on_gui->load())
+                    resume->tryAcquire(1, 5000);
+            }
+            return item.path;
+        };
+        SystemMonitor monitor(service, std::make_unique<FixtureWindows>(), std::move(environment));
+        auto *panel = monitor.create_page(&test.main);
+        test.main.setCentralWidget(panel);
+        test.main.show();
+        auto *observations = panel->findChild<QPushButton *>("monitor_observations");
+        auto *apps = panel->findChild<QTreeWidget *>("observation_apps");
+        QVERIFY(observations && apps);
+        observations->click();
+        QTRY_VERIFY(started->available());
+        QVERIFY(!on_gui->load());
+        record.id = 2;
+        record.name = "Current";
+        record.path = test.directory.filePath("current");
+        service.model.replace({record});
+        emit service.catalog_changed();
+        resume->release();
+        QTRY_COMPARE(apps->topLevelItemCount(), 1);
+        QCOMPARE(apps->topLevelItem(0)->text(0), record.name);
+        QVERIFY(!on_gui->load());
+    }
+
     void verified_window_actions() {
         fixture test;
-        DesktopService service(nullptr, test.directory.path(), test.path);
+        DesktopService service(nullptr, test.directory.path(), test.path, {}, fixture::isolated_environment());
         QTRY_VERIFY(service.is_ready());
-        QProcess child;
-        child.start(QCoreApplication::applicationFilePath(), {"--monitor-fixture"});
-        QVERIFY(child.waitForStarted());
-        QVERIFY(child.waitForReadyRead());
-        QCOMPARE(child.readLine().trimmed(), QByteArray("ready"));
-        const auto cleanup = qScopeGuard([&] {
-            if (child.state() != QProcess::NotRunning) {
-                child.closeWriteChannel();
-                child.waitForFinished();
-            }
-        });
-        const auto all = Heartbeat::sample_system(false, false);
-        const auto process =
-            std::ranges::find_if(all.processes, [&](const auto &item) { return item.sample.pid == child.processId(); });
-        QVERIFY(process != all.processes.cend());
-        const auto pid = process->sample.pid;
-        const auto birth = process->sample.start_time;
-        const auto path = QFileInfo(process->executable).canonicalFilePath();
-        QVERIFY(!Heartbeat::terminate_one(pid, birth + 1, path));
-        QVERIFY(!Heartbeat::terminate_one(pid, birth, path + ".wrong"));
-        if (!Heartbeat::can_control(pid, birth, path))
-            QSKIP("This session does not allow control of the test child.");
+        constexpr quint32 pid = 42;
+        constexpr quint64 birth = 150;
+        const auto path = test.directory.filePath("program");
+        std::atomic_int terminations{0};
+        monitor_environment environment;
+        environment.sample_system = [&](bool, bool) {
+            auto result = snapshot(1);
+            result.processes.clear();
+            if (!terminations.load())
+                result.processes.append({{pid, birth}, "Fixture", path});
+            return result;
+        };
+        environment.can_control = [=](quint32 id, quint64 started, const QString &image) {
+            return id == pid && started == birth && image == path;
+        };
+        environment.terminate_one = [&, valid = environment.can_control](quint32 id, quint64 started,
+                                                                         const QString &image) {
+            ++terminations;
+            return valid(id, started, image);
+        };
+        QVERIFY(!environment.can_control(pid, birth + 1, path));
+        QVERIFY(!environment.can_control(pid, birth, path + ".wrong"));
         auto backend = std::make_unique<FixtureWindows>();
         auto *windows = backend.get();
         windows->target = {11, pid, birth, path, "Synthetic window", {}, false, false, true};
-        SystemMonitor monitor(service, std::move(backend));
+        SystemMonitor monitor(service, std::move(backend), std::move(environment));
         monitor.refresh(true);
         QTRY_VERIFY(monitor.running(0, 1, true).value("windows_ready").toBool());
         const auto visible = first_window(monitor, false);
@@ -477,7 +1607,7 @@ private slots:
         QTRY_COMPARE(response.value("status").toString(), "accepted");
         QVERIFY(response.value("window_still_visible").toBool());
         QCOMPARE(windows->close_requests.load(), 1);
-        QCOMPARE(child.state(), QProcess::Running);
+        QCOMPARE(terminations.load(), 0);
         response = {};
         QVERIFY(monitor.request_action(id, "terminate", &test.main, allowed, finished));
         auto *prompt = test.main.findChild<QMessageBox *>("monitor_confirm_termination");
@@ -486,7 +1616,7 @@ private slots:
         prompt->button(QMessageBox::Cancel)->click();
         QTRY_COMPARE(response.value("status").toString(), "cancelled");
         QTRY_VERIFY(!test.main.findChild<QMessageBox *>("monitor_confirm_termination"));
-        QCOMPARE(child.state(), QProcess::Running);
+        QCOMPARE(terminations.load(), 0);
         response = {};
         checks = 0;
         QVERIFY(monitor.request_action(
@@ -502,7 +1632,7 @@ private slots:
         prompt->button(QMessageBox::Yes)->click();
         QTRY_COMPARE(response.value("status").toString(), "stale");
         QTRY_VERIFY(!test.main.findChild<QMessageBox *>("monitor_confirm_termination"));
-        QCOMPARE(child.state(), QProcess::Running);
+        QCOMPARE(terminations.load(), 0);
         windows->recycled = false;
         response = {};
         const auto authorized = std::make_shared<std::atomic_bool>(true);
@@ -520,19 +1650,21 @@ private slots:
         prompt->button(QMessageBox::Yes)->click();
         QTRY_COMPARE(response.value("status").toString(), "denied");
         QTRY_VERIFY(!test.main.findChild<QMessageBox *>("monitor_confirm_termination"));
-        QCOMPARE(child.state(), QProcess::Running);
+        QCOMPARE(terminations.load(), 0);
         response = {};
         QVERIFY(monitor.request_action(id, "terminate", &test.main, allowed, finished));
         prompt = test.main.findChild<QMessageBox *>("monitor_confirm_termination");
         QVERIFY(prompt);
         prompt->button(QMessageBox::Yes)->click();
         QTRY_COMPARE(response.value("status").toString(), "accepted");
-        QTRY_COMPARE(child.state(), QProcess::NotRunning);
+        QCOMPARE(terminations.load(), 1);
         QCOMPARE(response.value("process_still_running").toBool(true), false);
     }
 
 #ifdef Q_OS_WIN
     void native_close_preserves_sibling_window() {
+        if (!system_integration_enabled())
+            QSKIP("Native window integration requires FORADECK_TEST_SYSTEM_INTEGRATION=1.");
         const auto name = QStringLiteral("ForaDeckTest-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
         QProcess child;
         child.start(QCoreApplication::applicationFilePath(), {"--monitor-window-fixture", name});
@@ -658,17 +1790,22 @@ private slots:
 int main(int argc, char **argv) {
 #ifdef _WIN32
     if (argc == 3 && QByteArray(argv[1]) == "--monitor-window-fixture")
-        return window_fixture(QString::fromLatin1(argv[2]));
+        return system_integration_enabled() ? window_fixture(QString::fromLatin1(argv[2])) : 1;
 #endif
-    if (argc == 2 && QByteArray(argv[1]) == "--monitor-fixture") {
-        std::puts("ready");
-        std::fflush(stdout);
-        std::getchar();
-        return 0;
-    }
+#ifdef Q_OS_LINUX
+    const bool native_windows = qEnvironmentVariableIntValue("FORADECK_TEST_X11_WINDOWS") == 1;
+#else
+    constexpr bool native_windows = false;
+#endif
+    if (!native_windows)
+        qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication application(argc, argv);
+    if (!native_windows && QGuiApplication::platformName() != "offscreen")
+        return 1;
 #ifdef Q_OS_LINUX
     if (argc == 3 && QByteArray(argv[1]) == "--monitor-window-fixture") {
+        if (!native_windows || QGuiApplication::platformName() != "xcb")
+            return 1;
         QWidget left, right;
         left.setWindowTitle(QString::fromLatin1(argv[2]) + "-left");
         right.setWindowTitle(QString::fromLatin1(argv[2]) + "-right");

@@ -398,7 +398,8 @@ int run_worker(QJSEngine &engine, const QJSValue &dispatch) {
         return protocol_exit_code;
     const auto decoded = QByteArray::fromBase64Encoding(startup.value("source").toString().toLatin1(),
                                                         QByteArray::AbortOnBase64DecodingErrors);
-    if (!decoded || decoded.decoded.isEmpty() || decoded.decoded.size() > max_script_size)
+    if (!decoded || decoded.decoded.isEmpty() || decoded.decoded.size() > max_script_size ||
+        !decoded.decoded.isValidUtf8() || decoded.decoded.contains('\0'))
         return protocol_exit_code;
 
     QStringList trace;

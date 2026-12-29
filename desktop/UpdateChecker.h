@@ -6,6 +6,7 @@
 #include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFuture>
 #include <QHash>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -19,6 +20,8 @@ class QNetworkReply;
 
 class UpdateChecker : public QObject {
     Q_OBJECT
+    friend class UpdateCheckerTest;
+
 private:
     enum class request_kind { check, download };
     struct cached_check {
@@ -33,13 +36,14 @@ private:
     QString update_channel = "stable";
     bool check_authenticated = false;
     bool channel_changing = false;
-    QNetworkAccessManager network;
+    QNetworkAccessManager *network;
     QTimer deadline;
     QNetworkReply *reply = nullptr;
     QByteArray response;
     QByteArray authorization_token;
     QJsonObject latest_release;
     int release_page = 0;
+    bool using_public_fallback = false;
     operation_state state = operation_state::ready;
     request_kind current_request = request_kind::check;
     quint64 request_sequence = 0;
@@ -50,11 +54,17 @@ private:
     QUrl installer_url;
     QByteArray installer_digest;
     qint64 installer_size = 0;
+    const QString download_root;
+#ifdef Q_OS_WIN
+    QString cleanup_file;
+    QByteArray installer_identity;
+    QFuture<void> cleanup_job;
+#endif
     std::unique_ptr<QTemporaryDir> download_directory;
     QFile installer;
     QCryptographicHash download_hash{QCryptographicHash::Sha256};
     void clear_available_release();
-    void request_releases();
+    void request_releases(bool public_fallback = false);
     void read_response();
     void finish_reply();
     void select_release();
@@ -70,6 +80,7 @@ public:
         QJsonObject release;
         QString error;
         bool update_available = false;
+        qsizetype page_size = 0;
     };
     // Pure selection used by every API page and by offline callers. Equal versions retain the first record.
     static release_selection select_release_page(const QByteArray &json, const QString &current_version,
@@ -77,7 +88,8 @@ public:
     static std::optional<int> compare_release_versions(const QString &left, const QString &right);
     QString channel() const { return update_channel; }
     void set_channel(const QString &channel);
-    explicit UpdateChecker(QObject *parent = nullptr);
+    explicit UpdateChecker(QObject *parent = nullptr, QNetworkAccessManager *manager = nullptr);
+    UpdateChecker(QObject *parent, QNetworkAccessManager *manager, const QString &download_root);
     ~UpdateChecker() override;
     bool is_busy() const { return state == operation_state::loading; }
     QString available_version() const { return release_tag; }

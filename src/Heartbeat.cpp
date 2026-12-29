@@ -37,8 +37,17 @@ qsizetype frame_storage(const UsageHistory::frame &frame) {
 }
 }
 
+bool UsageHistory::continuous(qint64 wall_delta, qint64 elapsed) {
+    return wall_delta > 0 && wall_delta <= stale_ms && elapsed > 0 && elapsed <= stale_ms &&
+           std::abs(wall_delta - elapsed) <= interval_ms;
+}
+
+bool UsageHistory::valid_retention(int duration) {
+    return duration == 0 || duration == 5 || duration == 15 || duration == 60;
+}
+
 bool UsageHistory::set_retention(const int duration) {
-    if (duration != 0 && duration != 5 && duration != 15 && duration != 60)
+    if (!valid_retention(duration))
         return false;
     minutes = duration;
     trim();
@@ -96,9 +105,7 @@ void UsageHistory::append(const Heartbeat::system_sample &sample, const qint64 t
     next.available = sample.available;
     next.timestamp_ms = timestamp_ms;
     next.launches = launches;
-    next.gap = !sample.available ||
-               (latest.timestamp_ms && (!latest.available || wall_delta <= 0 || wall_delta > stale_ms || elapsed <= 0 ||
-                                        elapsed > stale_ms || std::abs(wall_delta - elapsed) > interval_ms));
+    next.gap = !sample.available || (latest.timestamp_ms && (!latest.available || !continuous(wall_delta, elapsed)));
     next.memory_bytes = sample.memory_bytes;
     next.total_memory_bytes = sample.total_memory_bytes;
     if (!next.gap)

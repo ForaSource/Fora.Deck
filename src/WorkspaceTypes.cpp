@@ -188,28 +188,23 @@ QString foradeck::workspace_record_issue(const workspace_record &record) {
 QVector<workspace_record> foradeck::read_workspaces(sqlite3 *const connection, const bool browser_sets,
                                                     const bool conditions) {
     QVector<workspace_record> records;
-    std::optional<SqliteStatement> rules;
-    if (conditions)
-        rules.emplace(connection, "SELECT rule FROM workspace_condition WHERE item_id=?;");
-    if (browser_sets) {
-        SqliteStatement columns(connection, "SELECT item_id,private_window,urls FROM workspace_browser_set LIMIT 0;");
-        columns.next();
-    }
     SqliteStatement rows(connection, "SELECT id,name,name_key,created_at,updated_at FROM workspace ORDER BY name_key;");
-    SqliteStatement columns(connection, R"(
+    // Older profiles lack one or both optional tables. Keep column indices stable across schemas.
+    QByteArray query = R"(
         SELECT i.id,i.position,i.kind,i.application_id,i.target,i.display_name,i.launch_profile,i.enabled,i.reuse_existing,
                w.item_id,w.monitor_id,w.x,w.y,w.width,w.height,w.maximized
-        FROM workspace_item i LEFT JOIN workspace_window w ON w.item_id=i.id LIMIT 0;
-    )");
-    columns.next();
+    )";
+    query += browser_sets ? ",b.item_id,b.private_window,b.urls" : ",NULL,NULL,NULL";
+    query += conditions ? ",c.item_id,c.rule" : ",NULL,NULL";
+    query += " FROM workspace_item i LEFT JOIN workspace_window w ON w.item_id=i.id";
+    if (browser_sets)
+        query += " LEFT JOIN workspace_browser_set b ON b.item_id=i.id";
+    if (conditions)
+        query += " LEFT JOIN workspace_condition c ON c.item_id=i.id";
+    query += " WHERE i.workspace_id=? ORDER BY i.position;";
+    SqliteStatement items(connection, query.constData());
     while (rows.next()) {
         workspace_record record{rows.number(0), rows.qtext(1), {}};
-        SqliteStatement items(connection, R"(
-            SELECT i.id,i.position,i.kind,i.application_id,i.target,i.display_name,i.launch_profile,i.enabled,i.reuse_existing,
-                   w.item_id,w.monitor_id,w.x,w.y,w.width,w.height,w.maximized
-            FROM workspace_item i LEFT JOIN workspace_window w ON w.item_id=i.id
-            WHERE i.workspace_id=? ORDER BY i.position;
-        )");
         items.bind(1, record.id);
         while (items.next()) {
             if (items.number(0) <= 0 || items.number(1) != record.items.size() ||
@@ -232,40 +227,29 @@ QVector<workspace_record> foradeck::read_workspaces(sqlite3 *const connection, c
                 item.placement = workspace_placement{items.qtext(10),
                                                      {items.real(11), items.real(12), items.real(13), items.real(14)},
                                                      items.number(15) != 0};
-            if (browser_sets) {
-                SqliteStatement browser(connection,
-                                        "SELECT private_window,urls FROM workspace_browser_set WHERE item_id=?;");
-                browser.bind(1, item.id);
-                if (browser.next()) {
-                    const auto private_window = browser.number(0);
-                    const auto urls = QJsonDocument::fromJson(browser.qtext(1).toUtf8());
-                    if ((private_window != 0 && private_window != 1) || !urls.isArray())
-                        throw std::runtime_error("Profile contains an invalid browser set");
-                    item.browser_set = workspace_browser_set{private_window != 0, {}};
-                    for (const auto &url : urls.array())
-                        item.browser_set->urls.append(url.toString());
-                }
+            if (items.number(16)) {
+                const auto private_window = items.number(17);
+                const auto urls = QJsonDocument::fromJson(items.qtext(18).toUtf8());
+                if ((private_window != 0 && private_window != 1) || !urls.isArray())
+                    throw std::runtime_error("Profile contains an invalid browser set");
+                item.browser_set = workspace_browser_set{private_window != 0, {}};
+                for (const auto &url : urls.array())
+                    item.browser_set->urls.append(url.toString());
             }
-            if (rules) {
-                rules->bind(1, item.id);
-                if (rules->next()) {
-                    const auto rule = rules->qtext(0);
-                    if (rule == "requires_ready") {
-                        item.requires_ready = true;
-                    } else {
-                        if (rule.size() <= 32768)
-                            item.condition =
-                                workspace_condition_from_json(QJsonDocument::fromJson(rule.toUtf8()).object());
-                        if (!item.condition)
-                            throw std::runtime_error("Profile contains an invalid workspace condition");
-                    }
-                    if (rules->next())
-                        throw std::runtime_error("Profile contains duplicate workspace conditions");
+            if (items.number(19)) {
+                const auto rule = items.qtext(20);
+                if (rule == "requires_ready") {
+                    item.requires_ready = true;
+                } else {
+                    if (rule.size() <= 32768)
+                        item.condition = workspace_condition_from_json(QJsonDocument::fromJson(rule.toUtf8()).object());
+                    if (!item.condition)
+                        throw std::runtime_error("Profile contains an invalid workspace condition");
                 }
-                rules->reset();
             }
             record.items.append(std::move(item));
         }
+        items.reset();
         if (record.id <= 0 || rows.qtext(2) != workspace_name_key(record.name) ||
             !workspace_record_issue(record).isEmpty())
             throw std::runtime_error(

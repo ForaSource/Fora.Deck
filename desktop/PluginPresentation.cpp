@@ -10,6 +10,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QEvent>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHash>
@@ -74,13 +75,18 @@ bool protected_widget(const QWidget &widget) {
     return widget.property(protected_property).toBool() || qobject_cast<const QFileDialog *>(&widget);
 }
 
-bool protected_subtree(const QWidget *widget) {
-    while (widget) {
-        if (protected_widget(*widget))
-            return true;
-        widget = widget->parentWidget();
-    }
-    return false;
+void refresh_accent_icon(QLabel *label) {
+    const auto name = label->property("accent_icon").toString();
+    if (name.isEmpty())
+        return;
+    const auto size = label->pixmap().deviceIndependentSize().toSize();
+    if (size.isEmpty())
+        return;
+    const bool trusted = PluginPresentation::protected_subtree(label);
+    const QColor accent(PluginPresentation::widget_palette(*label).value("accent").toString());
+    const auto color = !trusted && accent.isValid() ? accent : qApp->palette().color(QPalette::Link);
+    const auto state = trusted ? appearance::icon_state::builtin : appearance::icon_state::normal;
+    label->setPixmap(appearance::icon(name, color, state).pixmap(size));
 }
 
 QString popup_surface(const QWidget &window) {
@@ -129,7 +135,8 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "QPlainTextEdit%1#plugin_mcp_config:focus { border-color: %4; }\n"
                 "QPlainTextEdit%1[rounded_surface=\"true\"] { background-color: %6; border: 1px solid %2; }\n"
                 "QListWidget%1#plugin_list, QScrollArea%1#plugin_details { background-color: %6; border-color: %9; }\n"
-                "QWidget#plugins_page QLabel%1#plugin_icon, QWidget#plugins_page QLabel%1#plugin_origin { "
+                "QLabel%1[icon_badge=\"true\"], QFrame[card=\"true\"] QLabel%1[icon_badge=\"true\"], "
+                "QWidget#plugins_page QLabel%1#plugin_origin { "
                 "background-color: %6; color: %2; }\n"
                 "QAbstractItemView%1::item:hover { background-color: %6; color: %2; }\n"
                 "QAbstractItemView%1::item:selected { background-color: %4; color: %5; }\n"
@@ -166,13 +173,10 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "QTabBar%1::tab:selected { background-color: %4; color: %5; border-color: %4; }\n"
                 "QTabBar%1::tab:selected:focus { border-color: %5; }\n"
                 "QCheckBox%1:focus { border-color: %4; }\n"
-                "QCheckBox%1::indicator:unchecked:enabled, QListWidget%1[tag_selector=\"true\"]::indicator:unchecked, "
-                "QTreeWidget%1#workspace_capture_tree::indicator:unchecked:enabled "
+                "QCheckBox%1::indicator:unchecked:enabled, QAbstractItemView%1::indicator:unchecked:enabled "
                 "{ background-color: %3; border-color: %2; }\n"
-                "QCheckBox%1::indicator:checked:enabled, QListWidget%1[tag_selector=\"true\"]::indicator:checked, "
-                "QCheckBox%1::indicator:indeterminate:enabled, "
-                "QListWidget%1[tag_selector=\"true\"]::indicator:indeterminate, "
-                "QTreeWidget%1#workspace_capture_tree::indicator:checked:enabled "
+                "QCheckBox%1::indicator:checked:enabled, QCheckBox%1::indicator:indeterminate:enabled, "
+                "QAbstractItemView%1::indicator:checked:enabled, QAbstractItemView%1::indicator:indeterminate:enabled "
                 "{ background-color: %7; border-color: %4; }\n"
                 "QCheckBox%1::indicator:focus { border-color: %4; }\n"
                 "QLineEdit%1, QComboBox%1, QAbstractItemView%1, QTextEdit%1, QPlainTextEdit%1 "
@@ -199,7 +203,9 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "{ background-color: %4; color: %5; border-color: %4; }\n"
                 "QPushButton%1[disclosure=\"true\"]:checked:hover:enabled, "
                 "QPushButton%1[disclosure=\"true\"]:checked:pressed:enabled { border-color: %5; }\n"
-                "QPushButton%1[primary=\"true\"]:hover:enabled { background-color: %4; border-color: %5; }\n"
+                "QPushButton%1[primary=\"true\"]:hover:enabled, "
+                "QPushButton%1[primary=\"true\"][keyboard_focus=\"true\"]:focus { background-color: %4; border-color: "
+                "%5; }\n"
                 "QPushButton%1:disabled, QToolButton%1:disabled { background-color: %3; }\n"
                 "QToolButton%1:disabled { border-color: transparent; }\n"
                 "QWidget%1#settings_surface, QStatusBar%1 { background-color: %3; }\n"
@@ -215,8 +221,7 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "QProgressBar%1 { background-color: %3; color: %2; border: 1px solid %2; "
                 "border-radius: 4px; text-align: center; }\n"
                 "QProgressBar%1::chunk { border-radius: 3px; }\n"
-                "QProgressBar%1#workspace_progress { background-color: %9; border: none; border-radius: 4px; }\n"
-                "QProgressBar%1#workspace_progress::chunk { background-color: %4; border-radius: 4px; }\n"
+                "QProgressBar%1#workspace_progress { background: transparent; border: none; }\n"
                 "QProgressBar%1#discovery_bar { border: none; }\n"
                 "QProgressBar%1#update_progress, QProgressBar%1#tutorial_progress { background-color: %9; border: "
                 "none; }\n"
@@ -259,7 +264,10 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
         const auto progress_fill = contrast(progress, QColor(foreground)) >= 4.5 ? progress.name() : background;
         style += QStringLiteral("QPushButton%1[primary=\"true\"]:pressed:enabled "
                                 "{ background-color: %2; border-color: %3; }\n"
-                                "QPushButton%1:disabled, QToolButton%1:disabled { color: %4; }\n"
+                                "QPushButton%1:disabled, QToolButton%1:disabled, QCheckBox%1:disabled, "
+                                "QRadioButton%1:disabled, QLineEdit%1:disabled, QComboBox%1:disabled, "
+                                "QAbstractSpinBox%1:disabled, QKeySequenceEdit%1:disabled, QTabBar%1::tab:disabled, "
+                                "QMenu%1::item:disabled, QAbstractItemView%1::item:disabled { color: %4; }\n"
                                 "QProgressBar%1::chunk { background-color: %5; }\n"
                                 "QFrame%1#discovery_panel { background-color: %6; border-color: %7; }\n"
                                 "QFrame%1[card=\"true\"] { border-color: %7; }\n"
@@ -344,6 +352,7 @@ struct RegionScope {
     QJsonObject active_theme;
     QString original_style;
     QString applied_style;
+    QString chevron;
     bool automatic = false;
 };
 
@@ -404,7 +413,15 @@ void refresh_layout(RegionScope &scope, const QJsonObject &layout) {
                                 margins.value("bottom").toInt(defaults.margins.bottom()));
     }
     auto order = defaults.order;
-    const auto custom = layout.value("order").toArray();
+    auto custom = layout.value("order").toArray();
+    if (scope.region == "navigation" && custom.size() > defaults.order.size()) {
+        // Existing themes also list the former Favorites and Scenarios links.
+        QJsonArray visible;
+        for (const auto &id : custom)
+            if (defaults.order.contains(id.toString()))
+                visible.append(id);
+        custom = visible;
+    }
     if (!custom.isEmpty() && custom.size() == defaults.order.size()) {
         order.clear();
         for (const auto &id : custom)
@@ -553,6 +570,19 @@ struct PluginPresentation::State {
     bool filtering = false;
     bool refreshing = false;
     std::unique_ptr<QTemporaryDir> theme_assets;
+    QSet<QString> chevrons;
+
+    void prune_chevrons() {
+        if (chevrons.isEmpty())
+            return;
+        // A popup can still reference a color that the main window has stopped using.
+        auto unused = chevrons;
+        for (const auto &scope : std::as_const(scopes))
+            unused.remove(scope.chevron);
+        for (const auto &path : std::as_const(unused))
+            if (QFile::remove(path) || !QFileInfo::exists(path))
+                chevrons.remove(path);
+    }
 
     QString combo_chevron(const QJsonObject &theme) {
         const QColor color(theme.value("palette").toObject().value("text").toString());
@@ -562,7 +592,10 @@ struct PluginPresentation::State {
             theme_assets = std::make_unique<QTemporaryDir>(QDir::temp().filePath("foradeck-theme-XXXXXX"));
         if (!theme_assets->isValid())
             return {};
-        const auto path = theme_assets->filePath(color.name().mid(1) + "-chevron.png");
+        const auto path = QDir::fromNativeSeparators(theme_assets->filePath(color.name().mid(1) + "-chevron.png"));
+        // QSS image URLs resolve as local filenames, including under Windows.
+        if (path.contains('"') || path.contains('\n') || path.contains('\r') || path.contains(QChar(0x5c)))
+            return {};
         if (!QFileInfo::exists(path)) {
             QImage arrow(24, 16, QImage::Format_ARGB32_Premultiplied);
             arrow.fill(Qt::transparent);
@@ -575,12 +608,8 @@ struct PluginPresentation::State {
             if (!arrow.save(path))
                 return {};
         }
-        // QSS image URLs resolve as local filenames, including under Windows.
-        const auto local_path = QDir::fromNativeSeparators(path);
-        return local_path.contains('"') || local_path.contains('\n') || local_path.contains('\r') ||
-                       local_path.contains(QChar(0x5c))
-                   ? QString{}
-                   : local_path;
+        chevrons.insert(path);
+        return path;
     }
 
     bool owns(QWidget *widget) const {
@@ -627,9 +656,9 @@ struct PluginPresentation::State {
                 view->viewport()->update();
             }
         }
-        if (view || widget->property("appearance_icon").isValid() || widget->property("navigation").toBool() ||
-            widget->property("plugin_painted_control").toBool() || widget->objectName() == "file_drop_zone" ||
-            widget->objectName() == "inspector_favorite") {
+        if (view || widget->property("appearance_icon").isValid() || widget->property("accent_icon").isValid() ||
+            widget->property("navigation").toBool() || widget->property("plugin_painted_control").toBool() ||
+            widget->objectName() == "file_drop_zone" || widget->objectName() == "inspector_favorite") {
             const auto value = palette.isEmpty() ? QVariant{} : QVariant::fromValue(palette);
             if (widget->property(palette_property) != value) {
                 widget->setProperty(palette_property, value);
@@ -672,16 +701,8 @@ struct PluginPresentation::State {
                 button->setProperty("foradeckOriginalIcon", {});
             }
         }
-        if (auto *label = qobject_cast<QLabel *>(widget); label && label->property("accent_icon").isValid()) {
-            const auto icon_name = label->property("accent_icon").toString();
-            const auto size = label->pixmap().deviceIndependentSize().toSize();
-            if (!size.isEmpty()) {
-                const QColor accent(palette.value("accent").toString());
-                label->setPixmap(
-                    appearance::icon(icon_name, accent.isValid() ? accent : qApp->palette().color(QPalette::Link))
-                        .pixmap(size));
-            }
-        }
+        if (auto *label = qobject_cast<QLabel *>(widget))
+            refresh_accent_icon(label);
         if (auto *notice = qobject_cast<NotificationBanner *>(widget))
             notice->set_theme_text(QColor(palette.value("text").toString()));
     }
@@ -847,6 +868,7 @@ QStringList PluginPresentation::themes() const {
 
 QStringList PluginPresentation::regions() const {
     auto result = region_items().keys();
+    result.removeAll("scenarios");
     result.sort();
     return result;
 }
@@ -944,6 +966,20 @@ void PluginPresentation::paint_background(QWidget &target, const QString &region
 
 QJsonObject PluginPresentation::widget_palette(const QWidget &widget) {
     return widget.property(palette_property).toJsonObject();
+}
+
+bool PluginPresentation::protected_subtree(const QWidget *widget) {
+    while (widget) {
+        if (protected_widget(*widget))
+            return true;
+        widget = widget->parentWidget();
+    }
+    return false;
+}
+
+void PluginPresentation::refresh_accent_icons(QWidget *root) {
+    for (auto *label : root->findChildren<QLabel *>())
+        refresh_accent_icon(label);
 }
 
 QMap<QString, PluginPresentation::Page> PluginPresentation::pages() const {
@@ -1184,10 +1220,15 @@ void PluginPresentation::apply_region(const QString &region, QWidget *widget, co
     const auto *owner = box ? box->parentWidget() : nullptr;
     if (owner == widget || (owner && region == "shell" && widget->isAncestorOf(owner))) {
         scope.box = box;
-        const auto allowed = region_items().value(region);
+        auto allowed = region_items().value(region);
+        if (region == "navigation") {
+            allowed.removeAll("favorites");
+            allowed.removeAll("scenarios");
+        }
         QSet<QLayoutItem *> seen;
         for (const auto &item : items) {
-            if (allowed.contains(item.id) && item.item && !scope.items.contains(item.id) && !seen.contains(item.item)) {
+            if (allowed.contains(item.id) && item.item && box->indexOf(item.item) >= 0 &&
+                !scope.items.contains(item.id) && !seen.contains(item.item)) {
                 scope.items.insert(item.id, item.item);
                 seen.insert(item.item);
             }
@@ -1204,7 +1245,11 @@ void PluginPresentation::register_root(QWidget *widget, const QString &region, c
     scope.id = QString::number(++state->next_id);
     scope.automatic = automatic;
     state->scopes.insert(widget, std::move(scope));
-    connect(widget, &QObject::destroyed, this, [this, widget] { state->scopes.remove(widget); });
+    connect(widget, &QObject::destroyed, this, [this, widget] {
+        state->scopes.remove(widget);
+        if (!state->refreshing)
+            state->prune_chevrons();
+    });
 }
 
 void PluginPresentation::watch_popup(QWidget *widget) {
@@ -1298,15 +1343,17 @@ void PluginPresentation::refresh_theme(QWidget *widget) {
         state->update_widget_theme(child);
         pending.append(child->findChildren<QWidget *>(QString{}, Qt::FindDirectChildrenOnly));
     }
+    scope.chevron = state->combo_chevron(theme);
     if (theme.isEmpty()) {
         widget->setStyleSheet(scope.original_style);
         scope.original_style.clear();
         scope.applied_style.clear();
     } else {
-        scope.applied_style =
-            scope.original_style + '\n' + theme_style(theme, scope.id, scope.region, state->combo_chevron(theme));
+        scope.applied_style = scope.original_style + '\n' + theme_style(theme, scope.id, scope.region, scope.chevron);
         widget->setStyleSheet(scope.applied_style);
     }
+    if (!state->refreshing)
+        state->prune_chevrons();
     if (scope.region == "tooltips")
         widget->adjustSize();
 }
@@ -1330,6 +1377,7 @@ void PluginPresentation::refresh() {
         refresh_layout(scope.value(), state->layouts.value(scope->region).value(owner));
         refresh_theme(widget);
     }
+    state->prune_chevrons();
     if (theme.isEmpty() && state->filtering && qApp) {
         qApp->removeEventFilter(this);
         state->filtering = false;

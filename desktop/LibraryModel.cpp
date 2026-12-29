@@ -1,6 +1,8 @@
 #include <algorithm>
+#include <exception>
 #include <QApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QImageReader>
@@ -8,6 +10,7 @@
 #include <QMimeDatabase>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QTimer>
+#include <utility>
 
 #include "appearance.h"
 #include "LibraryModel.h"
@@ -34,21 +37,70 @@ QString icon_cache_key(const app_record &record) {
     return "kind:" + Application::target_kind(record);
 }
 
-QImage file_thumbnail(const QString &path) {
-    if (!QMimeDatabase{}.mimeTypeForFile(path, QMimeDatabase::MatchExtension).name().startsWith("image/"))
+constexpr int thumbnail_side = 128;
+constexpr int application_icon_side = 256;
+
+struct icon_result {
+    QImage image;
+    QString theme_name;
+    bool platform_fallback = false;
+    bool retry = false;
+};
+
+QImage read_icon_image(const QString &path, bool document) {
+    if (document && !QMimeDatabase{}.mimeTypeForFile(path, QMimeDatabase::MatchExtension).name().startsWith("image/"))
         return {};
-    QImageReader reader(path);
+    QFile file(path);
+    if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly) || file.size() <= 0 ||
+        file.size() > 64 * 1024 * 1024)
+        return {};
+    // Keep Qt's format support, including ICO and SVG. Some plugins scale only after decoding.
+    QImageReader reader(&file);
     reader.setAutoTransform(true);
-    const QSize target(128, 128);
+    const int side = document ? thumbnail_side : application_icon_side;
+    const QSize target(side, side);
     const auto size = reader.size();
-    if (!size.isValid())
+    if (size.isEmpty() || qint64(size.width()) * size.height() > (document ? 40000000 : 16 * 1024 * 1024))
         return {};
     if (size.width() > target.width() || size.height() > target.height())
-        reader.setScaledSize(size.scaled(target, Qt::KeepAspectRatio));
+        reader.setScaledSize(size.scaled(target, Qt::KeepAspectRatio).expandedTo({1, 1}));
     auto image = reader.read();
     if (image.width() > target.width() || image.height() > target.height())
         image = image.scaled(target, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     return image;
+}
+
+icon_result read_icon(const QString &path, bool image_file, bool document) {
+    icon_result result;
+    if (image_file) {
+        result.image = read_icon_image(path, false);
+        return result;
+    }
+    if (document) {
+        result.image = read_icon_image(path, true);
+        if (!result.image.isNull())
+            return result;
+    } else if (!QFileInfo(path).isFile())
+        return result;
+#ifdef Q_OS_LINUX
+    // Only the GUI thread may use QIcon and the platform's QPixmap-backed fallback.
+    if (QFileInfo(path).suffix() == "desktop") {
+        try {
+            const auto icon = Application::icon_name(path);
+            if (QFileInfo(icon).isAbsolute()) {
+                result.image = read_icon_image(icon, false);
+                result.retry = result.image.isNull();
+            } else
+                result.theme_name = icon;
+        } catch (const std::exception &) {
+            return result;
+        }
+    }
+    result.platform_fallback = result.image.isNull();
+#else
+    result.image = desktop_platform::application_icon(path);
+#endif
+    return result;
 }
 }
 
@@ -99,18 +151,19 @@ void LibraryModel::refresh_fallback_icons() {
 
 QIcon LibraryModel::application_icon(const app_record &record, const QString &key, const QString &kind) const {
     if (const auto *icon = icons.object(key))
-        return icon->isNull() ? fallback_icon(kind) : *icon;
+        return icon->icon.isNull() ? fallback_icon(kind) : icon->icon;
     request_icon(record, key);
     return fallback_icon(kind);
 }
 
-QIcon LibraryModel::file_icon(const QString &path, const qint64 modified, const qint64 size) const {
+QIcon LibraryModel::file_icon(const QString &path, const qint64 modified, const qint64 size,
+                              const qint64 revision) const {
     const auto normalized = normalized_path(path);
     // File metadata is collected by the query worker, never by the paint/data path.
     const auto key = "document:" + QString::number(normalized.size()) + ':' + normalized + ':' +
-                     QString::number(modified) + ':' + QString::number(size);
+                     QString::number(modified) + ':' + QString::number(size) + ':' + QString::number(revision);
     if (const auto *icon = icons.object(key))
-        return icon->isNull() ? fallback_icon("file") : *icon;
+        return icon->icon.isNull() ? fallback_icon("file") : icon->icon;
     app_record record;
     record.path = path;
     request_icon(record, key);
@@ -119,14 +172,28 @@ QIcon LibraryModel::file_icon(const QString &path, const qint64 modified, const 
 
 void LibraryModel::retry_file_icons() {
     for (const auto &key : icons.keys())
-        if (key.startsWith("document:") && icons.object(key)->isNull())
+        if (key.startsWith("document:") && icons.object(key)->retry)
             icons.remove(key);
 }
 
-void LibraryModel::store_icon(const QString &key, const QImage &image) {
+void LibraryModel::invalidate_icon_failure(const QString &key) {
+    if (const auto *cached = icons.object(key); cached && cached->retry)
+        icons.remove(key);
+    // Keep the slot occupied until delivery so repeated refreshes cannot overflow the worker queue.
+    if (pending_icons.contains(key))
+        invalidated_icons.insert(key);
+}
+
+void LibraryModel::store_icon(const QString &key, const QImage &image, const bool retry) {
     pending_icons.remove(key);
-    // Cache failed reads without capturing a theme-dependent fallback icon.
-    icons.insert(key, new QIcon(image.isNull() ? QIcon{} : QIcon(QPixmap::fromImage(image))));
+    if (!invalidated_icons.remove(key)) {
+        // Charge at least one 128x128 slot, preserving the old 256-entry ceiling even for failed reads.
+        const auto cost = std::max<qsizetype>(
+            {thumbnail_side * thumbnail_side * 4, image.sizeInBytes(), qsizetype(image.width()) * image.height() * 4});
+        icons.insert(
+            key, new cached_icon{image.isNull() ? QIcon{} : QIcon(QPixmap::fromImage(image)), retry || image.isNull()},
+            cost);
+    }
     const bool document = key.startsWith("document:");
     if (waiting_application_icons) {
         // A queue slot is available again. Retry only when an application request was actually deferred.
@@ -161,42 +228,23 @@ void LibraryModel::request_icon(const app_record &record, const QString &key) co
     const auto path = image_file ? record.icon_path : document_file ? record.path : key.mid(5);
     pending_icons.insert(key);
     auto *self = const_cast<LibraryModel *>(this);
+    auto *watcher = new QFutureWatcher<icon_result>(self);
+    connect(watcher, &QFutureWatcher<icon_result>::finished, self, [self, watcher, key, path] {
+        auto result = watcher->result();
 #ifdef Q_OS_LINUX
-    // System icon engines use QPixmap and must run on the GUI thread.
-    if (!image_file && !document_file) {
-        QTimer::singleShot(0, self, [self, key, path] {
-            const auto image = QFileInfo(path).isFile() ? desktop_platform::application_icon(path) : QImage{};
-            self->store_icon(key, image);
-        });
-        return;
-    }
-#endif
-    auto *watcher = new QFutureWatcher<QImage>(self);
-    connect(watcher, &QFutureWatcher<QImage>::finished, self, [self, watcher, key, path, document_file] {
-        auto image = watcher->result();
-#ifdef Q_OS_LINUX
-        if (document_file && image.isNull())
-            image = desktop_platform::application_icon(path);
+        if (!self->invalidated_icons.contains(key) && result.platform_fallback) {
+            if (!result.theme_name.isEmpty())
+                result.image = QIcon::fromTheme(result.theme_name).pixmap(64, 64).toImage();
+            if (result.image.isNull())
+                result.image = desktop_platform::application_icon(path);
+        }
 #else
         Q_UNUSED(path)
-        Q_UNUSED(document_file)
 #endif
-        self->store_icon(key, image);
+        self->store_icon(key, result.image, result.retry);
         watcher->deleteLater();
     });
-    watcher->setFuture(QtConcurrent::run(&self->icon_pool, [path, image_file, document_file] {
-        if (document_file) {
-            auto image = file_thumbnail(path);
-#ifdef Q_OS_WIN
-            if (image.isNull())
-                image = desktop_platform::application_icon(path);
-#endif
-            return image;
-        }
-        if (image_file)
-            return QImage(path);
-        return QFileInfo(path).isFile() ? desktop_platform::application_icon(path) : QImage{};
-    }));
+    watcher->setFuture(QtConcurrent::run(&self->icon_pool, read_icon, path, image_file, document_file));
 }
 
 QVariant LibraryModel::data(const QModelIndex &index, const int requested_role) const {
@@ -263,6 +311,12 @@ QVariant LibraryModel::headerData(const int section, const Qt::Orientation orien
 
 void LibraryModel::replace(QVector<app_record> applications) {
     beginResetModel();
+    for (const auto &key : icons.keys())
+        if (!key.startsWith("document:"))
+            invalidate_icon_failure(key);
+    for (const auto &key : std::as_const(pending_icons))
+        if (!key.startsWith("document:"))
+            invalidated_icons.insert(key);
     records = std::move(applications);
     rows_by_id.clear();
     rows_by_id.reserve(records.size());
@@ -359,6 +413,7 @@ void LibraryModel::update_state(const QVector<app_record> &applications) {
         states.insert(record.id, &record);
     int first_changed = -1;
     int last_changed = -1;
+    bool retry_icons = false;
     for (int row = 0; row < records.size(); ++row) {
         auto &record = records[row];
         const auto *state = states.value(record.id);
@@ -366,6 +421,10 @@ void LibraryModel::update_state(const QVector<app_record> &applications) {
                       record.cpu_percent != state->cpu_percent || record.memory_bytes != state->memory_bytes ||
                       record.volume_unavailable != state->volume_unavailable ||
                       record.new_instance_error != state->new_instance_error)) {
+            if ((!record.available && state->available) || (record.volume_unavailable && !state->volume_unavailable)) {
+                invalidate_icon_failure(icon_keys.at(row));
+                retry_icons = true;
+            }
             record.running = state->running;
             record.cpu_percent = state->cpu_percent;
             record.memory_bytes = state->memory_bytes;
@@ -378,10 +437,13 @@ void LibraryModel::update_state(const QVector<app_record> &applications) {
         }
     }
     // Let the proxy update ordering once, after the entire state snapshot has been applied.
-    if (first_changed >= 0)
-        emit dataChanged(
-            index(first_changed, 0), index(last_changed, 2),
-            {Qt::DisplayRole, running_role, available_role, record_role, process_usage_role, Qt::ToolTipRole});
+    if (first_changed >= 0) {
+        QList<int> roles{Qt::DisplayRole, running_role,       available_role,
+                         record_role,     process_usage_role, Qt::ToolTipRole};
+        if (retry_icons)
+            roles.append(Qt::DecorationRole);
+        emit dataChanged(index(first_changed, 0), index(last_changed, 2), roles);
+    }
 }
 
 const app_record *LibraryModel::find(const qint64 id) const {
