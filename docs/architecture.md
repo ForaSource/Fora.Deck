@@ -187,7 +187,11 @@ incremental coverage. The service never creates or reconfigures the system journ
 The transport allows up to one million files and 250,000 subdirectories per snapshot.
 The client also budgets 256 MiB for decoded entries. Long names, high directory counts,
 the 320 MiB connection budget or a timeout can require an ordinary scan before reaching
-the entry limits. Disk measurements retain their own [survey limits](storage.md).
+the entry limits. For a whole-drive [measurement](storage.md#follow-a-measurement), the desktop
+process lists the root and requests separate subtrees. Each subtree is verified before it joins
+the measurement. The combined result does not advance a volume-wide journal cursor. The bounded
+preview has no cleanup or history authority. [Survey limits](storage.md#read-the-breakdown) apply
+to the combined tree independently of the transport.
 
 ## UI extension boundary
 

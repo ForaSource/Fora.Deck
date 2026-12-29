@@ -1,5 +1,6 @@
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFileDialog>
@@ -11,7 +12,6 @@
 #include <QSettings>
 #include <QShowEvent>
 #include <QStorageInfo>
-#include <QStyledItemDelegate>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QtConcurrentRun>
@@ -23,6 +23,7 @@
 #include "PathHelpers.h"
 #include "PluginPresentation.h"
 #include "storage_cleanup.h"
+#include "storage_tree.h"
 #include "storage_view.h"
 #include "StorageSurvey.h"
 #include "UiHelpers.h"
@@ -178,35 +179,6 @@ protected:
     }
 };
 
-class ShareDelegate final : public QStyledItemDelegate {
-public:
-    using QStyledItemDelegate::QStyledItemDelegate;
-
-    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
-        QStyledItemDelegate::paint(painter, option, index);
-        const auto value = index.data(Qt::UserRole);
-        if (!value.isValid())
-            return;
-        const int label = option.fontMetrics.horizontalAdvance(QStringLiteral(">99%")) + 20;
-        const auto height = qMax(4, option.fontMetrics.height() / 3);
-        QRectF bar(option.rect.left() + 10, option.rect.center().y() - height / 2.0, option.rect.width() - label - 10,
-                   height);
-        if (bar.width() <= 0)
-            return;
-        painter->save();
-        painter->setRenderHint(QPainter::Antialiasing);
-        painter->setPen(Qt::NoPen);
-        auto track = option.palette.color(QPalette::Text);
-        track.setAlpha(32);
-        painter->setBrush(track);
-        painter->drawRoundedRect(bar, height / 2.0, height / 2.0);
-        bar.setWidth(bar.width() * value.toDouble());
-        painter->setBrush(option.palette.brush(QPalette::Link));
-        painter->drawRoundedRect(bar, height / 2.0, height / 2.0);
-        painter->restore();
-    }
-};
-
 bool can_revisit(const archive::folder &root, qint64 created) {
     if (!current_scope(root, created))
         return false;
@@ -235,24 +207,31 @@ struct selection {
 struct observation {
     snapshot result;
     comparison change;
-    struct level {
-        QVector<qsizetype> indices;
-        qint64 allocated = 0;
-        qint64 files = 0;
-    };
-    QHash<QString, level> children;
-    qsizetype root_index = -1;
+    storage_tree::layout tree;
 };
 
-struct progress {
+struct measurement_state {
     std::atomic_bool cancelled{false};
-    std::atomic<qint64> visited{0};
+    std::mutex mutex;
+    std::optional<progress> latest;
+
+    void publish(progress value) {
+        const std::lock_guard lock(mutex);
+        latest = std::move(value);
+    }
+
+    std::optional<progress> take() {
+        const std::lock_guard lock(mutex);
+        return std::exchange(latest, {});
+    }
 };
 
 class StorageView final : public QWidget {
     Q_DECLARE_TR_FUNCTIONS(StorageView)
     DesktopService &service;
     QVBoxLayout *column = new QVBoxLayout(this);
+    QWidget *panel = new QWidget;
+    QPushButton *toggle_panel = button(tr("Hide controls"), "quiet", "chevron_up");
     QComboBox *drives = new QComboBox;
     QPushButton *refresh = button(tr("Refresh"), "quiet", "refresh");
     QPushButton *whole = button(tr("Measure drive…"), "primary");
@@ -262,16 +241,14 @@ class StorageView final : public QWidget {
     QLineEdit *scope = new QLineEdit;
     QPushButton *choose = button(tr("Browse…"), "quiet", "folder");
     QPushButton *start = button(tr("Measure"));
-    QPushButton *stop = button(tr("Cancel"));
+    QPushButton *stop = button(tr("Stop"), "quiet");
     QCheckBox *save = new QCheckBox(tr("Save this measurement for comparison"));
     QPushButton *clear = button(tr("Clear history"), "quiet");
     QPushButton *cleanup = button(tr("Review files"), "quiet");
     QLabel *status = label({});
     QLabel *breakdown = label({}, "muted");
     QTabWidget *tabs = new QTabWidget;
-    QTreeWidget *folders = new QTreeWidget;
-    QPushButton *up = button(tr("Up"), "quiet", "chevron_up");
-    QLabel *location = label({}, "muted");
+    StorageTree *folders = new StorageTree;
     QTreeWidget *types = new QTreeWidget;
     QTreeWidget *growth = new QTreeWidget;
     QLabel *changes = label({}, "muted");
@@ -281,11 +258,12 @@ class StorageView final : public QWidget {
     QVector<volume> choices;
     observation current;
     summary last;
-    std::shared_ptr<progress> state;
+    std::shared_ptr<measurement_state> state;
     QString requested_device;
     bool loading_drives = false;
     bool pending = false;
     bool busy = false;
+    bool stopped_by_user = false;
 
     bool available() const {
         return !service.profile_busy() && !service.restart_required() &&
@@ -312,18 +290,23 @@ class StorageView final : public QWidget {
         clear->setEnabled(ready);
         clear->setVisible(last.measured.isValid() || last.incompatible_history.valid());
         clear->setText(last.incompatible_history.valid() ? tr("Recover history") : tr("Clear history"));
+        toggle_panel->setVisible(busy || !tabs->isHidden());
         start->setVisible(!busy);
         start->setEnabled(ready && QDir::isAbsolutePath(scope->text()));
         stop->setVisible(busy);
+        stop->setEnabled(busy && !stopped_by_user);
         cleanup->setVisible(current.result.ready() && !current.result.files.isEmpty());
-        cleanup->setEnabled(ready && current.result.ready() && !current.result.limited);
+        cleanup->setEnabled(ready && current.result.ready() && !current.result.limited && !current.result.compact);
     }
 
     void reset() {
         current = {};
+        toggle_panel->setChecked(false);
         tabs->hide();
         column->setStretch(column->count() - 1, 1);
         breakdown->hide();
+        status->setToolTip({});
+        breakdown->setToolTip({});
         folders->clear();
         types->clear();
         growth->clear();
@@ -439,75 +422,6 @@ class StorageView final : public QWidget {
         return item;
     }
 
-    // Keep the full sorted survey accessible without creating a widget item for every directory at once.
-    void add_children(QTreeWidgetItem *parent, int first, qint64 remaining, qint64 files) {
-        const auto &all = current.result.folders;
-        const auto &folder = all.at(parent->data(0, Qt::UserRole).toLongLong());
-        const auto children = current.children.value(folder.name).indices;
-        const auto icon = appearance::icon("folder", folders->palette().color(QPalette::Link));
-        const auto end = qMin<qsizetype>(first + 100, children.size());
-        for (int i = first; i < end; ++i) {
-            const auto index = children.at(i);
-            const auto &child = all.at(index);
-            remaining -= child.allocated;
-            files -= child.files;
-            auto *item = row(QFileInfo(child.name).fileName(), child.allocated, child.files, folder.allocated);
-            item->setIcon(0, icon);
-            item->setToolTip(0, QDir::toNativeSeparators(child.name).toHtmlEscaped());
-            item->setData(0, Qt::UserRole, index);
-            if (current.children.contains(child.name) || child.files || child.allocated)
-                item->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
-            parent->insertChild(i, item);
-        }
-        if (end < children.size()) {
-            auto *more =
-                row(tr("Show more folders · %1").arg(children.size() - end), remaining, files, folder.allocated);
-            more->setIcon(0, appearance::icon("chevron_down", folders->palette().color(QPalette::Link)));
-            more->setData(1, Qt::UserRole, files);
-            more->setData(2, Qt::UserRole, remaining);
-            parent->insertChild(int(end), more);
-        }
-    }
-
-    void populate(QTreeWidgetItem *parent) {
-        if (parent->childCount() || !parent->data(0, Qt::UserRole).isValid())
-            return;
-        const auto &all = current.result.folders;
-        const auto &folder = all.at(parent->data(0, Qt::UserRole).toLongLong());
-        const auto level = current.children.value(folder.name);
-        const auto allocated = level.allocated;
-        const auto files = level.files;
-        add_children(parent, 0, allocated, files);
-        if (allocated != folder.allocated || files != folder.files || !parent->childCount())
-            parent->addChild(row(tr("Files here and directory data"), folder.allocated - allocated,
-                                 folder.files - files, folder.allocated));
-    }
-
-    void explore(QTreeWidgetItem *item, QTreeWidgetItem *select = nullptr) {
-        if (item->data(2, Qt::UserRole).isValid()) {
-            auto *parent = item->parent();
-            const int first = parent->indexOfChild(item);
-            std::unique_ptr<QTreeWidgetItem> more(parent->takeChild(first));
-            add_children(parent, first, more->data(2, Qt::UserRole).toLongLong(),
-                         more->data(1, Qt::UserRole).toLongLong());
-            folders->setCurrentItem(parent->child(first));
-            return;
-        }
-        const auto index = item->data(0, Qt::UserRole);
-        if (!index.isValid())
-            return;
-        populate(item);
-        const bool at_root = !item->parent();
-        folders->setRootIndex(at_root ? QModelIndex{} : folders->indexFromItem(item));
-        up->setVisible(!at_root);
-        const auto &folder = current.result.folders.at(index.toLongLong());
-        location->setText(at_root ? tr("Double-click a folder or press Enter to explore it.")
-                                  : QDir::toNativeSeparators(folder.name) + " · " + bytes(folder.allocated));
-        item->setExpanded(true);
-        folders->setCurrentItem(select ? select : item->child(0));
-        folders->setFocus();
-    }
-
     void show_changes() {
         const auto &result = current.result;
         const auto &change = current.change;
@@ -563,31 +477,34 @@ class StorageView final : public QWidget {
             capacity->clear();
             load_drives();
         }
-        status->setText(tr("Measured %1 · File count %2 · %3")
-                            .arg(bytes(result.allocated))
-                            .arg(result.files.size() - result.linked)
-                            .arg(when(result.measured)));
-        auto description = tr("Unchecked or outside this folder · %1. Skipped · %2. Extra hard links · %3.")
-                               .arg(bytes(result.unchecked()))
-                               .arg(result.skipped_count)
-                               .arg(result.linked);
+        const auto method = result.used_service
+                                ? (result.fallback ? tr("Fora.Service and local scan") : tr("Fora.Service"))
+                                : tr("Local scan");
+        status->setText(tr("%1 on disk · %2 files · %3 folders · %4")
+                            .arg(bytes(result.allocated), locale().toString(result.file_count() - result.linked),
+                                 locale().toString(result.folders.size() - 1), method));
+        status->setToolTip(when(result.measured));
+        QStringList details;
+        if (result.unchecked() && drive >= 0 &&
+            normalized_path(choices.at(drive).path) == normalized_path(result.root.path))
+            details.append(tr("Unaccounted space · %1").arg(bytes(result.unchecked())));
+        if (result.skipped_count)
+            details.append(tr("Skipped · %1").arg(locale().toString(result.skipped_count)));
+        if (result.linked)
+            details.append(tr("Extra hard links · %1").arg(locale().toString(result.linked)));
+        if (result.fallback && !result.used_service)
+            details.append(tr("Fora.Service could not finish this scan. Local results are shown."));
         if (result.limited)
-            description += " " + tr("Measurement limit reached. Choose a smaller folder.");
+            details.append(tr("Measurement limit reached. Choose a smaller folder."));
+        else if (result.compact)
+            details.append(tr("Large tree. Measure a smaller folder for history or cleanup."));
         if (change.saved)
-            description += " " + tr("Saved locally.");
-        breakdown->setText(description);
-        breakdown->show();
-        folders->clear();
-        up->hide();
-        location->setText(tr("Double-click a folder or press Enter to explore it."));
-        if (const auto index = current.root_index; index >= 0) {
-            const auto &root = result.folders.at(index);
-            auto *item = row(QDir::toNativeSeparators(root.name), root.allocated, root.files, result.allocated);
-            item->setData(0, Qt::UserRole, index);
-            folders->addTopLevelItem(item);
-            populate(item);
-            item->setExpanded(true);
-        }
+            details.append(tr("Saved locally."));
+        breakdown->setText(details.join("   ·   "));
+        breakdown->setVisible(!details.isEmpty());
+        folders->display(result, current.tree);
+        tabs->setTabVisible(1, true);
+        tabs->setTabVisible(2, true);
         types->clear();
         for (const auto &type : result.categories)
             types->addTopLevelItem(row(group(type.name), type.allocated, type.files, result.allocated));
@@ -599,25 +516,87 @@ class StorageView final : public QWidget {
         tabs->setTabVisible(3, result.skipped_count > 0);
         column->setStretch(column->count() - 1, 0);
         tabs->show();
-        if (!change.error.isEmpty())
+        if (!change.error.isEmpty() && !result.compact && !result.limited)
             service.notify(change.error);
+    }
+
+    void show_progress() {
+        if (!state || !available())
+            return;
+        if (state->cancelled) {
+            status->setText(tr("Cancelling…"));
+            return;
+        }
+        const auto update = state->take();
+        if (!update)
+            return;
+        const auto &preview = update->preview;
+        QString message;
+        switch (update->stage) {
+        case phase::waiting:
+            message = tr("Waiting for another scan to finish…");
+            break;
+        case phase::connecting:
+            message = tr("Preparing measurement…");
+            break;
+        case phase::service:
+            message = tr("Measuring with Fora.Service…");
+            break;
+        case phase::verifying:
+            message = tr("Checking NTFS results…");
+            break;
+        case phase::retrying:
+            message = tr("Rechecking this folder locally…");
+            break;
+        case phase::scanning:
+            message = tr("Scanning locally…");
+            break;
+        case phase::totaling:
+            message = tr("Calculating totals…");
+            break;
+        case phase::comparing:
+            message = tr("Preparing results…");
+            break;
+        }
+        if (update->examined)
+            message +=
+                "  " + tr("%1 entries · %2 on disk").arg(locale().toString(update->examined), bytes(preview.allocated));
+        status->setText(message);
+        const auto path = QDir::toNativeSeparators(update->path);
+        breakdown->setText(breakdown->fontMetrics().elidedText(path, Qt::ElideMiddle, qMax(100, width() - 12)));
+        breakdown->setToolTip(path.toHtmlEscaped());
+        breakdown->show();
+        if (preview.folders.isEmpty() || preview.folders.constFirst().pending)
+            return;
+        folders->display(preview, storage_tree::prepare(preview));
+        column->setStretch(column->count() - 1, 0);
+        tabs->show();
     }
 
     void run(const archive::folder &root, bool remember, bool after_cleanup = false) {
         const auto before = current.result.free;
         busy = true;
-        state = std::make_shared<progress>();
+        stopped_by_user = false;
+        reset();
+        tabs->setCurrentIndex(0);
+        for (int i = 1; i < tabs->count(); ++i)
+            tabs->setTabVisible(i, false);
+        state = std::make_shared<measurement_state>();
         tick.start();
-        actions();
         status->setText(tr("Measuring…"));
         auto *watcher = new QFutureWatcher<observation>(this);
         connect(watcher, &QFutureWatcher<observation>::finished, this, [this, watcher, before, after_cleanup] {
             watcher->deleteLater();
             tick.stop();
             busy = false;
-            save->setChecked(false);
+            state.reset();
+            breakdown->setToolTip({});
             current = watcher->result();
-            if (!current.result.ready() || !available()) {
+            if (stopped_by_user && current.result.cancelled && available() && !tabs->isHidden()) {
+                // A stopped preview remains browsable, but it can never be saved or used for cleanup.
+                status->setText(tr("Stopped. These results are partial."));
+                breakdown->hide();
+            } else if (!current.result.ready() || !available()) {
                 const auto message = current.result.error;
                 reset();
                 status->setText(message.isEmpty() ? tr("Measurement cancelled.") : message);
@@ -640,26 +619,16 @@ class StorageView final : public QWidget {
         });
         watcher->setFuture(QtConcurrent::run([root, remember, token = state, path = service.settings.fileName()] {
             observation result;
-            const archive::control job{[token] { return token->cancelled.load(); },
-                                       [token](const QString &, qint64 count) { token->visited = count; }};
-            result.result = measure(root, job);
+            const archive::control job{[token] { return token->cancelled.load(); }};
+            result.result = measure(root, job, [token](progress value) { token->publish(std::move(value)); });
             if (!result.result.ready())
                 return result;
+            token->publish({phase::comparing, root.path, 0, {}});
+            result.tree = storage_tree::prepare(result.result);
             result.change = review(path, result.result, remember, job);
             if (job.stopped() && !result.change.saved) {
-                result.result = {};
-                return result;
-            }
-            for (qsizetype index = 0; index < result.result.folders.size(); ++index) {
-                const auto &folder = result.result.folders.at(index);
-                if (folder.name == root.path) {
-                    result.root_index = index;
-                    continue;
-                }
-                auto &level = result.children[QFileInfo(folder.name).path()];
-                level.indices.append(index);
-                level.allocated += folder.allocated;
-                level.files += folder.files;
+                result = {};
+                result.result.cancelled = true;
             }
             return result;
         }));
@@ -701,7 +670,6 @@ class StorageView final : public QWidget {
             if (!available() || !isVisible())
                 return;
             const auto remember = save->isChecked();
-            reset();
             run(choice.root, remember);
         });
         check->setFuture(QtConcurrent::run([path] {
@@ -786,7 +754,11 @@ public:
         setObjectName("storage_view");
         column->setContentsMargins(0, 0, 0, 0);
         column->setSpacing(10);
-        column->addLayout(header);
+        auto *form = new QVBoxLayout(panel);
+        form->setContentsMargins(0, 0, 0, 0);
+        form->setSpacing(10);
+        column->addWidget(panel);
+        form->addLayout(header);
         header->setSpacing(16);
         chart->setObjectName("storage_usage");
         chart->hide();
@@ -818,7 +790,6 @@ public:
         stop->setObjectName("cancel_measurement");
         path_row->addWidget(choose);
         path_row->addWidget(start);
-        path_row->addWidget(stop);
         controls->addLayout(path_row);
         controls->addWidget(label(tr("Counts space on disk, including hidden files and items excluded from search. "
                                      "File contents stay unread. Links and inaccessible paths can leave gaps."),
@@ -828,7 +799,7 @@ public:
         clear->setObjectName("clear_storage_history");
         consent->addWidget(save, 1);
         consent->addWidget(clear);
-        column->addLayout(consent);
+        form->addLayout(consent);
         auto *retention =
             label(tr("Saved measurements keep paths, sizes, timestamps and IDs for files and folders locally. "
                      "The 32 most recent measurements are retained."),
@@ -836,15 +807,24 @@ public:
         retention->hide();
         save->setAccessibleDescription(retention->text());
         connect(save, &QCheckBox::toggled, retention, &QWidget::setVisible);
-        column->addWidget(retention);
+        form->addWidget(retention);
         status->setObjectName("storage_status");
         status->setTextInteractionFlags(Qt::TextSelectableByMouse);
         breakdown->setObjectName("storage_breakdown");
         status->setMinimumWidth(1);
         auto *summary_row = new QHBoxLayout;
         summary_row->addWidget(status, 1);
+        summary_row->addWidget(stop);
         cleanup->setObjectName("storage_cleanup");
         summary_row->addWidget(cleanup);
+        toggle_panel->setObjectName("storage_toggle_controls");
+        toggle_panel->setCheckable(true);
+        summary_row->addWidget(toggle_panel);
+        connect(toggle_panel, &QPushButton::toggled, this, [this](bool hidden) {
+            panel->setVisible(!hidden);
+            toggle_panel->setText(hidden ? tr("Show controls") : tr("Hide controls"));
+            toggle_panel->setIcon(appearance::icon(hidden ? "chevron_down" : "chevron_up"));
+        });
         column->addLayout(summary_row);
         column->addWidget(breakdown);
         tabs->setObjectName("storage_results");
@@ -853,13 +833,11 @@ public:
         tabs->setDocumentMode(true);
         tabs->tabBar()->setExpanding(false);
         tabs->tabBar()->setObjectName("storage_tabs");
-        folders->setObjectName("storage_folders");
         types->setObjectName("storage_types");
         growth->setObjectName("storage_growth");
-        folders->setHeaderLabels({tr("Folder"), tr("Files"), tr("Space on disk"), tr("Share")});
         types->setHeaderLabels({tr("File type"), tr("Files"), tr("Space on disk"), tr("Share")});
         growth->setHeaderLabels({tr("Largest increases by folder"), tr("Growth")});
-        for (auto *tree : {folders, types, growth}) {
+        for (auto *tree : {types, growth}) {
             tree->setAccessibleName(tree->headerItem()->text(0));
             tree->setProperty("workspace_table", true);
             tree->setUniformRowHeights(true);
@@ -870,25 +848,11 @@ public:
                 tree->header()->setSectionResizeMode(column,
                                                      column == 3 ? QHeaderView::Fixed : QHeaderView::ResizeToContents);
             }
-            tree->setRootIsDecorated(tree == folders);
+            tree->setRootIsDecorated(false);
             tree->setTextElideMode(Qt::ElideMiddle);
         }
-        for (auto *tree : {folders, types})
-            tree->setItemDelegateForColumn(3, new ShareDelegate(tree));
-        folders->setExpandsOnDoubleClick(false);
-        auto *browser = new QWidget;
-        auto *body = new QVBoxLayout(browser);
-        body->setContentsMargins(0, 8, 0, 0);
-        auto *path = new QHBoxLayout;
-        up->setObjectName("storage_up");
-        location->setObjectName("storage_location");
-        location->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        location->setMinimumWidth(1);
-        path->addWidget(up);
-        path->addWidget(location, 1);
-        body->addLayout(path);
-        body->addWidget(folders, 1);
-        tabs->addTab(browser, tr("Folders"));
+        storage_tree::install_share_bar(*types, 3);
+        tabs->addTab(folders, tr("Files and folders"));
         tabs->addTab(types, tr("File types"));
         auto *history = new QWidget;
         auto *details = new QVBoxLayout(history);
@@ -907,8 +871,8 @@ public:
         const auto scale = [this] {
             arrange_header();
             chart->setMaximumWidth(appearance::scaled(service.settings, 368));
-            for (auto *tree : {folders, types})
-                tree->setColumnWidth(3, appearance::scaled(service.settings, 174));
+            folders->apply_scale(service.settings);
+            types->setColumnWidth(3, appearance::scaled(service.settings, 174));
             tabs->setMinimumHeight(appearance::scaled(service.settings, 255));
             growth->setMinimumHeight(appearance::scaled(service.settings, 124));
         };
@@ -945,8 +909,12 @@ public:
         connect(start, &QPushButton::clicked, this, [this] { begin(scope->text()); });
         connect(scope, &QLineEdit::returnPressed, start, &QPushButton::click);
         connect(stop, &QPushButton::clicked, this, [this] {
-            if (state)
+            if (state) {
+                stopped_by_user = true;
                 state->cancelled = true;
+                stop->setEnabled(false);
+                status->setText(tr("Cancelling…"));
+            }
         });
         connect(clear, &QPushButton::clicked, this, &StorageView::forget);
         connect(cleanup, &QPushButton::clicked, this, [this] {
@@ -956,20 +924,14 @@ public:
                     run(selected, false, true);
             });
         });
-        connect(folders, &QTreeWidget::itemExpanded, this, &StorageView::populate);
-        connect(folders, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem *item) { explore(item); });
-        connect(up, &QPushButton::clicked, this, [this] {
-            if (auto *current_folder = folders->itemFromIndex(folders->rootIndex()))
-                explore(current_folder->parent(), current_folder);
-        });
         tick.setInterval(150);
-        connect(&tick, &QTimer::timeout, this, [this] {
-            status->setText(state->cancelled ? tr("Cancelling…")
-                                             : tr("Checked entries · %1").arg(state->visited.load()));
-        });
+        connect(&tick, &QTimer::timeout, this, &StorageView::show_progress);
         connect(&service, &DesktopService::profile_state_changed, this, [this] {
-            if (!available() && state)
+            if (!available() && state) {
+                stopped_by_user = false;
                 state->cancelled = true;
+                reset();
+            }
             if (service.restart_required()) {
                 last = {};
                 reset();

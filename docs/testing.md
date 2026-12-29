@@ -316,7 +316,13 @@ leave the originals and existing destination files intact.
    zero-length files. Check that an absent empty directory or modified file prevents a complete result.
    Interrupt a separate backup after the description is written. Check the incomplete backup and use
    **Resume this backup**. Confirm that only missing files with unchanged originals are offered.
-4. Measure an isolated tree before and after controlled growth, a rename and a move. Compare allocated
+4. Measure an isolated tree with files in the root and two subfolders. Compare **Size** and
+   **Allocated** for sparse data. Expand **[Files]** and check that each percentage uses the real
+   parent directory. Sort by each column, change units and navigate with **Enter** and **Up**.
+   Repeat with and without the service. Stop during a preview and verify that no history or
+   cleanup action uses the partial tree. On a disposable NTFS drive, interrupt one service
+   request and check that completed branches remain and the local retry counts each file once.
+5. Measure the tree before and after controlled growth, a rename and a move. Compare allocated
    space with the operating system. Confirm that inaccessible data stays separate and that protected
    paths cannot enter the trash review. Use a disposable user and an isolated trash directory for any
    actual recycling. Check that cancelling or losing trash access leaves the files in place.

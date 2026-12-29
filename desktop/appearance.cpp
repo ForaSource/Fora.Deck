@@ -609,6 +609,7 @@ void appearance::apply(const QSettings &settings) {
         QAbstractItemView::indicator:disabled { background: %3; border-color: %6; }
         QTreeView#application_list::item { padding: 0; background: transparent; border: none; }
         QTreeView#application_list::item:selected, QTreeView#application_list::item:hover { background: transparent; }
+        QTreeView#storage_folders::item { border-width: 0; border-radius: 0; padding: 4px 7px; }
         QTreeWidget#workspace_capture_tree::item { border-radius: 0; padding: 5px 8px; }
         QHeaderView::section { background: %2; color: %4; border: none; border-bottom: 1px solid %6; padding: 8px 12px; text-align: left; }
         QHeaderView::section:hover { color: %1; background: %3; }

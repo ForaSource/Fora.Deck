@@ -11683,6 +11683,178 @@ References · %2   %3</source>
 <context>
     <name>StorageView</name>
     <message>
+        <source>Open a folder with Enter or a double-click.</source>
+        <translation>Откройте папку двойным щелчком или клавишей Enter.</translation>
+    </message>
+    <message>
+        <source>Hide controls</source>
+        <translation>Скрыть панель</translation>
+    </message>
+    <message>
+        <source>Show controls</source>
+        <translation>Показать панель</translation>
+    </message>
+    <message>
+        <source>Fora.Service could not finish this scan. Local results are shown.</source>
+        <translation>Fora.Service не завершила замер. Показаны результаты локального обхода.</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>Остановить</translation>
+    </message>
+    <message>
+        <source>Files and folders</source>
+        <translation>Файлы и папки</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Имя</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Размер</translation>
+    </message>
+    <message>
+        <source>Allocated</source>
+        <translation>Занято</translation>
+    </message>
+    <message>
+        <source>% of parent</source>
+        <translation>% от папки</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>Изменено</translation>
+    </message>
+    <message>
+        <source>Waiting to scan</source>
+        <translation>В очереди на замер</translation>
+    </message>
+    <message>
+        <source>Size %1 B · Allocated %2 B</source>
+        <translation>Размер %1 Б · Занято %2 Б</translation>
+    </message>
+    <message>
+        <source>Some entries could not be measured.</source>
+        <translation>Часть объектов не удалось измерить.</translation>
+    </message>
+    <message>
+        <source>Hard link. Space is counted under the first name.</source>
+        <translation>Жёсткая ссылка. Место учтено у первого имени файла.</translation>
+    </message>
+    <message>
+        <source>[Files · %1]</source>
+        <translation>[Файлы · %1]</translation>
+    </message>
+    <message>
+        <source>Calculate shares by</source>
+        <translation>По какому показателю считать доли</translation>
+    </message>
+    <message>
+        <source>Size units</source>
+        <translation>Единицы размера</translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation>Авто</translation>
+    </message>
+    <message>
+        <source>B</source>
+        <translation>Б</translation>
+    </message>
+    <message>
+        <source>KiB</source>
+        <translation>КиБ</translation>
+    </message>
+    <message>
+        <source>MiB</source>
+        <translation>МиБ</translation>
+    </message>
+    <message>
+        <source>GiB</source>
+        <translation>ГиБ</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>Свернуть</translation>
+    </message>
+    <message>
+        <source>Fora.Service and local scan</source>
+        <translation>Fora.Service и локальный обход</translation>
+    </message>
+    <message>
+        <source>Fora.Service</source>
+        <translation>Fora.Service</translation>
+    </message>
+    <message>
+        <source>Local scan</source>
+        <translation>Локальный обход</translation>
+    </message>
+    <message>
+        <source>%1 on disk · %2 files · %3 folders · %4</source>
+        <translation>Занято %1 · Файлов %2 · Папок %3 · %4</translation>
+    </message>
+    <message>
+        <source>Unaccounted space · %1</source>
+        <translation>Не учтено в замере · %1</translation>
+    </message>
+    <message>
+        <source>Skipped · %1</source>
+        <translation>Пропущено · %1</translation>
+    </message>
+    <message>
+        <source>Extra hard links · %1</source>
+        <translation>Дополнительных жёстких ссылок · %1</translation>
+    </message>
+    <message>
+        <source>Large tree. Measure a smaller folder for history or cleanup.</source>
+        <translation>Большой замер. Для истории или очистки выберите папку поменьше.</translation>
+    </message>
+    <message>
+        <source>Measure a smaller folder to compare or save its history.</source>
+        <translation>Чтобы сохранить замер или сравнить его с предыдущим, выберите папку поменьше.</translation>
+    </message>
+    <message>
+        <source>Waiting for another scan to finish…</source>
+        <translation>Ждём завершения другого сканирования…</translation>
+    </message>
+    <message>
+        <source>Preparing measurement…</source>
+        <translation>Подготовка к замеру…</translation>
+    </message>
+    <message>
+        <source>Measuring with Fora.Service…</source>
+        <translation>Идёт замер через Fora.Service…</translation>
+    </message>
+    <message>
+        <source>Checking NTFS results…</source>
+        <translation>Проверяем данные NTFS…</translation>
+    </message>
+    <message>
+        <source>Rechecking this folder locally…</source>
+        <translation>Повторно измеряем папку локально…</translation>
+    </message>
+    <message>
+        <source>Scanning locally…</source>
+        <translation>Идёт локальный обход…</translation>
+    </message>
+    <message>
+        <source>Calculating totals…</source>
+        <translation>Подсчитываем итоги…</translation>
+    </message>
+    <message>
+        <source>Preparing results…</source>
+        <translation>Готовим результаты…</translation>
+    </message>
+    <message>
+        <source>%1 entries · %2 on disk</source>
+        <translation>Объектов %1 · Занято %2</translation>
+    </message>
+    <message>
+        <source>Stopped. These results are partial.</source>
+        <translation>Замер остановлен. Показаны предварительные результаты.</translation>
+    </message>
+    <message>
         <source>Refresh</source>
         <translation>Обновить</translation>
     </message>
@@ -11775,10 +11947,6 @@ References · %2   %3</source>
         <translation>Другие папки · %1</translation>
     </message>
     <message>
-        <source>Files here and directory data</source>
-        <translation>Файлы в этой папке и данные каталога</translation>
-    </message>
-    <message>
         <source>First saved measurement for this folder and drive. Measure again to see changes.</source>
         <translation>Это первый сохранённый замер для этой папки и диска. Повторите замер, чтобы увидеть изменения.</translation>
     </message>
@@ -11789,10 +11957,6 @@ References · %2   %3</source>
     <message>
         <source>%1 → %2 · Measured space %3 · Free on drive %4</source>
         <translation>%1 → %2 · Изменение объёма %3 · Изменение свободного места %4</translation>
-    </message>
-    <message>
-        <source>Unchecked or outside this folder · %1. Skipped · %2. Extra hard links · %3.</source>
-        <translation>Не проверено или вне этой папки · %1. Пропущено · %2. Дополнительных жёстких ссылок · %3.</translation>
     </message>
     <message>
         <source>Measurement limit reached. Choose a smaller folder.</source>
@@ -11915,16 +12079,8 @@ References · %2   %3</source>
         <translation>Отмена…</translation>
     </message>
     <message>
-        <source>Checked entries · %1</source>
-        <translation>Проверено объектов · %1</translation>
-    </message>
-    <message>
         <source>Moved or renamed · %1 (%2). Skipped before · %3. Skipped now · %4. Uncertain changes · %5. Other activity can also change free space.</source>
         <translation>Перемещено или переименовано файлов · %1 (%2). Пропущено раньше · %3. Сейчас · %4. Неясных изменений · %5. На свободное место могут влиять и другие операции.</translation>
-    </message>
-    <message>
-        <source>Measured %1 · File count %2 · %3</source>
-        <translation>Занято %1 · Файлов %2 · %3</translation>
     </message>
     <message>
         <source>Free space change since the previous measurement %1</source>
@@ -11953,14 +12109,6 @@ References · %2   %3</source>
     <message>
         <source>Up</source>
         <translation>На уровень выше</translation>
-    </message>
-    <message>
-        <source>Show more folders · %1</source>
-        <translation>Показать ещё папки · %1</translation>
-    </message>
-    <message>
-        <source>Double-click a folder or press Enter to explore it.</source>
-        <translation>Дважды нажмите на папку или нажмите Enter, чтобы посмотреть размеры подпапок.</translation>
     </message>
     <message>
         <source>Open in Drives</source>

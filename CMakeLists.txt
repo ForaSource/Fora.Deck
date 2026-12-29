@@ -241,6 +241,7 @@ add_library(foradeck_desktop STATIC
         desktop/system_monitor.h desktop/system_monitor.cpp
         desktop/installation_manager.h desktop/installation_manager.cpp
         desktop/storage_view.h desktop/storage_view.cpp
+        desktop/storage_tree.h desktop/storage_tree.cpp
         desktop/storage_cleanup.h desktop/storage_cleanup.cpp
         desktop/usage_charts.h desktop/usage_charts.cpp
         desktop/SearchTools.h desktop/SearchTools.cpp
