@@ -136,6 +136,25 @@ Before public distribution, use a clean Windows system without Qt or the compile
 Portable and installed profiles are separate. Back up and stop the application before manual profile moves or upgrade checks.
 Run the [Windows package workflow](ci.md#events-and-coverage) for automated upgrade coverage on a disposable runner.
 
+### Windows service checks
+
+`profile_settings_test` uses simulated service state, installer decisions and protocol replies.
+It covers the two offer orders, concurrent requests, repeated sign-in, refusal, cancellation,
+incompatible protocols, permission denial, missing replies, updates and removal without using SCM.
+Both Windows package checks reject a loose service executable and verify any configured MSI.
+The [MSI layout check](../packaging/check_service_layout.ps1) reads the generated installer tables
+without running the installer. It checks the image, folder and service permissions, startup mode,
+first-install collision guard and upgrade sequence. Distribution also requires a trusted Authenticode
+signature and matching SHA256. A successful layout check alone does not establish trust.
+
+On an authorized disposable Windows system, verify that starting in the tray, restoring a tab,
+and both startup checks never request administrator approval. Test a signed package and an ordinary
+build without a package. Exercise both entry points in both orders with two local accounts. Check that
+declining UAC keeps ordinary scans available and that a second profile can use an installed service.
+Verify that an interrupted upgrade restores the prior service. Confirm the service stops when the
+last client leaves, remains available during another user's request, and cannot be reconfigured by a
+standard user. Recheck a revoked folder permission during enumeration. Do not use personal folders.
+
 ## Linux packages and desktop
 
 Verify checksums from the package directory with `sha256sum --check SHA256SUMS.txt`. Test AppImage offscreen and through X11/Xvfb, then interactively in the intended desktop. Check normal launch/restart, profile persistence, moving the AppImage together with `<filename>.data`, and that `--check-startup` leaves existing data unchanged.

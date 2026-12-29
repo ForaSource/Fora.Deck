@@ -11480,4 +11480,111 @@ References · %2   %3</source>
         <translation>Просмотр</translation>
     </message>
 </context>
+<context>
+    <name>ServiceSettings</name>
+    <message>
+        <source>Could not save your preference for Fora.Service.</source>
+        <translation>Не удалось сохранить выбор для Fora.Service.</translation>
+    </message>
+    <message>
+        <source>Cancelled. Search and drive measurements are still available.</source>
+        <translation>Действие отменено. Поиск и измерение дисков по-прежнему доступны.</translation>
+    </message>
+    <message>
+        <source>Could not verify the change to Fora.Service. Check its status in File search.</source>
+        <translation>Не удалось подтвердить изменение службы. Проверьте её состояние в настройках поиска файлов.</translation>
+    </message>
+    <message>
+        <source>Fora.Service removed.</source>
+        <translation>Служба Fora.Service удалена.</translation>
+    </message>
+    <message>
+        <source>Fora.Service is ready.</source>
+        <translation>Служба Fora.Service готова к работе.</translation>
+    </message>
+    <message>
+        <source>Install Fora.Service</source>
+        <translation>Установить Fora.Service</translation>
+    </message>
+    <message>
+        <source>Update Fora.Service</source>
+        <translation>Обновить Fora.Service</translation>
+    </message>
+    <message>
+        <source>Remove Fora.Service</source>
+        <translation>Удалить Fora.Service</translation>
+    </message>
+    <message>
+        <source>Speed up file search and drive measurements?</source>
+        <translation>Ускорить поиск файлов и анализ дисков?</translation>
+    </message>
+    <message>
+        <source>Fora.Service reads changes on local NTFS drives so Fora.Deck can update the folders you choose without scanning them all again.</source>
+        <translation>Fora.Service отслеживает изменения на локальных дисках NTFS. Так Fora.Deck может обновлять данные о выбранных папках без повторного обхода всего диска.</translation>
+    </message>
+    <message>
+        <source>This stops and removes the service for everyone on this computer. Each profile can still search files and measure drives using a regular scan.</source>
+        <translation>Служба остановится и будет удалена для всех пользователей компьютера. Во всех профилях останутся доступны обычный поиск и анализ дисков.</translation>
+    </message>
+    <message>
+        <source>Updating briefly stops the service for everyone on this computer. Regular scans stay available.</source>
+        <translation>Обновление ненадолго остановит службу для всех пользователей компьютера. Обычное сканирование останется доступным.</translation>
+    </message>
+    <message>
+        <source>Windows may ask for administrator approval. The service runs on demand. It does not read file contents or change which folders you can access.</source>
+        <translation>Windows может запросить права администратора. Служба запускается по запросу, не читает содержимое файлов и не меняет права доступа к папкам.</translation>
+    </message>
+    <message>
+        <source>Continue without acceleration</source>
+        <translation>Продолжить без ускорения</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Don’t ask again</source>
+        <translation>Больше не предлагать</translation>
+    </message>
+    <message>
+        <source>Checking Fora.Service…</source>
+        <translation>Проверяем Fora.Service…</translation>
+    </message>
+    <message>
+        <source>Optional. Update file names and drive measurements using the NTFS change journal.</source>
+        <translation>Служба помогает обновлять список файлов и результаты анализа дисков по журналу изменений NTFS.</translation>
+    </message>
+    <message>
+        <source>Regular scans are active. Installing Fora.Service requires a verified package for this version.</source>
+        <translation>Доступно обычное сканирование. Для установки Fora.Service нужен проверенный пакет для этой версии приложения.</translation>
+    </message>
+    <message>
+        <source>Installed. Starts automatically when a local NTFS folder needs an update.</source>
+        <translation>Служба установлена. Запустится при обновлении данных о папках на дисках NTFS.</translation>
+    </message>
+    <message>
+        <source>Ready to update file names and drive measurements on local NTFS drives.</source>
+        <translation>Служба готова обновлять список файлов и результаты анализа локальных дисков NTFS.</translation>
+    </message>
+    <message>
+        <source>This version of Fora.Service is incompatible. Regular scans are active.</source>
+        <translation>Эта версия Fora.Service несовместима с приложением. Доступно обычное сканирование.</translation>
+    </message>
+    <message>
+        <source>Fora.Service could not be verified or did not respond. Regular scans are active.</source>
+        <translation>Fora.Service недоступна или не прошла проверку. Доступно обычное сканирование.</translation>
+    </message>
+    <message>
+        <source>Check status</source>
+        <translation>Проверить состояние</translation>
+    </message>
+    <message>
+        <source>Restart Windows to finish changing Fora.Service. Regular scans remain available.</source>
+        <translation>Чтобы завершить изменение Fora.Service, перезагрузите Windows. Обычное сканирование по-прежнему доступно.</translation>
+    </message>
+    <message>
+        <source>Windows could not verify the service package. Check its source and certificate, then choose Check status. Regular scans remain available.</source>
+        <translation>Windows не удалось проверить пакет службы. Проверьте источник и сертификат пакета, затем нажмите «Проверить состояние». Обычное сканирование доступно.</translation>
+    </message>
+</context>
 </TS>

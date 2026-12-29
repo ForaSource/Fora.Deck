@@ -169,8 +169,9 @@ try {
     $package_name = "Fora.Deck-$version-windows-x64-$compiler-portable"
     $stage = Join-Path $repository "build/release-$([guid]::NewGuid().ToString('N'))"
     $package = Join-Path $stage $package_name
-    invoke_cmake -step 'Release build' -command_arguments @('--build', $build, '--config', 'Release',
-        '--target', 'foradeck', '--parallel', '4')
+    $build_arguments = @('--build', $build, '--config', 'Release', '--target', 'foradeck')
+    if (-not $env:CMAKE_BUILD_PARALLEL_LEVEL) { $build_arguments += @('--parallel', '4') }
+    invoke_cmake -step 'Release build' -command_arguments $build_arguments
     invoke_cmake -step 'Qt deployment' -command_arguments @('--install', $build, '--config', 'Release',
         '--prefix', $package)
 
@@ -317,7 +318,8 @@ No Qt installation or administrator rights are required.
 portable.flag enables portable mode: database and settings use data/.
 Keep this folder writable. Move the whole folder to move the program and data.
 The installer uses the Windows user profile and preserves data on uninstall.
-This build has no digital signature. See licenses/, sources/ and THIRD_PARTY_NOTICES.txt.
+The optional Fora.Service MSI, when included, is installed separately from Settings.
+The desktop application is unsigned. See licenses/, sources/ and THIRD_PARTY_NOTICES.txt.
 "@ | Set-Content -LiteralPath "$package/README.txt" -Encoding utf8
     & "$repository/.github/scripts/check_package.ps1" -PackagePath $package -Compiler $compiler -BuildPath $build
     New-Item -ItemType Directory -Path $output | Out-Null

@@ -4,6 +4,7 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QLineEdit>
+#include <QPointer>
 #include <QStandardPaths>
 #include <QStorageInfo>
 
@@ -18,6 +19,7 @@
 #include "PathHelpers.h"
 #include "ProfileSettings.h"
 #include "SearchOverlay.h"
+#include "service_settings.h"
 #include "UiHelpers.h"
 
 namespace {
@@ -350,8 +352,12 @@ void DesktopService::setup_file_search(QWidget *parent, const bool request_ocr) 
             return;
         }
         const bool keep_ocr = request_ocr && editing() && ocr->isChecked() && file_target() == file_search_target::ocr;
+        const bool search_was_off = !files->is_enabled();
+        const QPointer<QWidget> initiator = dialog->parentWidget();
         dialog->accept();
         apply_file_settings();
+        if (search_was_off && files->is_enabled())
+            service_settings::offer(*this, metadata_service::entry::search, initiator);
         // Permissions are shared, but a quick search must not replace the open smart folder's source.
         if (quick && active_collection())
             return;

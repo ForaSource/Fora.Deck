@@ -30,6 +30,7 @@
 #include "ProfileBackup.h"
 #include "ProfileSchema.h"
 #include "ProfileSettings.h"
+#include "service_settings.h"
 #include "workspace_automation.h"
 
 namespace {
@@ -872,6 +873,12 @@ QFuture<DesktopService::file_details> DesktopService::inspect_selected_file() co
             return file_details{type.isEmpty() ? mime.name() : type, available ? info.lastModified() : QDateTime{},
                                 available ? info.size() : -1, available};
         });
+}
+
+void DesktopService::navigate_from_ui(const QString &section, QWidget *initiator) {
+    navigate(section);
+    if (section == "storage")
+        service_settings::offer(*this, metadata_service::entry::drives, initiator);
 }
 
 void DesktopService::navigate(const QString &section, const QString &tag) {

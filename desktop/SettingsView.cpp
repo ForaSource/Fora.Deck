@@ -46,6 +46,7 @@
 #include "ProfileSettings.h"
 #include "ProfileView.h"
 #include "SelectionButton.h"
+#include "service_settings.h"
 #include "SettingsView.h"
 #include "UiHelpers.h"
 #include "UpdateChecker.h"
@@ -730,6 +731,7 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
                   "Fora.Deck", "Hides previous items in quick search. Your files and opening counts stay unchanged."),
               "caption"));
     QObject::connect(clear_recent, &QPushButton::clicked, service, &DesktopService::clear_recent);
+    service_settings::append(*service, widget);
     static_cast<QVBoxLayout *>(widget->layout())->addStretch(1);
     return widget;
 }
@@ -1744,6 +1746,7 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             show_error(result.message);
             return;
         }
+        const bool search_was_off = values.contains("files/mode") && !service->files->is_enabled();
         const bool content_changed =
             std::any_of(values.keyBegin(), values.keyEnd(), [](const auto &key) { return key.startsWith("content/"); });
         if (content_changed || values.contains("files/roots") || values.contains("files/exclusions") ||
@@ -1753,6 +1756,8 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             service->files->set_recent_filter(values.value("files/hidden_recent").toStringList(),
                                               service->recent_cutoff());
         emit service->appearance_changed();
+        if (search_was_off && service->files->is_enabled())
+            service_settings::offer(*service, metadata_service::entry::search, dialog->parentWidget());
         dialog->accept();
     });
     return dialog;

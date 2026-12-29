@@ -75,6 +75,41 @@ MSVC needs an x64 developer shell or `-MsvcRuntimePath <CRT directory>`; the def
 
 `cmake --install <build> --config Release --prefix <staging>` alone deploys the executable, Qt and license; compiler runtime and distribution materials are added by the packager. For validation on Windows without development paths, use [package checks and manual scenarios](testing.md#windows-distribution-and-profile).
 
+### Optional Windows service package
+
+The per-user installer and portable ZIP work without a service. To distribute the optional NTFS provider,
+use a clean x64 Release build, WiX 5 and a trusted code-signing certificate. Keep signing credentials
+outside the project. Build `fora_service` first. Sign and verify `service/Fora.Service.exe`
+(`service/Release/Fora.Service.exe` with a multi-configuration generator) using the release signing process.
+The executable statically links its runtime and must import only Windows system libraries.
+
+```powershell
+cmake --build cmake-build-release --config Release --target fora_service
+# Sign the service executable before this step.
+./packaging/build_service.ps1 -BuildPath cmake-build-release
+# Sign service/Fora.Service.msi, verify its signer and obtain its approved SHA256 from the signing job.
+cmake -S . -B cmake-build-release `
+  "-DFORADECK_SERVICE_MSI=$PWD/cmake-build-release/service/Fora.Service.msi" `
+  "-DFORADECK_SERVICE_MSI_SHA256=$approved_hash"
+```
+
+The [WiX source](../packaging/fora_service.wxs) embeds the executable in a single per-machine MSI.
+Use **Settings → File search** for installation, updates and removal. Do not launch the service MSI
+separately. The desktop client verifies the destination before invoking Windows Installer.
+An unrelated folder at that destination blocks the first install. The MSI restricts writes to
+the service directory and image to administrators and LocalSystem. It leaves the parent ACL intact.
+The installer registers a demand-start service in `Program Files\Fora.Service`. Its interactive users
+can query and start it. An upgrade removes the previous version inside Windows Installer's rollback
+transaction. Advance the numeric product version for each upgrade. The app verifies the pinned MSI,
+Authenticode and product version before requesting installation. Windows Installer handles administrator
+approval. No elevated process loads the desktop application or its Qt or plugin directories.
+
+Run the normal Windows or combined packaging command with this build directory. Both commands honor
+`CMAKE_BUILD_PARALLEL_LEVEL` and default to four build jobs. The ZIP and Setup carry
+the same MSI as an optional payload. They never install the service automatically. Clear both service
+cache variables to build without the payload. Before distribution follow the
+[Windows checks](testing.md#windows-distribution-and-profile).
+
 ## Linux compatibility baseline
 
 Public Linux packages target **Debian 13 x86_64**, its system **Qt 6.8.2** and **glibc 2.41**.

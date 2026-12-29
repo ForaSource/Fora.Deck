@@ -57,6 +57,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Type: files; Name: "{app}\portable.flag"
 Type: files; Name: "{app}\XLibrary.exe"
 Type: files; Name: "{app}\build-info.json"
+Type: files; Name: "{app}\Fora.Service.msi"
 Type: files; Name: "{userprograms}\XLibrary\XLibrary.lnk"
 Type: files; Name: "{userprograms}\XLibrary\Fora.Deck.lnk"
 Type: dirifempty; Name: "{userprograms}\XLibrary"

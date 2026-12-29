@@ -15,6 +15,25 @@ enable OCR in **Smart search** and check the available languages. OCR uses the a
 system engine or Tesseract. It works without the visual search model. If analysis is paused
 or a language is unavailable, try the name, extension or date.
 
+## Optional Windows acceleration
+
+Windows builds with NTFS acceleration can use **Fora.Service** to find changes on local
+drives. Ordinary scans work without it. When a verified installer is included,
+the first time you enable file search or open the drive analyzer, you can choose
+**Install Fora.Service**, **Continue without acceleration** or **Don’t ask again**.
+The last choice applies to both prompts in this profile. Signing in to Windows or
+starting Fora.Deck in the tray never requests installation.
+
+**Settings → File search → Fora.Service** shows the current status and any available
+installation, update or removal actions. Windows can ask for administrator approval
+when you choose one of those actions. The service is shared by accounts on the
+computer. It starts on demand and stops after the last request has been idle for
+90 seconds. Removing it switches all profiles to regular scans.
+
+The service works with file metadata. It grants no additional folder access and does
+not enable content search. You can still change folder permissions and pause content
+analysis independently. Linux uses the regular scanner and folder watches.
+
 ## Open recent files
 
 Open [quick search](usage.md#quick-search-and-keyboard-shortcuts) with the input empty.

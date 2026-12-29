@@ -324,6 +324,8 @@ public:
     QString saved_filter_query() const;
     void navigate_tags(const QString &section, const QStringList &tags);
     Q_INVOKABLE void select(qint64 id);
+    // Only an explicit control in the desktop may offer optional system integration.
+    void navigate_from_ui(const QString &section, QWidget *initiator);
     Q_INVOKABLE void navigate(const QString &section, const QString &tag = {});
     Q_INVOKABLE quint64 save_application(app_record record);
     quint64 set_application_favorite(qint64 id, bool favorite);

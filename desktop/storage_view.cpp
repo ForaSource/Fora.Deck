@@ -993,7 +993,7 @@ QAbstractButton *storage_volume_card(DesktopService &service, const storage_surv
     card->display(drive, QCoreApplication::translate("StorageView", "Open in Drives"));
     QObject::connect(card, &QAbstractButton::clicked, &service, [&service, card, device = drive.device] {
         auto *window = card->window();
-        service.navigate("storage");
+        service.navigate_from_ui("storage", window);
         if (auto *view = dynamic_cast<StorageView *>(window->findChild<QWidget *>("storage_view")))
             view->select_drive(device);
     });

@@ -400,10 +400,14 @@ if(WIN32)
     endif()
 
     # The selected toolchain's metadata is needed only for explicit packaging.
+    include(cmake/windows_service.cmake)
     configure_file(packaging/build_config.json.in packaging-config.json @ONLY)
 endif()
 
 set(foradeck_targets foradeck foradeck_desktop foradeck_core foradeck-plugin-host)
+if(WIN32)
+    list(APPEND foradeck_targets fora_service)
+endif()
 if(FORADECK_ENABLE_BROWSER_EXTENSION)
     list(APPEND foradeck_targets foradeck-browser-host)
 endif()

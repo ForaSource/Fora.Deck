@@ -129,6 +129,20 @@ File search, process history, disk measurement and archive operations have indep
 The description carries relative paths and checksums so verification and recovery work without a catalog.
 A saved comparison or matched file name alone cannot authorize an overwrite, cleanup or verification result.
 
+## Optional Windows metadata service
+
+The user process owns the search and measurement scopes. Only explicit controls in
+the desktop can request service management. [Packaging](releasing.md#optional-windows-service-package)
+keeps the machine-wide image separate from the per-user client. An unavailable service,
+incompatible protocol or failed trust check leaves the ordinary scanner in place.
+
+The service accepts one bounded request per local connection. The client matches the
+server process to SCM and checks the pipe owner. The service uses
+[explicit pipe access rights](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)
+and identifies the caller through [Windows impersonation](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-impersonatenamedpipeclient).
+Closing the connection cancels the request. No profile database, plugin code or
+content decoder is loaded into the service.
+
 ## UI extension boundary
 
 The [plugin SDK](../sdk/foradeck/plugin_v1.h) exposes catalog collections and a

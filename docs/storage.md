@@ -2,6 +2,9 @@
 
 [Documentation index](README.md) · [User guide](usage.md)
 
+On Windows, [optional NTFS acceleration](file-search.md#optional-windows-acceleration)
+can be used for measurements. Choosing a drive to measure does not add it to file search.
+
 ## Choose a drive and a folder
 
 Open **My files → Drives** and choose a local drive, or select its chart in **Overview**.

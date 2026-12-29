@@ -166,7 +166,7 @@ public:
         refresh();
         connect(&service, &DesktopService::appearance_changed, this, refresh, Qt::QueuedConnection);
         connect(tabs, &QTabBar::currentChanged, this,
-                [this, &service](int index) { service.navigate(tabs->tabData(index).toString()); });
+                [this, &service](int index) { service.navigate_from_ui(tabs->tabData(index).toString(), this); });
     }
 
     void add_page(const QString &section, QWidget *page) {

@@ -6,12 +6,170 @@
 #include <QtTest>
 
 #include "Database.h"
+#include "MetadataService.h"
 #include "ProfileBackup.h"
 #include "ProfileSettings.h"
 
 class ProfileSettingsTest : public QObject {
     Q_OBJECT
 private slots:
+    void service_offers_follow_user_actions_and_profile() {
+        using namespace metadata_service;
+        for (const auto first : {entry::search, entry::drives}) {
+            const auto other = first == entry::search ? entry::drives : entry::search;
+            offer_queue queue;
+            preferences saved;
+            // Neither tray startup nor restoring the last section is an explicit action.
+            QVERIFY(!queue.request(saved, first, false));
+            QVERIFY(queue.request(saved, first, true));
+            QVERIFY(!queue.request(saved, first, true));
+            saved = queue.resolve(saved, false);
+            offer_queue restarted;
+            QVERIFY(!restarted.request(saved, first, true));
+            QVERIFY(restarted.request(saved, other, true));
+            saved = restarted.resolve(saved, false);
+            QCOMPARE(saved.seen, 3u);
+            preferences second_profile;
+            QVERIFY(queue.request(second_profile, first, true));
+            QVERIFY(!queue.request(second_profile, other, true));
+            QCOMPARE(queue.resolve(second_profile, false).seen, 3u);
+            QVERIFY(queue.request(second_profile, first, true));
+            second_profile = queue.resolve(second_profile, true);
+            QVERIFY(!queue.request(second_profile, other, true));
+        }
+    }
+
+    void service_management_rechecks_permissions_and_transport() {
+        using namespace metadata_service;
+        availability probe{state::absent, true};
+        int elevations = 0;
+        int starts = 0;
+        auto inspect = [&](bool start) {
+            starts += start;
+            return probe;
+        };
+        auto cancel = [&](action) {
+            ++elevations;
+            return outcome::cancelled;
+        };
+        QCOMPARE(manage(action::install, inspect, cancel).operation, outcome::cancelled);
+        QCOMPARE(elevations, 1);
+        QCOMPARE(starts, 0);
+        for (const auto installed : {state::stopped, state::incompatible, state::unavailable, state::ready}) {
+            probe.current = installed;
+            QVERIFY(!offer(probe));
+            QCOMPARE(manage(action::install, inspect, cancel).operation, outcome::failed);
+        }
+        probe = {state::absent, false};
+        QCOMPARE(manage(action::install, inspect, cancel).operation, outcome::failed);
+        QCOMPARE(manage(action::remove, inspect, cancel).operation, outcome::failed);
+        QCOMPARE(elevations, 1);
+        probe.verified_package = true;
+        const auto installed = manage(action::install, inspect, [&](action) {
+            probe = {state::unavailable, true, true};
+            return outcome::success;
+        });
+        QCOMPARE(installed.operation, outcome::failed);
+        QCOMPARE(starts, 1);
+        probe = {state::incompatible, true, true, true};
+        QCOMPARE(manage(action::update, inspect,
+                        [&](action) {
+                            probe = {state::ready, true, true, false, true};
+                            return outcome::success;
+                        })
+                     .operation,
+                 outcome::success);
+        QCOMPARE(starts, 2);
+        QCOMPARE(manage(action::remove, inspect,
+                        [&](action) {
+                            probe = {state::absent, true};
+                            return outcome::success;
+                        })
+                     .operation,
+                 outcome::success);
+        QCOMPARE(starts, 2);
+    }
+
+    void service_client_does_not_elevate_after_another_profile_installs() {
+        using namespace metadata_service;
+        const availability before{state::absent, true};
+        QVERIFY(offer(before));
+        const availability shared{state::ready, true, true};
+        int requests = 0;
+        const auto result = manage(
+            action::install, [&](bool) { return shared; },
+            [&](action) {
+                ++requests;
+                return outcome::success;
+            });
+        QCOMPARE(requests, 0);
+        QCOMPARE(result.after.current, state::ready);
+        QVERIFY(!allowed(action::update, shared));
+        QVERIFY(allowed(action::remove, shared));
+        const availability incompatible{state::incompatible, true, true, true};
+        QVERIFY(allowed(action::update, incompatible));
+        QVERIFY(!allowed(action::install, incompatible));
+    }
+
+    void service_management_requires_verified_registration_after_changes() {
+        using namespace metadata_service;
+        availability machine{state::absent, true, true};
+        QVERIFY(!offer(machine));
+        QVERIFY(allowed(action::remove, machine));
+        const auto inspect = [&](bool) { return machine; };
+        const auto unchanged = [](action) { return outcome::success; };
+        QCOMPARE(manage(action::remove, inspect, unchanged).operation, outcome::failed);
+        machine = {state::ready, true, true, true};
+        QCOMPARE(manage(action::update, inspect, unchanged).operation, outcome::failed);
+        machine = {state::absent, true};
+        const auto no_registration = manage(action::install, inspect, [&](action) {
+            machine = {state::ready, true};
+            return outcome::success;
+        });
+        QCOMPARE(no_registration.operation, outcome::failed);
+        machine = {state::absent, true};
+        bool attempted_start = false;
+        const auto deferred = manage(
+            action::install,
+            [&](bool start) {
+                attempted_start |= start;
+                return machine;
+            },
+            [](action) { return outcome::restart_required; });
+        QCOMPARE(deferred.operation, outcome::restart_required);
+        QVERIFY(!attempted_start);
+    }
+
+    void service_protocol_fails_closed() {
+        using namespace service_protocol;
+        using metadata_service::handshake;
+        using metadata_service::state;
+        Writer reply;
+        reply.header(static_cast<std::uint32_t>(status::ready));
+        reply.number(metadata | journal);
+        auto bytes = reply.buffer();
+        QCOMPARE(handshake(bytes), state::ready);
+        bytes[12] = metadata;
+        QCOMPARE(handshake(bytes), state::incompatible);
+        bytes[4] = version + 1;
+        QCOMPARE(handshake(bytes), state::incompatible);
+        bytes[4] = version;
+        bytes.resize(13);
+        QCOMPARE(handshake(bytes), state::unavailable);
+        Writer rejected;
+        rejected.header(static_cast<std::uint32_t>(status::denied));
+        QCOMPARE(handshake(rejected.buffer()), state::unavailable);
+        QCOMPARE(handshake({}), state::incompatible);
+        auto trailing = reply.buffer();
+        trailing.push_back(1);
+        QCOMPARE(handshake(trailing), state::unavailable);
+        Writer malformed;
+        malformed.number(frame_limit + 1);
+        Reader input(malformed.buffer());
+        QVERIFY(input.binary(frame_limit).empty());
+        QVERIFY(!input.good());
+    }
+
     void failed_change_restores_missing_and_existing_keys_and_can_retry() {
         static bool writable = true;
         static int attempts = 0;
@@ -90,9 +248,10 @@ private slots:
     }
 
     void transfer_rejects_local_capabilities() {
-        for (const auto *key : {"ai/enabled", "AI/openai/credential", "automation/login", "Automation/approval",
-                                "content/enabled", "Content/roots", "Archive/reference", "observations/enabled",
-                                "organizer/years/key", "storage/volumes", "discovery/folders", "Discovery/deferred"}) {
+        for (const auto *key :
+             {"ai/enabled", "AI/openai/credential", "automation/login", "Automation/approval", "content/enabled",
+              "Content/roots", "Archive/reference", "observations/enabled", "organizer/years/key", "storage/volumes",
+              "discovery/folders", "Discovery/deferred", "service/offers", "Service/disabled"}) {
             const profile_settings::values injected{{key, true}};
             QVERIFY_THROWS_EXCEPTION(std::runtime_error, profile_settings::validate_keys(injected));
         }

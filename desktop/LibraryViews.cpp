@@ -748,7 +748,7 @@ QWidget *navigation(const ui_context &context, QWidget *const parent) {
         item->setMinimumHeight(appearance::scaled(service->settings, 36));
         item->setChecked(section == navigation_section(service->section()) && service->tag().isEmpty());
         group->addButton(item);
-        QObject::connect(item, &QPushButton::clicked, widget, [=] { service->navigate(section); });
+        QObject::connect(item, &QPushButton::clicked, widget, [=] { service->navigate_from_ui(section, widget); });
         return item;
     };
     QList<PluginPresentation::RegionSlot> region_items;

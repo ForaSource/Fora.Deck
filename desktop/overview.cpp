@@ -171,7 +171,8 @@ class Overview final : public QWidget {
         row->addWidget(label(title, "subheading"));
         auto *navigate = button(action, "quiet", "external");
         navigate->setObjectName("overview_" + destination);
-        connect(navigate, &QPushButton::clicked, this, [this, destination] { service.navigate(destination); });
+        connect(navigate, &QPushButton::clicked, this,
+                [this, destination] { service.navigate_from_ui(destination, this); });
         row->addWidget(navigate);
         layout->addLayout(row);
         container->hide();
