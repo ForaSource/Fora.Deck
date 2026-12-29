@@ -504,8 +504,8 @@ review inspect(const storage_survey::snapshot &measurement, const protections &r
     list.error = check_protections(list, list.exclusion_ids, job);
     if (list.error != issue::none)
         return list;
-    if (measurement.limited) {
-        list.skipped = measurement.files.size();
+    if (measurement.limited || measurement.compact) {
+        list.skipped = measurement.file_count();
         return list;
     }
     auto excluded = protected_paths(rules, job);

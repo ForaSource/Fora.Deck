@@ -14,6 +14,7 @@
 namespace volume_index {
 using cancellation = std::function<bool()>;
 using purpose = service_protocol::purpose;
+struct directory;
 
 struct request {
     QString root;
@@ -26,6 +27,11 @@ struct request {
     int packet_size = service_protocol::frame_limit;
     // Stable profile and policy identity. Independent of transient request generations.
     QByteArray binding{};
+    // Transient progress only. The first new file is relative to this directory's accumulated listing.
+    std::function<void(const directory &, qsizetype)> listed{};
+    std::function<void()> connected{};
+    // The service asked for a local scan before sending even the root listing.
+    std::function<void()> on_retry{};
 };
 
 struct file {

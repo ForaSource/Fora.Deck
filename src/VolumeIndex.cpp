@@ -184,6 +184,7 @@ class Receiver {
         Reader files(input.binary(frame_limit));
         if (!input.done())
             return false;
+        const auto first = folder.files.size();
         while (!files.done()) {
             const auto name = files.text();
             if (!ntfs_records::valid_name(name))
@@ -222,7 +223,21 @@ class Receiver {
             item.write_time = static_cast<qint64>(write_time);
             folder.files.append(std::move(item));
         }
-        return !folder.empty || (folder.files.isEmpty() && !folder.skipped);
+        if (folder.empty && (!folder.files.isEmpty() || folder.skipped))
+            return false;
+        // Catch-up replaces earlier listings. Only the completed snapshot can account for those changes.
+        if (scope.listed && scope.selection == purpose::space && result.completion.folders.isEmpty()) {
+            // Initial listings are parent-first. Do not expose an orphan even provisionally.
+            if (path != scope.root) {
+                const auto upper = QFileInfo(path).path();
+                const auto known = result.directories.constFind(normalized_path(upper));
+                if (known == result.directories.cend() || known->empty || known->path != upper ||
+                    known->object != folder.parent)
+                    return false;
+            }
+            scope.listed(folder, first);
+        }
+        return true;
     }
 
     bool read(const bytes &message) {
@@ -232,6 +247,11 @@ class Receiver {
         if (!input.header())
             return false;
         const auto code = static_cast<status>(input.number());
+        if (code == status::retry && input.done()) {
+            if (scope.on_retry && !refresh && scope.selection == purpose::space && result.directories.isEmpty())
+                scope.on_retry();
+            return false;
+        }
         if (input.wide() != scope.generation)
             return false;
         if (code == status::complete) {
@@ -323,6 +343,8 @@ std::optional<snapshot> exchange(const request &scope, const QByteArray &cursor)
         service_pipe::Connection channel(pipe.get(), scope.cancelled, std::chrono::seconds(240));
         if (!channel.send(command))
             return false;
+        if (scope.connected)
+            scope.connected();
         bytes message;
         while (channel.read(message)) {
             if (!processing_budget::ready(scope.cancelled) || !accept(message))

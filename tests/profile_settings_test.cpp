@@ -552,6 +552,45 @@ private slots:
         QVERIFY(!links.include({3, 2, 100, hard_link, 0, {}}));
     }
 
+    void space_progress_reports_only_new_rows_before_journal_replacements() {
+        using namespace volume_index;
+        request q{"C:/study", purpose::space, -1, {}, 17, {}};
+        QStringList observed;
+        q.listed = [&](const directory &folder, qsizetype first) {
+            for (auto i = first; i < folder.files.size(); ++i)
+                observed.append(folder.files.at(i).name);
+        };
+        const auto first = directory_packet(q, u"", 1, 0, {{u"first", 2}});
+        const auto next = directory_packet(q, u"", 1, 0, {{u"second", 3}});
+        const auto replacement = directory_packet(q, u"", 1, 0, {{u"final", 4}});
+        const auto result = response(q, {first, next, changed_parent(q, u"", true), replacement, complete_packet(q)});
+        QCOMPARE(observed, QStringList({"first", "second"}));
+        QVERIFY(result);
+        QCOMPARE(result->directories.first().files.size(), 1);
+        QCOMPARE(result->directories.first().files.first().name, QString("final"));
+        observed.clear();
+        auto broken = next;
+        broken.pop_back();
+        QVERIFY(!response(q, {first, broken}));
+        QCOMPARE(observed, QStringList({"first"}));
+        // A server can request an ordinary scan before starting a listing (for example no journal).
+        int retries = 0;
+        q.on_retry = [&] { ++retries; };
+        Writer retry;
+        retry.header(static_cast<std::uint32_t>(packet_code::retry));
+        QVERIFY(!response(q, {first, retry.buffer()}));
+        QCOMPARE(retries, 0);
+        QVERIFY(!response(q, {retry.buffer()}));
+        QCOMPARE(retries, 1);
+        observed.clear();
+        QVERIFY(!response(q, {directory_packet(q, u"orphan", 3, 99, {{u"private", 4}}), complete_packet(q)}));
+        QVERIFY(observed.isEmpty());
+        q.cancelled = [&] { return !observed.isEmpty(); };
+        observed.clear();
+        QVERIFY(!response(q, {first, next, complete_packet(q)}));
+        QCOMPARE(observed, QStringList({"first"}));
+    }
+
     void ntfs_completion_replaces_old_subtree_and_retains_all_links() {
         using namespace volume_index;
         const request q{"C:/study", purpose::space, -1, {}, 17, {}};
