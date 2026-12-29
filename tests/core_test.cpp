@@ -1,13 +1,16 @@
 #include <algorithm>
+#include <limits>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLockFile>
+#include <QSaveFile>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QTimeZone>
 #include <QTranslator>
 #include <QtTest>
 
@@ -15,18 +18,17 @@
 #include "Database.h"
 #include "LaunchIdentity.h"
 #include "Manager.h"
+#include "PathHelpers.h"
 #include "ProfileBackup.h"
 #include "ProfileSchema.h"
 #include "ProfileSettings.h"
 #include "SearchQuery.h"
 #include "SqliteHelpers.h"
 
-#ifdef Q_OS_WIN
-#include <qt_windows.h>
-#endif
-
 class CoreTest : public QObject {
     Q_OBJECT
+    static Heartbeat::process_snapshot no_processes(const QVector<app_record> &, bool, bool) { return {}; }
+
     static app_record record() {
         app_record result;
         result.name = "Test application";
@@ -119,6 +121,125 @@ private slots:
         QFETCH(bool, matches);
         QCOMPARE(SearchQuery(query).rank(name, "code", {"work"}, aliases) >= 0, matches);
     }
+    void natural_file_dates() {
+        using search_query::file_period;
+        using search_query::parse_file_period;
+        const QDateTime now(QDate(2026, 1, 7), QTime(10, 30), QTimeZone::utc());
+        const auto midnight = [](const QDate date) { return date.startOfDay(QTimeZone::utc()).toMSecsSinceEpoch(); };
+        const auto yesterday = parse_file_period("PDF ВЧЕРА #work", now);
+        QCOMPARE(yesterday.terms, QString("PDF #work"));
+        QCOMPARE(yesterday.field, file_period::source::modified);
+        QCOMPARE(yesterday.from_ms, midnight(QDate(2026, 1, 6)));
+        QCOMPARE(yesterday.until_ms, midnight(QDate(2026, 1, 7)));
+        QCOMPARE(parse_file_period("за вчера", now).from_ms, yesterday.from_ms);
+        QCOMPARE(parse_file_period("за сегодня", now).from_ms, yesterday.until_ms);
+        QVERIFY(yesterday.contains(yesterday.from_ms, 0, 0));
+        QVERIFY(!yesterday.contains(yesterday.until_ms, yesterday.from_ms, 0));
+        const auto interval = parse_file_period("добавленные за 20 минут pdf", now);
+        QCOMPARE(interval.terms, QString("pdf"));
+        QCOMPARE(interval.field, file_period::source::added);
+        QCOMPARE(interval.from_ms, now.addSecs(-1200).toMSecsSinceEpoch());
+        QVERIFY(interval.contains(0, now.toMSecsSinceEpoch(), 0));
+        QVERIFY(!interval.contains(0, now.addSecs(-1201).toMSecsSinceEpoch(), 0));
+        const auto opened = parse_file_period("PNG открытые на прошлой неделе", now);
+        QCOMPARE(opened.terms, QString("PNG"));
+        QCOMPARE(opened.field, file_period::source::opened);
+        QCOMPARE(opened.from_ms, midnight(QDate(2025, 12, 29)));
+        QCOMPARE(opened.until_ms, midnight(QDate(2026, 1, 5)));
+        QVERIFY(opened.contains(0, 0, opened.from_ms / 1000));
+        QVERIFY(!opened.contains(0, 0, std::numeric_limits<qint64>::max()));
+        QCOMPARE(parse_file_period("files last week", now).from_ms, opened.from_ms);
+        QCOMPARE(parse_file_period("added in the last 20 minutes", now).from_ms, interval.from_ms);
+        const auto october = parse_file_period("за октябрь отчёт .pdf", now);
+        QCOMPARE(october.terms, QString("отчёт .pdf"));
+        QCOMPARE(october.from_ms, midnight(QDate(2025, 10, 1)));
+        QCOMPARE(october.until_ms, midnight(QDate(2025, 11, 1)));
+        QCOMPARE(parse_file_period("in October", now).from_ms, october.from_ms);
+        const auto leap = parse_file_period("в феврале 2024 года", now);
+        QCOMPARE(leap.from_ms, midnight(QDate(2024, 2, 1)));
+        QCOMPARE(leap.until_ms, midnight(QDate(2024, 3, 1)));
+        for (const auto *literal : {"#вчера", "yesterday.txt", "\"на прошлой неделе\"", "/tmp/за октябрь",
+                                    "отчёт за 2022 год", "за 0 минут", "за 99999999999999999 дней"}) {
+            const auto period = parse_file_period(literal, now);
+            QVERIFY2(!period.active(), literal);
+            QCOMPARE(period.terms, QString::fromUtf8(literal));
+        }
+        const QTimeZone berlin("Europe/Berlin");
+        if (berlin.isValid()) {
+            const auto dst = parse_file_period("yesterday", QDateTime(QDate(2026, 3, 30), QTime(12, 0), berlin));
+            QCOMPARE(dst.until_ms - dst.from_ms, 23 * 60 * 60 * 1000LL);
+        }
+    }
+
+    void date_qualifiers_and_skipped_days() {
+        using search_query::file_period;
+        using search_query::parse_file_period;
+        const QDateTime now(QDate(2026, 1, 2), QTime(10, 30), QTimeZone::utc());
+        const auto midnight = [](QDate date) { return date.startOfDay(QTimeZone::utc()).toMSecsSinceEpoch(); };
+        for (const auto &query :
+             {"opened for last week txt", "opened in the last week txt", "opened in the previous week txt"}) {
+            const auto period = parse_file_period(query, now);
+            QCOMPARE(period.terms, QString("txt"));
+            QCOMPARE(period.field, file_period::source::opened);
+            QCOMPARE(period.from_ms, midnight(QDate(2025, 12, 22)));
+            QCOMPARE(period.until_ms, midnight(QDate(2025, 12, 29)));
+        }
+        QCOMPARE(parse_file_period("for this week txt", now).from_ms, midnight(QDate(2025, 12, 29)));
+        const auto month = parse_file_period("added in the last month .pdf", now);
+        QCOMPARE(month.terms, QString(".pdf"));
+        QCOMPARE(month.field, file_period::source::added);
+        QCOMPARE(month.from_ms, midnight(QDate(2025, 12, 1)));
+        QCOMPARE(month.until_ms, midnight(QDate(2026, 1, 1)));
+        const auto duration = parse_file_period("opened for the last 20 minutes txt", now);
+        QCOMPARE(duration.terms, QString("txt"));
+        QCOMPARE(duration.field, file_period::source::opened);
+        QCOMPARE(duration.from_ms, now.addSecs(-1200).toMSecsSinceEpoch());
+        const QTimeZone berlin("Europe/Berlin");
+        if (berlin.isValid()) {
+            const auto fall = parse_file_period("вчера", QDateTime(QDate(2026, 10, 26), QTime(12, 0), berlin));
+            QCOMPARE(fall.until_ms - fall.from_ms, 25 * 60 * 60 * 1000LL);
+        }
+        const QTimeZone apia("Pacific/Apia");
+        if (apia.isValid() && !QDate(2011, 12, 30).startOfDay(apia).isValid()) {
+            const QDateTime after(QDate(2011, 12, 31), QTime(12, 0), apia);
+            const auto skipped = parse_file_period("вчера txt", after);
+            QVERIFY(skipped.active());
+            QCOMPARE(skipped.from_ms, QDate(2011, 12, 31).startOfDay(apia).toMSecsSinceEpoch());
+            QCOMPARE(skipped.until_ms, skipped.from_ms);
+            QVERIFY(!skipped.contains(skipped.from_ms - 1, 0, 0));
+            QVERIFY(!skipped.contains(skipped.until_ms, 0, 0));
+            const auto previous = parse_file_period("позавчера txt", after);
+            QCOMPARE(previous.until_ms, skipped.from_ms);
+            QCOMPARE(previous.until_ms - previous.from_ms, 24 * 60 * 60 * 1000LL);
+        }
+    }
+
+    void quoted_order_numbers_are_not_tags() {
+        const QString query = "txt yesterday \"Order #452 and -#work yesterday\" #work -#draft";
+        const auto period = search_query::parse_file_period(query);
+        QVERIFY(period.active());
+        QCOMPARE(period.terms, QString("txt \"Order #452 and -#work yesterday\" #work -#draft"));
+        QStringList tags;
+        QCOMPARE(search_query::without_tags(period.terms, &tags).trimmed(),
+                 QString("txt \"Order #452 and -#work yesterday\""));
+        QCOMPARE(tags, QStringList({"#work", "-#draft"}));
+        QCOMPARE(search_query::rewrite_tag(query, "work", "team"),
+                 QString("txt yesterday \"Order #452 and -#work yesterday\" #team -#draft"));
+        QCOMPARE(search_query::rewrite_tag(query, "452", "new"), query);
+        const auto renamed = search_query::rewrite_tag("#work #flight вчера \"Заказ #452\" .txt", "work", "wo\"rk");
+        QCOMPARE(search_query::rewrite_tag(renamed, "flight", "trip"),
+                 QString("#wo\"rk #trip вчера \"Заказ #452\" .txt"));
+        QCOMPARE(search_query::parse_file_period(renamed).terms, QString("#wo\"rk #flight \"Заказ #452\" .txt"));
+        QCOMPARE(search_query::without_tags(renamed).trimmed(), QString("вчера \"Заказ #452\" .txt"));
+        QCOMPARE(search_query::without_tags("-#wo\"rk *.txt #flight").trimmed(), QString("*.txt"));
+        QVERIFY(SearchQuery(query).tag_hint({"work", "draft"}).isEmpty());
+        QVERIFY(!SearchQuery("#").tag_hint({}).isEmpty());
+        QVERIFY(!SearchQuery("-#").tag_hint({}).isEmpty());
+        QVERIFY(!search_query::file_pattern("\"Close? Verify*\""));
+        const auto mask = search_query::file_pattern("PDF report-??.txt");
+        QVERIFY(mask && mask->match("PDF report-12.txt").hasMatch());
+    }
+
     void exact_before_fuzzy() {
         const SearchQuery query("visual");
         const auto exact = query.rank("visual", "", {});
@@ -130,6 +251,7 @@ private slots:
     }
     void availability_refresh_and_events() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("fixture.exe");
         const auto create_target = [&] {
             QFile target(path);
@@ -140,7 +262,7 @@ private slots:
             return target.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
         };
         QVERIFY(create_target());
-        Manager manager(QString{}, std::make_shared<std::atomic<quint64>>(0));
+        Manager manager(QString{}, std::make_shared<std::atomic<quint64>>(0), no_processes);
         auto app = record();
         app.path = path;
         manager.catalog.applications = {app};
@@ -179,8 +301,38 @@ private slots:
         QVERIFY(foradeck::path_identity(base / "B", false) != foradeck::path_identity(base / "b", false));
 #endif
     }
+    void changed_directory_binding_does_not_override_an_explicit_edit() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("catalog.db");
+        const auto first = directory.filePath("A");
+        const auto second = directory.filePath("B");
+        QVERIFY(QDir().mkpath(first));
+        QVERIFY(QDir().mkpath(second));
+        auto application = record();
+        application.working_directory = first;
+        {
+            Database db(path);
+            application.id = db.save_application(application);
+            // Model a link now resolving to B while the saved canonical identity still names A.
+            foradeck::SqliteStatement changed(db.get_connection(),
+                                              "UPDATE launch_configuration SET working_directory=?");
+            changed.bind(1, second);
+            changed.next();
+            QCOMPARE(db.read(false).applications.first().working_directory, second);
+            QCOMPARE(db.save_application(application), application.id);
+        }
+        Database reopened(path);
+        const auto applications = reopened.read(false).applications;
+        QCOMPARE(applications.size(), 1);
+        QCOMPARE(applications.first().id, application.id);
+        QCOMPARE(applications.first().path, application.path);
+        QCOMPARE(applications.first().working_directory, first);
+    }
+
     void database_integrity() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         Database db(temporary.filePath("profile.db"));
         QCOMPARE(db.schema_version(), foradeck::profile_schema_version);
         auto app = record();
@@ -204,8 +356,85 @@ private slots:
         QCOMPARE(db.read().applications.size(), 1);
         foradeck::validate_profile(db.get_connection());
     }
+    void virtual_folders_upgrade_and_exclusions() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("v13.db");
+        {
+            Database previous(path);
+            previous.save_filter({0, "Launchers", "#work", "library", {}, 3, Qt::DescendingOrder});
+            foradeck::sqlite_execute(previous.get_connection(), "DROP TABLE file_collection; PRAGMA user_version=13;");
+        }
+        Database db(path);
+        QCOMPARE(db.schema_version(), foradeck::profile_schema_version);
+        const auto previous = db.read().filters;
+        QCOMPARE(previous.size(), 1);
+        QVERIFY(!previous.front().collection);
+        QCOMPARE(previous.front().sort_order, Qt::DescendingOrder);
+        QCOMPARE(previous.front().query, "#work");
+        QCOMPARE(QDir(directory.path()).entryList({"v13.db.before-schema-v*.bak"}, QDir::Files).size(), 1);
+        file_collection rule;
+        rule.folder = normalized_path(directory.filePath("Downloads"));
+        rule.extensions = {"docx", "pdf"};
+        rule.excluded.insert(normalized_path(directory.filePath("Downloads/excluded.pdf")));
+        rule.sort_mode = 6;
+        rule.target = file_search_target::documents;
+        QVERIFY(rule.accepts(directory.filePath("Downloads/bills/INVOICE.PDF")));
+        QVERIFY(!rule.accepts(directory.filePath("Downloads-other/mistake.pdf")));
+        QVERIFY(!rule.accepts(directory.filePath("Downloads/excluded.pdf")));
+        QVERIFY(!rule.accepts(directory.filePath("Downloads/not-a-bill.png")));
+        saved_filter record{0, "Счета", "452", "library", {}, 0, Qt::AscendingOrder, rule};
+        for (const auto &text : QStringList{"~/", "#work ~/", " -#home #work $HOME", "#tag C:\\docs", "5+7"}) {
+            auto invalid = record;
+            invalid.query = text;
+            QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.save_filter(invalid));
+        }
+        QVERIFY(file_collection::valid_query("2026*"));
+        QVERIFY(file_collection::valid_query("#work 452"));
+        db.save_filter(record);
+        record.name = "Заказ 452";
+        db.save_filter(record);
+        auto filters = db.read().filters;
+        QCOMPARE(filters.size(), 3);
+        auto found = std::ranges::find(filters, record.name, &saved_filter::name);
+        QVERIFY(found != filters.end());
+        QVERIFY(found->collection && *found->collection == rule);
+        found->collection->paused = true;
+        db.save_filter(*found);
+        QVERIFY(!found->collection->accepts(directory.filePath("Downloads/bills/INVOICE.PDF")));
+        const auto paused = *found;
+        found->name = "Bad options";
+        found->collection->extensions.insert("../");
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, db.save_filter(*found));
+        const auto persisted = db.read().filters;
+        const auto check = std::ranges::find(persisted, paused.id, &saved_filter::id);
+        QVERIFY(check != persisted.cend());
+        QCOMPARE(check->name, paused.name);
+        QVERIFY(check->collection == paused.collection);
+        db.remove_filter(paused.id);
+        foradeck::validate_profile(db.get_connection());
+        const auto remaining = db.read().filters;
+        QCOMPARE(remaining.size(), 2);
+        QVERIFY(remaining.back().collection && *remaining.back().collection == rule);
+        foradeck::sqlite_execute(db.get_connection(), "UPDATE saved_filter SET query='#work ~/' "
+                                                      "WHERE id IN (SELECT filter_id FROM file_collection);");
+        QVERIFY_THROWS_EXCEPTION(std::exception, foradeck::validate_profile(db.get_connection()));
+        foradeck::sqlite_execute(db.get_connection(), "UPDATE saved_filter SET query='452';");
+        foradeck::validate_profile(db.get_connection());
+        foradeck::sqlite_execute(db.get_connection(), "UPDATE file_collection SET options='{}';");
+        QVERIFY_THROWS_EXCEPTION(std::exception, foradeck::validate_profile(db.get_connection()));
+    }
+
+    void migration_data() {
+        QTest::addColumn<bool>("desktop");
+        QTest::newRow("version-one") << false;
+        QTest::newRow("unversioned-desktop") << true;
+    }
+
     void migration() {
+        QFETCH(bool, desktop);
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("old.db");
         sqlite3 *raw = nullptr;
         QCOMPARE(sqlite3_open(path.toUtf8().constData(), &raw), SQLITE_OK);
@@ -225,6 +454,21 @@ private slots:
             insert.next();
         }
         foradeck::sqlite_execute(raw, "INSERT INTO application_tags VALUES(1,1);");
+        if (desktop)
+            foradeck::sqlite_execute(raw, R"(
+                CREATE TABLE desktop_application(
+                    application_id INTEGER PRIMARY KEY REFERENCES applications(id) ON DELETE CASCADE,
+                    arguments TEXT NOT NULL DEFAULT '',working_directory TEXT NOT NULL DEFAULT '',
+                    favorite INTEGER NOT NULL DEFAULT 0,last_launch INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE desktop_scenario(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL);
+                CREATE TABLE desktop_scenario_step(
+                    scenario_id INTEGER NOT NULL REFERENCES desktop_scenario(id) ON DELETE CASCADE,
+                    position INTEGER NOT NULL,application_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+                    delay_ms INTEGER NOT NULL,enabled INTEGER NOT NULL,PRIMARY KEY(scenario_id,position));
+                INSERT INTO desktop_scenario VALUES(1,'Legacy launch');
+                INSERT INTO desktop_scenario_step VALUES(1,0,1,0,1);
+                PRAGMA user_version=0;
+            )");
         connection.reset();
         Database migrated(path);
         QCOMPARE(migrated.schema_version(), foradeck::profile_schema_version);
@@ -232,16 +476,26 @@ private slots:
         QCOMPARE(apps.size(), 1);
         QCOMPARE(apps.front().name, QString("Legacy"));
         QCOMPARE(apps.front().tags, QStringList{"legacy"});
+        const auto workspaces = migrated.read().workspaces;
+        QCOMPARE(workspaces.size(), desktop ? 1 : 0);
+        if (desktop) {
+            QCOMPARE(workspaces.front().name, QString("Legacy launch"));
+            QCOMPARE(workspaces.front().items.front().application_id, 1);
+            QVERIFY(workspaces.front().items.front().launch_profile.isEmpty());
+        }
         foradeck::validate_profile(migrated.get_connection());
     }
     void first_run_survives_upgrade_and_restart() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("profile.db");
         {
             Database fresh(path);
             QVERIFY(fresh.is_first_run());
             fresh.save_application(record());
-            foradeck::sqlite_execute(fresh.get_connection(), "DROP TABLE profile_state; PRAGMA user_version=11;");
+            foradeck::sqlite_execute(fresh.get_connection(),
+                                     "DROP TABLE file_collection; DROP TABLE workspace_condition; DROP TABLE "
+                                     "profile_state; PRAGMA user_version=11;");
         }
         {
             Database upgraded(path);
@@ -253,10 +507,12 @@ private slots:
     }
     void workspace_schema_upgrade() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("v9.db");
         {
             Database previous(path);
             foradeck::sqlite_execute(previous.get_connection(), R"(
+                DROP TABLE file_collection; DROP TABLE workspace_condition;
                 DROP TABLE profile_state;
                 DROP TABLE IF EXISTS workspace_browser_set;
                 DROP TABLE IF EXISTS workspace_window;
@@ -270,6 +526,8 @@ private slots:
         Database current(path);
         QCOMPARE(current.schema_version(), foradeck::profile_schema_version);
         QCOMPARE(current.read().scenarios.size(), 1);
+        QCOMPARE(current.read().workspaces.size(), 1);
+        QCOMPARE(current.read().workspaces.front().name, QString("Existing scenario"));
         QCOMPARE(current.read().applications.size(), 1);
         const auto backups =
             QDir(temporary.path())
@@ -283,8 +541,118 @@ private slots:
         const std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)> backup(raw, sqlite3_close_v2);
         QCOMPARE(foradeck::read_schema_version(raw), 9);
     }
+    void migrate_compatible_scenarios_once() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("v14.db");
+        const auto prefix = QString(123, 'A');
+        const auto long_name = prefix + QStringLiteral("\U0001f4c1xyz");
+        const auto name = QStringLiteral("Re\u0301union");
+        QVector<scenario_step> steps;
+        qint64 shortcut_id = 0;
+        {
+            Database previous(path);
+            const auto first = previous.save_application(record());
+            auto other = record();
+            other.name = "Second";
+            other.arguments = "--other";
+            const auto second = previous.save_application(other);
+            workspace_item item;
+            item.application_id = first;
+            previous.save_workspace({0, "RÉUNION", {item}});
+            previous.save_workspace({0, long_name, {item}});
+            steps = {{second, 0, true, "profile:Work"}, {first, 0, false, "private"}, {second, 0, true, {}}};
+            shortcut_id = previous.save_scenario({0, name, steps});
+            previous.save_target_shortcut(true, shortcut_id, "Ctrl+Alt+9");
+            previous.save_scenario({0, "réunion", {{first, 0, true, "configured"}}});
+            previous.save_scenario({0, long_name, QVector<scenario_step>(32, {first, 0, true, "normal"})});
+            previous.save_scenario({0, "Too many", QVector<scenario_step>(33, {second, 0, true, {}})});
+            previous.save_scenario({0, "Delay", {{first, 0, true, {}}, {second, 1, true, {}}}});
+            previous.save_scenario({0, "Disabled delay", {{first, 0, true, {}}, {second, 100, false, {}}}});
+            previous.save_scenario({0, "Long profile", {{first, 0, true, "profile:" + QString(1024, 'x')}}});
+            previous.save_scenario({0, "Invalid\nname", {{second, 0, true, {}}}});
+            // Older library cards can contain longer display names than the editor permits.
+            foradeck::SqliteStatement rename(previous.get_connection(), "UPDATE applications SET name=? WHERE id=?;");
+            rename.bind(1, QString(254, 'A') + QStringLiteral("\n\U0001f4c1"));
+            rename.bind(2, first);
+            rename.next();
+            foradeck::sqlite_execute(previous.get_connection(), "INSERT INTO desktop_scenario(name) VALUES('Empty');"
+                                                                "PRAGMA user_version=14;");
+        }
+        QVector<workspace_record> retained;
+        {
+            Database upgraded(path);
+            const auto snapshot = upgraded.read();
+            QCOMPARE(snapshot.scenarios.size(), 9);
+            QCOMPARE(snapshot.target_shortcuts.size(), 1);
+            QVERIFY(snapshot.target_shortcuts.front().scenario);
+            QCOMPARE(snapshot.target_shortcuts.front().target_id, shortcut_id);
+            QCOMPARE(snapshot.target_shortcuts.front().sequence, QString("Ctrl+Alt+9"));
+            const auto source = std::ranges::find(snapshot.scenarios, shortcut_id, &scenario_record::id);
+            QVERIFY(source != snapshot.scenarios.end());
+            QCOMPARE(source->steps, steps);
+            const auto &workspaces = snapshot.workspaces;
+            QCOMPARE(workspaces.size(), 5);
+            const auto copy = std::ranges::find(workspaces, name + " (2)", &workspace_record::name);
+            QVERIFY(copy != workspaces.end());
+            QCOMPARE(copy->items.size(), steps.size());
+            for (qsizetype i = 0; i < steps.size(); ++i) {
+                QCOMPARE(copy->items[i].application_id, steps[i].application_id);
+                QCOMPARE(copy->items[i].enabled, steps[i].enabled);
+                QCOMPARE(copy->items[i].launch_profile, steps[i].launch_profile);
+            }
+            QCOMPARE(copy->items.first().display_name, QString("Second"));
+            QCOMPARE(copy->items.at(1).display_name, QString(254, 'A'));
+            const auto next = std::ranges::find(workspaces, QString("réunion (3)"), &workspace_record::name);
+            QVERIFY(next != workspaces.end());
+            QCOMPARE(next->items.first().launch_profile, QString("configured"));
+            const auto large = std::ranges::find(workspaces, prefix + " (2)", &workspace_record::name);
+            QVERIFY(large != workspaces.end());
+            QCOMPARE(large->items.size(), 32);
+            upgraded.remove_workspace(copy->id);
+            retained = upgraded.read().workspaces;
+        }
+        Database reopened(path);
+        QCOMPARE(reopened.read().workspaces, retained);
+        foradeck::validate_profile(reopened.get_connection());
+        QCOMPARE(QDir(directory.path()).entryList({"v14.db.before-schema-v*.bak"}, QDir::Files).size(), 1);
+    }
+
+    void restore_scenarios_from_older_backup() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("source.db");
+        const auto restored = directory.filePath("restored.db");
+        const auto archive = directory.filePath("old.foradeckprofile");
+        const auto settings = directory.filePath("settings.ini");
+        {
+            Database source(path);
+            const auto app = source.save_application(record());
+            source.save_scenario({0, "Ready", {{app, 0, true, {}}}});
+            source.save_scenario({0, "Delayed", {{app, 500, true, {}}}});
+        }
+        ProfileBackup::create(archive, path, settings);
+        {
+            // Version 15 changes data only. Reproduce the old backup's matching manifest and schema version.
+            Database older(archive);
+            foradeck::sqlite_execute(older.get_connection(), "UPDATE _foradeck_profile_manifest SET schema_version=14;"
+                                                             "PRAGMA user_version=14;");
+        }
+        const auto manifest = ProfileBackup::inspect(archive);
+        QCOMPARE(manifest.schema_version, 14);
+        QCOMPARE(manifest.counts.value("workspace"), 0);
+        QCOMPARE(manifest.counts.value("desktop_scenario"), 2);
+        ProfileBackup::restore(archive, restored, settings, manifest.fingerprint);
+        QCOMPARE(ProfileBackup::inspect(archive).fingerprint, manifest.fingerprint);
+        const auto snapshot = Database(restored).read();
+        QCOMPARE(snapshot.scenarios.size(), 2);
+        QCOMPARE(snapshot.workspaces.size(), 1);
+        QCOMPARE(snapshot.workspaces.front().name, QString("Ready"));
+    }
+
     void workspace_migration_rolls_back_on_table_collision() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("v9.db");
         qint64 application_id = 0;
         qint64 scenario_id = 0;
@@ -293,6 +661,7 @@ private slots:
             application_id = previous.save_application(record());
             scenario_id = previous.save_scenario({0, "Existing scenario", {{application_id, 0, true, {}}}});
             foradeck::sqlite_execute(previous.get_connection(), R"(
+                DROP TABLE file_collection; DROP TABLE workspace_condition;
                 DROP TABLE profile_state;
                 DROP TABLE workspace_browser_set;
                 DROP TABLE workspace_window;
@@ -345,6 +714,7 @@ private slots:
 
     void workspace_persistence() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("profile.db");
         const auto archive = temporary.filePath("backup.foradeckprofile");
         const auto settings = temporary.filePath("settings.ini");
@@ -398,6 +768,7 @@ private slots:
 
     void browser_set_persistence() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("profile.db");
         const auto archive = temporary.filePath("backup.foradeckprofile");
         const auto settings = temporary.filePath("settings.ini");
@@ -434,6 +805,7 @@ private slots:
 
     void migration_keeps_version_10_workspace_links() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("v10.db");
         workspace_item link;
         link.kind = workspace_item_kind::url;
@@ -442,6 +814,7 @@ private slots:
             Database previous(path);
             previous.save_workspace({0, "Existing links", {link}});
             foradeck::sqlite_execute(previous.get_connection(), R"(
+                DROP TABLE file_collection; DROP TABLE workspace_condition;
                 DROP TABLE profile_state;
                 DROP TABLE workspace_browser_set;
                 PRAGMA user_version=10;
@@ -453,6 +826,7 @@ private slots:
     }
     void reject_future_and_corrupt() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("future.db");
         {
             Database db(path);
@@ -471,6 +845,7 @@ private slots:
     }
     void import_cancel_rescan_and_steam() {
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto path = temporary.filePath("profile.db");
         {
             Database db(path);
@@ -503,6 +878,56 @@ private slots:
         const auto executable = std::ranges::find(applications, QString("executable"), &app_record::target_kind);
         QVERIFY(executable != applications.end());
         QCOMPARE(executable->default_launch_profile, QString("profile:Default"));
+    }
+    void manual_steam_app_id_resolves_before_launch_and_survives_rescan() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto installed = directory.filePath("steamapps/common/Fixture");
+        QVERIFY(QDir().mkpath(installed));
+        QFile manifest(directory.filePath("steamapps/appmanifest_42.acf"));
+        QVERIFY(manifest.open(QIODevice::WriteOnly));
+        QVERIFY(manifest.write(R"("AppState" { "appid" "42" "name" "Game" "installdir" "Fixture" "StateFlags" "4" })") >
+                0);
+        manifest.close();
+        app_record game;
+        game.name = "My game";
+        game.path = "42";
+        game.target_kind = "steam";
+        auto unknown = game;
+        unknown.name = "Unconfirmed";
+        unknown.path = "43";
+        const QStringList roots{directory.path()};
+        QVERIFY(Application::resolve_steam_application(game, roots));
+        QCOMPARE(game.name, QString("My game"));
+        QCOMPARE(game.installation_directory, installed);
+        QCOMPARE(game.discovery_source, manifest.fileName());
+        QVERIFY(Application::target_available(game));
+        QVERIFY(!Application::resolve_steam_application(unknown, roots));
+        QVERIFY(!Application::target_available(unknown));
+        QVERIFY(!Application::definitely_removed(unknown, {}, {}));
+
+        Manager manager({}, std::make_shared<std::atomic<quint64>>(0), no_processes);
+        manager.store = std::make_unique<Database>(directory.filePath("catalog.db"));
+        const auto game_id = manager.store->save_application(game);
+        manager.store->save_application(unknown);
+        manager.refresh();
+        QVector<app_record> launched;
+        manager.launch_record(game_id, Application::launch_mode::launch, {}, {},
+                              [&](const app_record &requested, Application::launch_mode) {
+                                  launched.append(requested);
+                                  return qint64{123};
+                              });
+        QCOMPARE(launched.size(), 1);
+        QCOMPARE(launched.first().path, game.path);
+        QVERIFY(Application::target_available(launched.first()));
+        QSignalSpy previews(&manager, &Manager::inventory_ready);
+        manager.review_inventory({{game}, {}, {}}, std::make_shared<discovery_control>(), true);
+        QCOMPARE(previews.size(), 1);
+        const auto preview = previews.takeFirst();
+        QCOMPARE(preview.at(1).value<QVector<app_record>>().size(), 1);
+        QVERIFY(preview.at(2).value<QVector<app_record>>().isEmpty());
+        QVERIFY(preview.at(3).value<QVector<app_record>>().isEmpty());
+        QCOMPARE(manager.store->read(false).applications.size(), 2);
     }
     void interrupted_restore_recovery_data() {
         QTest::addColumn<QString>("state");
@@ -602,7 +1027,6 @@ private slots:
         QCOMPARE(QSettings(settings_path, QSettings::IniFormat).value("fixture").toString(), expected);
         QVERIFY(QFile::exists(previous_snapshot));
     }
-#ifdef Q_OS_WIN
     void restore_retries_after_settings_replacement_fails() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
@@ -618,17 +1042,20 @@ private slots:
 
         QString error;
         {
-            // Read sharing lets restore preserve the settings, while denying their atomic replacement.
-            const auto native_settings = QDir::toNativeSeparators(settings_path).toStdWString();
-            const auto handle = CreateFileW(native_settings.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-            QVERIFY(handle != INVALID_HANDLE_VALUE);
-            const auto release_handle = qScopeGuard([handle] { CloseHandle(handle); });
+            QStringList attempts;
+            const auto deny_settings = [&](QSaveFile &file) {
+                attempts.append(file.fileName());
+                return file.fileName() != settings_path && file.commit();
+            };
             try {
-                (void)ProfileBackup::restore(archive, path, settings_path, manifest.fingerprint);
+                (void)ProfileBackup::restore(archive, path, settings_path, manifest.fingerprint, deny_settings);
             } catch (const std::runtime_error &failure) {
                 error = QString::fromUtf8(failure.what());
             }
+            QCOMPARE(attempts.count(settings_path), 2);
+            QCOMPARE(attempts.count(path), 2);
+            QCOMPARE(attempts.first(), path);
+            QCOMPARE(attempts.last(), settings_path);
             QVERIFY2(error.contains("Cannot commit profile file: " + settings_path), qPrintable(error));
             QVERIFY2(error.contains("Rollback is incomplete:"), qPrintable(error));
             QVERIFY(QFile::exists(path + ".profile-restore.json"));
@@ -655,7 +1082,6 @@ private slots:
         QCOMPARE(QSettings(settings_path, QSettings::IniFormat).value("fixture").toString(),
                  QString("Replacement application"));
     }
-#endif
     void migrate_profile_storage_data() {
         QTest::addColumn<bool>("portable");
         QTest::addColumn<bool>("nested_settings");
@@ -836,6 +1262,7 @@ private slots:
     void backup_roundtrip() {
         QFETCH(bool, previous);
         QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
         const auto database_path = temporary.filePath("profile.db");
         const auto settings_path = temporary.filePath("settings.ini");
         const auto backup_path = temporary.filePath(previous ? "backup.xlprofile" : "backup.foradeckprofile");
@@ -882,6 +1309,16 @@ private slots:
             changed_settings.setValue("test/setting", "changed after backup");
             changed_settings.sync();
         }
+        // SQLite recovery accepts arbitrary extensions. A complete profile must go through its own restore flow.
+        const auto disguised = temporary.filePath("complete.sqlite");
+        QVERIFY(QFile::copy(backup_path, disguised));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, Database::restore_backup(disguised, database_path));
+        QVERIFY(Database(database_path).read().applications.isEmpty());
+        QCOMPARE(QSettings(settings_path, QSettings::IniFormat).value("test/setting").toString(),
+                 QString("changed after backup"));
+        const auto retry = temporary.filePath("retry.foradeckprofile");
+        ProfileBackup::create(retry, database_path, settings_path);
+        QCOMPARE(ProfileBackup::inspect(retry).counts.value("applications", -1), 0);
         ProfileBackup::restore(backup_path, database_path, settings_path, manifest.fingerprint);
         {
             Database restored(database_path);

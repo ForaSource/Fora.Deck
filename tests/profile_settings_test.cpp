@@ -1,4 +1,5 @@
 #include <limits>
+#include <QDataStream>
 #include <QKeySequence>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -11,6 +12,49 @@
 class ProfileSettingsTest : public QObject {
     Q_OBJECT
 private slots:
+    void failed_change_restores_missing_and_existing_keys_and_can_retry() {
+        static bool writable = true;
+        static int attempts = 0;
+        const auto format = QSettings::registerFormat(
+            "fixture",
+            [](QIODevice &device, QSettings::SettingsMap &data) {
+                QDataStream stream(&device);
+                stream >> data;
+                return stream.status() == QDataStream::Ok;
+            },
+            [](QIODevice &device, const QSettings::SettingsMap &data) {
+                ++attempts;
+                if (!writable)
+                    return false;
+                QDataStream stream(&device);
+                stream << data;
+                return stream.status() == QDataStream::Ok;
+            });
+        QVERIFY(format != QSettings::InvalidFormat);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("profile.fixture");
+        const auto confirmation = QStringLiteral("sources/confirm_removal");
+        const auto startup = QStringLiteral("behavior/startup");
+        {
+            QSettings settings(path, format);
+            QVERIFY(profile_settings::apply_changes(settings, {{startup, "show"}}));
+            writable = false;
+            attempts = 0;
+            QVERIFY(!profile_settings::apply_changes(settings, {{startup, "tray"}, {confirmation, false}}));
+            QVERIFY(attempts >= 2);
+            QVERIFY(!settings.contains(confirmation));
+            QVERIFY(settings.value(confirmation, true).toBool());
+            QCOMPARE(settings.value(startup).toString(), QString("show"));
+            writable = true;
+            QVERIFY(profile_settings::apply_changes(settings, {{startup, "tray"}}));
+        }
+        QSettings reopened(path, format);
+        QCOMPARE(reopened.value(startup).toString(), QString("tray"));
+        QVERIFY(!reopened.contains(confirmation));
+        QVERIFY(reopened.value(confirmation, true).toBool());
+    }
+
     void typed_values_data() {
         QTest::addColumn<QVariant>("value");
         QTest::newRow("window-geometry") << QVariant(QByteArray("abc\0xyz", 7));
@@ -45,6 +89,15 @@ private slots:
         QVERIFY_THROWS_EXCEPTION(std::runtime_error, profile_settings::decode(encoded));
     }
 
+    void transfer_rejects_local_capabilities() {
+        for (const auto *key :
+             {"ai/enabled", "AI/openai/credential", "automation/login", "Automation/approval", "content/enabled",
+              "Content/roots", "Archive/reference", "observations/enabled", "organizer/years/key", "storage/volumes"}) {
+            const profile_settings::values injected{{key, true}};
+            QVERIFY_THROWS_EXCEPTION(std::runtime_error, profile_settings::validate_keys(injected));
+        }
+    }
+
     void restore_keeps_local_token_state_data() {
         QTest::addColumn<bool>("local_marker");
         QTest::newRow("destination-with-token") << true;
@@ -64,17 +117,25 @@ private slots:
         {
             QSettings source(ini_path, QSettings::IniFormat);
             source.setValue("window/geometry", geometry);
+            source.setValue("ai/enabled", true);
+            source.setValue("ai/permissions", QStringList{"apps.edit"});
+            source.setValue("automation/login", "42");
+            source.setValue("files/mode", "basic");
+            source.setValue("files/roots", QStringList{directory.path()});
+            source.setValue("content/enabled", true);
+            source.setValue("content/roots", QStringList{directory.path()});
             source.setValue(profile_settings::token_marker, !local_marker);
             source.sync();
             QCOMPARE(source.status(), QSettings::NoError);
         }
         ProfileBackup::create(backup_path, db_path, ini_path);
         const auto preview = ProfileBackup::inspect(backup_path);
-        QCOMPARE(preview.counts.value("settings"), 1);
+        QCOMPARE(preview.counts.value("settings"), 3);
         {
             QSettings destination(ini_path, QSettings::IniFormat);
             destination.clear();
             destination.setValue("local/only", "previous value");
+            destination.setValue("content/roots", QStringList{"previous"});
             destination.setValue(profile_settings::token_marker, local_marker);
             destination.sync();
             QCOMPARE(destination.status(), QSettings::NoError);
@@ -82,6 +143,13 @@ private slots:
         const QDir recovery(ProfileBackup::restore(backup_path, db_path, ini_path, preview.fingerprint));
         QSettings restored(ini_path, QSettings::IniFormat);
         QCOMPARE(restored.value("window/geometry").toByteArray(), geometry);
+        QVERIFY(!restored.contains("ai/enabled"));
+        QVERIFY(!restored.contains("ai/permissions"));
+        QVERIFY(!restored.contains("automation/login"));
+        QCOMPARE(restored.value("files/mode").toString(), "off");
+        QCOMPARE(restored.value("files/roots").toStringList(), QStringList{directory.path()});
+        QVERIFY(!restored.contains("content/enabled"));
+        QVERIFY(!restored.contains("content/roots"));
         QCOMPARE(restored.value(profile_settings::token_marker).toBool(), local_marker);
         QVERIFY(!restored.contains("local/only"));
         QSettings previous(recovery.filePath("settings.ini"), QSettings::IniFormat);

@@ -56,9 +56,13 @@ constexpr auto bootstrap = R"JS(
     let pendingCount = 0;
     let subscriptionCount = 0;
 
-    function failure(code) {
+    function failure(code, details) {
         const error = new ErrorConstructor(code);
         Object.defineProperty(error, 'code', {value: code, enumerable: true});
+        if (details && typeof details.path === 'string' && typeof details.reason === 'string') {
+            Object.defineProperty(error, 'path', {value: details.path, enumerable: true});
+            Object.defineProperty(error, 'reason', {value: details.reason, enumerable: true});
+        }
         return error;
     }
 
@@ -107,6 +111,7 @@ constexpr auto bootstrap = R"JS(
     function collection(name) {
         return freeze({
             list: (options = {}) => request(name + '.list', {options}),
+            count: (options = {}) => request(name + '.count', {options}),
             get: (id) => request(name + '.get', {id}),
             proposeCreate: (draft) => request(name + '.proposeCreate', {draft}),
             proposeUpdate: (target, patch) => request(name + '.proposeUpdate', {target, patch}),
@@ -116,6 +121,7 @@ constexpr auto bootstrap = R"JS(
     }
 
     Object.defineProperty(scope, 'foradeck', {value: freeze({
+        describe: () => request('describe', {}),
         catalog: freeze({
             applications: collection('catalog.applications'),
             tags: collection('catalog.tags'),
@@ -124,11 +130,19 @@ constexpr auto bootstrap = R"JS(
         workspaces: collection('workspaces'),
         scenarios: collection('scenarios'),
         ui: freeze({
+            validate: (changes) => request('ui.validate', {changes}),
+            publish: (changes) => request('ui.publish', {changes}),
             themes: freeze({publish: (theme) => request('ui.themes.publish', {theme})}),
             regions: freeze({publishLayout: (region, layout) => request('ui.regions.publishLayout', {region, layout})}),
             panels: freeze({
                 publish: (panel) => request('ui.panels.publish', {panel}),
+                update: (patch) => request('ui.panels.update', {patch}),
                 onInteraction: (handler) => subscribe('ui.panels.interaction', handler)
+            }),
+            pages: freeze({
+                publish: (id, page) => request('ui.pages.publish', {id, page}),
+                update: (id, patch) => request('ui.pages.update', {id, patch}),
+                onInteraction: (handler) => subscribe('ui.pages.interaction', handler)
             })
         })
     })});
@@ -142,7 +156,7 @@ constexpr auto bootstrap = R"JS(
             mapDelete(pending, message.id);
             --pendingCount;
             if (message.error)
-                promise.reject(failure(message.error.code));
+                promise.reject(failure(message.error.code, message.error));
             else
                 promise.resolve(message.result);
         } else {
@@ -384,7 +398,8 @@ int run_worker(QJSEngine &engine, const QJSValue &dispatch) {
         return protocol_exit_code;
     const auto decoded = QByteArray::fromBase64Encoding(startup.value("source").toString().toLatin1(),
                                                         QByteArray::AbortOnBase64DecodingErrors);
-    if (!decoded || decoded.decoded.isEmpty() || decoded.decoded.size() > max_script_size)
+    if (!decoded || decoded.decoded.isEmpty() || decoded.decoded.size() > max_script_size ||
+        !decoded.decoded.isValidUtf8() || decoded.decoded.contains('\0'))
         return protocol_exit_code;
 
     QStringList trace;

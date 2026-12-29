@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -147,6 +148,39 @@ def _sdk_source(module, version, cache, manifest, license_directory):
     return archive, {"module": module, "upstream": url, "sha256": checksum.lower()}
 
 
+def verified_search_libraries(root: Path, config: dict) -> dict:
+    """Validate the dynamically loaded files against the configured build, even before startup."""
+    records = config["search_libraries"]
+    enabled = config["search_enabled"]
+    if not isinstance(enabled, bool) or not isinstance(records, list):
+        raise RuntimeError("Invalid smart search build configuration")
+    if not enabled:
+        if records:
+            raise RuntimeError("Unexpected search libraries for disabled smart search")
+        return {}
+    if len(records) != 2 or {item["component"] for item in records} != {"onnxruntime", "pdfium"}:
+        raise RuntimeError("Expected both smart search libraries in the build configuration")
+
+    def valid_file(path):
+        return (not path.is_symlink() and path.is_file() and path.resolve().is_relative_to(root.resolve())
+                and path.stat().st_size > 0)
+
+    notices = Path(config["search_licenses"])
+    for name in ("onnxruntime/LICENSE", "onnxruntime/ThirdPartyNotices.txt", "pdfium/LICENSE", "miniz/LICENSE"):
+        if not valid_file(root / notices / name):
+            raise RuntimeError(f"Missing or empty smart search notice: {name}")
+    if not any(valid_file(path) for path in (root / notices / "pdfium/licenses").rglob("*")):
+        raise RuntimeError("Missing PDFium third-party notices")
+    verified = {}
+    for item in records:
+        name = item["file"]
+        path = root / name
+        if name in verified or not valid_file(path) or _sha256(path) != item["sha256"]:
+            raise RuntimeError(f"Unverified search library: {name}")
+        verified[name] = dict(item, notices=(notices / item["component"]).as_posix())
+    return verified
+
+
 def collect_licenses(appdir: Path, config: dict, cache: Path, repository: Path) -> dict:
     """Fail packaging when a bundled library cannot be assigned its own notices."""
     destination = appdir / "usr/share/Fora.Deck"
@@ -168,8 +202,11 @@ def collect_licenses(appdir: Path, config: dict, cache: Path, repository: Path) 
             for basename in (name.split()[0], original.name, original.resolve().name):
                 original_files.setdefault(basename, original)
     packages, libraries, qt_packages, modules = {}, [], {}, {"qtbase"}
-    bundled = sorted(set((appdir / "usr/lib").rglob("*")) |
-                     set((appdir / "usr/plugins").rglob("*")))
+    private = verified_search_libraries(appdir, config)
+    roots = {appdir / "usr/lib", appdir / "usr/plugins"}
+    # GNUInstallDirs can place the private runtime under lib64 or a multiarch subdirectory.
+    roots.update((appdir / name).parent for name in private)
+    bundled = sorted({path for root in roots for path in root.rglob("*")})
     for path in bundled:
         if not path.is_file():
             continue
@@ -180,6 +217,10 @@ def collect_licenses(appdir: Path, config: dict, cache: Path, repository: Path) 
         with path.open("rb") as stream:
             if stream.read(4) != b"\x7fELF":
                 continue
+        item = private.pop(path.relative_to(appdir).as_posix(), None)
+        if item:
+            libraries.append(item)
+            continue
         original = original_files.get(path.name)
         if original is None:
             raise RuntimeError(f"Cannot locate origin/license for bundled library {path.name}")
@@ -207,6 +248,8 @@ def collect_licenses(appdir: Path, config: dict, cache: Path, repository: Path) 
             if is_qt:
                 qt_packages[info["source_package"]] = info
         libraries.append(record)
+    if private:
+        raise RuntimeError(f"Missing private search libraries: {sorted(private)}")
     source_records = []
     if distro_qt:
         if not qt_packages:
@@ -235,6 +278,9 @@ def collect_licenses(appdir: Path, config: dict, cache: Path, repository: Path) 
                "Debian library copyright notices are in licenses/debian/; their referenced "
                "/usr/share/common-licenses texts are included in licenses/common-licenses/.\n"
                "GCC runtime libraries use the GCC Runtime Library Exception; see their copyright notices.\n")
+    if config["search_enabled"]:
+        search_licenses = os.path.relpath(appdir / config["search_licenses"], destination)
+        notices += f"ONNX Runtime, PDFium and miniz notices are in {search_licenses}/.\n"
     (destination / "THIRD_PARTY_NOTICES.txt").write_text(notices, encoding="utf-8")
     result = {"qt_version": config["qt_version"], "qt_source_kind": "debian" if distro_qt else "upstream",
               "sources": source_records, "bundled_libraries": libraries}

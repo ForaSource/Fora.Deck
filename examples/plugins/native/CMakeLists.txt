@@ -20,8 +20,4 @@ set(manifest_template [=[
 }
 ]=])
 string(CONFIGURE "${manifest_template}" manifest @ONLY)
-file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/manifests/$<CONFIG>/manifest.json" CONTENT "${manifest}")
-# Keep the generated manifest separate from the binary's directory for single-config generators too.
-add_custom_command(TARGET foradeck_workspace_plugin POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_BINARY_DIR}/manifests/$<CONFIG>/manifest.json"
-        "$<TARGET_FILE_DIR:foradeck_workspace_plugin>/manifest.json")
+file(GENERATE OUTPUT "$<TARGET_FILE_DIR:foradeck_workspace_plugin>/manifest.json" CONTENT "${manifest}")

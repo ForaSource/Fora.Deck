@@ -56,6 +56,7 @@ constexpr int x11_success = Success;
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QScopedValueRollback>
+#include <QScopeGuard>
 #include <QSocketNotifier>
 #include <QStandardPaths>
 #include <QStyle>
@@ -220,10 +221,9 @@ class LinuxHotkeyState : public QObject {
         close_portal();
         emit owner->registration_failed(QCoreApplication::translate(
             "Fora.Deck",
-            "The GlobalShortcuts portal did not register the shortcut. Use system keyboard settings: "
-            "KDE: Keyboard → Shortcuts; GNOME: Keyboard → Custom Shortcuts; "
-            "Xfce: Keyboard → Application Shortcuts. Command: foradeck --overlay "
-            "(quick search) or foradeck (library). For applications/scenarios use the command in their editor."));
+            "The GlobalShortcuts portal did not register the shortcut. Bind foradeck --overlay for quick search or "
+            "foradeck for the library in your system keyboard settings. For an individual application, use the "
+            "command in its editor."));
     }
     void request(const QString &method, const QVariantList &arguments, QVariantMap options) {
         const auto handle_token = token();
@@ -387,8 +387,16 @@ public:
     }
 };
 
+bool desktop_platform::window_activation_supported() {
+#ifdef FORADECK_HAVE_X11
+    return !wayland_session();
+#else
+    return false;
+#endif
+}
+
 bool WindowManager::activate_window(const app_record &record) {
-    if (wayland_session())
+    if (!desktop_platform::window_activation_supported())
         return false;
 #ifdef FORADECK_HAVE_X11
     const auto processes = Application::matching_processes(record);
@@ -435,7 +443,10 @@ bool WindowManager::activate_window(const app_record &record) {
 }
 
 GlobalHotkey::GlobalHotkey(QString key, QObject *const parent) : QObject(parent), action_key(std::move(key)) {
-    connect(this, &GlobalHotkey::registration_failed, this, [this] { sequence = {}; });
+    connect(this, &GlobalHotkey::registration_failed, this, [this] {
+        refused_sequence = sequence;
+        sequence = {};
+    });
 }
 
 GlobalHotkey::~GlobalHotkey() = default;
@@ -490,13 +501,14 @@ void desktop_platform::activate_overlay(QWidget *const window) {
 }
 
 bool GlobalHotkey::set_sequence(const QKeySequence &value, QString &error) {
-    if (sequence == value)
-        return true;
+    refused_sequence = {};
     if (value.isEmpty()) {
         linux_state.reset();
         sequence = value;
         return true;
     }
+    if (sequence == value)
+        return true;
     if (value.count() != 1) {
         error = QCoreApplication::translate("Fora.Deck", "Use a single key combination.");
         return false;
@@ -596,6 +608,11 @@ bool GlobalHotkey::set_sequence(const QKeySequence &value, QString &error) {
         });
         linux_state = std::move(state);
     }
+    // The state destructor also locks x11_mutex. Drop a failed first grab only after unlocking.
+    const auto release_unbound = qScopeGuard([this] {
+        if (!linux_state->keycode)
+            linux_state.reset();
+    });
     const std::lock_guard lock(x11_mutex);
     auto *display = linux_state->display.get();
     const auto keycode = XKeysymToKeycode(display, symbol);
@@ -664,6 +681,14 @@ void desktop_platform::open_folder(const QString &path) {
             QCoreApplication::translate("Fora.Deck",
                                         "Could not open the application folder. Check that xdg-open is available.")
                 .toStdString());
+}
+
+bool desktop_platform::reveal_file(const QString &path) {
+    auto message = QDBusMessage::createMethodCall("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+                                                  "org.freedesktop.FileManager1", "ShowItems");
+    message << QStringList{QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded)} << QString{};
+    const auto reply = QDBusConnection::sessionBus().call(message, QDBus::Block, 2000);
+    return reply.type() == QDBusMessage::ReplyMessage || open_url(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
 }
 
 bool desktop_platform::open_url(const QUrl &url) {
@@ -737,29 +762,11 @@ desktop_platform::file_association desktop_platform::default_file_application(co
 }
 
 QImage desktop_platform::application_icon(const QString &path) {
-    QString icon_name;
-    if (QFileInfo(path).suffix() == "desktop") {
-        try {
-            icon_name = Application::icon_name(path);
-        } catch (const std::exception &) {
-            return {};
-        }
-        if (QFileInfo(icon_name).isAbsolute()) {
-            const QImage image(icon_name);
-            if (!image.isNull())
-                return image;
-        }
-    }
-    // LibraryModel calls the Linux icon engine on the GUI thread: QPixmap cannot move to QtConcurrent.
-    QIcon icon;
-    if (!icon_name.isEmpty() && !QFileInfo(icon_name).isAbsolute())
-        icon = QIcon::fromTheme(icon_name);
-    if (icon.isNull()) {
-        const QFileInfo info(path);
-        icon = info.isExecutable() || info.suffix() == "desktop"
-                   ? QIcon::fromTheme("application-x-executable", QFileIconProvider{}.icon(info))
-                   : QFileIconProvider{}.icon(info);
-    }
+    // LibraryModel resolves the desktop entry on a worker. Qt's fallback icon engine needs the GUI thread.
+    const QFileInfo info(path);
+    const auto icon = info.isExecutable() || info.suffix() == "desktop"
+                          ? QIcon::fromTheme("application-x-executable", QFileIconProvider{}.icon(info))
+                          : QFileIconProvider{}.icon(info);
     return icon.pixmap(64, 64).toImage();
 }
 
@@ -786,8 +793,13 @@ void desktop_platform::apply_backdrop(QWidget *, bool, bool) {
 }
 
 qint64 desktop_platform::launch_application(const app_record &record, const launch_mode mode) {
-    if (mode == launch_mode::activate && WindowManager::activate_window(record))
-        return 0;
+    if (mode == launch_mode::activate || mode == launch_mode::activate_only) {
+        if (WindowManager::activate_window(record))
+            return 0;
+        if (mode == launch_mode::activate_only)
+            throw std::runtime_error(
+                QCoreApplication::translate("Workspaces", "The existing window could not be activated.").toStdString());
+    }
     return Application::launch_application(record, mode);
 }
 

@@ -2,7 +2,6 @@
 """Build Linux release packages without changing the installed system."""
 
 import argparse
-import datetime
 import hashlib
 import json
 import os
@@ -13,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-from linux_licenses import collect_licenses
+from linux_licenses import collect_licenses, verified_search_libraries
 
 
 def run(arguments, **kwargs):
@@ -63,11 +62,24 @@ def startup_check(binary, stage):
     run([binary, "--check-startup"], cwd=stage, env=environment, timeout=60)
 
 
-def build_appimage(repository, build, stage, cache, config, info):
+def preserve_search_libraries(appdir, config):
+    # linuxdeploy scans these private libraries for dependencies and rewrites their RPATH.
+    # Preserve the verified binaries for the final AppDir and its license manifest.
+    originals = {}
+    for name in verified_search_libraries(appdir, config):
+        library = appdir / name
+        original = appdir.parent / library.name
+        shutil.copy2(library, original)
+        originals[library] = original
+    return originals
+
+
+def build_appimage(repository, build, stage, cache, config):
     tools_manifest = json.loads((repository / "packaging/appimage_tools.json").read_text())
     tools = {name: download_tool(cache, name, entry) for name, entry in tools_manifest.items()}
     appdir = stage / "AppDir"
     run(["cmake", "--install", build, "--config", "Release", "--prefix", appdir / "usr"])
+    search_libraries = preserve_search_libraries(appdir, config)
     qmake = config["qmake"]
     plugins = Path(capture([qmake, "-query", "QT_INSTALL_PLUGINS"]))
     environment = os.environ.copy()
@@ -91,15 +103,20 @@ def build_appimage(repository, build, stage, cache, config, info):
             shutil.copytree(plugins / name, appdir / "usr/plugins" / name, dirs_exist_ok=True)
     run([tools["linuxdeploy-x86_64.AppImage"], "--appdir", appdir,
          "--deploy-deps-only", appdir / "usr/plugins"], env=environment)
+    for library, original in search_libraries.items():
+        if library.is_symlink() or not library.resolve().is_relative_to(appdir.resolve()):
+            raise RuntimeError(f"Unexpected library path after deployment: {library}")
+        original.replace(library)
     # A Qt plugin may wrap AppRun; preserve the environment before any changes.
     shutil.copyfile(repository / "packaging/AppRun", appdir / "AppRun")
     # The directory inside squashfs is read-only; the profile lives next to the AppImage.
     (appdir / "usr/bin/portable.flag").touch()
     (appdir / "AppRun").chmod(0o755)
-    info["dependencies"] = collect_licenses(appdir, config, cache, repository)
+    collect_licenses(appdir, config, cache, repository)
     shutil.copyfile(repository / "packaging/appimage_runtime_license.txt",
                     appdir / "usr/share/Fora.Deck/licenses/AppImage-runtime-MIT.txt")
-    (appdir / "usr/share/Fora.Deck/build-info.json").write_text(json.dumps(info, indent=2) + "\n")
+    if (appdir / "usr/share/Fora.Deck/build-info.json").exists():
+        raise RuntimeError("Unexpected build-info.json in AppImage staging")
     image = stage / f"Fora.Deck-{config['version']}-linux-x86_64.AppImage"
     run([tools["appimagetool-x86_64.AppImage"], "--no-appstream", "--runtime-file",
          tools["runtime-x86_64"], "--mksquashfs-opt", "-processors", "--mksquashfs-opt", "2",
@@ -112,7 +129,7 @@ def build_appimage(repository, build, stage, cache, config, info):
     return image
 
 
-def build_deb(build, stage):
+def build_deb(build, stage, config):
     packages = stage / "deb"
     packages.mkdir()
     run(["cpack", "--config", build / "CPackConfig.cmake", "-G", "DEB", "-B", packages], cwd=build)
@@ -120,9 +137,12 @@ def build_deb(build, stage):
     if len(results) != 1:
         raise RuntimeError("CPack must produce exactly one DEB")
     package = results[0]
+    if package.name != f"foradeck_{config['debian_version']}_amd64.deb":
+        raise RuntimeError(f"Unexpected DEB filename: {package.name}")
     run(["dpkg-deb", "--info", package])
     extracted = stage / "deb-extracted"
     run(["dpkg-deb", "--extract", package, extracted])
+    verified_search_libraries(extracted, config)
     if list(extracted.rglob("portable.flag")):
         raise RuntimeError("The installed DEB must not enable portable mode")
     run(["desktop-file-validate", extracted / "usr/share/applications/io.github.ForaSource.ForaDeck.desktop"])
@@ -159,28 +179,27 @@ def main():
         raise RuntimeError(f"Output already exists; choose another --output-path: {output}")
     cache.mkdir(parents=True, exist_ok=True)
     run(["cmake", "--build", build, "--config", "Release", "--parallel", "4"])
-    info = {"version": config["version"], "debian_version": config["debian_version"],
-            "system": "Linux", "architecture": "x86_64", "configuration": "Release",
-            "qt_version": config["qt_version"], "compiler": config["compiler_id"],
-            "compiler_version": config["compiler_version"], "format": options.format,
-            "source_commit": capture(["git", "-C", repository, "rev-parse", "HEAD"]),
-            "source_dirty": bool(capture(["git", "-C", repository, "status", "--porcelain"])),
-            "built_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat()}
     # /tmp preserves Unix permissions and symlinks, including when running from WSL on NTFS.
     stage = Path(tempfile.mkdtemp(prefix="foradeck-package-", dir="/tmp"))
     try:
         packages = []
         if options.format in ("all", "deb"):
-            packages.append(build_deb(build, stage))
+            packages.append(build_deb(build, stage, config))
         if options.format in ("all", "appimage"):
-            packages.append(build_appimage(repository, build, stage, cache, config, info))
+            packages.append(build_appimage(repository, build, stage, cache, config))
         output.mkdir(parents=True, exist_ok=False)
         for package in packages:
             shutil.copy2(package, output / package.name)
-        (output / "build-info.json").write_text(json.dumps(info, indent=2) + "\n")
         (output / "SHA256SUMS.txt").write_text("".join(f"{sha256(output / p.name)}  {p.name}\n" for p in packages))
         print(f"Packages verified: {output}")
     except BaseException:
+        # CPack -B writes its diagnostics under the temporary stage, outside the CI workspace.
+        for log in (stage / "deb").glob("_CPack_Packages/*/DEB/PreinstallOutput.log"):
+            if log.is_file() and not log.is_symlink() and log.resolve().is_relative_to(stage):
+                try:
+                    shutil.copyfile(log, build / "PreinstallOutput.log")
+                except OSError as error:
+                    print(f"Could not preserve CPack log: {error}", file=sys.stderr)
         print(f"Packaging failed; staging preserved for diagnostics: {stage}", file=sys.stderr)
         raise
     else:

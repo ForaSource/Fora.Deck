@@ -3,9 +3,11 @@
 #include <tlhelp32.h>
 
 #include <dwmapi.h>
+#include <io.h>
 #include <memory>
 #include <QApplication>
 #include <QBuffer>
+#include <QCryptographicHash>
 #include <QDataStream>
 #include <QDesktopServices>
 #include <QDialog>
@@ -130,8 +132,14 @@ void desktop_platform::activate_overlay(QWidget *const window) {
     window->activateWindow();
 }
 
+bool desktop_platform::window_activation_supported() {
+    return true;
+}
+
 bool WindowManager::activate_window(const app_record &record) {
-    window_search search{QDir::toNativeSeparators(record.path), nullptr};
+    window_search search{QDir::toNativeSeparators(Application::process_path(record)), nullptr};
+    if (search.path.isEmpty())
+        return false;
     EnumWindows(find_window, reinterpret_cast<LPARAM>(&search));
     if (!search.window) {
         return false;
@@ -156,6 +164,19 @@ void desktop_platform::open_folder(const QString &path) {
     if (result <= 32)
         throw std::runtime_error(
             QCoreApplication::translate("Fora.Deck", "Could not open the application folder.").toStdString());
+}
+
+bool desktop_platform::reveal_file(const QString &path) {
+    const foradeck::ComScope com;
+    const auto target = QDir::toNativeSeparators(path).toStdWString();
+    if (auto *item = ILCreateFromPathW(target.c_str())) {
+        const auto release = qScopeGuard([&] { ILFree(item); });
+        if (SUCCEEDED(SHOpenFolderAndSelectItems(item, 0, nullptr, 0)))
+            return true;
+    }
+    const auto folder = QDir::toNativeSeparators(QFileInfo(path).absolutePath()).toStdWString();
+    return reinterpret_cast<INT_PTR>(
+               ShellExecuteW(nullptr, L"explore", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
 }
 
 bool desktop_platform::open_url(const QUrl &url) {
@@ -231,6 +252,124 @@ bool desktop_platform::installed_for_updates() {
     const auto current_path = QFileInfo(QCoreApplication::applicationDirPath()).canonicalFilePath();
     return !installed_path.isEmpty() && !current_path.isEmpty() &&
            installed_path.compare(current_path, Qt::CaseInsensitive) == 0;
+}
+
+namespace {
+using update_handle = std::unique_ptr<void, decltype(&CloseHandle)>;
+
+update_handle open_update_path(const QString &path, DWORD access, DWORD sharing, bool directory) {
+    const auto flags = FILE_FLAG_OPEN_REPARSE_POINT | (directory ? FILE_FLAG_BACKUP_SEMANTICS : 0);
+    auto handle = CreateFileW(QDir::toNativeSeparators(path).toStdWString().c_str(), access, sharing, nullptr,
+                              OPEN_EXISTING, flags, nullptr);
+    update_handle result(handle == INVALID_HANDLE_VALUE ? nullptr : handle, CloseHandle);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (result &&
+        (!GetFileInformationByHandle(result.get(), &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+         bool(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != directory)) {
+        result.reset();
+        SetLastError(ERROR_INVALID_DATA);
+    }
+    return result;
+}
+
+QByteArray update_object(HANDLE handle, bool directory) {
+    FILE_ID_INFO id{};
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandleEx(handle, FileIdInfo, &id, sizeof(id)) ||
+        !GetFileInformationByHandle(handle, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        bool(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != directory ||
+        (!info.nFileIndexLow && !info.nFileIndexHigh) || (!directory && info.nNumberOfLinks != 1))
+        return {};
+    return QByteArray(reinterpret_cast<const char *>(&id), sizeof(id)) +
+           QByteArray(reinterpret_cast<const char *>(&info.ftCreationTime), sizeof(FILETIME));
+}
+
+QByteArray update_identity(HANDLE folder, HANDLE file) {
+    const auto parent = update_object(folder, true);
+    const auto child = update_object(file, false);
+    if (parent.isEmpty() || child.isEmpty())
+        return {};
+    // Keep the original combined stamp first. The second stamp lets a later run verify an empty folder.
+    return QCryptographicHash::hash(parent + child, QCryptographicHash::Sha256) +
+           QCryptographicHash::hash(parent, QCryptographicHash::Sha256);
+}
+}
+
+QByteArray desktop_platform::update_installer_identity(QFile &installer) {
+    const auto folder = open_update_path(QFileInfo(installer).absolutePath(), FILE_READ_ATTRIBUTES,
+                                         FILE_SHARE_READ | FILE_SHARE_WRITE, true);
+    if (!folder || installer.handle() < 0)
+        return {};
+    return update_identity(folder.get(), reinterpret_cast<HANDLE>(_get_osfhandle(installer.handle())));
+}
+
+bool desktop_platform::remove_update_installer(const QString &path, const QByteArray &identity,
+                                               const QByteArray &digest) {
+    const auto parts = path.split('/');
+    const auto folder_info = QFileInfo(path).dir();
+    if ((identity.size() != 32 && identity.size() != 64) || digest.size() != 32 || parts.size() < 3 ||
+        parts.front().size() != 2 || !parts.front().endsWith(':') || parts.back() != "Fora.Deck-setup.exe" ||
+        !folder_info.dirName().startsWith("foradeck-update-") ||
+        QFileInfo(folder_info.absolutePath()).absolutePath().compare(QDir::tempPath(), Qt::CaseInsensitive))
+        return false;
+    auto current = parts.front() + '/';
+    if (GetDriveTypeW(QDir::toNativeSeparators(current).toStdWString().c_str()) != DRIVE_FIXED)
+        return false;
+    // Pin each ancestor against renames. Never follow a junction, even if it points to the original folder.
+    std::vector<update_handle> parents;
+    for (qsizetype i = 1; i < parts.size() - 1; ++i) {
+        const auto &part = parts[i];
+        if (part.isEmpty() || part == "." || part == ".." || part.contains(':') || part.contains('\\'))
+            return false;
+        current += part;
+        const bool last = i == parts.size() - 2;
+        auto parent = open_update_path(current, FILE_READ_ATTRIBUTES | (last ? DELETE : 0),
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE, true);
+        if (!parent)
+            return GetLastError() == ERROR_PATH_NOT_FOUND || GetLastError() == ERROR_FILE_NOT_FOUND;
+        parents.push_back(std::move(parent));
+        current += '/';
+    }
+    const auto folder = parents.back().get();
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    const auto remove_folder = [&] {
+        // Windows only accepts a directory disposition when the directory is empty.
+        return SetFileInformationByHandle(folder, FileDispositionInfo, &disposition, sizeof(disposition)) != FALSE;
+    };
+    auto file = open_update_path(path, GENERIC_READ | DELETE, 0, false);
+    if (!file) {
+        if (GetLastError() != ERROR_FILE_NOT_FOUND)
+            return false;
+        if (identity.size() == 32)
+            return true; // An old receipt alone cannot establish ownership of an empty directory.
+        const auto parent = update_object(folder, true);
+        return !parent.isEmpty() && QCryptographicHash::hash(parent, QCryptographicHash::Sha256) == identity.last(32) &&
+               remove_folder();
+    }
+    const auto matches = [&] { return update_identity(folder, file.get()).left(identity.size()) == identity; };
+    LARGE_INTEGER size{};
+    if (!matches() || !GetFileSizeEx(file.get(), &size) || size.QuadPart <= 0 || size.QuadPart > 512LL * 1024 * 1024)
+        return false;
+    {
+        QDirIterator entries(current, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+        if (!entries.hasNext() || entries.next() != path || entries.hasNext())
+            return false;
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    QByteArray chunk(64 * 1024, Qt::Uninitialized);
+    DWORD read = 0;
+    do {
+        if (!ReadFile(file.get(), chunk.data(), static_cast<DWORD>(chunk.size()), &read, nullptr))
+            return false;
+        hash.addData(QByteArrayView(chunk).first(read));
+    } while (read);
+    if (hash.result() != digest || !matches())
+        return false;
+    // A mapped or locked installer must stay in the queue. Delete only via the very handles we checked.
+    if (!SetFileInformationByHandle(file.get(), FileDispositionInfo, &disposition, sizeof(disposition)))
+        return false;
+    file.reset();
+    return remove_folder();
 }
 
 bool desktop_platform::start_update_installer(const QString &path, QString &error) {
@@ -387,6 +526,11 @@ bool desktop_platform::translucent_windows_supported() {
     return true;
 }
 
+bool desktop_platform::idle_for_indexing() {
+    LASTINPUTINFO input{sizeof(LASTINPUTINFO), 0};
+    return GetLastInputInfo(&input) && GetTickCount() - input.dwTime >= 5UL * 60 * 1000;
+}
+
 bool desktop_platform::animations_enabled() {
     if (qApp->property("foradeck_disable_animations").toBool())
         return false;
@@ -418,6 +562,7 @@ GlobalHotkey::~GlobalHotkey() {
 }
 
 bool GlobalHotkey::set_sequence(const QKeySequence &value, QString &error) {
+    refused_sequence = {};
     if (sequence == value) {
         return true;
     }
@@ -470,11 +615,13 @@ bool GlobalHotkey::set_sequence(const QKeySequence &value, QString &error) {
         error = QCoreApplication::translate("Fora.Deck", "Restart Fora.Deck before changing the shortcut again.");
         return false;
     }
-    const auto new_id = next_id++;
-    if (!RegisterHotKey(nullptr, new_id, flags, virtual_key)) {
+    if (!RegisterHotKey(nullptr, next_id, flags, virtual_key)) {
+        refused_sequence = value;
         error = QCoreApplication::translate("Fora.Deck", "The shortcut is in use by Windows or another application.");
         return false;
     }
+    // Never reuse a successful ID: a previous WM_HOTKEY can still be queued after unregistration.
+    const auto new_id = next_id++;
     if (current_id) {
         UnregisterHotKey(nullptr, current_id);
     }
@@ -496,7 +643,12 @@ bool GlobalHotkey::nativeEventFilter(const QByteArray &, void *const message, qi
 }
 
 qint64 desktop_platform::launch_application(const app_record &record, const launch_mode mode) {
-    if (mode == launch_mode::activate && WindowManager::activate_window(record))
-        return 0;
+    if (mode == launch_mode::activate || mode == launch_mode::activate_only) {
+        if (WindowManager::activate_window(record))
+            return 0;
+        if (mode == launch_mode::activate_only)
+            throw std::runtime_error(
+                QCoreApplication::translate("Workspaces", "The existing window could not be activated.").toStdString());
+    }
     return Application::launch_application(record, mode);
 }

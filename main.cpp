@@ -6,8 +6,10 @@
 #include <QLocalServer>
 #include <QLockFile>
 #include <QMessageBox>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <string_view>
 #include <utility>
 
 #include "Database.h"
@@ -17,12 +19,29 @@
 #include "desktop/MainWindow.h"
 #include "desktop/PlatformIntegration.h"
 #include "desktop/PluginRunner.h"
+#include "desktop/workspace_automation.h"
 #include "src/ApplicationPaths.h"
 #include "src/LaunchArguments.h"
 #include "src/PathHelpers.h"
+#include "src/PluginMcp.h"
 #include "src/ProfileBackup.h"
 
 int main(int argc, char *argv[]) {
+    // Handle stdio before Qt parses desktop flags, opens a profile or contacts a running instance.
+    for (int i = 1; i < argc; ++i) {
+        if (std::string_view(argv[i]) == "--mcp") {
+            QString connection;
+            if (argc == 4 && i == 1 && std::string_view(argv[2]) == "--connect") {
+                connection = QString::fromLatin1(argv[3]);
+                if (!QRegularExpression(R"(\A[0-9a-f]{32}\z)").match(connection).hasMatch())
+                    return 2;
+            } else if (argc != 2)
+                return 2;
+            QCoreApplication server(argc, argv);
+            server.setApplicationVersion(FORADECK_VERSION);
+            return foradeck::run_plugin_mcp(connection);
+        }
+    }
     const QDeadlineTimer theme_deadline(2000, Qt::PreciseTimer);
 #ifdef Q_OS_LINUX
     // Capture before Qt can consume the startup token while creating native windows.
@@ -252,6 +271,9 @@ int main(int argc, char *argv[]) {
                                    [handle_invocation, request = std::move(request)] { handle_invocation(request); });
             });
         window.start(activation_token, theme_deadline);
+        if (!check_startup && arguments.contains("--background") && !arguments.contains("--wait-for-profile") &&
+            !service.safe_mode() && invocation->value("command") == "show")
+            schedule_login_workspace(service);
         if (invocation->value("command") == "launch" || invocation->value("command") == "scenario")
             handle_invocation(*invocation);
         return application.exec();

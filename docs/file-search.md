@@ -1,0 +1,89 @@
+# Find a new file
+
+## Choose where to search
+
+File search starts off. Choose **Connect a folder** to [search screenshots](attachments.md#find-and-attach-a-screenshot).
+To manage multiple folders, go to **Settings → File search**, select **Selected folders only**,
+add folders under **Folders to search recursively** and save.
+This mode searches the chosen folders and the folders approved under **Smart search**.
+It does not add other drives, Desktop, Documents or Downloads automatically. Exclusions
+apply to the whole subtree. An individually saved file outside this selection stays in
+**My files**.
+
+The name can appear before its text is ready. To search words inside a screenshot,
+enable OCR in **Smart search** and check the available languages. OCR uses the available
+system engine or Tesseract. It works without the visual search model. If analysis is paused
+or a language is unavailable, try the name, extension or date.
+
+## Open recent files
+
+Open [quick search](usage.md#quick-search-and-keyboard-shortcuts) with the input empty.
+Recent files include available files saved, changed or first noticed during live updates
+and files opened through Fora.Deck. The initial scan uses each file's modification time
+so importing a large old folder does not move it all to the front. Files discovered in
+hidden subfolders are omitted unless you saved the file individually or chose its folder
+as a search root.
+
+- **Hide folders from recent files** in **Settings → File search** keeps those folders and
+  their descendants out of the empty search, including individually saved files. This
+  includes the resolved target of a folder link when available. An explicit search can
+  still find the files.
+  Use **Excluded folders and files** to leave them out of the index instead.
+- **Clear recent items** hides items up to the time you press the button. A later change or
+  opening can bring an item back. This keeps the original files, saved links, index and
+  usage counters intact.
+
+## Combine a date and a file type
+
+| Query | Meaning |
+| --- | --- |
+| `PDF вчера` or `PDF yesterday` | PDF files modified on the previous calendar day |
+| `скриншоты за 20 минут` | Images modified in the last 20 minutes. The image type alone cannot distinguish screenshots from photographs. |
+| `added in the last 20 minutes` | Files first added to the index during that interval |
+| `открытые на прошлой неделе txt` | Text files last opened through Fora.Deck in the previous Monday to Sunday week |
+| `invoice .pdf in October` or `счёт .pdf за октябрь` | Matching PDFs modified in the most recent October, including the current one |
+| `*.pdf за октябрь 2024 года` | PDFs modified in October 2024 |
+| `TXT yesterday "Order #452" #work` | Text files tagged `work`, modified yesterday and containing the exact phrase `Order #452` |
+
+Dates use local calendar boundaries. Without a qualifier, the date applies to the
+modification time reported by the filesystem. Use **added** or **добавленные** for first
+indexing, and **opened** or **открытые** for the last known opening. A file can be copied
+with its original modification date. A background scan never counts as opening a file.
+The opening filter uses the latest recorded opening, without tracking a complete log or
+openings from other apps. In quoted document text, date words and characters such as `#`, `*` and `?`
+are literal. A filename mask such as `PDF report-??.txt` keeps its full pattern when you add a date.
+
+## How updates work
+
+Fora.Deck watches the selected folders and their subfolders. **Basic** also watches the
+standard Desktop, Documents and Downloads folders. Whole drives retain their scheduled
+scans. A write to a watched file triggers a background check of that file. Creating, removing
+or renaming an entry also checks the affected folder. The watcher skips temporary download
+names and checks for stable file metadata over at least 450 ms before accepting a change.
+A writer can pause longer than that, so a later write triggers another check. If a file
+cannot be opened, the watcher retries with increasing delays. An unavailable folder or a
+missing drive is insufficient evidence of deletion. Pausing content analysis still allows
+names to update. New contents wait until analysis can resume.
+
+Automatic content analysis waits for the watcher to confirm a new revision, even if a
+change to another file starts an indexing pass in the meantime. A single manual pass
+reads the version currently on disk. If a file is still being written, run another
+manual pass when the save finishes.
+
+The selection applies to the folder path on its approved volume. Moving a folder outside the
+selection stops updates from that location. If another ordinary folder takes its place on the
+same volume, Fora.Deck checks the replacement and its subfolders under the same exclusions.
+Links and Windows reparse points cannot redirect the watch. A move of the selected folder itself
+can be silent, so Fora.Deck checks the identity of each watched root about every two seconds,
+less often on slow storage. This check reads folder metadata without watching the parent folder.
+
+The operating system can merge events or limit the number of watches. Fora.Deck registers
+up to 4,096 directories and 4,096 individual files, prioritizing arriving files. It also
+checks watched trees at startup and normally once a minute, backing off to five minutes
+on slow storage. Use **Refresh file index** to request a full scan. A recent rename, a
+busy disk or a temporarily locked file can delay the result.
+
+For developer checks, run `file_manager_test`, `core_test`, `content_search_test` and
+`content_formats_test` with [CTest](testing.md#existing-automated-checks). Set
+`FORADECK_TEST_LARGE_WATCH=1` for the larger watch fixture and `FORADECK_TEST_OCR=1`
+for the OCR integration check on a machine with the required language.

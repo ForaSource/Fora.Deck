@@ -33,7 +33,7 @@ private:
     }
 
 public:
-    enum class launch_mode { launch, activate, new_instance, elevated };
+    enum class launch_mode { launch, activate, new_instance, elevated, activate_only };
     static QString target_kind(const app_record &record);
     static bool file_target(const app_record &record);
     static QString process_path(const app_record &record);
@@ -60,7 +60,12 @@ public:
                                                  const workspace_browser_set &set);
     static QVector<launch_profile> launch_profiles(const app_record &record);
     static app_record with_launch_profile(const app_record &record, const QString &profile);
+    static app_record with_arguments(const app_record &record, const QStringList &arguments);
 #ifdef Q_OS_WIN
+    using package_lookup = std::function<std::optional<QStringList>(const QString &family)>;
+    static QVector<path_relocation> windows_updates(const QVector<app_record> &applications,
+                                                    const QVector<app_record> &discovered, QSet<qint64> &pending,
+                                                    const package_lookup &lookup = {});
     static bool windows_aumid_available(const QString &aumid);
     static QStringList windows_steam_roots();
     static bool is_windows_launch_file(const QFileInfo &info);
@@ -73,10 +78,15 @@ public:
     static QVector<app_record> discover_steam(const QStringList &roots, QVector<discovery_issue> &issues,
                                               const std::atomic_bool &cancelled,
                                               const std::function<void(const discovery_progress &)> &progress = {});
+    static bool resolve_steam_application(app_record &record, const QStringList &roots = {});
+    static QString current_steam_manifest(const app_record &record);
     static qint64 launch_application(const app_record &record, launch_mode mode);
 #ifdef Q_OS_LINUX
+    // Only identities that can be observed without collecting process arguments.
+    static QString observation_path(const app_record &record);
     // Return the default working directory only when launching through Exec.
     static QString validate_desktop_launch(const app_record &record);
+    static QByteArray desktop_digest(const QString &path);
 #endif
     static QString new_instance_error(const app_record &record);
     static bool is_application_file_candidate(const QFileInfo &info);

@@ -3,7 +3,11 @@
 
 #include <memory>
 #include <QColor>
+#include <QIcon>
+#include <QImage>
+#include <QJsonArray>
 #include <QJsonObject>
+#include <QMap>
 #include <QObject>
 #include <QStringList>
 
@@ -30,10 +34,19 @@ public:
         QLayoutItem *item;
     };
 
+    struct Page {
+        QString plugin;
+        QString id;
+        QString title;
+        quint64 revision;
+        QIcon icon;
+    };
+
     explicit PluginPresentation(QObject *parent = nullptr);
     ~PluginPresentation() override;
 
-    QJsonObject publish(const QString &plugin, const QString &method, const QJsonObject &params);
+    QJsonObject publish(const QString &plugin, const QString &method, const QJsonObject &params,
+                        const QImage &package_icon = {});
     void remove(const QString &plugin);
     QStringList themes() const;
     QStringList regions() const;
@@ -45,8 +58,15 @@ public:
     QPalette popup_palette(const QPalette &fallback) const;
     QColor favorite_color() const;
     QJsonObject image_theme() const;
+    bool accepts_background(const QString &plugin) const;
+    void set_background_image(const QString &plugin, const QImage &image);
+    bool has_background(const QString &region) const;
+    void paint_background(QWidget &target, const QString &region) const;
     static QJsonObject widget_palette(const QWidget &widget);
-    QWidget *create_panel(const QString &plugin, QWidget *parent) const;
+    static bool protected_subtree(const QWidget *widget);
+    static void refresh_accent_icons(QWidget *root);
+    QMap<QString, Page> pages() const;
+    QWidget *create_panel(const QString &plugin, QWidget *parent, const QString &page = {}) const;
 
     // The host chooses each root, box layout and movable item. A null box uses the root layout.
     void apply_region(const QString &region, QWidget *widget, const QList<RegionSlot> &items = {},
@@ -54,6 +74,9 @@ public:
 
 signals:
     void changed();
+    void pages_changed();
+    void panel_updated(quint64 revision, const QJsonArray &elements);
+    void background_changed();
     void interaction(const QString &plugin, const QJsonObject &data) const;
 };
 

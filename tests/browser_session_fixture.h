@@ -25,7 +25,8 @@ inline QByteArray firefox_session_fixture(const QByteArray &json) {
 }
 
 inline QByteArray chromium_session_fixture(const QByteArray &first_url = "https://example.org/first",
-                                           const qint64 last_active = 0) {
+                                           const qint64 last_active = 0, const int window = 1,
+                                           const bool colliding_positions = false) {
     QByteArray bytes = QByteArray::fromHex("534e535303000000");
     const auto append_int = [](QByteArray &target, const quint32 value) {
         char encoded[4];
@@ -60,17 +61,26 @@ inline QByteArray chromium_session_fixture(const QByteArray &first_url = "https:
         command(6, payload + pickle);
     };
 
-    indices(9, 1, 0);
-    indices(0, 1, 20);
-    indices(0, 1, 10);
-    indices(0, 1, 30);
+    indices(9, window, 0);
+    indices(0, window, 20);
+    indices(0, window, 10);
+    indices(0, window, 30);
     indices(2, 20, 0);
-    indices(2, 10, 1);
+    indices(2, 10, colliding_positions ? 0 : 1);
     indices(2, 30, 2);
     indices(7, 20, 0);
     indices(7, 10, 1);
     indices(7, 30, 0);
-    indices(8, 1, 1);
+    indices(8, window, 1);
+    if (colliding_positions) {
+        indices(0, window, 40);
+        indices(2, 40, 1);
+        indices(7, 40, 0);
+        navigation(40, 0, "file:///local");
+        QByteArray active;
+        append_int(active, window);
+        command(20, active);
+    }
     navigation(20, 0, first_url);
     navigation(10, 0, "https://example.org/old");
     navigation(10, 1, "https://example.org/second");
@@ -130,7 +140,14 @@ inline QByteArray chromium_window_fixture(const int window, const int first_tab,
     return bytes;
 }
 
-inline bool write_chromium_favicon_fixture(const QString &path, const QByteArray &png) {
+inline QByteArray chromium_many_windows_fixture(const int count) {
+    auto bytes = chromium_session_fixture("https://example.org/first", 0, count, true);
+    for (int id = 1; id < count; ++id)
+        bytes += chromium_window_fixture(id, 100 + id, {"https://example.org/first"}).mid(8);
+    return bytes;
+}
+
+inline bool write_chromium_favicon_fixture(const QString &path, const QByteArray &png, const int pages = 0) {
     sqlite3 *raw = nullptr;
     const auto status =
         sqlite3_open_v2(path.toUtf8().constData(), &raw, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr);
@@ -141,7 +158,14 @@ inline bool write_chromium_favicon_fixture(const QString &path, const QByteArray
         db.get(), "CREATE TABLE icon_mapping(page_url TEXT, icon_id INTEGER);"
                   "CREATE TABLE favicon_bitmaps(icon_id INTEGER, image_data BLOB, width INTEGER, last_updated INTEGER);"
                   "INSERT INTO icon_mapping VALUES('https://example.org/second',1);");
-    const auto insert = "INSERT INTO favicon_bitmaps VALUES(1,X'" + png.toHex() + "',16,1);";
-    foradeck::sqlite_execute(db.get(), insert.constData());
+    foradeck::SqliteStatement page(db.get(), "INSERT INTO icon_mapping VALUES(?,1);");
+    for (int i = 0; i < pages; ++i) {
+        page.bind(1, QString("https://example.org/%1").arg(i));
+        page.next();
+        page.reset();
+    }
+    foradeck::SqliteStatement insert(db.get(), "INSERT INTO favicon_bitmaps VALUES(1,?,16,1);");
+    insert.bind_blob(1, png);
+    insert.next();
     return true;
 }

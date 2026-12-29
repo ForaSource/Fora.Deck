@@ -8,37 +8,54 @@ that every screen has passed visual acceptance on every desktop environment.
 ## Layout and hierarchy
 
 The full library places navigation and tags on the left, search above the main
-list or compact cards, and details for the selected application on the right. Both views share the same
-model, filtering, sorting and selection. Related rows share
-a surface; spacing and thin dividers separate groups. Primary launch actions use
+list or compact cards, and details for the selected application on the right. On small screens with
+large text, the navigation button switches between the sidebar and the current page. The saved
+pane widths apply again when both fit. The list and card views share the same model,
+filtering, sorting and selection. Cards divide the available width into equal columns
+and leave room for the scrollbar. A subtle edge separates adjacent cards. The accent
+marker stays short even on tall cards. Related rows share a surface. Spacing and thin
+dividers separate groups. Primary launch actions use
 coral and placement for emphasis. In the inspector, launch precedes tags and technical details;
 browser launch-profile controls stay next to it. Removal is separated from the other actions.
 The search toolbar keeps the add command next to search. Discovery is in the library actions menu.
 The current workspace determines whether the command opens the application editor or the My files form.
-Launch count and last launch time share one row in the inspector. The full selectable launch target
+Opens via Fora.Deck and the last opening share one row in the inspector. The full selectable launch target
 sits above quick actions with their configured shortcuts. Local paths emphasize the final component.
 Status color belongs to a small indicator or
 message, with text describing the state.
 
 When file search is enabled and selected, the main Files workspace replaces the application
 list with a file-only workspace that fills the available height. Files reuse the application row/card delegate,
-header spacing, tag chips and selection treatment. A count, sorting and list/cards controls sit above the results;
-keyboard hints and file actions sit below. The last column identifies the containing folder.
+header spacing, tag chips and selection treatment. The count, sort order, view switch and file menu
+sit above the results. Actions for the selection appear below. When space permits, the list also
+shows tags, the date each file was added and the containing folder. The filename includes the extension.
 The details pane keeps its width when switching between applications and files, preserving the search layout.
 Selected files show their type, size, modification date, tags, path and default opening application, with a small
 application icon when available. The same inspector covers saved files; **Details** opens it in a dialog on narrow windows.
-An empty selection shows a prompt.
-Favorites and sidebar tags apply to the selected result type; running applications, scenarios and saved files
-remain separate sections. An empty file query shows ranked indexed files. File metadata remains separate from
+An empty selection collapses the inspector. On narrow windows file actions stay near the results.
+The first line of a text match gives the highlighted context and its location when space allows.
+The secondary line preserves the file extension, parent folder and any location that did not fit above.
+**F3** opens a preview and returns focus to the same search.
+Favorites and sidebar tags apply to the selected result type. An empty file query shows ranked indexed files. File metadata remains separate from
 application metadata and from the saved-file collection.
-Both search surfaces show the shared **Applications / Files** segments only while indexing mode is Basic or Full.
-The segments select applications or files exclusively. Each surface moves a single selection background
-between the segments over 160 ms while keyboard focus has a separate outline. Indexing mode belongs to Settings.
+When indexing is on, both windows offer **Applications** and **Files**. Quick search also offers
+**All** to show immediate application matches followed by file results. With no query it shows recent items.
+The selected segment moves over 160 ms while keyboard focus has a separate outline.
+A clean profile offers a one-folder setup with separate opt-ins for recognizing screenshots and reading documents.
 Changing result type fades between snapshots with a small directional slide over 220 ms. Rapid reversals capture
 the displayed frame; resizing cancels the transition. Disabled interface or system animations switch immediately.
 
-Navigation groups library, favorites and running applications above scenarios and saved files;
-tags have their own searchable group. Settings and help sit at the bottom.
+The built-in sidebar links are **Overview**, **Library** (the default), **Running**, **My files**,
+**Workspaces** and **Plugins**. Overview shows used and free space in a ring for each drive.
+Up to five recent previews switch from a single row of cards to a vertical list when space is tight.
+**My files** keeps the **Saved**, **Smart folders**, **Drives** and **Backup and restore** tabs above a centered content column.
+**Backup and restore** starts with a choice of tasks. Each task shows the folders and options it needs.
+**All tasks** returns to the list. **Folder protection** is separate from one-time checks.
+Direct links select the matching tab. **Workspaces** opens the saved workspace list directly.
+The library menu offers **Favorites only** independently of the favorites-first sorting shortcut.
+Tag search appears once there are tags. Settings and help sit at the bottom.
+**Running** keeps the system charts above the list. Its search field filters the active view.
+The application list shares the library row design and inspector. **All processes** shows window controls.
 Sidebar tag icons use a per-tag color and the selected text color on highlighted rows.
 The library header has a favorites-first shortcut, the sort menu and a library actions menu containing the view choices.
 Removal appears in the inspector, application menu and bulk footer instead of the permanent header.
@@ -59,11 +76,12 @@ Alt+1–Alt+9 / Alt+0 hints for the first ten actionable results. File/path and 
 use the shared search presentation. In application mode, an empty query can show favorite or previously
 launched applications; file mode prompts for a filename. Opening the library carries the query into the full window.
 
-Settings, editors, scenario views, menus and onboarding should use the same
-typography, icons and control styles as the library. Their headings and spacing
-provide hierarchy without introducing large decorative cards. Scenario state
-belongs next to the step it describes; confirmations and detailed reports use
-dialogs.
+Settings, editors, workspaces, menus and onboarding share the library's
+typography, icons and control styles. Tabs pair accent text with a tinted background
+for the current page. A separate outline shows keyboard focus. Disabled commands
+use muted text in menus as well as on buttons. Headings and spacing
+provide hierarchy without introducing large decorative cards. The workspace run report shows
+the status of each resource. Confirmations use dialogs.
 
 Settings opens at 980 × 700 logical pixels before text scaling and screen limits, and remembers the last window size.
 The category list reserves space for the longest label and switches to icons with tooltips on narrow windows.
@@ -71,7 +89,8 @@ Fields can move below their labels and action rows wrap. Each section scrolls in
 stay visible. The Update section puts the installed version and update actions first. During a download, the
 transferred size, percentage and cancellation control appear above a thin progress bar.
 
-The empty library search field shows the configured focus shortcut when there is room.
+The empty library search field shortens its prompt to **Search** when space is tight.
+The configured focus shortcut appears in spare space without moving adjacent actions.
 The **Add** dialog, application editor and document draft share a drop surface that highlights local file drags.
 The application editor uses a turning chevron for its additional options, and the quick-search
 row-count slider keeps its value visible while dragging. A successful addition to favorites from

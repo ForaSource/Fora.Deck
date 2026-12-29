@@ -13,11 +13,11 @@ Run commands from the repository root after [configuring a Release build](buildi
 
 ## Versions and metadata
 
-[VERSION](../VERSION) is the single source of the full SemVer string: `major.minor.patch[-prerelease][+build]`. It is retained in the application, metadata and Windows/AppImage names. Windows numeric resources and Inno Setup use `major.minor.patch.0`, with each component at most 65535, plus a full product version string. Rebuilding after a version change reconfigures CMake.
+[VERSION](../VERSION) is the single source of the full SemVer string: `major.minor.patch[-prerelease][+build]`. It is retained in the application and Windows/AppImage names. Windows numeric resources and Inno Setup use `major.minor.patch.0`, with each component at most 65535, plus a full product version string. Rebuilding after a version change reconfigures CMake.
 
-DEB uses a SemVer-to-Debian conversion from [cmake/version.cmake](../cmake/version.cmake): prereleases sort before the final release and build metadata does not affect ordering. Use `debian_version` in `build-info.json` to find the exact DEB filename; it may differ from the SemVer string.
+DEB uses a SemVer-to-Debian conversion from [cmake/version.cmake](../cmake/version.cmake): prereleases sort before the final release and build metadata does not affect ordering. Use `debian_version` in the build directory’s `linux-packaging-config.json` to find the exact DEB filename; it may differ from the SemVer string.
 
-Public packages should come from the intended commit with a clean working tree and `source_dirty=false`. `build-info.json` records version, platform, architecture, Qt/compiler versions, configuration, source commit, dirty state and UTC packaging time. This records build inputs; it does not promise identical archive bytes between builds. Leave `FORADECK_NATIVE_CPU=OFF` for distributed binaries.
+Release jobs verify the source commit, clean working tree and CMake configuration before uploading packages. Leave `FORADECK_NATIVE_CPU=OFF` for distributed binaries.
 
 Default builds omit the browser extension and its native host. For a development build of this integration,
 configure with `-DFORADECK_ENABLE_BROWSER_EXTENSION=ON`.
@@ -42,7 +42,7 @@ pwsh -File ./packaging/package_project.ps1 -WhatIf
 
 The default Windows build directory is `cmake-build-release`; set `-WindowsBuildPath` to select another. `-Platform Windows` or `-Platform Linux` builds one platform. `-OutputRoot release/rebuild` chooses a different root without changing the version. `-ReleaseNotes path.md` includes supplied notes as `RELEASE_NOTES.md`.
 
-The result is `release/v<VERSION>/`, with `windows-mingw/` (or `windows-msvc/`), `linux-x86_64/` and one root `SHA256SUMS.txt`. This manifest replaces platform manifests and covers every output file, including build metadata and supplied notes, using relative `/` paths. From the release directory on Linux, verify it with `sha256sum --check SHA256SUMS.txt`.
+The result is `release/v<VERSION>/`, with `windows-mingw/` (or `windows-msvc/`), `linux-x86_64/` and one root `SHA256SUMS.txt`. This manifest replaces platform manifests and covers every output file, including supplied notes, using relative `/` paths. From the release directory on Linux, verify it with `sha256sum --check SHA256SUMS.txt`.
 
 Linux packaging builds the `linux-packaging` target in [Dockerfile](../Dockerfile) as `foradeck-linux-packaging:debian13`. The source mount `/src` is read-only, `/build` is fresh inside the container, and `/output` receives packages. Tools and Qt sources persist in volume `foradeck-linux-packaging-cache-debian13`. Docker readiness/image preparation precedes Windows packaging. Successful containers are removed; failed containers remain with `/build` and `/tmp` for `docker logs`/`docker cp`. After diagnosis, remove only that named container with `docker container rm <name>`.
 
@@ -67,7 +67,7 @@ The existing [Windows packager](../packaging/build_release.ps1) builds Release, 
   -OutputPath release/windows-installer
 ```
 
-Choose one command per output directory. The default is `release/v<VERSION>-<compiler>/`, containing `Fora.Deck-<VERSION>-windows-x64-<compiler>-portable.zip`, optional `*-setup.exe`, `build-info.json` and `SHA256SUMS.txt`. The release workflow builds Windows assets with **MinGW**, preserving the toolchain-specific installer selection used by existing clients. MSVC packaging remains supported locally.
+Choose one command per output directory. The default is `release/v<VERSION>-<compiler>/`, containing `Fora.Deck-<VERSION>-windows-x64-<compiler>-portable.zip`, optional `*-setup.exe` and `SHA256SUMS.txt`. The release workflow builds Windows assets with **MinGW**, preserving the toolchain-specific installer selection used by existing clients. MSVC packaging remains supported locally.
 
 Close Fora.Deck if it is running from the selected build directory, including its tray process, before packaging: Windows locks that executable. A copy running from a different directory does not block rebuilding. Configure/build/install output is saved to `<BuildPath>/packaging-release.log`; failed staging remains under `build/release-<id>`.
 
@@ -98,7 +98,7 @@ cmake --preset linux-release -DCMAKE_PREFIX_PATH=/usr
 python3 packaging/build_release.py
 ```
 
-The [Linux packager](../packaging/build_release.py) uses `cmake-build-linux-release` and writes `release/v<VERSION>-linux/` by default. Use `--build-path` and `--output-path` for custom directories, or `--format appimage` / `--format deb` for one format. It builds Release, verifies native x86_64 and portable CPU settings, validates the extracted DEB and AppImage startup, and writes packages, `build-info.json` and SHA256 sums. Staging uses Linux `/tmp` to preserve permissions and links, even with sources on a WSL Windows mount; failed staging remains for diagnosis.
+The [Linux packager](../packaging/build_release.py) uses `cmake-build-linux-release` and writes `release/v<VERSION>-linux/` by default. Use `--build-path` and `--output-path` for custom directories, or `--format appimage` / `--format deb` for one format. It builds Release, verifies native x86_64 and portable CPU settings, validates the extracted DEB and AppImage startup, and writes packages and SHA256 sums. Staging uses Linux `/tmp` to preserve permissions and links, even with sources on a WSL Windows mount; failed staging remains for diagnosis.
 
 The tool/source cache is `$XDG_CACHE_HOME/Fora.Deck/packaging`, falling back to `~/.cache/Fora.Deck/packaging`; `--cache-path` overrides it. Keep it on a Linux filesystem in WSL so tools can be marked executable.
 
@@ -146,20 +146,19 @@ It verifies the Start menu and desktop shortcut targets through upgrade and remo
 of an existing desktop shortcut when the upgrade's desktop icon task is unchecked.
 The installed app checks catalog readiness after migration and restart in a disposable profile. The job checks
 schema, SQLite integrity, application, scenario and workspace links, and profile preservation through uninstall.
-Draft assembly checks names, hashes, versions, architecture, Release, source SHA and `source_dirty=false`, including ZIP/AppImage embedded metadata and the actual DEB version.
+Windows checks that the installed executable matches the portable copy after installation and upgrade. Draft assembly checks package names, hashes, ZIP contents and DEB control fields.
 
-Only after both platforms pass does it create the tag and an **unpublished Draft**, containing seven assets:
+Only after both platforms pass does it create the tag and an **unpublished Draft**, containing five assets:
 
 - MinGW portable ZIP and setup EXE;
 - Linux AppImage and DEB;
-- `build-info-windows.json` and `build-info-linux.json`;
-- one `SHA256SUMS.txt` covering those six files.
+- one `SHA256SUMS.txt` covering those four packages.
 
 To prepare a release:
 
 1. Merge the intended version/source changes through the normal review process and obtain successful CI checks.
 2. In Actions → **Prepare Release Draft** → **Run workflow**, select **main**. Record the run and source SHA. The workflow does not change `VERSION`.
-3. After all jobs pass, inspect the Draft's tag/SHA, prerelease flag, notes and seven assets. Download the assets and verify `sha256sum --check SHA256SUMS.txt` from their directory (or compare `Get-FileHash` on Windows).
+3. After all jobs pass, inspect the Draft's tag/SHA, prerelease flag, notes and five assets. Download the assets and verify `sha256sum --check SHA256SUMS.txt` from their directory (or compare `Get-FileHash` on Windows).
 4. Complete the [manual distribution checks](testing.md), including clean Windows/Debian installation, profile preservation and update from an older MinGW installation. Review notes for personal data before publication.
 5. The owner publishes explicitly with **Publish release** after verification. A successful Draft job does not publish.
 

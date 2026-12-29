@@ -1,5 +1,6 @@
 #include <limits>
 #include <QColor>
+#include <QCryptographicHash>
 #include <QDataStream>
 #include <QDateTime>
 #include <QFileInfo>
@@ -13,6 +14,7 @@
 #include <QSet>
 #include <QSettings>
 #include <QSize>
+#include <QSysInfo>
 #include <QTimeZone>
 #include <QUrl>
 #include <stdexcept>
@@ -23,6 +25,14 @@ namespace {
 constexpr qsizetype max_value_bytes = 16 * 1024 * 1024;
 constexpr int max_depth = 32;
 constexpr qsizetype max_items = 100000;
+
+bool local_grant(const QString &key) {
+    // Machine-local approvals must neither travel with a backup nor be injected on restore.
+    return key.startsWith("ai/", Qt::CaseInsensitive) || key.startsWith("automation/", Qt::CaseInsensitive) ||
+           key.startsWith("content/", Qt::CaseInsensitive) || key.startsWith("archive/", Qt::CaseInsensitive) ||
+           key.startsWith("observations/", Qt::CaseInsensitive) || key.startsWith("organizer/", Qt::CaseInsensitive) ||
+           key.startsWith("storage/", Qt::CaseInsensitive);
+}
 
 [[noreturn]] void invalid_setting() {
     throw std::runtime_error("Unsupported or malformed profile setting");
@@ -363,6 +373,45 @@ QVariant unpack(const QJsonObject &object, const int depth, qsizetype &items) {
 }
 }
 
+QString profile_settings::profile_identity(const QSettings &settings) {
+    const auto location =
+        QSysInfo::machineUniqueId() + '\0' + QFileInfo(settings.fileName()).absoluteFilePath().toUtf8();
+    return QString::fromLatin1(QCryptographicHash::hash(location, QCryptographicHash::Sha256).toHex());
+}
+
+bool profile_settings::sync(QSettings &settings) {
+    // QSettings remembers the first error for its lifetime. A fresh file-backed instance shares the
+    // pending changes, but reports the result of this attempt after a transient write failure.
+    if (settings.status() == QSettings::AccessError && settings.format() != QSettings::NativeFormat) {
+        QSettings retry(settings.fileName(), settings.format());
+        retry.setFallbacksEnabled(false);
+        retry.sync();
+        return retry.status() == QSettings::NoError;
+    }
+    settings.sync();
+    return settings.status() == QSettings::NoError;
+}
+
+bool profile_settings::apply_changes(QSettings &settings, const values &changes) {
+    values previous;
+    for (auto it = changes.cbegin(); it != changes.cend(); ++it) {
+        if (settings.contains(it.key()))
+            previous.insert(it.key(), settings.value(it.key()));
+        settings.setValue(it.key(), it.value());
+    }
+    if (sync(settings))
+        return true;
+
+    // An absent key and an invalid QVariant are distinct, especially for default-on confirmations.
+    for (auto it = changes.cbegin(); it != changes.cend(); ++it)
+        if (!previous.contains(it.key()))
+            settings.remove(it.key());
+    for (auto it = previous.cbegin(); it != previous.cend(); ++it)
+        settings.setValue(it.key(), it.value());
+    sync(settings);
+    return false;
+}
+
 profile_settings::values profile_settings::read(const QString &path) {
     if (QFileInfo::exists(path) && !QFileInfo(path).isFile())
         throw std::runtime_error("Profile settings are not a regular file");
@@ -370,7 +419,7 @@ profile_settings::values profile_settings::read(const QString &path) {
     settings.setFallbacksEnabled(false);
     values result;
     for (const auto &key : settings.allKeys()) {
-        if (key.compare(QLatin1String(token_marker), Qt::CaseInsensitive) != 0 &&
+        if (!local_grant(key) && key.compare(QLatin1String(token_marker), Qt::CaseInsensitive) != 0 &&
             key.compare(QLatin1String(previous_token_profile), Qt::CaseInsensitive) != 0)
             result.insert(key, settings.value(key));
     }
@@ -419,7 +468,7 @@ void profile_settings::validate_keys(const values &settings) {
         // Отказ предотвращает тихое слияние настроек и обход локального маркера токена.
         if (key.isEmpty() || key.size() > 32768 || key.contains(QChar::Null) || key.startsWith('/') ||
             key.endsWith('/') || key.contains("//") || key.contains('\\') || portable_keys.contains(folded) ||
-            folded == QLatin1String(token_marker))
+            folded == QLatin1String(token_marker) || local_grant(key))
             invalid_setting();
         portable_keys.insert(folded);
     }

@@ -1,3 +1,4 @@
+#include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -5,6 +6,7 @@
 #include <QDragEnterEvent>
 #include <QFile>
 #include <QFileDialog>
+#include <QFrame>
 #include <QHeaderView>
 #include <QHelpEvent>
 #include <QInputDialog>
@@ -17,13 +19,16 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProgressBar>
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QSlider>
+#include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStyleOptionButton>
@@ -35,6 +40,7 @@
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolTip>
+#include <QTranslator>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -42,10 +48,25 @@
 #include "Database.h"
 #include "DesktopService.h"
 #include "MainWindow.h"
+#include "plugin_background.h"
 #include "PluginPresentation.h"
 
 class PluginPresentationTest final : public QObject {
     Q_OBJECT
+
+    static QPushButton *page_action(const QWidget *parent, const QString &caption) {
+        for (auto *button : parent->findChildren<QPushButton *>())
+            if (button->accessibleName() == caption)
+                return button;
+        return nullptr;
+    }
+
+    static QLabel *page_label(const QWidget *parent, const QString &text) {
+        for (auto *label : parent->findChildren<QLabel *>())
+            if (label->text() == text)
+                return label;
+        return nullptr;
+    }
 
 private slots:
     void layout_preserves_host_items_and_restores_defaults();
@@ -62,7 +83,799 @@ private slots:
     void theme_separates_windows_menus_and_tooltips();
     void palette_themes_native_control_states();
     void rejected_panel_keeps_working_description();
+    void atomic_publication_and_per_side_margins();
+    void bounded_panel_controls_emit_only_current_interactions();
+    void live_panel_updates_preserve_focus_and_ignore_bad_batches();
+    void sidebar_pages_are_scoped_and_atomic();
+    void sidebar_page_reflows_cards_and_actions();
+    void sidebar_page_updates_cards_in_place();
+    void sidebar_icons_change_independently_of_page_contents();
+    void sidebar_navigation_tracks_active_page();
+    void invalid_controls_preserve_panel();
+    void custom_palette_roles_and_corners();
+    void theme_overrides_only_the_registered_region();
+    void panel_reflow_and_transient_state_data();
+    void panel_reflow_and_transient_state();
+    void wallpaper_is_bounded_and_scoped_data();
+    void wallpaper_is_bounded_and_scoped();
+    void picture_decoder_rejects_bad_sources_and_strips_metadata();
 };
+
+void PluginPresentationTest::picture_decoder_rejects_bad_sources_and_strips_metadata() {
+    QTemporaryDir profile;
+    QVERIFY(profile.isValid());
+    const auto jpeg = profile.filePath("source.jpg");
+    QImage photo(4000, 1000, QImage::Format_RGB32);
+    photo.fill(Qt::green);
+    photo.setText("Description", "hidden");
+    QVERIFY(photo.save(jpeg));
+    const auto decoded = plugin_background::read_image(jpeg);
+    QCOMPARE(decoded.size(), QSize(2560, 640));
+    QVERIFY(decoded.textKeys().isEmpty());
+    const auto narrow = profile.filePath("narrow.png");
+    QImage strip(1, 8193, QImage::Format_RGB32);
+    strip.fill(Qt::white);
+    QVERIFY(strip.save(narrow));
+    QVERIFY(plugin_background::read_image(narrow).isNull());
+    const auto copy = plugin_background::copy_path(profile.path(), "sample.visual", true);
+    QVERIFY(!copy.isEmpty());
+    QVERIFY(plugin_background::copy_path(profile.path(), "../file", true).isEmpty());
+    QFile unrelated(copy);
+    QVERIFY(unrelated.open(QIODevice::WriteOnly));
+    QCOMPARE(unrelated.write("unrelated"), 9);
+    unrelated.close();
+    QVERIFY(!plugin_background::save_image(copy, decoded, QByteArray(32, 'x')));
+    QCOMPARE(unrelated.size(), 9);
+    QFile large(jpeg);
+    QVERIFY(large.resize(16 * 1024 * 1024 + 1));
+    QVERIFY(plugin_background::read_image(jpeg).isNull());
+}
+
+void PluginPresentationTest::live_panel_updates_preserve_focus_and_ignore_bad_batches() {
+    PluginPresentation presentation;
+    QWidget root;
+    QVBoxLayout layout(&root);
+    QJsonArray rows{
+        QJsonObject{{"type", "label"}, {"id", "status"}, {"text", "Waiting"}},
+        QJsonObject{{"type", "progress"}, {"id", "load"}, {"text", "Loaded"}, {"value", 0}},
+        QJsonObject{{"type", "number"}, {"id", "limit"}, {"text", "Page size"}, {"min", 1}, {"max", 10}, {"value", 3}},
+        QJsonObject{{"type", "button"}, {"id", "more"}, {"text", "More"}, {"enabled", false}}};
+    QJsonObject panel{{"title", "Data"}, {"elements", rows}};
+    const auto publish = [&] { return presentation.publish("a", "ui.panels.publish", {{"panel", panel}}); };
+    QVERIFY(publish().contains("result"));
+    auto *widget = presentation.create_panel("a", &root);
+    QVERIFY(widget);
+    layout.addWidget(widget);
+    root.show();
+    auto *number = widget->findChild<QSpinBox *>();
+    auto *button = widget->findChild<QPushButton *>();
+    auto *progress = widget->findChild<QProgressBar *>();
+    QVERIFY(number && button && progress);
+    number->setFocus();
+    QCOMPARE(root.focusWidget(), number);
+    QSignalSpy events(&presentation, &PluginPresentation::interaction);
+    QSignalSpy rebuilds(&presentation, &PluginPresentation::changed);
+    auto loaded = rows.at(1).toObject();
+    loaded["value"] = 20;
+    rows[1] = loaded;
+    panel["elements"] = rows;
+    QVERIFY(publish().contains("result"));
+    QCOMPARE(progress->value(), 20);
+    QJsonObject patch{{"load", QJsonObject{{"value", 75}}},
+                      {"more", QJsonObject{{"enabled", true}}},
+                      {"limit", QJsonObject{{"value", 7}}},
+                      {"status", QJsonObject{{"text", "Active"}}}};
+    const auto update = [&] { return presentation.publish("a", "ui.panels.update", {{"patch", patch}}); };
+    QVERIFY(presentation.publish("other", "ui.panels.update", {{"patch", patch}}).contains("error"));
+    QCOMPARE(progress->value(), 20);
+    QVERIFY(update().contains("result"));
+    QCOMPARE(progress->value(), 75);
+    QCOMPARE(number->value(), 7);
+    QVERIFY(button->isEnabled());
+    QVERIFY(
+        std::ranges::any_of(widget->findChildren<QLabel *>(), [](QLabel *label) { return label->text() == "Active"; }));
+    patch["load"] = QJsonObject{{"value", 80}};
+    patch["limit"] = QJsonObject{{"value", 11}};
+    QVERIFY(update().contains("error"));
+    patch.remove("limit");
+    patch["missing"] = QJsonObject{{"enabled", false}};
+    QVERIFY(update().contains("error"));
+    patch.remove("missing");
+    patch["more"] = QJsonObject{{"id", "other"}};
+    QVERIFY(update().contains("error"));
+    QCOMPARE(progress->value(), 75);
+    QCOMPARE(number->value(), 7);
+    QCOMPARE(root.focusWidget(), number);
+    QVERIFY(events.isEmpty());
+    QVERIFY(rebuilds.isEmpty());
+    button->click();
+    QCOMPARE(events.size(), 1);
+}
+
+void PluginPresentationTest::sidebar_pages_are_scoped_and_atomic() {
+    PluginPresentation presentation;
+    const QJsonObject control{{"type", "checkbox"}, {"id", "enabled"}, {"text", "Enabled"}, {"value", false}};
+    const QJsonObject panel{{"title", "Settings"}, {"elements", QJsonArray{control}}};
+    QJsonObject pages;
+    for (int i = 0; i < 8; ++i)
+        pages.insert(QString::number(i), panel);
+    const auto publish = [&](const QString &owner, const QJsonObject &changes) {
+        return presentation.publish(owner, "ui.publish", {{"changes", changes}});
+    };
+    QVERIFY(publish("first", {{"pages", pages}, {"panel", panel}}).contains("result"));
+    QVERIFY(publish("second", {{"pages", QJsonObject{{"0", panel}}}}).contains("result"));
+    QCOMPARE(presentation.pages().size(), 9);
+    const QJsonObject extra{{"pages", QJsonObject{{"extra", panel}}}, {"panel", QJsonValue::Null}};
+    QVERIFY(presentation.publish("first", "ui.validate", {{"changes", extra}}).contains("error"));
+    QVERIFY(publish("first", extra).contains("error"));
+    QVERIFY(publish("first", {{"pages", QJsonObject{{"0", QJsonValue::Null}, {"extra", panel}}}}).contains("result"));
+    QCOMPARE(presentation.pages().size(), 9);
+
+    QWidget root;
+    QVERIFY(!presentation.create_panel("first", &root, "0"));
+    const auto box = [&](const QString &owner, const QString &id) {
+        auto *widget = presentation.create_panel(owner, &root, id);
+        return widget ? widget->findChild<QCheckBox *>() : nullptr;
+    };
+    auto *details = box("first", {});
+    auto *page = box("first", "extra");
+    auto *neighbor = box("first", "1");
+    auto *other = box("second", "0");
+    QVERIFY(details && page && neighbor && other);
+    const QJsonObject patch{{"enabled", QJsonObject{{"value", true}}}};
+    const auto update = [&](const QString &id) {
+        return presentation.publish("first", "ui.pages.update", {{"id", id}, {"patch", patch}});
+    };
+    QSignalSpy events(&presentation, &PluginPresentation::interaction);
+    QVERIFY(update({}).contains("error"));
+    QVERIFY(update("0").contains("error"));
+    QVERIFY(update("extra").contains("result"));
+    QVERIFY(page->isChecked() && !details->isChecked() && !neighbor->isChecked() && !other->isChecked());
+    QVERIFY(events.isEmpty());
+    page->click();
+    QCOMPARE(events.size(), 1);
+    QCOMPARE(events.first().first().toString(), "first");
+    QCOMPARE(events.first().last().toJsonObject().value("page").toString(), "extra");
+    details->click();
+    QCOMPARE(events.size(), 2);
+    QVERIFY(!events.last().last().toJsonObject().contains("page"));
+    presentation.remove("first");
+    QCOMPARE(presentation.pages().size(), 1);
+    QVERIFY(!page->isEnabled() && !details->isEnabled() && other->isEnabled());
+}
+
+void PluginPresentationTest::sidebar_page_reflows_cards_and_actions() {
+    PluginPresentation presentation;
+    const QString token(200, 'W');
+    const QJsonArray rows{QJsonObject{{"type", "card"}, {"title", "First"}, {"text", token}},
+                          QJsonObject{{"type", "card"}, {"title", "Second"}},
+                          QJsonObject{{"type", "card"}, {"title", "Third"}},
+                          QJsonObject{{"type", "button"}, {"id", "back"}, {"text", "Back"}},
+                          QJsonObject{{"type", "button"}, {"id", "next"}, {"text", "Next"}}};
+    QJsonObject layout{{"columns", 3}, {"minColumnWidth", 220}, {"actions", "row"}, {"gap", 20}};
+    QJsonObject page{{"title", "Overview"}, {"layout", layout}, {"elements", rows}};
+    const auto publish = [&] {
+        return presentation.publish("example", "ui.pages.publish", {{"id", "home"}, {"page", page}});
+    };
+    QVERIFY(publish().contains("result"));
+    const auto revision = presentation.pages().first().revision;
+    QScrollArea area;
+    area.setWidgetResizable(true);
+    area.setWidget(presentation.create_panel("example", area.viewport(), "home"));
+    QVERIFY(area.widget());
+    area.resize(1080, 500);
+    area.show();
+    const auto bounds = [&](const QWidget *item) {
+        return QRect(item->mapTo(area.viewport(), QPoint()), item->size());
+    };
+    const auto cards = area.widget()->findChildren<QFrame *>("plugin_card");
+    QCOMPARE(cards.size(), 3);
+    QTRY_VERIFY(bounds(cards[0]).right() < bounds(cards[1]).left() &&
+                bounds(cards[1]).right() < bounds(cards[2]).left());
+    auto *back = page_action(area.widget(), "Back");
+    auto *next = page_action(area.widget(), "Next");
+    QVERIFY(back && next);
+    QTRY_VERIFY(bounds(back).right() < bounds(next).left());
+    QCOMPARE(bounds(next).left() - bounds(back).right() - 1, cards[1]->x() - cards[0]->geometry().right() - 1);
+
+    area.resize(320, 260);
+    QTRY_VERIFY(bounds(cards[0]).bottom() < bounds(cards[1]).top() &&
+                bounds(cards[1]).bottom() < bounds(cards[2]).top());
+    auto *text = page_label(cards[0], token);
+    QVERIFY(text && text->heightForWidth(text->width()) > text->fontMetrics().height());
+    QTRY_VERIFY(text->height() >= text->heightForWidth(text->width()));
+    QCOMPARE(area.horizontalScrollBar()->maximum(), 0);
+    QVERIFY(area.verticalScrollBar()->maximum() > 0);
+
+    layout["actions"] = "stack";
+    page["layout"] = layout;
+    QVERIFY(publish().contains("result"));
+    const auto stacked = presentation.pages().first().revision;
+    QVERIFY(stacked != revision && !area.widget()->isEnabled());
+    area.resize(1080, 500);
+    area.setWidget(presentation.create_panel("example", area.viewport(), "home"));
+    QVERIFY(area.widget());
+    back = page_action(area.widget(), "Back");
+    next = page_action(area.widget(), "Next");
+    QVERIFY(back && next);
+    QTRY_VERIFY(bounds(back).bottom() < bounds(next).top());
+    page["title"] = "New overview";
+    QVERIFY(publish().contains("result"));
+    QVERIFY(presentation.pages().first().revision != stacked);
+
+    // At the minimum track width, even the longest badge must leave room for the title.
+    const QString badge(32, 'W');
+    const QJsonObject card{{"type", "card"}, {"title", "Item"}, {"badge", badge}, {"icon", "app"}};
+    page["badge"] = badge;
+    page["layout"] = QJsonObject{{"columns", 2}, {"maxWidth", 360}, {"minColumnWidth", 160}, {"padding", 8}};
+    page["elements"] = QJsonArray{card, card};
+    QVERIFY(publish().contains("result"));
+    area.setWidget(presentation.create_panel("example", area.viewport(), "home"));
+    auto *title = page_label(area.widget(), "New overview");
+    auto *name = page_label(area.widget(), "Item");
+    QVERIFY(title && name);
+    QTRY_VERIFY(title->width() >= 120 && name->width() >= 36);
+    QCOMPARE(area.horizontalScrollBar()->maximum(), 0);
+}
+
+void PluginPresentationTest::sidebar_page_updates_cards_in_place() {
+    PluginPresentation presentation;
+    QWidget root;
+    QVBoxLayout layout(&root);
+    const QJsonArray rows{QJsonObject{{"type", "card"},
+                                      {"id", "project"},
+                                      {"title", "Project"},
+                                      {"text", "Waiting"},
+                                      {"value", "0"},
+                                      {"badge", "Draft"},
+                                      {"action", "Open"},
+                                      {"enabled", false}},
+                          QJsonObject{{"type", "card"}, {"id", "other"}, {"title", "Other"}},
+                          QJsonObject{{"type", "stat"}, {"id", "count"}, {"text", "Pending"}, {"value", "3"}},
+                          QJsonObject{{"type", "notice"}, {"id", "message"}, {"text", "Loading"}}};
+    const QJsonObject page{{"title", "Overview"}, {"elements", rows}};
+    QVERIFY(presentation.publish("example", "ui.pages.publish", {{"id", "home"}, {"page", page}}).contains("result"));
+    auto *panel = presentation.create_panel("example", &root, "home");
+    QVERIFY(panel);
+    layout.addWidget(panel);
+    root.show();
+    QPointer<QFrame> card = panel->findChild<QFrame *>("plugin_card");
+    auto *stat = panel->findChild<QFrame *>("plugin_stat");
+    auto *notice = panel->findChild<QFrame *>("plugin_notice");
+    QVERIFY(card && stat && notice);
+    QPointer<QPushButton> action = page_action(card, "Open");
+    QVERIFY(action && !action->isEnabled());
+    QSignalSpy events(&presentation, &PluginPresentation::interaction);
+    QSignalSpy rebuilds(&presentation, &PluginPresentation::pages_changed);
+    const auto update = [&](const QJsonObject &patch) {
+        return presentation.publish("example", "ui.pages.update", {{"id", "home"}, {"patch", patch}});
+    };
+    const QJsonObject patch{
+        {"project",
+         QJsonObject{{"title", "Release"}, {"text", "Ready"}, {"value", "100%"}, {"badge", "Done"}, {"enabled", true}}},
+        {"count", QJsonObject{{"text", "Completed"}, {"value", "4"}}},
+        {"message", QJsonObject{{"text", "All done"}}}};
+    QVERIFY(update(patch).contains("result"));
+    QVERIFY(card && card == panel->findChild<QFrame *>("plugin_card"));
+    QVERIFY(action && action->isEnabled());
+    for (const auto *text : {"Release", "Ready", "100%", "Done"})
+        QVERIFY(page_label(card, text));
+    QVERIFY(page_label(stat, "Completed") && page_label(stat, "4") && page_label(notice, "All done"));
+    for (const auto *field : {"text", "value", "badge"}) {
+        const QJsonObject invalid{{"project", QJsonObject{{"title", "Rejected"}, {"enabled", false}}},
+                                  {"other", QJsonObject{{field, "New field"}}}};
+        QVERIFY(update(invalid).contains("error"));
+    }
+    QVERIFY(rebuilds.isEmpty() && events.isEmpty());
+    QVERIFY(card && page_label(card, "Release") && action && action->isEnabled());
+    action->click();
+    QCOMPARE(events.size(), 1);
+    const QJsonObject expected{{"type", "click"}, {"page", "home"}, {"id", "project"}};
+    QCOMPARE(events.first().last().toJsonObject(), expected);
+}
+
+void PluginPresentationTest::sidebar_icons_change_independently_of_page_contents() {
+    PluginPresentation presentation;
+    QImage package(24, 24, QImage::Format_ARGB32);
+    package.fill(Qt::blue);
+    const auto custom = [](Qt::GlobalColor color) {
+        QImage image(24, 24, QImage::Format_ARGB32);
+        image.fill(color);
+        QBuffer bytes;
+        if (!bytes.open(QIODevice::WriteOnly) || !image.save(&bytes, "PNG"))
+            return QString{};
+        return "data:image/png;base64," + QString::fromLatin1(bytes.data().toBase64());
+    };
+    const QJsonObject label{{"type", "label"}, {"id", "status"}, {"text", "Ready"}};
+    const QJsonObject page{{"title", "Summary"}, {"elements", QJsonArray{label}}};
+    const auto publish = [&](const QJsonObject &pages) {
+        return presentation.publish("example", "ui.publish", {{"changes", QJsonObject{{"pages", pages}}}}, package);
+    };
+    auto first = page;
+    first["icon"] = custom(Qt::red);
+    auto second = page;
+    second["icon"] = custom(Qt::green);
+    QVERIFY(publish({{"a", first}, {"b", second}, {"c", page}}).contains("result"));
+    const auto pages = presentation.pages();
+    QCOMPARE(pages.size(), 3);
+    const auto color = [&](const QString &section) {
+        return presentation.pages().value(section).icon.pixmap(24, 24).toImage().pixelColor(12, 12);
+    };
+    const auto keys = pages.keys();
+    QCOMPARE(color(keys[0]), QColor(Qt::red));
+    QCOMPARE(color(keys[1]), QColor(Qt::green));
+    QCOMPARE(color(keys[2]), QColor(Qt::blue));
+    QSignalSpy changes(&presentation, &PluginPresentation::pages_changed);
+    first["icon"] = "file:///icon.png";
+    QVERIFY(publish({{"a", first}, {"b", page}}).contains("error"));
+    QVERIFY(changes.isEmpty());
+    QCOMPARE(color(keys[1]), QColor(Qt::green));
+    const QJsonObject patch{{"status", QJsonObject{{"text", "Updated"}}}};
+    QVERIFY(presentation.publish("example", "ui.pages.update", {{"id", "a"}, {"patch", patch}}, package)
+                .contains("result"));
+    QCOMPARE(color(keys[0]), QColor(Qt::red));
+    QVERIFY(changes.isEmpty());
+    QVERIFY(publish({{"a", page}}).contains("result"));
+    QCOMPARE(changes.size(), 1);
+    QCOMPARE(presentation.pages().first().revision, pages.first().revision);
+    QCOMPARE(color(keys[0]), QColor(Qt::blue));
+    QCOMPARE(color(keys[1]), QColor(Qt::green));
+}
+
+void PluginPresentationTest::sidebar_navigation_tracks_active_page() {
+    QTemporaryDir profile;
+    QVERIFY(profile.isValid());
+    const auto translation = qEnvironmentVariable("FORADECK_TEST_TRANSLATION");
+    QTranslator translator;
+    if (!translation.isEmpty()) {
+        QVERIFY(translator.load(translation));
+        qApp->installTranslator(&translator);
+    }
+    DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
+    service.settings.setValue("appearance/animations", false);
+    service.settings.setValue("appearance/theme", translation.isEmpty() ? "light" : "dark");
+    service.settings.setValue("onboarding/completed", true);
+    service.settings.setValue("shortcuts/global", QString{});
+    service.settings.setValue("shortcuts/overlay", QString{});
+    MainWindow window(service);
+    window.resize(980, 680);
+    window.show();
+    QTRY_VERIFY(service.is_ready());
+    auto *presentation = service.findChild<PluginPresentation *>();
+    auto *navigation = window.findChild<QScrollArea *>("navigation");
+    auto *search = window.findChild<QWidget *>("search_bar");
+    auto *details = window.findChild<QWidget *>("details");
+    QVERIFY(presentation && navigation && search && details);
+    const auto link = [&](const QString &section) -> QPushButton * {
+        for (auto *button : navigation->findChildren<QPushButton *>())
+            if (button->property("navigation_section").toString() == section && button->isVisible())
+                return button;
+        return nullptr;
+    };
+    auto *plugins = link("plugins");
+    QVERIFY(plugins);
+    const bool ru = !translation.isEmpty();
+    const QJsonObject box{
+        {"type", "checkbox"}, {"id", "focus"}, {"value", false}, {"text", ru ? "Режим фокусировки" : "Focus mode"}};
+    const QJsonObject page{{"title", ru ? "Моя панель" : "My dashboard"}, {"elements", QJsonArray{box}}};
+    const auto publish = [&](const QJsonObject &pages) {
+        return presentation->publish("sample.tools", "ui.publish", {{"changes", QJsonObject{{"pages", pages}}}});
+    };
+    QVERIFY(publish({{"home", page}}).contains("result"));
+    const auto home = presentation->pages().firstKey();
+    QTRY_VERIFY(link(home) && link(home)->y() > plugins->y());
+    auto *button = link(home);
+    QCOMPARE(button->text(), page.value("title").toString());
+    QCOMPARE(button->iconSize(), plugins->iconSize());
+    plugins->click();
+    // Qt tabs between groups and uses arrow keys inside an exclusive button group.
+    QCOMPARE(plugins->nextInFocusChain(), button);
+    plugins->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(plugins, Qt::Key_Down);
+    QTRY_COMPARE(window.focusWidget(), button);
+    QTest::keyClick(button, Qt::Key_Space);
+    QCOMPARE(service.section(), home);
+    QVERIFY(button->isChecked() && !plugins->isChecked() && !search->isVisible() && !details->isVisible());
+    const auto visible_box = [&]() -> QCheckBox * {
+        for (auto *panel : window.findChildren<QWidget *>("plugin_panel"))
+            if (panel->isVisible())
+                return panel->findChild<QCheckBox *>();
+        return nullptr;
+    };
+    QTRY_VERIFY(visible_box());
+    auto *original = visible_box();
+    original->click();
+    original->setFocus();
+    auto second = page;
+    second.insert("title", ru ? "Задачи" : "Tasks");
+    QVERIFY(publish({{"tasks", second}}).contains("result"));
+    QCOMPARE(window.focusWidget(), original);
+    QCOMPARE(visible_box(), original);
+    const auto tasks = presentation->pages().lastKey();
+    QTRY_VERIFY(link(tasks));
+    const QPointer<QCheckBox> small = visible_box();
+    service.settings.setValue("appearance/text_scale", 150);
+    emit service.appearance_changed();
+    QTRY_VERIFY(visible_box() && visible_box() != small && visible_box()->isChecked());
+    const QPointer<QCheckBox> large = visible_box();
+    service.settings.setValue("appearance/text_scale", 100);
+    emit service.appearance_changed();
+    QTRY_VERIFY(visible_box() && visible_box() != large && visible_box()->isChecked());
+    const auto directory = qEnvironmentVariable("FORADECK_TEST_CAPTURES");
+    if (!directory.isEmpty())
+        QVERIFY(window.grab().save(QDir(directory).filePath(ru ? "sidebar-ru.png" : "sidebar-en.png")));
+    link(tasks)->click();
+    QVERIFY(visible_box() && !visible_box()->isChecked());
+    link(home)->click();
+    QVERIFY(visible_box() && visible_box()->isChecked());
+    second["title"] = "A&B <Tools>";
+    QVERIFY(publish({{"home", second}}).contains("result"));
+    QCOMPARE(link(home), button);
+    QVERIFY(button->isChecked() && button->shortcut().isEmpty() && !visible_box()->isChecked());
+    QVERIFY(button->toolTip().contains("&lt;Tools&gt;"));
+    QVERIFY(publish({{"home", QJsonValue::Null}}).contains("result"));
+    QCOMPARE(service.section(), "plugins");
+    QVERIFY(plugins->isChecked() && !link(home) && link(tasks));
+    link(tasks)->click();
+    presentation->remove("sample.tools");
+    QCOMPARE(service.section(), "plugins");
+    QVERIFY(!link(tasks) && plugins->isChecked());
+    link("library")->click();
+    QVERIFY(search->isVisible());
+}
+
+void PluginPresentationTest::wallpaper_is_bounded_and_scoped_data() {
+    QTest::addColumn<QString>("scheme");
+    QTest::newRow("dark") << QStringLiteral("dark");
+    QTest::newRow("light") << QStringLiteral("light");
+}
+
+void PluginPresentationTest::wallpaper_is_bounded_and_scoped() {
+    QFETCH(QString, scheme);
+    QTemporaryDir profile;
+    QVERIFY(profile.isValid());
+    const auto path = profile.filePath("foradeck.db");
+    {
+        Database database(path);
+        app_record record;
+        record.name = "Background fixture";
+        record.path = QCoreApplication::applicationFilePath();
+        database.save_application(record);
+    }
+    DesktopService service(nullptr, profile.path(), path);
+    service.settings.setValue("appearance/theme", scheme);
+    service.settings.setValue("appearance/animations", false);
+    service.settings.setValue("appearance/plugin_theme", "visual");
+    MainWindow window(service);
+    window.show();
+    auto *presentation = service.findChild<PluginPresentation *>();
+    auto *list = window.findChild<QTreeView *>("application_list");
+    auto *cards = window.findChild<QListView *>("application_cards");
+    auto *switch_view = window.findChild<QAction *>("library_cards");
+    QVERIFY(presentation && list && cards && switch_view);
+    QTRY_VERIFY(list->isVisible() && list->model()->rowCount() == 1);
+    const auto pixel = [](QWidget *target, double x) {
+        const auto image = target->grab().toImage();
+        return image.pixelColor(qRound((image.width() - 1) * x), image.height() - 8);
+    };
+    const auto initial = pixel(list->viewport(), .1);
+    const auto publish = [&](const QJsonObject &wallpaper) {
+        return presentation->publish("visual", "ui.themes.publish", {{"theme", QJsonObject{{"wallpaper", wallpaper}}}});
+    };
+    const QJsonObject gradient{{"from", "#ff0000"}, {"to", "#0000ff"}, {"direction", "horizontal"}};
+    QJsonObject wallpaper{{"area", "library"}, {"opacity", 60}, {"gradient", gradient}};
+    QVERIFY(publish(wallpaper).contains("result"));
+    const auto left = pixel(list->viewport(), .1);
+    const auto right = pixel(list->viewport(), .9);
+    QVERIFY(left.red() > right.red() && right.blue() > left.blue());
+    for (const auto &bad : QJsonArray{QJsonObject{}, QJsonObject{{"image", "/path/to/image.png"}},
+                                      QJsonObject{{"image", QJsonObject{{"url", "https://example.invalid"}}}},
+                                      QJsonObject{{"image", QJsonObject{{"fit", "stretch"}}}},
+                                      QJsonObject{{"image", QJsonObject{{"position", "anything"}}}},
+                                      QJsonObject{{"gradient", QJsonObject{{"from", "red"}, {"to", "#ffff00"}}}},
+                                      QJsonObject{{"gradient", gradient}, {"area", "permissions"}},
+                                      QJsonObject{{"gradient", gradient}, {"opacity", 61}},
+                                      QJsonObject{{"gradient", gradient}, {"opacity", 0.1}}}) {
+        auto invalid = bad.toObject();
+        QCOMPARE(publish(invalid).value("error").toObject().value("code").toString(), "invalid_input");
+        QCOMPARE(pixel(list->viewport(), .1), left);
+    }
+    wallpaper["area"] = "navigation";
+    QVERIFY(publish(wallpaper).contains("result"));
+    QCOMPARE(pixel(list->viewport(), .1), initial);
+    wallpaper["area"] = "both";
+    wallpaper["image"] = QJsonObject{{"fit", "cover"}, {"position", "right"}};
+    QVERIFY(publish(wallpaper).contains("result"));
+    QCOMPARE(pixel(list->viewport(), .1), left);
+    switch_view->trigger();
+    QTRY_VERIFY(cards->isVisible());
+    QVERIFY(pixel(cards->viewport(), .1).red() > pixel(cards->viewport(), .9).red());
+    const auto directory = qEnvironmentVariable("FORADECK_TEST_CAPTURES");
+    if (!directory.isEmpty())
+        QVERIFY(window.grab().save(QDir(directory).filePath("wallpaper-" + scheme + ".png")));
+    presentation->remove("visual");
+    QCOMPARE(pixel(cards->viewport(), .1), initial);
+}
+
+void PluginPresentationTest::theme_overrides_only_the_registered_region() {
+    PluginPresentation presentation;
+    QWidget view;
+    QVBoxLayout layout(&view);
+    QLabel base("Main");
+    QLabel details("Details");
+    QPushButton trust("Protected");
+    trust.setProperty("foradeckPluginProtected", true);
+    layout.addWidget(&base);
+    layout.addWidget(&details);
+    layout.addWidget(&trust);
+    presentation.apply_region("library", &view);
+    presentation.apply_region("details", &details);
+    view.show();
+    const auto trusted = trust.palette().color(QPalette::ButtonText);
+    const QJsonObject light{{"background", "#ffffff"},
+                            {"surface", "#f0f0f0"},
+                            {"text", "#161616"},
+                            {"accent", "#333366"},
+                            {"accentText", "#ffffff"}};
+    const QJsonObject dark{{"background", "#161616"},
+                           {"surface", "#101010"},
+                           {"text", "#fafafa"},
+                           {"accent", "#ddddff"},
+                           {"accentText", "#101010"}};
+    const QJsonObject override_style{{"palette", dark}, {"font", QJsonObject{{"size", 22}}}};
+    QJsonObject theme{{"palette", light}, {"regions", QJsonObject{{"details", override_style}}}};
+    const auto publish = [&] { return presentation.publish("a", "ui.themes.publish", {{"theme", theme}}); };
+    QVERIFY(publish().contains("result"));
+    presentation.choose_theme("a");
+    QTRY_COMPARE(details.palette().color(QPalette::WindowText), QColor("#fafafa"));
+    QCOMPARE(details.font().pixelSize(), 22);
+    QCOMPARE(base.palette().color(QPalette::WindowText), QColor("#161616"));
+    QCOMPARE(trust.palette().color(QPalette::ButtonText), trusted);
+    theme["regions"] = QJsonObject{{"host_palette", override_style}};
+    QCOMPARE(publish().value("error").toObject().value("code").toString(), "unknown_region");
+    theme["regions"] = QJsonObject{{"details", QJsonObject{{"palette", QJsonObject{{"text", "#ffffff"}}}}}};
+    QCOMPARE(publish().value("error").toObject().value("code").toString(), "invalid_input");
+    QCOMPARE(details.palette().color(QPalette::WindowText), QColor("#fafafa"));
+    theme.remove("regions");
+    QVERIFY(publish().contains("result"));
+    QCOMPARE(details.palette().color(QPalette::WindowText), QColor("#161616"));
+}
+
+void PluginPresentationTest::panel_reflow_and_transient_state_data() {
+    QTest::addColumn<QString>("mode");
+    QTest::addColumn<int>("scale");
+    QTest::newRow("dark") << QStringLiteral("dark") << 100;
+    QTest::newRow("light") << QStringLiteral("light") << 150;
+    QTest::newRow("large") << QStringLiteral("dark") << 200;
+}
+
+void PluginPresentationTest::panel_reflow_and_transient_state() {
+    QFETCH(QString, mode);
+    QFETCH(int, scale);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
+    settings.setValue("appearance/theme", mode);
+    settings.setValue("appearance/text_scale", scale);
+    const auto old_palette = qApp->palette();
+    const auto old_style = qApp->styleSheet();
+    const auto old_font = qApp->font();
+    const auto restore_appearance = qScopeGuard([&] {
+        qApp->setStyleSheet(old_style);
+        qApp->setPalette(old_palette);
+        qApp->setFont(old_font);
+    });
+    appearance::apply(settings);
+    const QString caption(80, 'W');
+    const QJsonArray rows{QJsonObject{{"type", "label"}, {"text", QString(500, 'W')}},
+                          QJsonObject{{"type", "checkbox"},
+                                      {"text", "Показывать только избранные приложения на панели"},
+                                      {"id", "favorite"},
+                                      {"value", false}},
+                          QJsonObject{{"type", "button"}, {"text", caption}, {"id", "next"}}};
+    const QJsonObject panel{{"title", "Workspace settings"}, {"elements", rows}};
+    PluginPresentation presentation;
+    QWidget root;
+    QVBoxLayout layout(&root);
+    QVERIFY(presentation.publish("a", "ui.panels.publish", {{"panel", panel}}).contains("result"));
+    auto *widget = presentation.create_panel("a", &root);
+    QVERIFY(widget);
+    layout.addWidget(widget);
+    root.resize(320, 640);
+    root.show();
+    QCoreApplication::processEvents();
+    QVERIFY(widget->minimumSizeHint().width() <= 300);
+    QCOMPARE(root.width(), 320);
+    auto *button = widget->findChild<QPushButton *>();
+    auto *box = widget->findChild<QCheckBox *>();
+    QVERIFY(button && box);
+    QCOMPARE(button->accessibleName(), caption);
+    QVERIFY(button->text().endsWith(QChar(0x2026)));
+    box->click();
+    // Rebuilding the details pane must not reset a value the plugin has already received.
+    auto *rebuilt = presentation.create_panel("a", &root);
+    QVERIFY(rebuilt->findChild<QCheckBox *>()->isChecked());
+    QVERIFY(presentation.publish("a", "ui.panels.publish", {{"panel", panel}}).contains("result"));
+    QVERIFY(!presentation.create_panel("a", &root)->findChild<QCheckBox *>()->isChecked());
+}
+
+void PluginPresentationTest::atomic_publication_and_per_side_margins() {
+    PluginPresentation presentation;
+    QWidget view;
+    QVBoxLayout layout(&view);
+    layout.setContentsMargins(2, 4, 6, 8);
+    layout.setSpacing(5);
+    presentation.apply_region("library", &view);
+    presentation.choose_region("library", "a");
+    const QJsonObject margins{{"left", 0}, {"top", 24}, {"right", 8}, {"bottom", 4}};
+    const QJsonObject regions{{"library", QJsonObject{{"margins", margins}, {"spacing", 0}}}};
+    const QJsonObject theme{{"font", QJsonObject{{"size", 16}}}};
+    QJsonObject changes{{"layouts", regions}, {"theme", theme}};
+    QSignalSpy updates(&presentation, &PluginPresentation::changed);
+    QVERIFY(presentation.publish("a", "ui.validate", {{"changes", changes}}).contains("result"));
+    QVERIFY(updates.isEmpty());
+    QVERIFY(presentation.themes().isEmpty());
+    QCOMPARE(layout.contentsMargins(), QMargins(2, 4, 6, 8));
+    QVERIFY(presentation.publish("a", "ui.publish", {{"changes", changes}}).contains("result"));
+    QCOMPARE(updates.size(), 1);
+    QCOMPARE(layout.contentsMargins(), QMargins(0, 24, 8, 4));
+    QCOMPARE(layout.spacing(), 0);
+    changes["theme"] = QJsonValue::Null;
+    for (const auto &invalid :
+         {QJsonObject{{"margins", margins}, {"margin", 6}}, QJsonObject{{"margins", QJsonObject{{"right", 25}}}},
+          QJsonObject{{"margins", QJsonObject{{"top", 1.5}}}}, QJsonObject{{"margins", QJsonObject{{"foo", 1}}}}}) {
+        changes["layouts"] = QJsonObject{{"library", invalid}};
+        const auto failure = presentation.publish("a", "ui.publish", {{"changes", changes}}).value("error").toObject();
+        QCOMPARE(failure.value("code").toString(), "invalid_input");
+        QVERIFY(failure.value("path").toString().startsWith("layouts.library"));
+        QCOMPARE(presentation.themes(), QStringList{"a"});
+        QCOMPARE(layout.contentsMargins(), QMargins(0, 24, 8, 4));
+    }
+    changes["layouts"] = QJsonObject{{"library", QJsonValue::Null}};
+    QVERIFY(presentation.publish("b", "ui.publish", {{"changes", changes}}).contains("result"));
+    QCOMPARE(updates.size(), 1);
+    QVERIFY(presentation.publish("a", "ui.publish", {{"changes", changes}}).contains("result"));
+    QVERIFY(presentation.themes().isEmpty());
+    QCOMPARE(updates.size(), 2);
+    QCOMPARE(layout.spacing(), 5);
+    QCOMPARE(layout.contentsMargins(), QMargins(2, 4, 6, 8));
+    QVERIFY(presentation.publish("a", "ui.themes.publish", {{"theme", QJsonValue::Null}}).contains("error"));
+}
+
+void PluginPresentationTest::bounded_panel_controls_emit_only_current_interactions() {
+    PluginPresentation presentation;
+    QWidget view;
+    QVBoxLayout layout(&view);
+    const QJsonArray options{QJsonObject{{"id", "en"}, {"text", "English"}},
+                             QJsonObject{{"id", "ru"}, {"text", "Русский"}}};
+    QJsonArray elements{
+        QJsonObject{{"type", "heading"}, {"text", "Display"}},
+        QJsonObject{{"type", "checkbox"}, {"text", "A & B"}, {"id", "flag"}, {"value", false}},
+        QJsonObject{{"type", "select"}, {"text", "Language"}, {"id", "lang"}, {"options", options}, {"value", "en"}},
+        QJsonObject{{"type", "number"}, {"text", "Size"}, {"id", "size"}, {"min", -1}, {"max", 3}, {"value", 2}},
+        QJsonObject{{"type", "separator"}},
+        QJsonObject{{"type", "progress"}, {"text", "Loaded"}, {"value", 100}},
+        QJsonObject{{"type", "button"}, {"text", "Next"}, {"id", "next"}, {"enabled", false}}};
+    QJsonObject panel{{"title", "Example"}, {"elements", elements}};
+    QSignalSpy events(&presentation, &PluginPresentation::interaction);
+    QVERIFY(presentation.publish("a", "ui.panels.publish", {{"panel", panel}}).contains("result"));
+    auto *widget = presentation.create_panel("a", &view);
+    QVERIFY(widget);
+    layout.addWidget(widget);
+    view.show();
+    auto *flag = widget->findChild<QCheckBox *>();
+    auto *combo = widget->findChild<QComboBox *>();
+    auto *number = widget->findChild<QSpinBox *>();
+    auto *progress = widget->findChild<QProgressBar *>();
+    auto *button = widget->findChild<QPushButton *>();
+    QVERIFY(flag && combo && number && progress && button);
+    QCOMPARE(flag->accessibleName(), "A & B");
+    QCOMPARE(combo->currentData().toString(), "en");
+    QCOMPARE(progress->value(), 100);
+    QVERIFY(!button->isEnabled());
+    button->click();
+    QVERIFY(events.isEmpty());
+    QTest::keyClick(flag, Qt::Key_Space);
+    QTest::keyClick(combo, Qt::Key_Down);
+    QTest::keyClick(number, Qt::Key_Up);
+    QTest::keyClick(number, Qt::Key_Up);
+    QCOMPARE(events.size(), 3);
+    for (const auto &event : events) {
+        QCOMPARE(event.front().toString(), "a");
+        QCOMPARE(event.at(1).toJsonObject().value("type").toString(), "change");
+    }
+    QCOMPARE(events[0][1].toJsonObject().value("value"), QJsonValue(true));
+    QCOMPARE(events[1][1].toJsonObject().value("value").toString(), "ru");
+    QCOMPARE(events[2][1].toJsonObject().value("value").toInt(), 3);
+    QCOMPARE(events[2][1].toJsonObject().value("id").toString(), "size");
+    panel["title"] = "Replacement";
+    QVERIFY(presentation.publish("a", "ui.panels.publish", {{"panel", panel}}).contains("result"));
+    QVERIFY(widget->isHidden());
+    flag->click();
+    number->setValue(0);
+    QCOMPARE(events.size(), 3);
+    QVERIFY(presentation.publish("a", "ui.publish", {{"changes", QJsonObject{{"panel", QJsonValue::Null}}}})
+                .contains("result"));
+    QVERIFY(!presentation.create_panel("a", &view));
+}
+
+void PluginPresentationTest::invalid_controls_preserve_panel() {
+    PluginPresentation presentation;
+    QWidget view;
+    const QJsonObject box{{"type", "checkbox"}, {"text", "Only favorites"}, {"id", "filter"}, {"value", true}};
+    const QJsonObject option{{"id", "a"}, {"text", "A"}};
+    const QJsonObject choice{{"type", "select"}, {"text", "Pick"}, {"id", "pick"}, {"value", "b"}};
+    QJsonObject panel{{"title", QStringLiteral("Фильтр \U0001F345")}, {"elements", QJsonArray{box}}};
+    QVERIFY(presentation.publish("a", "ui.panels.publish", {{"panel", panel}}).contains("result"));
+    auto *current = presentation.create_panel("a", &view);
+    QVERIFY(current);
+    auto duplicate = choice;
+    duplicate["options"] = QJsonArray{option, option};
+    duplicate["value"] = "a";
+    auto missing = choice;
+    missing["options"] = QJsonArray{option};
+    const QJsonArray invalid{
+        QJsonObject{{"type", "label"}, {"text", QStringLiteral("Tag\U000E007F")}},
+        box,
+        choice,
+        duplicate,
+        missing,
+        QJsonObject{{"type", "progress"}, {"text", "Bad"}, {"value", 101}},
+        QJsonObject{{"type", "number"}, {"text", "Bad"}, {"id", "n"}, {"min", 5}, {"max", 1}, {"value", 2}},
+        QJsonObject{{"type", "button"}, {"text", "Bad"}, {"id", "btn"}, {"enabled", 1}},
+        QJsonObject{{"type", "heading"}, {"text", QString(QChar(0x202e)) + "hidden"}},
+        QJsonObject{{"type", "label"}, {"text", "item"}, {"style", "url(file:///abc)"}},
+        QJsonObject{{"type", "password"}, {"id", "x"}}};
+    for (const auto &element : invalid) {
+        panel["elements"] = QJsonArray{box, element};
+        const auto failure =
+            presentation.publish("a", "ui.panels.publish", {{"panel", panel}}).value("error").toObject();
+        QCOMPARE(failure.value("code").toString(), "invalid_input");
+        QCOMPARE(failure.value("path").toString(), "panel.elements[1]");
+        QVERIFY(!failure.value("reason").toString().isEmpty());
+        QVERIFY(current->isEnabled());
+    }
+}
+
+void PluginPresentationTest::custom_palette_roles_and_corners() {
+    PluginPresentation presentation;
+    QWidget view;
+    QVBoxLayout layout(&view);
+    QLabel label("Secondary");
+    label.setProperty("muted", true);
+    layout.addWidget(&label);
+    QLineEdit input;
+    layout.addWidget(&input);
+    presentation.apply_region("library", &view);
+    view.show();
+    label.ensurePolished();
+    const auto original = label.palette().color(QPalette::WindowText);
+    QJsonObject palette{{"background", "#ffffff"}, {"surface", "#f0f0f0"},    {"text", "#161616"},
+                        {"accent", "#333366"},     {"accentText", "#ffffff"}, {"mutedText", "#515151"},
+                        {"outline", "#636363"},    {"focus", "#663366"}};
+    QJsonObject theme{{"palette", palette}, {"corners", QJsonObject{{"controls", 0}, {"cards", 12}}}};
+    QVERIFY(presentation.publish("a", "ui.themes.publish", {{"theme", theme}}).contains("result"));
+    presentation.choose_theme("a");
+    QTRY_COMPARE(label.palette().color(QPalette::WindowText), QColor("#515151"));
+    QCOMPARE(input.palette().color(QPalette::Text), QColor("#161616"));
+    for (const auto *role : {"mutedText", "outline", "focus"}) {
+        auto invalid = palette;
+        invalid[role] = "#eeeeee";
+        const auto failure =
+            presentation
+                .publish("a", "ui.validate", {{"changes", QJsonObject{{"theme", QJsonObject{{"palette", invalid}}}}}})
+                .value("error")
+                .toObject();
+        QCOMPARE(failure.value("path").toString(), QStringLiteral("theme.palette.") + role);
+        QCOMPARE(label.palette().color(QPalette::WindowText), QColor("#515151"));
+    }
+    for (const auto &bad : QJsonArray{-1, 13, 1.1, "4px", false, QJsonValue::Null}) {
+        theme["corners"] = QJsonObject{{"controls", bad}};
+        QVERIFY(presentation.publish("a", "ui.themes.publish", {{"theme", theme}}).contains("error"));
+    }
+    presentation.remove("a");
+    QTRY_COMPARE(label.palette().color(QPalette::WindowText), original);
+}
 
 void PluginPresentationTest::layout_preserves_host_items_and_restores_defaults() {
     PluginPresentation presentation;
@@ -105,6 +918,26 @@ void PluginPresentationTest::layout_preserves_host_items_and_restores_defaults()
     QCOMPARE(layout->itemAt(2)->widget(), results);
     QCOMPARE(layout->stretch(2), 2);
     QCOMPARE(layout->spacing(), 6);
+
+    QWidget sidebar;
+    auto *links = new QVBoxLayout(&sidebar);
+    QList<PluginPresentation::RegionSlot> items;
+    for (const auto *id : {"library", "running", "files", "workspaces"}) {
+        links->addWidget(new QPushButton(id));
+        items.append({id, links->itemAt(links->count() - 1)});
+    }
+    presentation.apply_region("navigation", &sidebar, items);
+    const QJsonArray original_slots{"files", "scenarios", "running", "favorites", "workspaces", "library"};
+    QVERIFY(presentation
+                .publish("example", "ui.regions.publishLayout",
+                         {{"region", "navigation"}, {"layout", QJsonObject{{"order", original_slots}}}})
+                .contains("result"));
+    presentation.choose_region("navigation", "example");
+    QCOMPARE(links->itemAt(0), items[2].item);
+    QCOMPARE(links->itemAt(3), items[0].item);
+    presentation.remove("example");
+    for (int i = 0; i < items.size(); ++i)
+        QCOMPARE(links->itemAt(i), items[i].item);
 }
 
 void PluginPresentationTest::theme_excludes_protected_controls_and_child_windows() {
@@ -217,12 +1050,12 @@ void PluginPresentationTest::red_palette_themes_library_chrome() {
     service.settings.setValue("appearance/animations", false);
     service.settings.setValue("shortcuts/global", "");
     service.settings.setValue("shortcuts/overlay", "");
-    service.settings.setValue("files/mode", "basic");
+    service.settings.setValue("files/mode", "selected");
     service.settings.setValue("files/roots", QStringList{profile.path()});
     QSettings approvals(profile.filePath("plugin-authorizations.ini"), QSettings::IniFormat);
     approvals.setValue("appearance/theme", "red");
     approvals.sync();
-    service.files->configure(file_search_mode::basic, {profile.path()});
+    service.files->configure(file_search_mode::selected, {profile.path()});
     MainWindow window(service);
     window.resize(1680, 770);
     window.show();
@@ -662,6 +1495,10 @@ void PluginPresentationTest::theme_colors_navigation_marker_and_favorite_stars()
     QCOMPARE(icon_color(), star);
     QCOMPARE(delegate_star(list, {250, 48}, {20, 24}), star);
     QCOMPARE(delegate_star(cards, {240, 184}, {187, 28}), star);
+    const auto unpainted = delegate_star(cards, {240, 184}, {4, 4});
+    QJsonObject square{{"palette", palette}, {"corners", QJsonObject{{"cards", 0}}}};
+    QVERIFY(presentation->publish("custom", "ui.themes.publish", {{"theme", square}}).contains("result"));
+    QVERIFY(delegate_star(cards, {240, 184}, {4, 4}) != unpainted);
 
     palette.insert("selectionMarker", "#73dfc6");
     QVERIFY(publish(palette).contains("error"));
@@ -697,6 +1534,7 @@ void PluginPresentationTest::plugin_search_icon_tracks_theme_changes() {
 
 void PluginPresentationTest::selected_plugin_row_keeps_contrast_and_rounded_focus() {
     QTemporaryDir profile;
+    QVERIFY(profile.isValid());
     DesktopService service(nullptr, profile.path(), profile.filePath("foradeck.db"));
     MainWindow window(service);
     auto *list = window.findChild<QListWidget *>("plugin_list");
@@ -741,12 +1579,12 @@ void PluginPresentationTest::theme_colors_icons_and_replaces_branding() {
     window.show();
     auto *presentation = service.findChild<PluginPresentation *>();
     QPushButton *navigation = nullptr;
-    QPushButton *favorites = nullptr;
+    QPushButton *files = nullptr;
     for (auto *button : window.findChildren<QPushButton *>()) {
         if (button->property("navigation_section").toString() == "library")
             navigation = button;
-        if (button->property("navigation_section").toString() == "favorites")
-            favorites = button;
+        if (button->property("navigation_section").toString() == "files")
+            files = button;
     }
     auto *tray = window.findChild<QSystemTrayIcon *>();
     auto *wordmark = window.findChild<QLabel *>("brand_wordmark");
@@ -758,7 +1596,7 @@ void PluginPresentationTest::theme_colors_icons_and_replaces_branding() {
     const QJsonObject icons{
         {"color", "#e0a020"}, {"selectedColor", "#ab127d"}, {"colors", QJsonObject{{"settings", "#3276de"}}}};
     const QJsonObject branding{{"mark", "forasource"}, {"color", "#209040"}, {"wordmarkDotColor", "#caf012"}};
-    QVERIFY(navigation && favorites && tray && wordmark && mark && settings_action);
+    QVERIFY(navigation && files && tray && wordmark && mark && settings_action);
     const auto original_icon = window.windowIcon().pixmap(32, 32).toImage();
     const auto original_button = navigation->grab().toImage();
     const auto contains_color = [](const QImage &image, const QColor &color) {
@@ -775,7 +1613,7 @@ void PluginPresentationTest::theme_colors_icons_and_replaces_branding() {
     QCOMPARE(mark->pixmap().toImage(), window.windowIcon().pixmap(mark->size()).toImage());
     QVERIFY(wordmark->text().contains("#caf012"));
     QVERIFY(contains_color(navigation->grab().toImage(), QColor("#ab127d")));
-    QVERIFY(contains_color(favorites->grab().toImage(), QColor("#e0a020")));
+    QVERIFY(contains_color(files->grab().toImage(), QColor("#e0a020")));
     QVERIFY(contains_color(settings_action->icon().pixmap(32, 32).toImage(), QColor("#3276de")));
     const QJsonObject invalid_branding{{"mark", "../mark.svg"}};
     QVERIFY(publish({{"branding", invalid_branding}}).contains("error"));

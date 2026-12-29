@@ -35,11 +35,7 @@ bool matches(const QByteArray &bytes, const QByteArray &expected) {
 
 QString display_text(QString text, qsizetype limit) {
     text = text.simplified();
-    if (text.size() > limit || std::ranges::any_of(text, [](QChar c) {
-            return c.category() == QChar::Other_Control || c.category() == QChar::Other_Format;
-        }))
-        return {};
-    return text;
+    return valid_plugin_text(text, limit) ? text : QString{};
 }
 
 QString addons_path(const QString &profile_directory, bool create) {
@@ -90,33 +86,37 @@ static QVector<market_plugin> parse_index(const QByteArray &data, QString &error
             return {};
         }
         const auto parts = blob.value("path").toString().split('/');
-        if (parts.size() != 3 || parts[0] != "plugins" || !valid_plugin_id(parts[1]) || !names.contains(parts[2]) ||
-            blob.value("type") != "blob" || blob.value("mode") != "100644")
+        if (parts.size() != 3 || parts[0] != "plugins" || !valid_plugin_id(parts[1]) || !names.contains(parts[2]))
             continue;
         auto &plugin = folders[parts[1]];
+        const auto sha = blob.value("sha").toString();
+        if (blob.value("type") != "blob" || blob.value("mode") != "100644" || !revision.match(sha).hasMatch() ||
+            plugin.hashes.contains(parts[2])) {
+            error = message("The plugin market index is invalid. Refresh to try again.");
+            return {};
+        }
         if (snapshot) {
             plugin.revision = root.value("revision").toString();
-            if (!revision.match(blob.value("sha").toString()).hasMatch() || plugin.hashes.contains(parts[2])) {
-                error = message("The plugin market index is invalid. Refresh to try again.");
-                return {};
-            }
             if (parts[2] == "README.md")
                 plugin.readme = blob.value("content").toString().toUtf8();
             else if (parts[2] == "manifest.json" || parts[2] == "manifest.json.in")
                 plugin.manifest = blob.value("content").toString().toUtf8();
         }
         plugin.package.id = parts[1];
-        plugin.hashes.insert(parts[2], blob.value("sha").toString().toLatin1());
+        plugin.hashes.insert(parts[2], sha.toLatin1());
     }
     QVector<market_plugin> results;
     for (auto &plugin : folders) {
         const auto &files = plugin.hashes;
+        const bool has_entry =
+            plugin.source_only() ? files.contains("CMakeLists.txt")
+                                 : files.contains("main.js") || files.contains(plugin_entry_name(plugin_kind::native));
         if (!files.contains("README.md") || !files.contains("LICENSE") ||
-            files.contains("manifest.json") == plugin.source_only() ||
+            files.contains("manifest.json") == plugin.source_only() || !has_entry ||
             (snapshot && (plugin.manifest.size() > 64 * 1024 || plugin.readme.size() > mib ||
                           !plugin.read_metadata(plugin.manifest, plugin.readme)))) {
             error = message("Some plugins could not be verified. Refresh to try again.");
-            continue;
+            return {};
         }
         results.append(plugin);
     }

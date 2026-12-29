@@ -45,11 +45,19 @@ public:
     QStringList closed;
     TestShortcuts shortcuts;
     QString bound_session;
-    int bind_count = 0;
+    int bind_responses = 0;
+    int version_queries = 0;
+    int checkpoints = 0;
     QString introspect(const QString &) const override { return {}; }
 
     bool handleMessage(const QDBusMessage &message, const QDBusConnection &connection) override {
+        if (message.member() == "Checkpoint") {
+            ++checkpoints;
+            connection.send(message.createReply());
+            return true;
+        }
         if (message.member() == "Get") {
+            ++version_queries;
             connection.send(message.createReply(QVariant::fromValue(QDBusVariant(version))));
             return true;
         }
@@ -74,7 +82,6 @@ public:
             sessions.append(session_path);
             results.insert("session_handle", session_path);
         } else {
-            ++bind_count;
             bound_session = qdbus_cast<QDBusObjectPath>(message.arguments().at(0)).path();
             shortcuts = qdbus_cast<TestShortcuts>(message.arguments().at(1));
             results.insert("shortcuts", QVariant::fromValue(empty_bindings ? TestShortcuts{} : shortcuts));
@@ -82,10 +89,13 @@ public:
         }
         connection.send(message.createReply(QVariant::fromValue(QDBusObjectPath(request_path))));
         if (!defer_response) {
-            QTimer::singleShot(0, this, [connection, request_path, results, code] {
+            const bool binding = message.member() == "BindShortcuts";
+            QTimer::singleShot(binding ? 50 : 0, this, [this, connection, request_path, results, code, binding] {
                 auto response = QDBusMessage::createSignal(request_path, "org.freedesktop.portal.Request", "Response");
                 response.setArguments({code, results});
-                connection.send(response);
+                QVERIFY(connection.send(response));
+                if (binding)
+                    ++bind_responses;
             });
         }
         return true;
@@ -95,7 +105,7 @@ public:
                                                  "org.freedesktop.portal.GlobalShortcuts", "Activated");
         signal.setArguments(
             {QVariant::fromValue(QDBusObjectPath(session)), id, QVariant::fromValue<qulonglong>(123), QVariantMap{}});
-        QDBusConnection::sessionBus().send(signal);
+        QVERIFY(QDBusConnection::sessionBus().send(signal));
     }
 };
 
@@ -126,7 +136,7 @@ private slots:
         QSignalSpy activations(&hotkey, &GlobalHotkey::activated);
         QString error;
         QVERIFY(hotkey.set_sequence(QKeySequence("Ctrl+Alt+Space"), error));
-        QTRY_COMPARE(portal->bind_count, 1);
+        QTRY_COMPARE(portal->bind_responses, 1);
         QCOMPARE(portal->shortcuts.size(), 1);
         QCOMPARE(portal->shortcuts.front().properties.value("preferred_trigger").toString(), "CTRL+ALT+space");
         const auto session = portal->bound_session;
@@ -140,8 +150,15 @@ private slots:
         QCOMPARE(failures.size(), 0);
         QVERIFY(hotkey.set_sequence({}, error));
         QTRY_VERIFY(portal->closed.contains(session));
+        GlobalHotkey control("quick_search");
+        QSignalSpy delivered(&control, &GlobalHotkey::activated);
+        QVERIFY(control.set_sequence(QKeySequence("Ctrl+Alt+A"), error));
+        QTRY_COMPARE(portal->bind_responses, 2);
+        QVERIFY(!portal->shortcuts.isEmpty());
+        // The live activation on the same connection fences delivery of the stale one.
         portal->activate(session, id);
-        QTest::qWait(20);
+        portal->activate(portal->bound_session, portal->shortcuts.front().id);
+        QTRY_COMPARE(delivered.size(), 1);
         QCOMPARE(activations.size(), 1);
     }
     void failures_data() {
@@ -165,9 +182,19 @@ private slots:
         QVERIFY(failures.front().front().toString().contains("foradeck --overlay"));
         if (mode != 0)
             QTRY_VERIFY(portal->closed.contains(portal->sessions.front()));
-        // Failure clears submission state, so saving the same binding can retry.
+        // Applying appearance settings must not submit another request after a refusal.
+        QVERIFY(hotkey.refresh_sequence(QKeySequence("Ctrl+Alt+A"), error));
+        QVERIFY(
+            bus.send(QDBusMessage::createMethodCall("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                                                    "org.freedesktop.portal.GlobalShortcuts", "Checkpoint")));
+        QTRY_COMPARE(portal->checkpoints, 1);
+        QCOMPARE(portal->version_queries, 1);
+        QCOMPARE(portal->bind_responses, mode >= 2 ? 1 : 0);
+        // An explicit save can retry the same shortcut.
         QVERIFY(hotkey.set_sequence(QKeySequence("Ctrl+Alt+A"), error));
         QTRY_COMPARE(failures.size(), 2);
+        QCOMPARE(portal->version_queries, 2);
+        QCOMPARE(portal->bind_responses, mode >= 2 ? 2 : 0);
     }
     void unique_actions_and_replace() {
         QString error;
@@ -175,20 +202,20 @@ private slots:
             GlobalHotkey first("application/42");
             GlobalHotkey second("scenario/42");
             QVERIFY(first.set_sequence(QKeySequence("Ctrl+Alt+A"), error));
-            QTRY_COMPARE(portal->bind_count, 1);
+            QTRY_COMPARE(portal->bind_responses, 1);
             QCOMPARE(portal->shortcuts.front().id, QString("foradeck_application_42"));
             const auto first_session = portal->bound_session;
             QVERIFY(second.set_sequence(QKeySequence("Ctrl+Alt+B"), error));
-            QTRY_COMPARE(portal->bind_count, 2);
+            QTRY_COMPARE(portal->bind_responses, 2);
             QCOMPARE(portal->shortcuts.front().id, QString("foradeck_scenario_42"));
             QVERIFY(first.set_sequence(QKeySequence("Ctrl+Alt+C"), error));
-            QTRY_COMPARE(portal->bind_count, 3);
+            QTRY_COMPARE(portal->bind_responses, 3);
             QTRY_VERIFY(portal->closed.contains(first_session));
             QCOMPARE(portal->shortcuts.front().id, QString("foradeck_application_42"));
         }
         GlobalHotkey remaining("scenario/42");
         QVERIFY(remaining.set_sequence(QKeySequence("Ctrl+Alt+B"), error));
-        QTRY_COMPARE(portal->bind_count, 4);
+        QTRY_COMPARE(portal->bind_responses, 4);
         QCOMPARE(portal->shortcuts.front().id, QString("foradeck_scenario_42"));
     }
     void pending_request_is_closed_on_destruction() {
@@ -208,7 +235,7 @@ private slots:
         QSignalSpy failures(&hotkey, &GlobalHotkey::registration_failed);
         QString error;
         QVERIFY(hotkey.set_sequence(QKeySequence("Ctrl+Alt+A"), error));
-        QTRY_COMPARE(portal->bind_count, 1);
+        QTRY_COMPARE(portal->bind_responses, 1);
         auto signal = QDBusMessage::createSignal(portal->bound_session, "org.freedesktop.portal.Session", "Closed");
         signal.setArguments({QVariantMap{}});
         bus.send(signal);

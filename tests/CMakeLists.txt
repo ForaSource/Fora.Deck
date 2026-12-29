@@ -18,8 +18,9 @@ function(foradeck_add_test name)
 endfunction()
 
 foradeck_add_test(update_checker_test update_checker_test.cpp
-    ../desktop/UpdateChecker.cpp ../desktop/UpdateChecker.h)
-target_link_libraries(update_checker_test PRIVATE Qt6::Network Qt6::Widgets)
+    ../desktop/UpdateChecker.cpp ../desktop/UpdateChecker.h
+    ../desktop/GithubTokenStore.cpp ../desktop/GithubTokenStore.h)
+target_link_libraries(update_checker_test PRIVATE Qt6::Network Qt6::Widgets qt6keychain)
 
 foradeck_add_test(core_test core_test.cpp)
 foradeck_add_test(catalog_test catalog_test.cpp)
@@ -27,6 +28,18 @@ foradeck_add_test(plugin_package_test plugin_package_test.cpp)
 target_link_libraries(plugin_package_test PRIVATE Qt6::Network)
 foradeck_add_test(plugin_catalog_test plugin_catalog_test.cpp)
 target_link_libraries(plugin_catalog_test PRIVATE foradeck_desktop)
+foradeck_add_test(mcp_test mcp_test.cpp)
+target_compile_definitions(mcp_test PRIVATE FORADECK_BINARY="$<TARGET_FILE:foradeck>")
+add_dependencies(mcp_test foradeck)
+foradeck_add_test(assistant_test assistant_test.cpp)
+target_link_libraries(assistant_test PRIVATE foradeck_desktop)
+target_compile_definitions(assistant_test PRIVATE FORADECK_BINARY="$<TARGET_FILE:foradeck>")
+add_dependencies(assistant_test foradeck)
+if(WIN32)
+    add_test(NAME plugin_manual_test
+            COMMAND ${CMAKE_COMMAND} -E compare_files "${PROJECT_SOURCE_DIR}/docs/plugin-authoring.md"
+                    "$<TARGET_FILE_DIR:foradeck>/${plugin_manual_name}")
+endif()
 foradeck_add_test(plugin_presentation_test plugin_presentation_test.cpp)
 target_link_libraries(plugin_presentation_test PRIVATE foradeck_desktop)
 # The GUI suites take longer on hosted runners with MSVC Debug.
@@ -60,9 +73,10 @@ else()
 endif()
 
 if(IS_DIRECTORY "${PROJECT_SOURCE_DIR}/examples/plugins/javascript" AND
+   IS_DIRECTORY "${PROJECT_SOURCE_DIR}/examples/plugins/javascript-pages" AND
    IS_DIRECTORY "${PROJECT_SOURCE_DIR}/examples/plugins/javascript-violet-theme")
     foradeck_add_test(plugin_javascript_test plugin_javascript_test.cpp)
-    target_link_libraries(plugin_javascript_test PRIVATE foradeck_desktop)
+    target_link_libraries(plugin_javascript_test PRIVATE foradeck_desktop Qt6::Qml)
     set_target_properties(plugin_javascript_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
     target_compile_definitions(plugin_javascript_test PRIVATE SAMPLE_JS_DIR="${PROJECT_SOURCE_DIR}/examples/plugins/javascript")
     add_dependencies(plugin_javascript_test foradeck-plugin-host)
@@ -72,13 +86,49 @@ if(IS_DIRECTORY "${PROJECT_SOURCE_DIR}/examples/plugins/javascript" AND
 else()
     message(STATUS "JavaScript examples missing, skipping plugin_javascript_test")
 endif()
+foradeck_add_test(search_results_test search_results_test.cpp)
+target_link_libraries(search_results_test PRIVATE foradeck_desktop)
+set_target_properties(search_results_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+foradeck_add_test(organizer_test organizer_test.cpp)
+target_link_libraries(organizer_test PRIVATE foradeck_desktop)
+set_target_properties(organizer_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+foradeck_add_test(attachments_test attachments_test.cpp)
+target_link_libraries(attachments_test PRIVATE foradeck_desktop)
+if(TARGET foradeck_miniz)
+    target_link_libraries(attachments_test PRIVATE foradeck_miniz)
+    target_compile_definitions(attachments_test PRIVATE FORADECK_TEST_ZIP)
+endif()
+foradeck_add_test(document_review_test document_review_test.cpp)
+foradeck_add_test(storage_survey_test storage_survey_test.cpp)
+foradeck_add_test(storage_view_test storage_view_test.cpp)
+target_link_libraries(storage_view_test PRIVATE foradeck_desktop)
+foradeck_add_test(storage_cleanup_test storage_cleanup_test.cpp)
+target_link_libraries(storage_cleanup_test PRIVATE foradeck_desktop)
+foradeck_add_test(archive_test archive_test.cpp)
+foradeck_add_test(photo_albums_test photo_albums_test.cpp)
+foradeck_add_test(archive_view_test archive_view_test.cpp)
+target_link_libraries(archive_view_test PRIVATE foradeck_desktop)
 foradeck_add_test(file_manager_test file_manager_test.cpp)
+foradeck_add_test(content_search_test content_search_test.cpp)
+set_target_properties(content_search_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+set_tests_properties(content_search_test PROPERTIES TIMEOUT 180)
+if(TARGET foradeck_miniz)
+    foradeck_add_test(content_formats_test content_formats_test.cpp)
+    target_link_libraries(content_formats_test PRIVATE foradeck_miniz)
+    set_target_properties(content_formats_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    set_tests_properties(content_formats_test PROPERTIES TIMEOUT 180)
+endif()
 foradeck_add_test(launch_test launch_test.cpp)
 target_link_libraries(launch_test PRIVATE Qt6::Network)
+foradeck_add_test(system_monitor_test system_monitor_test.cpp)
+target_link_libraries(system_monitor_test PRIVATE foradeck_desktop)
 foradeck_add_test(profile_settings_test profile_settings_test.cpp)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_program(FORADECK_DBUS_RUN_SESSION dbus-run-session REQUIRED)
+    add_test(NAME system_sample_integration COMMAND system_monitor_test sample_with_empty_catalog)
+    set_tests_properties(system_sample_integration PROPERTIES LABELS integration TIMEOUT 60
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;FORADECK_TEST_SYSTEM_INTEGRATION=1")
     add_executable(linux_portal_test linux_portal_test.cpp
         ../desktop/LinuxIntegration.cpp ../desktop/PlatformIntegration.h)
     set_target_properties(linux_portal_test PROPERTIES AUTOMOC ON)
@@ -96,20 +146,36 @@ foradeck_add_test(library_model_test library_model_test.cpp
     ../desktop/LibraryModel.cpp ../desktop/LibraryModel.h ../desktop/appearance.cpp)
 target_link_libraries(library_model_test PRIVATE Qt6::Widgets Qt6::Concurrent Qt6::Svg)
 
+foradeck_add_test(desktop_file_test desktop_file_test.cpp)
+target_link_libraries(desktop_file_test PRIVATE foradeck_desktop)
+set_target_properties(desktop_file_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+
 foradeck_add_test(desktop_motion_test desktop_motion_test.cpp)
+if(ort_library)
+    add_custom_command(TARGET desktop_motion_test POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${search_libraries} "$<TARGET_FILE_DIR:desktop_motion_test>" VERBATIM)
+endif()
 target_link_libraries(desktop_motion_test PRIVATE foradeck_desktop)
 if(FORADECK_ENABLE_BROWSER_EXTENSION)
     add_dependencies(desktop_motion_test foradeck-browser-host)
     target_compile_definitions(desktop_motion_test PRIVATE
         FORADECK_BROWSER_HOST="$<TARGET_FILE:foradeck-browser-host>")
+    set(browser_host_cases capture_tree_saves_checked_browser_tabs browser_import_response_has_one_deadline
+        browser_import_requires_review)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        list(APPEND browser_host_cases appimage_hides_browser_extension_actions)
+    endif()
+    add_test(NAME browser_host_integration COMMAND desktop_motion_test ${browser_host_cases})
+    set_tests_properties(browser_host_integration PROPERTIES LABELS integration TIMEOUT 120
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;FORADECK_TEST_BROWSER_INTEGRATION=1")
 endif()
-# The combined GUI suite opens over a hundred windows. MSVC Debug is slower on hosted runners.
+# Both suites open many main windows. MSVC Debug is slower on hosted runners.
 if(MSVC)
-    set_tests_properties(desktop_motion_test PROPERTIES TIMEOUT "$<IF:$<CONFIG:Debug>,1440,300>")
+    set_tests_properties(desktop_motion_test desktop_file_test PROPERTIES TIMEOUT "$<IF:$<CONFIG:Debug>,1440,300>")
 elseif(WIN32)
-    set_tests_properties(desktop_motion_test PROPERTIES TIMEOUT 240)
+    set_tests_properties(desktop_motion_test desktop_file_test PROPERTIES TIMEOUT 240)
 else()
-    set_tests_properties(desktop_motion_test PROPERTIES TIMEOUT 120)
+    set_tests_properties(desktop_motion_test desktop_file_test PROPERTIES TIMEOUT 120)
 endif()
 
 foradeck_add_test(notification_banner_test notification_banner_test.cpp
@@ -120,9 +186,15 @@ option(FORADECK_BUILD_BENCHMARKS "Build optional local poll timing tool (not ins
 if(FORADECK_BUILD_BENCHMARKS)
     add_executable(poll_benchmark poll_benchmark.cpp)
     target_link_libraries(poll_benchmark PRIVATE foradeck_core)
+    add_executable(monitor_benchmark monitor_benchmark.cpp)
+    target_include_directories(monitor_benchmark PRIVATE "${PROJECT_SOURCE_DIR}/desktop")
+    target_link_libraries(monitor_benchmark PRIVATE foradeck_desktop)
 endif()
 
 foradeck_add_test(workspaces_test workspaces_test.cpp
     ../desktop/WorkspaceCapture.cpp ../desktop/WorkspaceCapture.h ../desktop/WorkspaceWindowBackend.h
     ../desktop/WorkspaceCoordinator.cpp ../desktop/WorkspaceCoordinator.h)
 target_link_libraries(workspaces_test PRIVATE Qt6::Concurrent)
+
+foradeck_add_test(automation_test automation_test.cpp)
+target_link_libraries(automation_test PRIVATE foradeck_desktop)

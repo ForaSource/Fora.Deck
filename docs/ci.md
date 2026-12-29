@@ -18,22 +18,27 @@ PR events are the default `opened`, `synchronize` and `reopened`. Title/descript
 A failed stage skips downstream builds and packaging. The required `linux-AppImage-and-DEB` check
 reports failure unless both matrices, packaging and the Debian runtime check all pass. It runs even when
 a prerequisite fails, because a skipped required check can otherwise allow merging. Manual CI runs use the same dependencies. Release workflows remain separate.
+Every CTest invocation uses `--no-tests=error`, including the filtered plugin isolation check.
 
 | Check | Coverage |
 | --- | --- |
 | Windows Build | Windows 2022 x64, Qt 6.8.3. MSVC Debug/Release and MinGW 13.1 Debug/Release with the browser extension `OFF`, plus MSVC Release with it `ON`. CTest runs in each configuration. |
-| Windows MSVC Debug | Standalone LLVM 20 clang-tidy during compilation with Ninja/MSVC environment |
+| Windows MSVC Debug | Checks the standalone clang-tidy version for LLVM 20 before configuring Ninja with the MSVC environment. |
 | Windows MSVC Release | CMake install, Qt DLL/plugin checks and isolated startup in both jobs. The `ON` job exercises the installed native host from the Unicode/space install path. |
-| [Windows Release Packages](../.github/workflows/windows-release-packages.yml) | Disposable Windows 2022 runner packages and checks MinGW ZIP/setup, then exercises migration, restart and uninstall. Runs manually for the selected ref and also gates Draft assembly. |
+| [Windows Release Packages](../.github/workflows/windows-release-packages.yml) | Checks the MinGW ZIP and installed setup, profile upgrades from schemas 9, 10 and 12, restart and uninstall on a disposable Windows 2022 runner. Runs manually for the selected ref and also gates Draft assembly. |
 | Linux Build | Ubuntu 24.04 with Qt SDK 6.8.3. GCC/Clang Debug/Release with the extension `OFF`, plus GCC Debug with it `ON`. CTest, X11/Xvfb startup and installed offscreen startup run in each configuration. The `ON` job exercises the installed native host. |
 | Linux Clang Debug | Clang-Tidy 20 during compilation |
 | Linux package job | Debian 13 build container with system Qt 6.8.2. Builds AppImage and DEB, checks package checksums and starts the AppImage offscreen and on X11/Xvfb. |
 | [Debian runtime](../.github/workflows/deb-runtime.yml) | Fresh Debian 13 container installs the packaged DEB with its runtime dependencies, starts it offscreen and then on X11/Xvfb and Wayland/Weston, and verifies removal. Runs for ordinary CI and gates Draft assembly. |
-| Workflow Lint | Hash-verified actionlint, packaging Python syntax, CMake presets and tracked JSON parsing |
+| Workflow Lint | Hash-verified actionlint, Python syntax in `packaging/` and `.github/scripts/`, PowerShell syntax, CMake presets and tracked JSON parsing |
 | Clang Format | All tracked C/C++ files with clang-format 18.1.8 |
 | [Prepare Release Draft](../.github/workflows/release.yml) | Separate manual main-only release packaging, metadata/hash checks and unpublished Draft; see [releasing](releasing.md#github-release-draft) |
 
 Ordinary CI creates no tags, release Drafts or deployments. Its Linux packages are retained for **14 days** as `Fora.Deck-linux-x86_64` artifacts.
+
+For builds with smart search, the Windows checks and Linux packager compare ONNX Runtime and PDFium
+against the SHA256 hashes of the configured inputs and require their notices and the miniz license.
+The Debian runtime job also compares installed files with the verified DEB payload.
 
 ## Diagnostics and limits
 
@@ -47,6 +52,10 @@ and 15 for Draft assembly.
 Qt SDK downloads are cached. Linux builds use ccache, capped at 200 MiB per configuration, with keys based on preset, Qt and CMake inputs. Install trees are not cached. Linux build jobs use available runner cores; Windows and packagers use up to four parallel build tasks. Release Windows jobs cache verified Qt source archives, rechecking hashes after restoration.
 
 External startup checks normally have a **45-second** timeout; Linux packager startup checks use **60 seconds**. The Windows MSVC Release install step is limited to two minutes. Failed ordinary builds upload CMake cache/configuration logs and CTest `LastTest.log` for **7 days**. Windows builds also retain individual Qt Test logs under `build/tests/` on failure and print failed assertions and the last ten lines of incomplete Qt Test logs in the workflow log. Windows install diagnostics include stdout/stderr and Qt plugin logging under `build/install-check/`. Local Windows packager output is saved in `<BuildPath>/packaging-release.log`; local package checks use `build/package-check/`.
+
+The Windows packaging workflow uploads logs from both check directories on failure. If Linux packaging
+fails, the packager copies CPack's `PreinstallOutput.log`, when available, from the staging directory
+to the build directory for the CI and release diagnostic artifacts.
 
 Successful compilation, CTest and `--check-startup` establish different things. Startup uses a temporary profile.
 Xvfb and Weston confirm that the installed DEB can start with the respective Qt platform plugin. Interactive desktop behavior,

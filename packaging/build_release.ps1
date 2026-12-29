@@ -149,7 +149,6 @@ try {
     if ((Read-Cache 'FORADECK_NATIVE_CPU') -ne 'OFF') { throw 'Distribution requires FORADECK_NATIVE_CPU=OFF.' }
     $qt_version = $config.qt_version
     $version = $config.version
-    $channel = if ($config.prerelease -eq 'TRUE') { 'pre-release' } else { 'stable' }
     $source_manifest = Get-Content -LiteralPath (Resolve-RepositoryPath $QtSourceManifest) -Raw |
         ConvertFrom-Json -AsHashtable
     if (-not $source_manifest.ContainsKey($qt_version)) {
@@ -238,6 +237,9 @@ try {
     $notices = [Collections.Generic.List[string]]::new()
     $notices.Add('Fora.Deck by ForaSource is distributed under the MIT license; see LICENSE.')
     $notices.Add('Inter is distributed under SIL OFL 1.1; see licenses/inter/OFL.txt.')
+    if (Test-Path -LiteralPath "$package/onnxruntime.dll") {
+        $notices.Add('Smart search uses ONNX Runtime, PDFium and miniz. See licenses/onnxruntime, licenses/pdfium and licenses/miniz.')
+    }
     $notices.Add("Qt $qt_version is dynamically linked under LGPLv3; see licenses/qtbase and sources/.")
     $notices.Add('You may replace the Qt DLLs/plugins with compatible modified builds. Reverse engineering for debugging those modifications is permitted.')
     if (Test-Path -LiteralPath "$package/opengl32sw.dll" -PathType Leaf) {
@@ -306,24 +308,6 @@ try {
     }
     $notices | Set-Content -LiteralPath "$package/THIRD_PARTY_NOTICES.txt" -Encoding utf8
 
-    $commit = git -C $repository rev-parse HEAD
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot identify the source commit.' }
-    $changes = @(git -C $repository status --short)
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot identify source changes.' }
-    @{
-        version = $version
-        channel = $channel
-        architecture = 'x64'
-        configuration = 'Release'
-        qt_version = $qt_version
-        compiler = $compiler
-        compiler_version = $config.compiler_version
-        source_commit = $commit
-        source_dirty = $changes.Count -gt 0
-        source_changes = $changes
-        built_at_utc = [DateTime]::UtcNow.ToString('o')
-    } | ConvertTo-Json | Set-Content -LiteralPath "$package/build-info.json" -Encoding utf8
-
     New-Item -ItemType File -Path "$package/portable.flag" | Out-Null
     @"
 Fora.Deck $version by ForaSource - Windows x64 ($compiler)
@@ -335,7 +319,7 @@ Keep this folder writable. Move the whole folder to move the program and data.
 The installer uses the Windows user profile and preserves data on uninstall.
 This build has no digital signature. See licenses/, sources/ and THIRD_PARTY_NOTICES.txt.
 "@ | Set-Content -LiteralPath "$package/README.txt" -Encoding utf8
-    & "$repository/.github/scripts/check_package.ps1" -PackagePath $package -Compiler $compiler
+    & "$repository/.github/scripts/check_package.ps1" -PackagePath $package -Compiler $compiler -BuildPath $build
     New-Item -ItemType Directory -Path $output | Out-Null
     if ($Installer) {
         & $InnoCompiler /Qp "/DAppVersion=$version" "/DNumericVersion=$($config.windows_numeric_version)" "/DCompiler=$compiler" "/DPackageDir=$package" "/DOutputDir=$output" "$PSScriptRoot/foradeck.iss"

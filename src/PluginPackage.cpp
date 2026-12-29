@@ -1,14 +1,16 @@
 #include <algorithm>
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QHash>
+#include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSet>
-#include <QStringDecoder>
+#include <QtEndian>
 
 #include "PluginPackage.h"
 
@@ -20,12 +22,6 @@ constexpr qint64 library_limit = 32 * script_limit;
 
 QString message(const char *text) {
     return QCoreApplication::translate("Fora.Deck", text);
-}
-
-bool valid_display_text(const QString &text, const qsizetype limit) {
-    return !text.isEmpty() && text.size() <= limit && std::ranges::none_of(text, [](const QChar character) {
-        return character.category() == QChar::Other_Control || character.category() == QChar::Other_Format;
-    });
 }
 
 QByteArray package_file(const QDir &directory, const QString &name, const qint64 limit) {
@@ -41,6 +37,51 @@ QByteArray package_file(const QDir &directory, const QString &name, const qint64
     return content;
 }
 
+// Drop ancillary metadata before Qt can inflate compressed text or color profiles.
+// Retain palette transparency. Only static icons are supported.
+QByteArray static_png(QByteArrayView bytes) {
+    constexpr QByteArrayView signature("\x89PNG\r\n\x1a\n", 8);
+    if (!bytes.startsWith(signature))
+        return {};
+    QByteArray png(signature.data(), signature.size());
+    bytes = bytes.sliced(signature.size());
+    while (bytes.size() >= 12) {
+        const qint64 length = qFromBigEndian<quint32>(bytes.data());
+        if (length > bytes.size() - 12)
+            return {};
+        const auto type = bytes.sliced(4, 4);
+        if (type == "acTL" || type == "fcTL" || type == "fdAT")
+            return {};
+        if (type.front() < 'a' || type.front() > 'z' || type == "tRNS")
+            png.append(bytes.data(), length + 12);
+        bytes = bytes.sliced(length + 12);
+        if (type == "IEND")
+            return length == 0 && bytes.isEmpty() ? png : QByteArray{};
+    }
+    return {};
+}
+}
+
+QImage foradeck::plugin_icon_image(const QString &source) {
+    constexpr QLatin1StringView prefix("data:image/png;base64,");
+    constexpr auto encoded_limit = ((plugin_icon_bytes + 2) / 3) * 4;
+    if (source.size() > prefix.size() + encoded_limit || !source.startsWith(prefix))
+        return {};
+    const auto encoded = QStringView(source).sliced(prefix.size()).toLatin1();
+    const auto data = QByteArray::fromBase64Encoding(encoded, QByteArray::AbortOnBase64DecodingErrors);
+    if (!data || data.decoded.size() > plugin_icon_bytes || data.decoded.toBase64() != encoded)
+        return {};
+    auto png = static_png(data.decoded);
+    if (png.isEmpty())
+        return {};
+    QBuffer buffer(&png);
+    buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer, "png");
+    reader.setAutoDetectImageFormat(false);
+    const auto size = reader.size();
+    if (size.isEmpty() || size.width() > plugin_icon_size || size.height() > plugin_icon_size)
+        return {};
+    return reader.read();
 }
 
 bool foradeck::valid_plugin_id(const QString &id) {
@@ -48,15 +89,31 @@ bool foradeck::valid_plugin_id(const QString &id) {
     return id.size() <= 80 && pattern.match(id).hasMatch();
 }
 
+bool foradeck::valid_plugin_text(const QString &text, const qsizetype limit, const bool multiline) {
+    if (text.size() > limit || !text.isValidUtf16() || text.trimmed().isEmpty() || (multiline && text.count('\n') > 8))
+        return false;
+    // Lengths use UTF-16 units, but format controls can be supplementary Unicode characters.
+    return std::ranges::none_of(text.toUcs4(), [multiline](char32_t codepoint) {
+        const auto category = QChar::category(codepoint);
+        return category == QChar::Other_Format || category == QChar::Separator_Line ||
+               category == QChar::Separator_Paragraph ||
+               (category == QChar::Other_Control && !(multiline && codepoint == U'\n'));
+    });
+}
+
 foradeck::plugin_package foradeck::parse_plugin_manifest(const QByteArray &manifest_bytes, bool source_template) {
     plugin_package result;
+    if (manifest_bytes.size() > manifest_limit || !manifest_bytes.isValidUtf8()) {
+        result.error = message("Invalid plugin manifest.");
+        return result;
+    }
     const auto manifest = QJsonDocument::fromJson(manifest_bytes).object();
     result.id = manifest.value("id").toString();
     result.name = manifest.value("name").toString().trimmed();
     result.version = manifest.value("version").toString().trimmed();
     const auto kind = manifest.value("kind").toString();
-    if (!valid_plugin_id(result.id) || !valid_display_text(result.name, 120) ||
-        !valid_display_text(result.version, 32) || (kind != "js" && kind != "cpp")) {
+    if (!valid_plugin_id(result.id) || !valid_plugin_text(result.name, 120) || !valid_plugin_text(result.version, 32) ||
+        (kind != "js" && kind != "cpp")) {
         result.error = message("Invalid plugin manifest.");
         return result;
     }
@@ -67,7 +124,7 @@ foradeck::plugin_package foradeck::parse_plugin_manifest(const QByteArray &manif
         if (value.isUndefined())
             continue;
         const auto name = value.toString().trimmed();
-        if (!valid_display_text(name, 120)) {
+        if (!valid_plugin_text(name, 120)) {
             result.error = message("Invalid plugin manifest.");
             return result;
         }
@@ -76,6 +133,13 @@ foradeck::plugin_package foradeck::parse_plugin_manifest(const QByteArray &manif
     if (manifest.value("api_version").toInt(-1) != plugin_api_version) {
         result.error = message("This plugin requires a different API version.");
         return result;
+    }
+    if (manifest.contains("icon")) {
+        result.icon = plugin_icon_image(manifest.value("icon").toString());
+        if (result.icon.isNull()) {
+            result.error = message("Invalid plugin manifest.");
+            return result;
+        }
     }
     result.kind = kind == "js" ? plugin_kind::javascript : plugin_kind::native;
     if (result.kind == plugin_kind::native &&
@@ -99,15 +163,7 @@ plugin_package inspect_package(const QString &manifest_path, QByteArray *entry_b
         return result;
     const auto bytes = package_file(directory, plugin_entry_name(result.kind),
                                     result.kind == plugin_kind::javascript ? script_limit : library_limit);
-    QStringDecoder utf8(QStringDecoder::Utf8);
-    if (result.kind == plugin_kind::javascript) {
-        const QString decoded = utf8(bytes);
-        if (decoded.contains(QChar::Null)) {
-            result.error = message("Missing or invalid plugin entry.");
-            return result;
-        }
-    }
-    if (bytes.isNull() || utf8.hasError()) {
+    if (bytes.isNull() || (result.kind == plugin_kind::javascript && (!bytes.isValidUtf8() || bytes.contains('\0')))) {
         result.error = message("Missing or invalid plugin entry.");
         return result;
     }

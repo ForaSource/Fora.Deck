@@ -19,10 +19,20 @@ Startup resolves the installed profile directory from the same platform path as 
 | [`Application`](../src/Application.h) | Target resolution, discovery, launch identities, launch modes and platform-specific application behavior. |
 | [`Heartbeat`](../src/Heartbeat.h), [`WindowManager`](../src/WindowManager.h) | Process identity/monitoring and native window operations. |
 | [`FileManager`](../src/FileManager.h) | File indexing and queries, saved files, file favorites/tags and asynchronous file work. |
+| [`FileWatch`](../src/FileWatch.h), [`FileCollection`](../src/FileCollection.h) | Bounded local change detection and predicates for saved file searches. |
+| [`DocumentReview`](../src/DocumentReview.h), [`PhotoAlbums`](../src/PhotoAlbums.h) | Local document evidence, reporting periods, related references, date sources and album candidates. |
+| [`Archive`](../src/Archive.h), [`ArchiveStorage`](../src/ArchiveStorage.h) | Folder comparison, drive identity, checked writes, portable manifests, verification and recovery. |
+| [`StorageSurvey`](../src/StorageSurvey.h), [`StorageCleanup`](../src/StorageCleanup.h) | Allocation measurements, opt-in history, protected paths and confirmed recycling. |
+| [`ActivityHistory`](../src/ActivityHistory.h) | Optional local process observations with exclusions and coverage gaps. |
+| [`AttachmentSet`](../desktop/attachments.h), [`AttachmentExport`](../src/AttachmentExport.h) | Session selection, private clipboard PNGs and verified exports. |
 | [`ProfileSchema`](../src/ProfileSchema.h), [`ProfileBackup`](../src/ProfileBackup.h), [`ProfileSettings`](../src/ProfileSettings.h) | Schema validation/migration and profile backup, recovery and settings handling. |
 | [`SearchQuery`](../src/SearchQuery.h), [`LaunchIdentity`](../src/LaunchIdentity.h), [`LaunchArguments`](../src/LaunchArguments.h) | Shared search matching and launch identity/argument rules. |
 | [`DesktopService`](../desktop/DesktopService.h) | Qt-facing coordination, operation state, settings, selection, scenarios and signals consumed by the UI. |
-| [`WorkspaceCoordinator`](../desktop/WorkspaceCoordinator.h) | Preflight, confirmation, serial execution, and cancellation. A dedicated executor queries the native window backend and verifies placement. |
+| [`WorkspaceCoordinator`](../desktop/WorkspaceCoordinator.h) | Preflight, serial execution, readiness checks and cancellation. A dedicated executor queries the native window backend and verifies placement. |
+| [Recording and playback](../desktop/workspace_automation.h) | Workspace dependencies, explicit local consent, session startup and access to [native controls](../desktop/workspace_action.h). |
+| [`SystemMonitor`](../desktop/system_monitor.h) | Presents whole-system samples from Heartbeat, handles time-limited history and verifies window targets. |
+| [`AiService`](../desktop/ai_service.h) | Routes connected requests through the [tool registry](../src/AssistantTools.cpp), desktop operations and existing catalog transactions. |
+| [`AiCloud`](../desktop/ai_cloud.h) | Checks request scope and quota, uses OS-backed provider credentials and handles bounded [provider responses](../src/CloudModels.cpp). |
 | [`LibraryModel`](../desktop/LibraryModel.h) | Application model, filtered/sorted views and the shared asynchronous application/file icon cache. |
 | [`MainWindow`](../desktop/MainWindow.h), [`LibraryViews`](../desktop/LibraryViews.h), [`SettingsView`](../desktop/SettingsView.h), [`editors`](../desktop/editors.h) | Windows, navigation, library views, settings and editing forms. |
 | [`SearchResults`](../desktop/SearchResults.h), [`SearchOverlay`](../desktop/SearchOverlay.h), [`SearchTools`](../desktop/SearchTools.h) | Search presentation shared by the library and compact launcher. |
@@ -85,6 +95,36 @@ through `DesktopService`; queries receive metadata snapshots and apply tag/favor
 limits live in [`CatalogTypes.h`](../src/CatalogTypes.h) and
 [`OperationTypes.h`](../src/OperationTypes.h).
 
+For [smart search](usage.md#smart-search), `FileManager` takes the roots, depths and volume identities
+from the active file index or restricts content analysis to a smaller local selection.
+On restart it checks cached paths in a background worker. [ContentIndex](../src/ContentIndex.cpp) stores versioned, normalized
+visual vectors and a local SQLite FTS5 index of document text in a separate database. It joins those
+records to the current file index at query time. Document extraction and visual indexing run outside
+the filename and text-query queues. PDFium reads local PDF bytes, miniz reads selected Office and EPUB
+parts in memory, and an optional FFmpeg process supplies sampled frames and timestamps.
+[ContentOcr](../src/ContentOcr.cpp) reads bounded local images. [ContentSpeech](../src/ContentSpeech.cpp)
+feeds overlapping audio blocks to an external local recognizer. These opt-in sources use the same
+FTS index as documents and can be removed without recomputing image vectors.
+[ContentModels](../src/ContentModels.cpp) checks pinned downloads and [ContentWorker](../src/ContentWorker.cpp)
+loads the CPU runtime on demand. The desktop requests visual results explicitly. Other callers of
+`FileManager::search` retain name-only behavior by default.
+
+[File watching](file-search.md#how-updates-work) supplements scheduled scans for selected folders.
+Changes are checked against the active scope and volume before publication. A file revision travels
+with the result so [previews](../desktop/search_preview.cpp), copying and drag operations can recheck
+the current object. In quick search the synchronous application selection remains usable while
+the file query runs. A query generation prevents obsolete completions from replacing newer results.
+
+Smart folders use the existing saved-filter records. A dependent `file_collection` row holds validated
+options, including excluded paths. The index applies those restrictions before the result limit.
+Loading a rule never expands search access. Content grants, observations, storage measurements and
+archive settings stay outside [profile backups](profile.md#complete-backups).
+
+File search, process history, disk measurement and archive operations have independent access controls.
+[Portable folder backups](archives.md#make-a-portable-backup-or-transfer) use a description beside ordinary files.
+The description carries relative paths and checksums so verification and recovery work without a catalog.
+A saved comparison or matched file name alone cannot authorize an overwrite, cleanup or verification result.
+
 ## UI extension boundary
 
 The [plugin SDK](../sdk/foradeck/plugin_v1.h) exposes catalog collections and a
@@ -94,10 +134,17 @@ Plugin permissions and approved package digests belong to the local profile.
 [PluginMarket](../src/PluginMarket.cpp) reads the GitHub registry on demand. It checks Git blob IDs and stages
 downloads outside the discovery directory. [PluginManager](../desktop/PluginManager.cpp) records market provenance
 separately from execution approval and refreshes the normal package list after installation or removal.
-[PluginPresentation](../desktop/PluginPresentation.cpp) validates theme descriptors and applies them to hosted Qt
+[PluginApi](../src/PluginApi.cpp) validates declarative UI changes for both the application and the
+[local MCP server](plugins.md#local-mcp-server). The `--mcp` path runs with Qt Core before desktop initialization,
+serving fixed embedded resources and processing JSON descriptors over stdio. Only the additional
+`--connect` option requests a user-approved link to a running instance. The instance owns the profile,
+authorization, request receipts and effect checks. See [AI and MCP](assistant.md) for the trust boundary.
+[PluginPresentation](../desktop/PluginPresentation.cpp) applies validated changes to hosted Qt
 widget scopes. It resolves the style for the main window, popups, menus, and tooltips at the surface that owns
 the widgets. Separate Qt windows are tracked as they appear so changing or disabling a theme also updates
 surfaces that are already open. Protected controls and trusted confirmations stay outside this path.
+The [theme background renderer](../desktop/plugin_background.cpp) accepts a local picture through a
+host-owned picker. It keeps a bounded copy tied to the package and paints only the permitted areas.
 
 [`UiRegistry.h`](../desktop/UiRegistry.h) owns built-in widget factories. C++ plugins use `PluginV1`,
 run in the application process, and require a matching compiler, runtime and ABI.

@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <QApplication>
 #include <QClipboard>
+#include <QDialog>
 #include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -9,30 +11,42 @@
 #include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QPainter>
 #include <QScrollBar>
 #include <QStyledItemDelegate>
 #include <QtConcurrent/QtConcurrentRun>
+#include <QTextLayout>
 #include <QUrl>
 
 #include "appearance.h"
+#include "ContentModels.h"
+#include "ContentVideo.h"
+#include "ContentWorker.h"
 #include "DesktopService.h"
 #include "editors.h"
+#include "LibraryViews.h"
 #include "PathHelpers.h"
 #include "PlatformIntegration.h"
 #include "PluginPresentation.h"
+#include "search_preview.h"
 #include "SearchQuery.h"
 #include "SearchResults.h"
+#include "UiHelpers.h"
+
+using search_preview::media_time;
 
 class SearchResultModel : public QAbstractTableModel {
     bool compact;
     LibraryModel &library;
+    DesktopService &service;
 
 public:
     QVector<search_entry> entries;
+    int hint_height = 0;
     std::function<void(const search_entry &, bool)> favorite_changed;
-    explicit SearchResultModel(const bool compact, LibraryModel &library, QObject *const parent)
-        : QAbstractTableModel(parent), compact(compact), library(library) {
+    explicit SearchResultModel(const bool compact, DesktopService &service, QObject *const parent)
+        : QAbstractTableModel(parent), compact(compact), library(service.model), service(service) {
         connect(&library, &LibraryModel::icon_ready, this, [this] {
             // Repaint visible rows, including icon requests deferred by the shared queue limit.
             if (!entries.isEmpty())
@@ -56,6 +70,8 @@ public:
         if (!index.isValid() || index.row() < 0 || index.row() >= entries.size())
             return {};
         const auto &entry = entries[index.row()];
+        if (role == Qt::SizeHintRole && entry.type == search_entry::kind::message)
+            return QSize(0, hint_height);
         if (role == Qt::DisplayRole) {
             if (index.column() == 1)
                 return entry.tags.join(", ");
@@ -67,6 +83,8 @@ public:
                            : QString::fromUtf8("—");
             if (index.column() == 4)
                 return QDir::toNativeSeparators(QFileInfo(entry.path).absolutePath());
+            if (!entry.match_detail.isEmpty())
+                return entry.match_detail + " · " + entry.title;
             return entry.available
                        ? entry.title
                        : entry.title + " · " + QCoreApplication::translate("Fora.Deck", "Source or file unavailable");
@@ -74,6 +92,8 @@ public:
         if (role == Qt::AccessibleDescriptionRole &&
             (entry.type == search_entry::kind::file || entry.type == search_entry::kind::working_file))
             return QDir::toNativeSeparators(QFileInfo(entry.path).absolutePath());
+        if (role == Qt::AccessibleDescriptionRole && entry.type == search_entry::kind::application)
+            return QCoreApplication::translate("Fora.Deck", "Application");
         if (role == LibraryModel::tags_role)
             return entry.tags;
         if (role == LibraryModel::favorite_role)
@@ -84,11 +104,12 @@ public:
             if (!entry.available)
                 return appearance::icon("file");
             if (entry.type == search_entry::kind::file || entry.type == search_entry::kind::working_file)
-                return library.file_icon(entry.path, entry.modified, entry.size);
+                return library.file_icon(entry.path, entry.modified, entry.size, entry.revision);
             return appearance::icon(entry.type == search_entry::kind::directory ? "folder" : "file");
         }
         if (role == Qt::ToolTipRole)
             return (entry.path.isEmpty() ? entry.title : QDir::toNativeSeparators(entry.path)) +
+                   (entry.match_detail.isEmpty() ? QString{} : '\n' + entry.match_detail) +
                    (entry.available ? QString{}
                                     : '\n' + QCoreApplication::translate("Fora.Deck", "Source or file unavailable"));
         return {};
@@ -97,7 +118,23 @@ public:
         if (!index.isValid() || index.row() < 0 || index.row() >= entries.size() ||
             entries[index.row()].type == search_entry::kind::message)
             return Qt::NoItemFlags;
-        return Qt::ItemIsEnabled | Qt::ItemIsSelectable;
+        auto flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable;
+        if (entries[index.row()].is_file() && entries[index.row()].available)
+            flags |= Qt::ItemIsDragEnabled;
+        return flags;
+    }
+    Qt::DropActions supportedDragActions() const override { return Qt::CopyAction; }
+    QStringList mimeTypes() const override { return {QStringLiteral("text/uri-list")}; }
+    QMimeData *mimeData(const QModelIndexList &indexes) const override {
+        // A selected row contributes one index per visible column. Never include a neighboring row.
+        if (indexes.isEmpty())
+            return nullptr;
+        const auto row = indexes.first().row();
+        if (row < 0 || row >= entries.size() || !entries[row].is_file() ||
+            std::ranges::any_of(indexes,
+                                [&](const auto &index) { return index.model() != this || index.row() != row; }))
+            return nullptr;
+        return search_preview::file_data(service, entries[row]);
     }
     bool setData(const QModelIndex &index, const QVariant &value, const int role) override {
         if (role != LibraryModel::favorite_role || !index.isValid() || index.row() < 0 ||
@@ -113,6 +150,135 @@ public:
         endResetModel();
     }
 };
+
+int search_results::layout_message(QPainter *painter, const QFont &font, const QRect &area, QString text) {
+    // Prefer whole words, but let a single long tag or path break inside the viewport.
+    QTextLayout layout(text.replace('\n', QChar::LineSeparator), font);
+    QTextOption options;
+    options.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    layout.setTextOption(options);
+    layout.beginLayout();
+    qreal height = 0;
+    for (auto line = layout.createLine(); line.isValid(); line = layout.createLine()) {
+        line.setLineWidth(qMax(1, area.width()));
+        line.setPosition({0, height});
+        height += line.height();
+    }
+    layout.endLayout();
+    if (painter)
+        layout.draw(painter, QPointF(area.left(), area.top() + qMax<qreal>(0, (area.height() - height) / 2)));
+    return qCeil(height);
+}
+
+namespace {
+// OCR often places unrelated window controls directly below a match. Keep them in the preview
+// while the list and its copy action show the lines containing the highlighted words.
+qsizetype ocr_lines_end(const search_entry &entry) {
+    if (entry.highlights.isEmpty() || !ContentWorker::supports_image(entry.extension))
+        return -1;
+    const auto [last, length] = entry.highlights.constLast();
+    const auto first = entry.highlights.constFirst().first;
+    if (first < 0 || last < first || length <= 0 || length > entry.context.size() - last)
+        return -1;
+    const auto end = entry.context.indexOf('\n', qsizetype(last) + length);
+    return end < 0 ? entry.context.size() : end;
+}
+}
+
+bool search_results::paint_match(QPainter &painter, const QModelIndex &index, const QRect &area,
+                                 const QPalette &palette, const QColor &secondary) {
+    const auto *model = dynamic_cast<const SearchResultModel *>(index.model());
+    if (!model || index.row() < 0 || index.row() >= model->entries.size())
+        return false;
+    const auto &entry = model->entries[index.row()];
+    if (entry.match_detail.isEmpty())
+        return false;
+    painter.save();
+    painter.setClipRect(area, Qt::IntersectClip);
+    auto content = entry.context.isEmpty() ? entry.excerpt : entry.context;
+    if (const auto end = ocr_lines_end(entry); end >= 0)
+        content.truncate(end);
+    auto small = painter.font();
+    small.setPixelSize(qMax(12, qRound(painter.fontMetrics().height() * 0.72)));
+    const QFontMetrics caption(small);
+    const auto width = area.width();
+    const int top = area.center().y() - (painter.fontMetrics().height() + caption.height()) / 2;
+    QRect heading(area.left(), top, width, painter.fontMetrics().height());
+    QString secondary_location;
+    if (content.isEmpty()) {
+        painter.drawText(heading, Qt::AlignVCenter,
+                         painter.fontMetrics().elidedText(entry.match_detail, Qt::ElideRight, width));
+    } else {
+        const auto location = entry.location_label;
+        const auto label_width = caption.horizontalAdvance(location);
+        const auto metrics = painter.fontMetrics();
+        const int hit = entry.highlights.isEmpty() ? 0 : qBound(0, entry.highlights.first().first, int(content.size()));
+        // In a narrow column the words after an error code are often the only difference between rows.
+        // Leave that line intact and put the location on the second line when the two would collide.
+        const int suffix_width = metrics.horizontalAdvance(content.mid(hit, 24).section('\n', 0, 0));
+        if (!location.isEmpty() && label_width < width / 3 && suffix_width + label_width + 16 <= width) {
+            painter.save();
+            painter.setFont(small);
+            painter.setPen(secondary);
+            painter.drawText(heading, Qt::AlignVCenter | Qt::AlignRight, location);
+            painter.restore();
+            heading.adjust(0, 0, -label_width - 10, 0);
+        } else if (label_width < width / 2)
+            secondary_location = location;
+        int start = hit;
+        const int budget = qMin(heading.width() / 3, qMax(0, heading.width() - suffix_width - 6));
+        while (start > 0 && content.at(start - 1) != '\n' &&
+               metrics.horizontalAdvance(content.mid(start - 1, hit - start + 1)) <= budget)
+            --start;
+        if (start > 0 && start < hit && !content.at(start - 1).isSpace()) {
+            while (start < hit && !content.at(start).isSpace())
+                ++start;
+        }
+        while (start < hit && content.at(start).isSpace())
+            ++start;
+        auto line = content.mid(start).replace('\t', ' ').replace('\r', ' ').replace('\n', ' ');
+        // Reserve a little space for the thicker glyphs in the highlighted term.
+        line = metrics.elidedText(line, Qt::ElideRight, qMax(0, heading.width() - 6));
+        QTextLayout layout(line, painter.font());
+        QList<QTextLayout::FormatRange> marks;
+        for (const auto &[position, length] : entry.highlights) {
+            if (position < start || position - start >= line.size())
+                continue;
+            QTextLayout::FormatRange range;
+            range.start = position - start;
+            range.length = qMin(length, static_cast<int>(line.size()) - range.start);
+            range.format.setForeground(palette.brush(QPalette::Link));
+            range.format.setFontWeight(QFont::Bold);
+            range.format.setFontUnderline(true);
+            marks.append(range);
+        }
+        layout.setFormats(marks);
+        layout.beginLayout();
+        auto row = layout.createLine();
+        if (row.isValid())
+            row.setNumColumns(static_cast<int>(line.size()));
+        layout.endLayout();
+        layout.draw(&painter, heading.topLeft(), {}, heading);
+    }
+    const auto folder = QFileInfo(entry.path).absoluteDir().dirName();
+    const auto time = entry.modified > 0 ? QLocale{}.toString(QDateTime::fromMSecsSinceEpoch(entry.modified).time(),
+                                                              QLocale::ShortFormat)
+                                         : QString{};
+    // Keep the extension and the distinguishing suffix of long generated screenshot names.
+    const auto suffix = time.isEmpty() ? QString{} : " · " + time;
+    const auto divider = QStringLiteral(" · ");
+    const auto folder_text = caption.elidedText(folder, Qt::ElideMiddle, qMax(0, width / 4));
+    auto tail = divider + folder_text + (secondary_location.isEmpty() ? suffix : divider + secondary_location);
+    if (caption.horizontalAdvance(tail) > width / 2)
+        tail = divider + (secondary_location.isEmpty() ? folder_text : secondary_location);
+    const auto detail =
+        caption.elidedText(entry.title, Qt::ElideMiddle, qMax(0, width - caption.horizontalAdvance(tail))) + tail;
+    painter.setFont(small);
+    painter.setPen(secondary);
+    painter.drawText(QRect(area.left(), heading.bottom() + 2, width, caption.height()), Qt::AlignVCenter, detail);
+    painter.restore();
+    return true;
+}
 
 namespace {
 class SearchDelegate : public QStyledItemDelegate {
@@ -138,7 +304,9 @@ class SearchDelegate : public QStyledItemDelegate {
 public:
     SearchDelegate(DesktopService &service, const bool compact, QObject *const parent)
         : QStyledItemDelegate(parent), service(service), compact(compact) {}
-    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override {
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &index) const override {
+        if (index.isValid() && index.flags() == Qt::NoItemFlags)
+            return index.data(Qt::SizeHintRole).toSize();
         return {0, appearance::scaled(service.settings, 60)};
     }
     void paint(QPainter *const painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
@@ -147,6 +315,11 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         const auto area = option.rect.adjusted(2, 2, -2, -2);
+        if (compact && entry.is_file() && index.row() > 0 &&
+            model->entries.at(index.row() - 1).type == search_entry::kind::application) {
+            painter->setPen(option.palette.color(QPalette::Mid));
+            painter->drawLine(option.rect.topLeft(), option.rect.topRight());
+        }
         const auto theme = option.widget ? PluginPresentation::widget_palette(*option.widget) : QJsonObject{};
         const bool selected = option.state & QStyle::State_Selected;
         const QColor themed_text(theme.value(selected ? "accentText" : "text").toString());
@@ -173,7 +346,9 @@ public:
             : entry.type == search_entry::kind::workspace   ? "workspaces"
                                                             : "file";
         auto icon = appearance::icon(icon_name, option.palette.color(QPalette::PlaceholderText));
-        if (entry.type == search_entry::kind::application) {
+        if (entry.type == search_entry::kind::workspace && entry.workspace_id && option.widget) {
+            icon = library_icon_style::workspace(service.settings, entry.workspace_id).icon(*option.widget);
+        } else if (entry.type == search_entry::kind::application) {
             // Reuse the model's asynchronous icon cache; painting never touches the disk.
             const auto row = service.model.row_for_id(entry.application_id);
             if (row >= 0) {
@@ -218,6 +393,12 @@ public:
             painter->setFont(option.font);
             painter->setPen(title_color);
         }
+        if (search_results::paint_match(*painter, index, text_rect, option.palette,
+                                        themed_text.isValid() ? themed_text
+                                                              : option.palette.color(QPalette::PlaceholderText))) {
+            painter->restore();
+            return;
+        }
         const auto detail = entry.type == search_entry::kind::workspace ? entry.path
                             : compact ? index.data(Qt::AccessibleDescriptionRole).toString()
                                       : QDir::toNativeSeparators(entry.path);
@@ -233,6 +414,8 @@ public:
             const auto path_rect = text_rect.adjusted(0, text_rect.height() / 2 + 2, 0, 0);
             painter->drawText(path_rect, Qt::AlignTop | Qt::AlignLeft,
                               QFontMetrics(detail_font).elidedText(detail, Qt::ElideMiddle, path_rect.width()));
+        } else if (entry.type == search_entry::kind::message) {
+            search_results::layout_message(painter, option.font, area.adjusted(14, 0, -14, 0), entry.title);
         } else {
             painter->drawText(
                 text_rect, Qt::AlignVCenter | Qt::AlignLeft,
@@ -247,7 +430,7 @@ public:
 SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bool compact, QWidget *const parent,
                              const bool file_workspace)
     : QTreeView(parent), service(service), input(input), compact(compact), file_workspace(file_workspace),
-      results(new SearchResultModel(!file_workspace, service.model, this)) {
+      results(new SearchResultModel(!file_workspace, service, this)) {
     setObjectName("search_results");
     file_delay.setSingleShot(true);
     file_delay.setInterval(100);
@@ -266,6 +449,8 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
     setUniformRowHeights(true);
     setAllColumnsShowFocus(true);
     setSelectionBehavior(QAbstractItemView::SelectRows);
+    setDragDropMode(QAbstractItemView::DragOnly);
+    setDefaultDropAction(Qt::CopyAction);
     setHeaderHidden(!file_workspace);
     header()->setStretchLastSection(false);
     header()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -287,6 +472,23 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
     setMouseTracking(true);
     setFrameShape(QFrame::NoFrame);
     input.installEventFilter(this);
+    if (compact || file_workspace) {
+        sample_action = input.addAction(appearance::icon("image"), QLineEdit::TrailingPosition);
+        sample_action->setObjectName("search_by_image");
+        sample_action->setText(QCoreApplication::translate("Fora.Deck", "Choose sample image"));
+        sample_action->setVisible(false);
+        connect(sample_action, &QAction::triggered, this, [this] {
+            if (!sample.path.isEmpty()) {
+                reset_sample(true);
+                return;
+            }
+            const auto path = QFileDialog::getOpenFileName(
+                this, sample_action->text(), {},
+                "Images (*.jpg *.jpeg *.png *.bmp *.gif *.webp *.tiff *.tif *.avif *.heic *.heif)");
+            if (!path.isEmpty())
+                find_similar(path, true);
+        });
+    }
     connect(&input, &QLineEdit::textChanged, this, [this] { update_query(true); });
     connect(this, &QTreeView::clicked, this, [this](const QModelIndex &index) {
         if (this->compact)
@@ -316,7 +518,7 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
             update_query();
             return;
         }
-        if (files_enabled)
+        if (files_enabled && !mixed)
             return;
         if (special) {
             update_query();
@@ -325,7 +527,7 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
         application_entries.clear();
         if (this->compact)
             update_applications();
-        update_entries();
+        update_entries(rendered_file_query != current_file_query());
     });
     connect(&service, &DesktopService::operation_changed, this, [this](const operation_result &result) {
         if (files_enabled && result.operation == "history" && result.state == operation_state::completed)
@@ -334,6 +536,7 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
     connect(&service, &DesktopService::profile_state_changed, this,
             [this] { setEnabled(!this->service.profile_busy() && !this->service.restart_required()); });
     connect(&service, &DesktopService::appearance_changed, this, [this] { update_query(); });
+    connect(&service, &DesktopService::workspace_icon_changed, viewport(), qOverload<>(&QWidget::update));
     connect(&service, &DesktopService::application_launch_finished, this,
             [this](qint64, const operation_result &result) {
                 if (pending_launch && pending_launch == result.id) {
@@ -357,18 +560,48 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
         if (!pending_path.isEmpty())
             read_path();
     });
-    connect(service.files, &FileManager::index_refreshed, this, [this] {
+    const auto refresh_index = [this] {
         // Keep the current rows and selection while replacing any query that read the unfinished index.
         if (search_active && files_enabled && !special && !file_delay.isActive()) {
             ++*generation;
             update_files();
         }
+    };
+    connect(service.files, &FileManager::index_refreshed, this, refresh_index);
+    connect(service.files, &FileManager::content_index_changed, this, refresh_index);
+    connect(service.files, &FileManager::content_status_changed, this, [this] {
+        if (search_active && files_enabled && !special && !file_delay.isActive() &&
+            rendered_file_query == current_file_query() && file_matches.isEmpty())
+            update_entries(false);
     });
-    connect(service.files, &FileManager::configuration_changed, this, [this] { rendered_file_query.reset(); });
+    connect(service.files, &FileManager::configuration_changed, this, &SearchResults::invalidate_content);
+    connect(service.files, &FileManager::configuration_changed, this, &SearchResults::configure_files);
+    connect(&service, &DesktopService::collection_changed, this, [this] {
+        if (local_choice)
+            configure_files();
+        if (!this->file_workspace)
+            return;
+        rendered_file_query.reset();
+        file_matches.clear();
+        update_query();
+    });
+    connect(&service, &DesktopService::file_target_changed, this, [this] {
+        invalidate_content();
+        if (this->compact) {
+            const auto before = mixed;
+            configure_files();
+            if (mixed != before)
+                return;
+        }
+        if (files_enabled && search_active) {
+            file_matches.clear();
+            update_query();
+        }
+    });
     connect(service.files, &FileManager::changed, this, [this] {
         ++*generation;
         // A favorite, tag or saved-link edit can refresh the same query without losing its selected row.
-        if (this->file_workspace && search_active && files_enabled && rendered_file_query == current_file_query()) {
+        if (search_active && files_enabled && !showing_recent() && rendered_file_query == current_file_query()) {
             if (special) {
                 update_query();
                 return;
@@ -381,24 +614,167 @@ SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bo
         }
         file_matches.clear();
         rendered_file_query.reset();
-        QTimer::singleShot(0, this, [this] { update_query(); });
+        if (showing_recent() && search_active)
+            update_query();
+        else
+            QTimer::singleShot(0, this, [this] { update_query(); });
     });
-    const auto configure_files = [this] {
-        const bool enabled = this->compact ? this->service.searching_files()
-                                           : this->file_workspace && this->service.file_search_active();
-        if (this->compact && files_enabled == enabled)
-            return;
-        files_enabled = enabled;
+    connect(&service, &DesktopService::navigation_changed, this, &SearchResults::configure_files);
+    configure_files();
+    if (compact && !files_enabled)
         update_query();
-    };
-    connect(&service, &DesktopService::navigation_changed, this, configure_files);
-    files_enabled = compact ? service.searching_files() : file_workspace && service.file_search_active();
+}
+
+void SearchResults::invalidate_content() {
+    // Applying a folder can switch sources before the navigation signal. Keep its query, even if blank.
+    reset_sample(!file_workspace || !service.active_collection());
+    rendered_file_query.reset();
+    if (action_menu)
+        action_menu->close();
+    // A source-only rule can show filenames without an excerpt. Clear those too on revocation.
+    if (!file_matches.isEmpty()) {
+        file_matches.clear();
+        if (files_enabled && !special)
+            replace_entries({});
+    }
+}
+
+file_search_target SearchResults::file_target() const {
+    return local_choice ? local_choice->target : service.file_target();
+}
+
+void SearchResults::configure_files() {
+    const bool reset = local_choice && (!search_active || !service.files->is_enabled() ||
+                                        service.active_collection() != local_choice->folder);
+    if (reset)
+        local_choice.reset();
+    const bool combined = compact && service.files->is_enabled() &&
+                          (local_choice ? local_choice->mode == quick_mode::all
+                                        : mixed_override.value_or(!service.searching_files() ||
+                                                                  file_target() == file_search_target::everywhere));
+    const bool enabled =
+        compact ? combined || (local_choice ? local_choice->mode == quick_mode::files : service.searching_files())
+                : file_workspace && service.file_search_active();
+    if (compact && !reset && files_enabled == enabled && mixed == combined)
+        return;
+    mixed = combined;
+    files_enabled = enabled;
+    if (compact) {
+        file_matches.clear();
+        rendered_file_query.reset();
+        emit mode_changed();
+    }
     update_query();
+}
+
+void SearchResults::set_quick_mode(quick_mode mode) {
+    if (!compact)
+        return;
+    // The main window owns the active smart folder. Quick search can explore other sources without closing it.
+    if (const auto folder = service.active_collection())
+        local_choice = quick_choice{folder, mode, file_target()};
+    else {
+        mixed_override = mode == quick_mode::all;
+        if (!*mixed_override)
+            service.set_searching_files(mode == quick_mode::files);
+    }
+    configure_files();
+    input.setFocus(Qt::ShortcutFocusReason);
+}
+
+void SearchResults::set_quick_target(file_search_target target) {
+    if (!compact || !service.active_collection()) {
+        service.set_file_target(target);
+        return;
+    }
+    if (file_target() == target)
+        return;
+    local_choice = quick_choice{service.active_collection(), quick_mode::files, target};
+    invalidate_content();
+    emit mode_changed();
+    update_query();
+}
+
+void SearchResults::apply_quick_mode() {
+    if (!compact)
+        return;
+    const auto row = currentIndex().row();
+    const auto type =
+        row >= 0 && row < results->entries.size() ? results->entries[row].type : search_entry::kind::message;
+    const bool application = mixed && type == search_entry::kind::application;
+    const bool file = mixed && (type == search_entry::kind::file || type == search_entry::kind::working_file);
+    if (!service.active_collection() && !has_sample() && !file && !application)
+        return;
+    const auto files = files_enabled && !application;
+    const auto target = mixed ? file_search_target::everywhere : file_target();
+    // Cancel overlay work before handing the query to the library's shared file worker.
+    set_search_active(false);
+    service.set_searching_files(files);
+    if (files)
+        service.set_file_target(target);
+}
+
+bool SearchResults::showing_recent() const {
+    return compact && files_enabled && sample.path.isEmpty() && input.text().trimmed().isEmpty();
 }
 
 SearchResults::~SearchResults() {
     file_delay.stop();
     ++*generation;
+}
+
+void SearchResults::reset_sample(bool restore) {
+    if (!has_sample())
+        return;
+    sample = {};
+    sample_action->setIcon(appearance::icon("image"));
+    sample_action->setText(QCoreApplication::translate("Fora.Deck", "Choose sample image"));
+    const auto text = previous_text;
+    previous_text.clear();
+    emit sample_changed();
+    if (restore) {
+        input.setText(text);
+        update_query();
+    }
+}
+
+void SearchResults::find_similar(const QString &path, bool external) {
+    if (!sample_action || !files_enabled || !service.files->content_available())
+        return;
+    const auto key = FileManager::saved_path_identity(path);
+    const QFileInfo original(key);
+    if (!ContentWorker::supports_image(original.suffix().toLower()) || !original.isFile())
+        return;
+    set_file_query(query_without_sample(), {key, original.size(), original.lastModified().toMSecsSinceEpoch(), external,
+                                            FileManager::file_revision(key)});
+}
+
+void SearchResults::set_file_query(const QString &text, const image_sample &image) {
+    if (!image.path.isEmpty()) {
+        const auto area = service.files->analysis_scope();
+        const QFileInfo original(image.path);
+        // Check the version picked in quick search before requesting a thumbnail in the library.
+        if (sample_action && files_enabled && service.files->content_available() && area.features.photos &&
+            (image.external || area.allows(image.path)) && original.isFile() && original.size() == image.size &&
+            original.lastModified().toMSecsSinceEpoch() == image.modified && image.revision &&
+            FileManager::file_revision(image.path) == image.revision) {
+            if (file_workspace)
+                service.leave_collection();
+            previous_text = text;
+            sample = image;
+            sample_action->setIcon(service.model.file_icon(sample.path, sample.modified, sample.size, sample.revision));
+            sample_action->setText(QCoreApplication::translate("Fora.Deck", "Remove sample image"));
+            input.clear();
+            emit sample_changed();
+            update_query();
+            return;
+        }
+        service.notify(
+            QCoreApplication::translate("Fora.Deck", "This file changed or is unavailable. Search again to check it."));
+    }
+    reset_sample(false);
+    input.setText(text);
+    update_query();
 }
 
 void SearchResults::sync_file_selection(const QModelIndex &index) {
@@ -410,7 +786,111 @@ void SearchResults::sync_file_selection(const QModelIndex &index) {
         entry && (entry->type == search_entry::kind::file || entry->type == search_entry::kind::working_file)
             ? entry->path
             : QString{},
-        entry ? entry->volume_root : QString{}, entry ? entry->volume_device : QString{});
+        entry ? entry->volume_root : QString{}, entry ? entry->volume_device : QString{},
+        entry ? entry->match_detail : QString{}, entry ? entry->size : -1, entry ? entry->modified : 0,
+        entry ? entry->revision : 0);
+}
+
+search_entry SearchResults::selected_file_entry() const {
+    const auto row = currentIndex().row();
+    return row >= 0 && row < results->entries.size() && results->entries[row].is_file() ? results->entries[row]
+                                                                                        : search_entry{};
+}
+
+void SearchResults::show_preview() {
+    if (preview) {
+        preview->raise();
+        return;
+    }
+    const auto entry = selected_file_entry();
+    if (entry.path.isEmpty())
+        return;
+    preview = search_preview::open(service, entry, this);
+    if (preview)
+        connect(preview, &QDialog::finished, this, [this] {
+            preview = nullptr;
+            input.setFocus(Qt::ShortcutFocusReason);
+        });
+}
+
+QWidget *SearchResults::action_bar(QWidget *parent) {
+    using namespace ui_helpers;
+    auto *bar = new QWidget(parent);
+    bar->setObjectName("result_actions");
+    auto *row = new AdaptiveToolbar;
+    bar->setLayout(row);
+    const auto add = [this, row](const char *name, const QString &caption, const auto &handler) {
+        auto *action = button(caption, "quiet");
+        action->setObjectName(name);
+        row->addWidget(action);
+        connect(action, &QPushButton::clicked, this, handler);
+        return action;
+    };
+    const auto offer_ocr = [this] {
+        return rendered_file_query && service.can_offer_ocr(rendered_file_query->target) &&
+               (!input.text().contains('#') ||
+                SearchQuery(input.text()).tag_hint(service.files->tag_names()).isEmpty());
+    };
+    const auto offer_model = [this] {
+        return has_sample() && (!ContentWorker::available() || !service.files->models()->installed());
+    };
+    auto *setup = add("setup_empty_search", QCoreApplication::translate("Fora.Deck", "Connect a folder"),
+                      [this, offer_ocr, offer_model] {
+                          if (offer_model())
+                              emit service.smart_search_settings_requested();
+                          else
+                              service.setup_file_search(this, offer_ocr());
+                      });
+    auto *clear_recent = add("clear_recent", QCoreApplication::translate("Fora.Deck", "Clear recent"),
+                             [this] { service.clear_recent(); });
+    auto *inspect =
+        add("preview_file", QCoreApplication::translate("SearchPreview", "Preview"), [this] { show_preview(); });
+    auto *file = add("copy_file", QCoreApplication::translate("Fora.Deck", "Copy file"),
+                     [this] { search_preview::copy_file(service, selected_file_entry()); });
+    auto *excerpt = add("copy_excerpt", QCoreApplication::translate("Fora.Deck", "Copy excerpt"),
+                        [this] { search_preview::copy_excerpt(service, selected_file_entry()); });
+    auto *play = add("play_at", {}, [this] {
+        const auto entry = selected_file_entry();
+        search_preview::play_at(service, entry, entry.first_moment());
+    });
+    auto *copy_moment = add("copy_time", QCoreApplication::translate("Fora.Deck", "Copy time"), [this] {
+        const auto entry = selected_file_entry();
+        search_preview::copy_time(service, entry, entry.first_moment());
+    });
+    auto *attach = add("add_attachment", QCoreApplication::translate("Fora.Deck", "Add to attachments"),
+                       [this] { search_preview::attach(service, selected_file_entry()); });
+    const auto refresh = [=, this] {
+        const auto *details = file_workspace ? window()->findChild<QWidget *>("details") : nullptr;
+        const auto entry = selected_file_entry();
+        const bool selected = !entry.path.isEmpty() && entry.available && (!details || !details->isVisible());
+        const bool empty = files_enabled && !special && rendered_file_query == current_file_query() &&
+                           (!input.text().trimmed().isEmpty() || offer_model()) && result_count() == 0;
+        const bool recent = showing_recent() && result_count() > 0;
+        clear_recent->setVisible(recent);
+        if (empty)
+            setup->setText(offer_model() ? QCoreApplication::translate("Fora.Deck", "Smart search")
+                           : offer_ocr() ? QCoreApplication::translate("Fora.Deck", "Enable OCR for this folder…")
+                                         : QCoreApplication::translate("Fora.Deck", "Connect a folder"));
+        setup->setVisible(empty);
+        inspect->setVisible(selected);
+        file->setVisible(selected);
+        excerpt->setVisible(selected && !entry.excerpt.isEmpty());
+        const auto moment = entry.first_moment();
+        const bool playable = selected && moment >= 0 && content_video::can_seek();
+        play->setVisible(playable);
+        if (playable)
+            play->setText(search_preview::play_label(moment));
+        copy_moment->setVisible(selected && moment >= 0);
+        attach->setVisible(selected);
+        bar->setVisible(selected || empty || recent);
+        bar->setEnabled(!service.profile_busy() && !service.restart_required());
+    };
+    connect(this, &SearchResults::height_changed, bar, refresh);
+    connect(this, &SearchResults::layout_changed, bar, refresh);
+    connect(selectionModel(), &QItemSelectionModel::currentChanged, bar, refresh);
+    connect(&service, &DesktopService::profile_state_changed, bar, refresh);
+    refresh();
+    return bar;
 }
 
 void SearchResults::replace_entries(QVector<search_entry> entries) {
@@ -419,6 +899,13 @@ void SearchResults::replace_entries(QVector<search_entry> entries) {
         if (!special && input.text().contains('#'))
             hint =
                 SearchQuery(input.text()).tag_hint(files_enabled ? service.files->tag_names() : service.catalog().tags);
+        if (hint.isEmpty() && !special && files_enabled) {
+            const auto target = current_file_query().target;
+            const bool specific_source =
+                target != file_search_target::everywhere && target != file_search_target::names;
+            if (!input.text().contains('#') || specific_source)
+                hint = service.empty_search_hint(target, search_query::without_tags(input.text()));
+        }
         entries.append({search_entry::kind::message,
                         hint.isEmpty() ? QCoreApplication::translate("Fora.Deck", "No results") : hint,
                         {},
@@ -443,7 +930,22 @@ void SearchResults::replace_entries(QVector<search_entry> entries) {
             return a.type == b.type && a.workspace_id == b.workspace_id;
         return a.type == b.type && a.path == b.path && a.application_id == b.application_id;
     };
+    // Keep the keyboard target in its physical row when a slower content search enriches name matches.
+    if (mixed && sort_mode == 0 && !showing_recent() && preserve_position && previous.is_file() &&
+        !previous.path.isEmpty() && previous_row >= application_entries.size() && previous_row < entries.size()) {
+        const auto found =
+            std::ranges::find_if(entries, [&](const auto &entry) { return same_entry(previous, entry); });
+        if (found != entries.end())
+            entries.move(found - entries.begin(), previous_row);
+    }
+    results->hint_height = entries.size() == 1 && entries.first().type == search_entry::kind::message
+                               ? message_height(entries.first().title)
+                               : 0;
     results->replace(std::move(entries));
+    if (file_workspace)
+        update_columns();
+    if (file_workspace && results->rowCount())
+        setFirstColumnSpanned(0, {}, results->entries.constFirst().type == search_entry::kind::message);
     // When the selected result leaves a filtered list, continue at that row or its last neighbor.
     int selected = follow_selection ? qMin(previous_row, results->rowCount() - 1) : 0;
     if (preserve_position && !previous.path.isEmpty())
@@ -464,7 +966,8 @@ void SearchResults::replace_entries(QVector<search_entry> entries) {
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         setVisible(true);
     } else {
-        const auto preferred_height = rows * appearance::scaled(service.settings, 60) + (rows ? 4 : 0);
+        const auto preferred_height =
+            qMax(results->hint_height, rows * appearance::scaled(service.settings, 60)) + (rows ? 4 : 0);
         setProperty("preferred_height", preferred_height);
         setFixedHeight(preferred_height);
         setVisible(rows > 0);
@@ -489,12 +992,17 @@ void SearchResults::replace_entries(QVector<search_entry> entries) {
 
 void SearchResults::update_applications() {
     const SearchQuery query(input.text());
+    const bool recent = showing_recent();
+    const auto cutoff = service.recent_cutoff();
+    const bool blank = input.text().trimmed().isEmpty();
     QVector<QPair<int, int>> best;
-    const auto better = [this](const auto &left, const auto &right) {
+    const auto better = [this, recent](const auto &left, const auto &right) {
         if (left.second != right.second)
             return left.second < right.second;
         const auto &a = service.model.at(left.first);
         const auto &b = service.model.at(right.first);
+        if (recent && a.last_launch != b.last_launch)
+            return a.last_launch > b.last_launch;
         if (a.favorite != b.favorite)
             return a.favorite;
         if (a.launch_count != b.launch_count)
@@ -513,7 +1021,9 @@ void SearchResults::update_applications() {
                          !std::all_of(service.tags().cbegin(), service.tags().cend(),
                                       [&](const QString &tag) { return has_tag(record.tags, tag); })))
             continue;
-        if (input.text().trimmed().isEmpty() && !record.favorite && !record.launch_count)
+        if (recent && (!record.available || record.last_launch <= cutoff / 1000))
+            continue;
+        if (blank && !record.favorite && (!record.launch_count || record.last_launch <= cutoff / 1000))
             continue;
         const auto rank = query.rank(service.model.search_data(row));
         if (rank < 0)
@@ -538,6 +1048,9 @@ void SearchResults::update_applications() {
         }
         entries.append({search_entry::kind::application, title, record.path, record.id, record.favorite,
                         candidate.second, record.launch_count, record.last_launch, 0, 0});
+        // Combined search reserves the remaining rows for files. Applications keeps the complete ranking.
+        if (mixed && entries.size() >= (recent ? 1 : 2))
+            break;
     }
     application_entries = entries;
 }
@@ -546,10 +1059,22 @@ void SearchResults::set_search_active(const bool active) {
     if (search_active == active)
         return;
     search_active = active;
+    if (!active && local_choice) {
+        configure_files();
+        return;
+    }
     update_query();
 }
 
 void SearchResults::update_query(const bool debounce_files) {
+    if (sample_action) {
+        sample_action->setVisible(files_enabled && service.files->content_available() &&
+                                  service.files->analysis_scope().features.photos);
+        // A query handed off from quick search or a saved rule can change without a textEdited signal.
+        if (!files_enabled || !search_active || !input.text().isEmpty() ||
+            (file_workspace && service.active_collection()))
+            reset_sample(false);
+    }
     if (action_menu)
         action_menu->close();
     pending_launch = 0;
@@ -561,6 +1086,7 @@ void SearchResults::update_query(const bool debounce_files) {
     // Hidden quick search shares the library's single index worker. Cancel stale work until it reopens.
     if (!search_active) {
         file_matches.clear();
+        rendered_file_query.reset();
         return;
     }
     if (!compact && ((file_workspace && !files_enabled) || (!file_workspace && service.file_search_active()))) {
@@ -592,16 +1118,19 @@ void SearchResults::update_query(const bool debounce_files) {
         }
         std::stable_sort(entries.begin(), entries.end(),
                          [](const auto &left, const auto &right) { return left.rank < right.rank; });
-        if (entries.isEmpty())
+        if (entries.isEmpty() && service.catalog().workspaces.isEmpty())
+            entries.append({search_entry::kind::workspace, QCoreApplication::translate("Workspaces", "New workspace"),
+                            QCoreApplication::translate("Workspaces", "Choose applications, files or links")});
+        else if (entries.isEmpty())
             entries.append({search_entry::kind::message,
-                            service.catalog().workspaces.isEmpty()
-                                ? QCoreApplication::translate("Workspaces", "Create a workspace in Fora.Deck first.")
-                                : QCoreApplication::translate("Workspaces", "No workspaces match your search."),
+                            QCoreApplication::translate("Workspaces", "No workspaces match your search."),
                             {}});
         replace_entries(std::move(entries));
         return;
     }
-    special = files_enabled && search_query::is_path(text);
+    // Only an explicit search can browse outside the index. Rules always stay within their saved scope.
+    const bool in_collection = file_workspace && service.active_collection();
+    special = !in_collection && files_enabled && search_query::is_path(text);
     if (special) {
         file_matches.clear();
         pending_path = search_query::expanded_path(text);
@@ -616,7 +1145,7 @@ void SearchResults::update_query(const bool debounce_files) {
     }
     const auto calculation = search_query::calculate(text);
     // A numeric filename mask such as "2026*" is also an incomplete calculation.
-    special = calculation.recognized &&
+    special = !in_collection && calculation.recognized &&
               !(files_enabled && !calculation.value && search_query::file_pattern(text).has_value());
     if (special) {
         rendered_file_query.reset();
@@ -630,9 +1159,12 @@ void SearchResults::update_query(const bool debounce_files) {
         if (!files_enabled)
             file_matches.clear();
         application_entries.clear();
-        if (compact && !files_enabled)
+        if (compact && (!files_enabled || mixed) && sample.path.isEmpty())
             update_applications();
-        if (file_workspace && rendered_file_query == current_file_query()) {
+        if (compact && files_enabled && rendered_file_query == current_file_query()) {
+            // A theme or scale change must not briefly replace content results with filename suggestions.
+            update_entries(false);
+        } else if (file_workspace && rendered_file_query == current_file_query()) {
             if (!currentIndex().isValid())
                 setCurrentIndex(results->index(0, 0));
             else
@@ -659,24 +1191,107 @@ SearchResults::file_query SearchResults::current_file_query() const {
                 : qBound(1, service.settings.value("files/result_limit", FileManager::default_result_limit).toInt(),
                          FileManager::max_result_limit);
     // A sort change starts a new search but can keep the previous rows visible until it finishes.
-    return {input.text(), compact ? QStringList{} : service.tags(), !compact && service.section() == "favorites",
-            limit};
+    return {input.text(),
+            compact ? QStringList{} : service.tags(),
+            !compact && service.section() == "favorites",
+            limit,
+            has_sample()       ? file_search_target::photos
+            : showing_recent() ? file_search_target::recent
+            : mixed            ? file_search_target::everywhere
+                               : file_target(),
+            sample,
+            compact ? file_collection{} : service.collection_options()};
 }
 
 void SearchResults::update_files() {
     const auto expected = generation->load();
     const auto query = current_file_query();
-    service.files->search(
-        query.text, expected, this,
-        [this, query](quint64 request, QVector<file_match> matches) {
-            if (request != generation->load() || !files_enabled)
-                return;
-            if (file_workspace)
-                rendered_file_query = query;
-            file_matches = std::move(matches);
-            update_entries(false);
-        },
-        generation, service.catalog().file_usage, query.tags, query.favorites_only, query.limit, sort_mode);
+    const auto display = [this, query](quint64 request, QVector<file_match> matches) {
+        if (request != generation->load() || !files_enabled || !search_active || current_file_query() != query)
+            return;
+        rendered_file_query = query;
+        file_matches = std::move(matches);
+        update_entries(false);
+    };
+    // On a refresh a names-only preview could move Enter and Copy off a selected content match.
+    const file_search_callback preview = rendered_file_query == query && !file_matches.isEmpty()
+                                             ? file_search_callback{}
+                                             : file_search_callback{display};
+    service.files->search(query.text, expected, this, display, generation, service.catalog().file_usage, query.tags,
+                          query.favorites_only, query.limit, sort_mode, query.target, preview, query.sample,
+                          query.collection);
+}
+
+search_entry search_results::file_entry(const file_match &match, bool compact, bool similar) {
+    search_entry row{search_entry::kind::working_file,
+                     match.name,
+                     match.path,
+                     0,
+                     match.saved,
+                     match.rank,
+                     match.use_count,
+                     match.last_used,
+                     match.location,
+                     match.depth};
+    row.tags = match.tags;
+    row.favorite = match.favorite;
+    row.modified = match.modified;
+    row.size = match.size;
+    row.extension = match.extension;
+    row.added = match.added;
+    row.available = match.available;
+    row.volume_root = match.volume_root;
+    row.volume_device = match.volume_device;
+    row.moments = match.moments;
+    // The index lists scenes in time order. Open the strongest match shown in the compact row first.
+    if (match.moment_ms >= 0) {
+        row.moments.removeAll(match.moment_ms);
+        row.moments.prepend(match.moment_ms);
+    }
+    row.excerpt = match.excerpt;
+    row.speech_ms = match.speech_ms;
+    row.context = match.context;
+    row.highlights = match.highlights;
+    row.text_position = match.text_position;
+    row.phrase = match.phrase;
+    row.revision = match.revision;
+    QStringList details;
+    if (match.moment_ms >= 0) {
+        QStringList times;
+        for (const auto time : row.moments)
+            times.append(media_time(time));
+        details.append(QCoreApplication::translate("Fora.Deck", "Video · %1")
+                           .arg(times.isEmpty() || compact ? media_time(match.moment_ms) : times.join(", ")));
+    } else if (match.image_score > 0)
+        details.append(!similar ? QCoreApplication::translate("Fora.Deck", "Image content")
+                                : QCoreApplication::translate("Fora.Deck", "Similar image"));
+    if (!match.excerpt.isEmpty()) {
+        if (match.speech_ms >= 0)
+            details.append(QCoreApplication::translate("Fora.Deck", "Speech at %1").arg(media_time(match.speech_ms)));
+        else if (ContentWorker::supports_image(match.extension))
+            details.append(QCoreApplication::translate("Fora.Deck", "Text in images"));
+        else if (match.extension == "pdf")
+            details.append(QCoreApplication::translate("Fora.Deck", "Page %1").arg(match.text_position));
+        else if (match.extension == "docx" || match.extension == "odt" || match.extension == "rtf")
+            details.append(QCoreApplication::translate("Fora.Deck", "Paragraph %1").arg(match.text_position));
+        else
+            details.append(QCoreApplication::translate("Fora.Deck", "Line %1").arg(match.text_position));
+        row.location_label = details.last();
+        if (match.speech_ms >= 0)
+            row.location_label = media_time(match.speech_ms);
+        else if (ContentWorker::supports_image(match.extension))
+            row.location_label = QCoreApplication::translate("Fora.Deck", "Line %1").arg(match.text_position);
+        if (const auto end = ocr_lines_end(row); end >= 0) {
+            const auto before = QStringView(row.context).first(row.highlights.constFirst().first);
+            const auto start = before.lastIndexOf('\n') + 1;
+            const auto lines = row.context.mid(start, end - start).simplified();
+            if (!lines.isEmpty() && lines.size() <= row.excerpt.size())
+                row.excerpt = lines;
+        }
+        details.prepend(row.excerpt);
+    }
+    row.match_detail = details.join(QStringLiteral(" · "));
+    return row;
 }
 
 void SearchResults::update_entries(const bool refine_files) {
@@ -685,30 +1300,30 @@ void SearchResults::update_entries(const bool refine_files) {
         return;
     }
     // Refine the last completed file search while its replacement is still pending.
-    const auto matches = refine_files ? FileManager::filter_matches(input.text(), file_matches) : file_matches;
-    if (matches.isEmpty()) {
-        replace_entries({});
+    const auto query = current_file_query();
+    const auto matches =
+        !refine_files ? file_matches
+        : (query.target != file_search_target::names && query.target != file_search_target::everywhere) ||
+                !sample.path.isEmpty()
+            ? QVector<file_match>{}
+            : FileManager::filter_matches(input.text(), file_matches, query.collection);
+    QVector<search_entry> entries = mixed ? application_entries : QVector<search_entry>{};
+    if (matches.isEmpty() && entries.isEmpty()) {
+        if (refine_files && query.target != file_search_target::names && !input.text().trimmed().isEmpty())
+            replace_entries(
+                {{search_entry::kind::message, QCoreApplication::translate("Fora.Deck", "Searching…"), {}, 0}});
+        else
+            replace_entries({});
         return;
     }
-    QVector<search_entry> entries;
-    entries.reserve(matches.size());
+    entries.reserve(entries.size() + matches.size());
     for (const auto &match : matches) {
         if (refine_files && !compact &&
             ((service.section() == "favorites" && !match.favorite) ||
              !std::all_of(service.tags().cbegin(), service.tags().cend(),
                           [&](const auto &tag) { return has_tag(match.tags, tag); })))
             continue;
-        entries.append({search_entry::kind::working_file, match.name, match.path, 0, match.saved, match.rank,
-                        match.use_count, match.last_used, match.location, match.depth});
-        entries.last().tags = match.tags;
-        entries.last().favorite = match.favorite;
-        entries.last().modified = match.modified;
-        entries.last().size = match.size;
-        entries.last().extension = match.extension;
-        entries.last().added = match.added;
-        entries.last().available = match.available;
-        entries.last().volume_root = match.volume_root;
-        entries.last().volume_device = match.volume_device;
+        entries.append(search_results::file_entry(match, compact, !sample.path.isEmpty()));
     }
     // A user can edit a preview row before the background search finishes.
     if (file_workspace && refine_files && !entries.isEmpty())
@@ -724,24 +1339,18 @@ void SearchResults::update_entries(const bool refine_files) {
 
 void SearchResults::read_path() {
     path_busy = true;
-    active_path = std::move(pending_path);
-    pending_path.clear();
     active_generation = generation->load();
     // Only one disk request is active per field; newer input replaces the pending request.
-    service.files->directory_dates(
-        active_path, this, [this, expected = active_generation](QHash<QString, qint64> dates) {
-            if (expected != generation->load()) {
-                path_busy = false;
-                if (!pending_path.isEmpty())
-                    read_path();
-                return;
-            }
-            path_watcher.setFuture(
-                QtConcurrent::run(search_results::directory_entries, active_path, generation, active_generation,
-                                  service.catalog().file_usage, service.files->saved_path_keys(), true,
-                                  service.files->metadata_values(), compact ? QStringList{} : service.tags(),
-                                  !compact && service.section() == "favorites", dates, sort_mode));
-        });
+    path_watcher.setFuture(QtConcurrent::run(
+        search_results::directory_entries, pending_path, generation, active_generation, service.catalog().file_usage,
+        service.files->saved_path_keys(), true, service.files->metadata_values(),
+        compact ? QStringList{} : service.tags(), !compact && service.section() == "favorites",
+        QHash<QString, qint64>{}, sort_mode, service.files->directory_date_reader()));
+    pending_path.clear();
+}
+
+bool SearchResults::open_path(const QString &path) {
+    return desktop_platform::open_url(QUrl::fromLocalFile(path));
 }
 
 void SearchResults::activate_current() {
@@ -752,7 +1361,7 @@ void SearchResults::activate_current() {
         return;
     const auto entry = results->entries[row];
     if (entry.type == search_entry::kind::open_folder) {
-        if (desktop_platform::open_url(QUrl::fromLocalFile(entry.path))) {
+        if (open_path(entry.path)) {
             emit application_activated();
         } else
             service.notify(QCoreApplication::translate("Fora.Deck", "Could not open the folder."));
@@ -762,17 +1371,21 @@ void SearchResults::activate_current() {
     } else if (entry.type == search_entry::kind::application) {
         pending_launch = service.request_launch(entry.application_id);
     } else if (entry.type == search_entry::kind::workspace) {
-        if (service.prepare_workspace(entry.workspace_id))
+        if (!entry.workspace_id) {
             emit workspace_activated();
-    } else if ((entry.type == search_entry::kind::file || entry.type == search_entry::kind::working_file)) {
-        if (!entry.available || (entry.type == search_entry::kind::working_file &&
-                                 !FileManager::can_open(entry.path, entry.volume_root, entry.volume_device))) {
-            service.notify(
-                QCoreApplication::translate("Fora.Deck", "The file is unavailable or its type is excluded."));
+            emit service.workspace_creation_requested();
+        } else if (service.workspace_runs().active() && service.workspace_runs().workspace_id() == entry.workspace_id) {
+            emit workspace_activated();
+        } else if (service.prepare_workspace(entry.workspace_id))
+            emit workspace_activated();
+    } else if (entry.is_file()) {
+        if (entry.available && !search_preview::confirm_saved_drive(service, entry.path, this))
+            return;
+        if (!search_preview::current(service, entry)) {
             update_query();
             return;
         }
-        if (desktop_platform::open_url(QUrl::fromLocalFile(entry.path))) {
+        if (open_path(entry.path)) {
             service.record_file_use(entry.path);
             emit application_activated();
         } else
@@ -783,32 +1396,85 @@ void SearchResults::activate_current() {
 
 void SearchResults::show_actions() {
     const auto row = currentIndex().row();
-    if (row >= 0 && row < results->entries.size() &&
-        (results->entries[row].type == search_entry::kind::file ||
-         results->entries[row].type == search_entry::kind::working_file) &&
-        isEnabled() && !service.profile_busy() && !service.restart_required()) {
+    if (row >= 0 && row < results->entries.size() && results->entries[row].is_file() && isEnabled() &&
+        !service.profile_busy() && !service.restart_required()) {
         const auto entry = results->entries[row];
         if (action_menu)
             action_menu->close();
         auto *menu = new QMenu(this);
+        menu->setObjectName("file_result_actions");
         action_menu = menu;
         auto *open = menu->addAction(QCoreApplication::translate("Fora.Deck", "Open"));
         open->setEnabled(entry.available);
         connect(open, &QAction::triggered, this, [this, entry] {
-            if (!entry.available || (entry.type == search_entry::kind::working_file &&
-                                     !FileManager::can_open(entry.path, entry.volume_root, entry.volume_device))) {
-                service.notify(
-                    QCoreApplication::translate("Fora.Deck", "The file is unavailable or its type is excluded."));
-                return;
-            }
-            if (desktop_platform::open_url(QUrl::fromLocalFile(entry.path))) {
-                service.record_file_use(entry.path);
-                emit application_activated();
-            } else
-                service.notify(QCoreApplication::translate("Fora.Deck", "Could not open the file."));
+            if (selected_file_entry() == entry)
+                activate_current();
         });
-        connect(menu->addAction(QCoreApplication::translate("Fora.Deck", "Open folder")), &QAction::triggered, this,
-                [entry] { desktop_platform::open_url(QUrl::fromLocalFile(QFileInfo(entry.path).absolutePath())); });
+        const auto current = [this, entry] { return search_preview::current(service, entry); };
+        auto *inspect = menu->addAction(QCoreApplication::translate("SearchPreview", "Preview") + "\tF3");
+        inspect->setObjectName("preview_file");
+        inspect->setEnabled(entry.available);
+        connect(inspect, &QAction::triggered, this, [this, entry] {
+            if (selected_file_entry() == entry)
+                show_preview();
+        });
+        auto *copy = menu->addAction(QCoreApplication::translate("Fora.Deck", "Copy file") + '\t' +
+                                     QKeySequence(QKeySequence::Copy).toString(QKeySequence::NativeText));
+        copy->setObjectName("copy_file");
+        copy->setEnabled(entry.available);
+        connect(copy, &QAction::triggered, this, [this, entry] { search_preview::copy_file(service, entry); });
+        auto *attach = menu->addAction(QCoreApplication::translate("Fora.Deck", "Add to attachments"));
+        attach->setObjectName("add_attachment");
+        attach->setEnabled(entry.available);
+        connect(attach, &QAction::triggered, this, [this, entry] { search_preview::attach(service, entry); });
+        if (!compact && service.active_collection() > 0) {
+            auto *exclude =
+                menu->addAction(QCoreApplication::translate("Fora.Deck", "Exclude from this virtual folder"));
+            exclude->setObjectName("exclude_collection_file");
+            connect(exclude, &QAction::triggered, this, [this, entry, folder = service.active_collection()] {
+                if (service.active_collection() == folder)
+                    service.exclude_collection_file(entry.path);
+            });
+        }
+        if (entry.available && ContentWorker::supports_image(entry.extension)) {
+            auto *pixels = menu->addAction(QCoreApplication::translate("Fora.Deck", "Copy image"));
+            pixels->setObjectName("copy_image");
+            connect(pixels, &QAction::triggered, this,
+                    [this, entry] { search_preview::copy_image(service, entry, true); });
+        }
+        if (entry.available && service.files->content_available() && ContentWorker::supports_image(entry.extension) &&
+            service.files->analysis_scope().features.photos && service.files->analysis_scope().allows(entry.path)) {
+            auto *similar = menu->addAction(QCoreApplication::translate("Fora.Deck", "Find similar"));
+            similar->setObjectName("find_similar");
+            connect(similar, &QAction::triggered, this, [this, entry, current] {
+                if (current())
+                    set_file_query(query_without_sample(),
+                                   {entry.path, entry.size, entry.modified, false, entry.revision});
+            });
+        }
+        if (!entry.excerpt.isEmpty()) {
+            connect(menu->addAction(QCoreApplication::translate("Fora.Deck", "Copy excerpt")), &QAction::triggered,
+                    this, [this, entry] { search_preview::copy_excerpt(service, entry); });
+            connect(menu->addAction(QCoreApplication::translate("Fora.Deck", "Copy with source")), &QAction::triggered,
+                    this, [this, entry] { search_preview::copy_excerpt(service, entry, true); });
+        }
+        const auto add_moment = [=, this](qint64 position) {
+            const auto stamp = media_time(position);
+            if (content_video::can_seek()) {
+                auto *play = menu->addAction(QCoreApplication::translate("Fora.Deck", "Play from %1").arg(stamp));
+                play->setData(position);
+                connect(play, &QAction::triggered, this,
+                        [=, this] { search_preview::play_at(service, entry, position); });
+            }
+            connect(menu->addAction(QCoreApplication::translate("Fora.Deck", "Copy time %1").arg(stamp)),
+                    &QAction::triggered, this, [=, this] { search_preview::copy_time(service, entry, position); });
+        };
+        for (const auto time : entry.moments)
+            add_moment(time);
+        if (entry.speech_ms >= 0 && !entry.moments.contains(entry.speech_ms))
+            add_moment(entry.speech_ms);
+        connect(menu->addAction(QCoreApplication::translate("Fora.Deck", "Show in folder")), &QAction::triggered, this,
+                [this, entry] { search_preview::reveal(service, entry); });
         connect(menu->addAction(QCoreApplication::translate("Fora.Deck", "Copy path")), &QAction::triggered, this,
                 [entry] { QApplication::clipboard()->setText(QDir::toNativeSeparators(entry.path)); });
         const bool favorite = service.files->is_favorite(entry.path);
@@ -877,9 +1543,10 @@ void SearchResults::show_actions() {
     launch_action(QCoreApplication::translate("Fora.Deck", "Launch"), Application::launch_mode::launch);
     if (record.new_instance_error.isEmpty() && Application::file_target(record))
         launch_action(QCoreApplication::translate("Fora.Deck", "New instance"), Application::launch_mode::new_instance);
-    if (record.running && Application::file_target(record))
+    if (record.running && !Application::process_path(record).isEmpty() &&
+        desktop_platform::window_activation_supported())
         launch_action(QCoreApplication::translate("Fora.Deck", "Switch to running window"),
-                      Application::launch_mode::activate);
+                      Application::launch_mode::activate_only);
     if (record.running)
         connect(menu->addAction(appearance::icon("stop"), QCoreApplication::translate("Fora.Deck", "Terminate")),
                 &QAction::triggered, this, [this, id] { confirm_application_termination(service, id, window()); });
@@ -944,6 +1611,26 @@ void SearchResults::show_actions() {
 }
 
 bool SearchResults::eventFilter(QObject *const object, QEvent *const event) {
+    if (file_workspace && event->type() == QEvent::Resize && object != this && object != &input &&
+        object == active_view())
+        emit layout_changed();
+    if (search_active && files_enabled && (object == &input || object == active_view()) &&
+        (event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride)) {
+        const auto *key = static_cast<QKeyEvent *>(event);
+        const bool inspect = key->key() == Qt::Key_F3 && !key->modifiers();
+        const bool copy = key->matches(QKeySequence::Copy) && (object != &input || !input.hasSelectedText());
+        const auto entry = selected_file_entry();
+        if ((inspect || copy) && !entry.path.isEmpty()) {
+            if (event->type() == QEvent::KeyPress && !key->isAutoRepeat()) {
+                if (inspect)
+                    show_preview();
+                else
+                    search_preview::copy_file(service, entry);
+            }
+            event->accept();
+            return true;
+        }
+    }
     const auto actions_shortcut = [](const QKeyEvent *key) {
         return key->key() == Qt::Key_F10 && key->modifiers() == Qt::ShiftModifier;
     };
@@ -1020,16 +1707,50 @@ QAbstractItemView *SearchResults::active_view() {
     return this;
 }
 
-void SearchResults::resizeEvent(QResizeEvent *const event) {
-    QTreeView::resizeEvent(event);
-    if (!file_workspace)
-        return;
+void SearchResults::update_columns() {
     const int unit = qMax(1, fontMetrics().height());
     const int available = viewport()->width();
-    setColumnHidden(1, available < unit * 34);
-    setColumnHidden(2, available < unit * 30);
-    setColumnHidden(3, available < unit * 42);
-    setColumnHidden(4, available < unit * 58);
+    const bool tags = available >= unit * 34 && std::ranges::any_of(results->entries, [](const search_entry &entry) {
+                          return !entry.tags.isEmpty();
+                      });
+    const bool dates = available >= unit * 42 && result_count() > 0;
+    setHeaderHidden(!tags && !dates);
+    setColumnHidden(1, !tags);
+    // The full filename already includes the extension. Keep sorting in the toolbar.
+    setColumnHidden(2, true);
+    setColumnHidden(3, !dates);
+    setColumnHidden(4, !dates || available < unit * 58);
+}
+
+int SearchResults::message_height(const QString &text) const {
+    // A translated explanation can be much longer than a result. Reserve the scrollbar gutter even when
+    // it is absent so that wrapping and scrollbar visibility cannot repeatedly undo one another.
+    const int available = qMax(1, maximumViewportSize().width() - verticalScrollBar()->sizeHint().width() - 32);
+    const int height = search_results::layout_message(nullptr, font(), QRect(0, 0, available, 0), text);
+    return qMax(appearance::scaled(service.settings, file_workspace ? 52 : 60), height + 10);
+}
+
+void SearchResults::resizeEvent(QResizeEvent *const event) {
+    QTreeView::resizeEvent(event);
+    if (event->size().width() != event->oldSize().width() && results->hint_height && !results->entries.isEmpty()) {
+        const auto height = message_height(results->entries.first().title);
+        if (height != results->hint_height) {
+            results->hint_height = height;
+            scheduleDelayedItemsLayout();
+            if (!file_workspace) {
+                setProperty("preferred_height", height + 4);
+                if (!compact)
+                    setFixedHeight(height + 4);
+                emit height_changed();
+            }
+        }
+    }
+    if (!file_workspace)
+        return;
+    emit layout_changed();
+    const int unit = qMax(1, fontMetrics().height());
+    const int available = viewport()->width();
+    update_columns();
     header()->resizeSection(1, qBound(unit * 7, available / 6, unit * 12));
     header()->resizeSection(2, unit * 7);
     header()->resizeSection(3, unit * 11);

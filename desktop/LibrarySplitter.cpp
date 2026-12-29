@@ -103,24 +103,22 @@ QSplitterHandle *LibrarySplitter::createHandle() {
     return new LibrarySplitterHandle(settings, this);
 }
 
-LibrarySplitter::LibrarySplitter(QSettings &settings, QWidget *const navigation, QWidget *const center,
-                                 QWidget *const details, QWidget *const parent, std::function<bool()> can_save_layout)
-    : QSplitter(Qt::Horizontal, parent), settings(settings), can_save_layout(std::move(can_save_layout)) {
+LibrarySplitter::LibrarySplitter(QSettings &settings, QAbstractButton &navigation_toggle, QWidget *const navigation,
+                                 QWidget *const center, QWidget *const parent, std::function<bool()> can_save_layout)
+    : QSplitter(Qt::Horizontal, parent), settings(settings), navigation_toggle(navigation_toggle),
+      can_save_layout(std::move(can_save_layout)) {
     setObjectName("library_splitter");
     setChildrenCollapsible(false);
     setHandleWidth(appearance::scaled(settings, 19));
     addWidget(navigation);
     addWidget(center);
-    addWidget(details);
     setStretchFactor(0, 0);
     setStretchFactor(1, 1);
-    setStretchFactor(2, 0);
     handle(1)->setToolTip(QCoreApplication::translate("Fora.Deck", "Drag to resize the navigation pane"));
     handle(1)->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Navigation width"));
-    handle(2)->setToolTip(QCoreApplication::translate("Fora.Deck", "Drag to resize the details pane"));
-    handle(2)->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Details width"));
+    connect(&navigation_toggle, &QAbstractButton::toggled, this, [this] { update_layout(details_requested); });
     connect(this, &QSplitter::splitterMoved, this, [this] {
-        if (applying_layout || (this->can_save_layout && !this->can_save_layout()))
+        if (applying_layout || count() != 3 || (this->can_save_layout && !this->can_save_layout()))
             return;
         const auto scale = appearance::scaled(this->settings, 100) / 100.0;
         this->settings.setValue("window/navigation_width", qRound(widget(0)->width() / scale));
@@ -129,11 +127,37 @@ LibrarySplitter::LibrarySplitter(QSettings &settings, QWidget *const navigation,
     });
 }
 
+void LibrarySplitter::set_details(QWidget *details) {
+    addWidget(details);
+    setStretchFactor(2, 0);
+    handle(2)->setToolTip(QCoreApplication::translate("Fora.Deck", "Drag to resize the details pane"));
+    handle(2)->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Details width"));
+}
+
 void LibrarySplitter::update_layout(const bool show_details) {
     details_requested = show_details;
     if (applying_layout || count() != 3)
         return;
     applying_layout = true;
+    const auto handle_width = appearance::scaled(settings, 19);
+    if (handleWidth() != handle_width)
+        setHandleWidth(handle_width);
+    // At large text scales the two panes can exceed a small screen. Keep the
+    // same controls and focus order, and leave the user's saved widths intact.
+    const bool single = parentWidget()->width() < appearance::scaled(settings, 560);
+    navigation_toggle.setVisible(single);
+    if (!single)
+        navigation_toggle.setChecked(false);
+    widget(0)->setVisible(!single || navigation_toggle.isChecked());
+    widget(1)->setVisible(!single || !navigation_toggle.isChecked());
+    if (single) {
+        widget(0)->setMinimumWidth(0);
+        widget(0)->setMaximumWidth(QWIDGETSIZE_MAX);
+        widget(1)->setMinimumWidth(0);
+        widget(2)->hide();
+        applying_layout = false;
+        return;
+    }
     const auto navigation_min = qMax(appearance::scaled(settings, 176), widget(0)->minimumSizeHint().width());
     const auto center_min = qMin(appearance::scaled(settings, 400), qMax(200, width() / 2));
     auto details_min = appearance::scaled(settings, 264);

@@ -21,6 +21,8 @@ constexpr qsizetype session_file_limit = 64 * 1024 * 1024;
 constexpr qsizetype firefox_json_limit = 128 * 1024 * 1024;
 
 QByteArray read_session_file(const QString &path) {
+    if (path.isEmpty())
+        return {};
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || file.size() > session_file_limit)
         return {};
@@ -76,29 +78,49 @@ QByteArray firefox_json(const QByteArrayView bytes) {
     return {};
 }
 
-void append_link(browser_capture_window &window, browser_capture_link link) {
+void append_link(browser_capture_window &window, browser_capture_link link, const bool selected) {
     if (!foradeck::valid_workspace_url(link.url))
         return;
     if (window.links.size() == browser_import::result_limit) {
         window.truncated = true;
         return;
     }
+    if (selected)
+        window.active_title = link.title.left(512);
     link.title = link.title.left(256);
     window.links.append(std::move(link));
 }
 
-QVector<browser_capture_window> firefox_windows(const QDir &profile) {
+void keep_window(QVector<browser_capture_window> &result, browser_capture_window window, bool &limited) {
+    if (window.links.isEmpty())
+        return;
+    if (result.size() < browser_import::window_limit) {
+        result.append(std::move(window));
+        return;
+    }
+    limited = true;
+    // Inside a single profile the active window is authoritative, even without a tab timestamp.
+    const auto preferred = [](const browser_capture_window &left, const browser_capture_window &right) {
+        return left.was_active != right.was_active ? left.was_active : foradeck::newer_browser_window(left, right);
+    };
+    const auto oldest = std::ranges::max_element(result, preferred);
+    if (preferred(window, *oldest))
+        *oldest = std::move(window);
+}
+
+QVector<browser_capture_window> firefox_windows(const QDir &profile, const std::stop_token stop) {
     const auto recovery = profile.filePath("sessionstore-backups/recovery.jsonlz4");
     const auto path = QFileInfo::exists(recovery) ? recovery : profile.filePath("sessionstore.jsonlz4");
     const auto state = QJsonDocument::fromJson(firefox_json(read_session_file(path))).object();
     const auto windows = state.value("windows").toArray();
     const auto saved_at = QFileInfo(path).lastModified().toMSecsSinceEpoch();
     QVector<browser_capture_window> result;
+    bool limited = false;
     qsizetype window_index = 0;
     for (const auto &value : windows) {
         ++window_index;
-        if (result.size() == browser_import::window_limit)
-            break;
+        if (stop.stop_requested())
+            return {};
         const auto data = value.toObject();
         if (data.value("isPrivate").toBool() || data.value("isPopup").toBool())
             continue;
@@ -117,15 +139,17 @@ QVector<browser_capture_window> firefox_windows(const QDir &profile) {
                 continue;
             const auto entry = entries.at(current - 1).toObject();
             const auto title = entry.value("title").toString();
-            if (position == selected)
-                window.active_title = title.left(512);
             const auto icon = tab.value("image").toString();
-            append_link(window, {title, entry.value("url").toString(),
-                                 icon.size() <= 256 * 1024 ? QUrl(icon, QUrl::StrictMode) : QUrl{}});
+            append_link(window,
+                        {title, entry.value("url").toString(),
+                         icon.size() <= 256 * 1024 ? QUrl(icon, QUrl::StrictMode) : QUrl{}},
+                        position == selected);
         }
-        if (!window.links.isEmpty())
-            result.append(std::move(window));
+        keep_window(result, std::move(window), limited);
     }
+    if (limited)
+        for (auto &window : result)
+            window.truncated = true;
     return result;
 }
 
@@ -141,7 +165,7 @@ struct chromium_window {
     qint32 type = -1;
     qint32 selected = -1;
     qint64 last_active_ms = 0;
-    QMap<qint32, browser_capture_link> tabs;
+    QMap<std::pair<qint32, qint32>, browser_capture_link> tabs;
 };
 
 qint32 session_int(const QByteArrayView data, const qsizetype offset) {
@@ -164,20 +188,21 @@ std::optional<QByteArrayView> pickle_string(QByteArrayView &pickle, const qsizet
     return result;
 }
 
-void update_chromium_navigation(QMap<qint32, chromium_tab> &tabs, const QByteArrayView data) {
+bool update_chromium_navigation(QMap<qint32, chromium_tab> &tabs, const QByteArrayView data) {
     if (data.size() < 12 || session_int(data, 0) != data.size() - 4)
-        return;
+        return false;
     const auto tab_id = session_int(data, 4);
     const auto index = session_int(data, 8);
     auto pickle = data.sliced(12);
     const auto url = pickle_string(pickle, 1);
     const auto title = pickle_string(pickle, 2);
     if (!url || !title || index < 0)
-        return;
+        return false;
     QString decoded_title(qMin<qsizetype>(title->size() / 2, 512), Qt::Uninitialized);
     for (qsizetype position = 0; position < decoded_title.size(); ++position)
         decoded_title[position] = QChar(qFromLittleEndian<quint16>(title->data() + position * 2));
     tabs[tab_id].entries.insert(index, {decoded_title, QString::fromUtf8(*url), {}});
+    return true;
 }
 
 void prune_chromium_navigation(chromium_tab &tab, const qint32 first, const qint32 count) {
@@ -230,7 +255,8 @@ QString latest_chromium_session(const QString &directory) {
 }
 
 QVector<browser_capture_window> chromium_windows(const QByteArrayView bytes, const QString &family,
-                                                 chromium_launch_state *launch = nullptr) {
+                                                 chromium_launch_state *launch = nullptr,
+                                                 const std::stop_token stop = {}) {
     // Chromium SessionService stores a log of changes, including the current history index of each tab.
     if (bytes.size() < 8 || !bytes.startsWith("SNSS") || session_int(bytes, 4) != 3)
         return {};
@@ -239,84 +265,113 @@ QVector<browser_capture_window> chromium_windows(const QByteArrayView bytes, con
     QSet<qint32> closed_windows;
     qint32 active_window = 0;
     bool initial_state = false;
+    bool incomplete = false;
     qsizetype position = 8;
     for (; position + 2 <= bytes.size();) {
+        if (stop.stop_requested())
+            return {};
         const auto size = qFromLittleEndian<quint16>(bytes.data() + position);
         position += 2;
         if (!size || size > bytes.size() - position) {
-            if (launch)
-                return {};
+            incomplete = true;
             break;
         }
         const auto command = static_cast<quint8>(bytes[position]);
         const auto data = bytes.sliced(position + 1, size - 1);
         position += size;
-        if (command == 255 && data.isEmpty()) {
-            initial_state = true;
+        if (command == 255) {
+            if (data.isEmpty())
+                initial_state = true;
+            else
+                incomplete = true;
             continue;
         }
-        if (data.size() < 4)
-            continue;
-        const auto id = session_int(data, 0);
+        const auto id = data.size() >= 4 ? session_int(data, 0) : 0;
         const auto value = data.size() >= 8 ? session_int(data, 4) : 0;
         switch (command) {
         case 0:
             if (data.size() == 8)
                 tabs[value].window = id;
+            else
+                incomplete = true;
             break;
         case 2:
             if (data.size() == 8)
                 tabs[id].position = value;
+            else
+                incomplete = true;
             break;
         case 5:
-            if (data.size() == 8) {
+            if (data.size() == 8 && value >= 0) {
                 auto &entries = tabs[id].entries;
                 entries.erase(entries.lowerBound(value), entries.end());
-            }
+            } else
+                incomplete = true;
             break;
         case 6:
-            update_chromium_navigation(tabs, data);
+            if (!update_chromium_navigation(tabs, data))
+                incomplete = true;
             break;
         case 7:
             if (data.size() == 8)
                 tabs[id].current = value;
+            else
+                incomplete = true;
             break;
         case 8:
             if (data.size() == 8)
                 windows[id].selected = value;
+            else
+                incomplete = true;
             break;
         case 9:
             if (data.size() == 8)
                 windows[id].type = value;
+            else
+                incomplete = true;
             break;
         case 11:
-            if (data.size() == 8)
+            if (data.size() == 8 && value > 0)
                 prune_chromium_navigation(tabs[id], 0, value);
+            else
+                incomplete = true;
             break;
         case 16:
-            tabs.remove(id);
+            if (data.size() >= 4)
+                tabs.remove(id);
+            else
+                incomplete = true;
             break;
         case 17:
-            closed_windows.insert(id);
+            if (data.size() >= 4)
+                closed_windows.insert(id);
+            else
+                incomplete = true;
             break;
         case 20:
             if (data.size() == 4)
                 active_window = id;
+            else
+                incomplete = true;
             break;
         case 21:
             if (data.size() == 16 || data.size() == 12) {
                 constexpr qint64 unix_epoch_ms = 11644473600000;
                 const auto time = qFromLittleEndian<qint64>(data.data() + data.size() - 8);
                 tabs[id].last_active_ms = qMax(qint64{0}, time / 1000 - unix_epoch_ms);
-            }
+            } else
+                incomplete = true;
             break;
         case 24:
-            if (data.size() == 12)
+            if (data.size() == 12 && value >= 0 && session_int(data, 8) > 0)
                 prune_chromium_navigation(tabs[id], value, session_int(data, 8));
+            else
+                incomplete = true;
             break;
         }
     }
-    if (!initial_state || (launch && position != bytes.size()))
+    incomplete = incomplete || position != bytes.size();
+    if (!initial_state || (launch && incomplete))
         return {};
     if (launch) {
         for (auto window = windows.cbegin(); window != windows.cend(); ++window)
@@ -339,29 +394,30 @@ QVector<browser_capture_window> chromium_windows(const QByteArrayView bytes, con
         launch->valid = true;
         return {};
     }
-    for (const auto &tab : tabs) {
+    for (auto it = tabs.cbegin(); it != tabs.cend(); ++it) {
+        const auto &tab = it.value();
         auto window = windows.find(tab.window);
         const auto entry = tab.entries.constFind(tab.current);
         if (window == windows.end() || window->type != 0 || closed_windows.contains(tab.window))
             continue;
         window->last_active_ms = qMax(window->last_active_ms, tab.last_active_ms);
         if (tab.position >= 0 && entry != tab.entries.cend())
-            window->tabs.insert(tab.position, *entry);
+            window->tabs.insert({tab.position, it.key()}, *entry);
     }
     QVector<browser_capture_window> result;
     for (auto entry = windows.cbegin(); entry != windows.cend(); ++entry) {
-        if (result.size() == browser_import::window_limit)
-            break;
         const auto &data = entry.value();
-        browser_capture_window window{family, {}, data.tabs.value(data.selected).title, {}};
+        browser_capture_window window{family, {}, {}, {}};
         window.window_id = entry.key();
         window.last_active_ms = data.last_active_ms;
         window.was_active = active_window == entry.key();
-        for (const auto &link : data.tabs)
-            append_link(window, link);
-        if (!window.links.isEmpty())
-            result.append(std::move(window));
+        for (auto link = data.tabs.cbegin(); link != data.tabs.cend(); ++link)
+            append_link(window, link.value(), link.key().first == data.selected);
+        keep_window(result, std::move(window), incomplete);
     }
+    if (incomplete)
+        for (auto &window : result)
+            window.truncated = true;
     return result;
 }
 
@@ -378,39 +434,48 @@ using window_tabs = QVector<std::pair<QUrl, qint64>>;
 
 // Browsers can flush several launches at once. Each set must identify a different, unique
 // new window; never infer a pairing from the order of the browser's windows.
-bool match_tab_sets(const QVector<browser_tab_request> &requests, const QVector<window_tabs> &windows) {
-    if (requests.isEmpty() || requests.size() != windows.size())
-        return false;
+QVector<qsizetype> match_tab_sets(const QVector<browser_tab_request> &requests, const QVector<window_tabs> &windows) {
+    if (requests.isEmpty() || requests.size() != windows.size() || (windows.size() == 1 && windows.front().isEmpty()))
+        return {};
     QSet<qsizetype> claimed;
+    QVector<qsizetype> counts;
     for (const auto &request : requests) {
         if (request.urls.isEmpty())
-            return false;
+            return {};
         QHash<QUrl, int> needed;
         for (const auto &url : request.urls)
             ++needed[tab_url(url)];
         qsizetype match = -1;
         for (qsizetype i = 0; i < windows.size(); ++i) {
             auto remaining = needed;
+            qsizetype confirmed = 0;
             for (const auto &[url, accessed] : windows[i]) {
                 if (remaining.isEmpty())
                     break;
                 if (accessed < request.launched)
                     continue;
                 auto hit = remaining.find(url);
-                if (hit != remaining.end() && --hit.value() == 0)
-                    remaining.erase(hit);
+                if (hit != remaining.end()) {
+                    ++confirmed;
+                    if (--hit.value() == 0)
+                        remaining.erase(hit);
+                }
             }
+            // Partial overlap cannot identify a window in a multi-window flush.
+            if (windows.size() == 1)
+                return {confirmed};
             if (!remaining.isEmpty())
                 continue;
             if (match >= 0 || claimed.contains(i))
-                return false;
+                return {};
             match = i;
         }
         if (match < 0)
-            return false;
+            return {};
         claimed.insert(match);
+        counts.append(request.urls.size());
     }
-    return true;
+    return counts;
 }
 
 // Firefox has no stable session window ID. Use current tab identities to account for every old window.
@@ -478,7 +543,7 @@ bool foradeck::firefox_tabs_found(const firefox_tab_check &before, const QString
 }
 
 namespace {
-bool firefox_tab_sets_found(const firefox_tab_check &before, const QVector<browser_tab_request> &requests) {
+QVector<qsizetype> firefox_tab_counts(const firefox_tab_check &before, const QVector<browser_tab_request> &requests) {
     firefox_tab_check after;
     after.recovery = before.recovery;
     QVector<window_tabs> observed;
@@ -486,10 +551,10 @@ bool firefox_tab_sets_found(const firefox_tab_check &before, const QVector<brows
         after.updated < requests.back().launched || after.updated <= before.updated ||
         after.updated > QDateTime::currentMSecsSinceEpoch() ||
         after.windows.size() != before.windows.size() + requests.size())
-        return false;
+        return {};
     if (before.session_start ? after.session_start != before.session_start
                              : after.session_start < requests.front().launched)
-        return false;
+        return {};
 
     QSet<qsizetype> retained;
     for (const auto &previous : before.windows) {
@@ -498,11 +563,11 @@ bool firefox_tab_sets_found(const firefox_tab_check &before, const QVector<brows
             if (!previous.intersects(after.windows[i]))
                 continue;
             if (match >= 0 || retained.contains(i))
-                return false;
+                return {};
             match = i;
         }
         if (match < 0)
-            return false;
+            return {};
         retained.insert(match);
     }
     QVector<window_tabs> added;
@@ -545,10 +610,17 @@ QString foradeck::browser_tab_check_file(const browser_tab_check &before) {
 
 bool foradeck::browser_tabs_found(const browser_tab_check &before, const QString &path,
                                   const QVector<browser_tab_request> &requests) {
+    const auto counts = browser_tab_counts(before, path, requests);
+    return !counts.isEmpty() && std::ranges::equal(counts, requests, {}, std::identity{},
+                                                   [](const auto &request) { return request.urls.size(); });
+}
+
+QVector<qsizetype> foradeck::browser_tab_counts(const browser_tab_check &before, const QString &path,
+                                                const QVector<browser_tab_request> &requests) {
     if (requests.isEmpty())
-        return false;
+        return {};
     if (const auto *firefox = std::get_if<firefox_tab_check>(&before))
-        return firefox_tab_sets_found(*firefox, requests);
+        return firefox_tab_counts(*firefox, requests);
     const auto &check = std::get<chromium_tab_check>(before);
     const QFileInfo file(path);
     const auto modified = file.lastModified().toMSecsSinceEpoch();
@@ -560,20 +632,20 @@ bool foradeck::browser_tabs_found(const browser_tab_check &before, const QString
     if (!file.isFile() || modified < requests.back().launched || modified < check.modified ||
         modified > QDateTime::currentMSecsSinceEpoch() ||
         (check.cold && session_id(name) <= session_id(check.session_name)))
-        return false;
+        return {};
     chromium_launch_state after;
     chromium_windows(read_session_file(path), check.family, &after);
     if (!after.valid || after.windows.size() != check.windows.size() + requests.size())
-        return false;
+        return {};
     for (const auto old : check.windows)
         if (!after.windows.contains(old))
-            return false;
+            return {};
     QVector<window_tabs> added;
     for (auto window = after.windows.cbegin(); window != after.windows.cend(); ++window) {
         if (check.windows.contains(window.key()))
             continue;
         if (check.tabs.intersects(window->tabs))
-            return false; // Moving existing tabs is not opening this set.
+            return {}; // Moving existing tabs is not opening this set.
         auto &links = added.emplaceBack();
         for (const auto &url : window->urls)
             links.emplaceBack(tab_url(url), modified);
@@ -604,9 +676,28 @@ QUrl foradeck::browser_favicon_url(const QString &source, const QString &page) {
     return icon.adjusted(QUrl::RemoveFragment);
 }
 
-void foradeck::load_browser_favicons(const QString &profile_directory, const QString &family,
-                                     QVector<browser_capture_window> &windows) {
-    if (windows.isEmpty())
+namespace {
+constexpr qsizetype favicon_budget = 8 * 1024 * 1024;
+
+void load_favicons(const QString &profile_directory, const QString &family, QVector<browser_capture_window> &windows,
+                   qsizetype &remaining, std::stop_token stop) {
+    if (windows.isEmpty() || stop.stop_requested())
+        return;
+    for (auto &window : windows) {
+        for (auto &link : window.links) {
+            if (stop.stop_requested())
+                return;
+            link.favicon = foradeck::browser_favicon_url(link.favicon.toString(QUrl::FullyEncoded), link.url);
+            if (link.favicon.scheme() == "data") {
+                const auto bytes = link.favicon.toEncoded().size();
+                if (bytes > remaining)
+                    link.favicon.clear();
+                else
+                    remaining -= bytes;
+            }
+        }
+    }
+    if (remaining == 0 || profile_directory.isEmpty())
         return;
     const bool firefox = family == "firefox";
     const auto path = QDir(profile_directory).filePath(firefox ? "favicons.sqlite" : "Favicons");
@@ -615,58 +706,122 @@ void foradeck::load_browser_favicons(const QString &profile_directory, const QSt
         sqlite3_open_v2(path.toUtf8().constData(), &raw, SQLITE_OPEN_READONLY | SQLITE_OPEN_PRIVATECACHE, nullptr);
     const std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(raw, &sqlite3_close);
     if (status == SQLITE_OK) {
+        sqlite3_progress_handler(
+            db.get(), 1000, [](void *token) -> int { return static_cast<std::stop_token *>(token)->stop_requested(); },
+            &stop);
         try {
-            SqliteStatement icon(db.get(),
-                                 firefox ? "SELECT COALESCE("
-                                           "(SELECT data FROM moz_icons WHERE icon_url = ?2"
-                                           " AND length(data) BETWEEN 1 AND 262144 ORDER BY abs(width - 32) LIMIT 1),"
-                                           "(SELECT i.data FROM moz_pages_w_icons p"
-                                           " JOIN moz_icons_to_pages m ON m.page_id = p.id"
-                                           " JOIN moz_icons i ON i.id = m.icon_id WHERE p.page_url = ?1"
-                                           " AND length(i.data) BETWEEN 1 AND 262144 ORDER BY abs(i.width - 32)"
-                                           " LIMIT 1))"
-                                         : "SELECT b.image_data FROM icon_mapping m JOIN favicon_bitmaps b"
-                                           " ON m.icon_id = b.icon_id WHERE m.page_url = ?1"
-                                           " AND length(b.image_data) BETWEEN 1 AND 262144"
-                                           " ORDER BY abs(b.width - 32), b.last_updated DESC LIMIT 1");
+            QHash<QString, QByteArray> cache;
+            foradeck::SqliteStatement icon(
+                db.get(), firefox ? "SELECT COALESCE("
+                                    "(SELECT data FROM moz_icons WHERE icon_url = ?2"
+                                    " AND length(data) BETWEEN 1 AND ?3 ORDER BY abs(width - 32) LIMIT 1),"
+                                    "(SELECT i.data FROM moz_pages_w_icons p"
+                                    " JOIN moz_icons_to_pages m ON m.page_id = p.id"
+                                    " JOIN moz_icons i ON i.id = m.icon_id WHERE p.page_url = ?1"
+                                    " AND length(i.data) BETWEEN 1 AND ?3 ORDER BY abs(i.width - 32)"
+                                    " LIMIT 1))"
+                                  : "SELECT b.image_data FROM icon_mapping m JOIN favicon_bitmaps b"
+                                    " ON m.icon_id = b.icon_id WHERE m.page_url = ?1"
+                                    " AND length(b.image_data) BETWEEN 1 AND ?2"
+                                    " ORDER BY abs(b.width - 32), b.last_updated DESC LIMIT 1");
             for (auto &window : windows)
                 for (auto &link : window.links) {
+                    if (stop.stop_requested())
+                        return;
                     if (!link.favicon_data.isEmpty() || link.favicon.scheme() == "data")
                         continue;
-                    icon.bind(1, QUrl(link.url).adjusted(QUrl::RemoveFragment).toString(QUrl::FullyEncoded));
+                    const auto page = QUrl(link.url).adjusted(QUrl::RemoveFragment).toString(QUrl::FullyEncoded);
+                    if (const auto found = cache.constFind(page); found != cache.cend()) {
+                        link.favicon_data = *found;
+                        continue;
+                    }
+                    if (remaining == 0)
+                        continue;
+                    icon.bind(1, page);
                     if (firefox)
                         icon.bind(2, link.favicon.toString(QUrl::FullyEncoded));
-                    if (icon.next())
-                        link.favicon_data = icon.blob(0);
+                    icon.bind(firefox ? 3 : 2, std::min(remaining, qsizetype{256 * 1024}));
+                    if (icon.next()) {
+                        auto data = icon.blob(0);
+                        if (data.size() <= remaining) {
+                            remaining -= data.size();
+                            link.favicon_data = std::move(data);
+                        }
+                    }
                     icon.reset();
+                    cache.insert(page, link.favicon_data);
                 }
         } catch (const std::runtime_error &) {
             // A running browser may hold the cache locked.
         }
     }
-    for (auto &window : windows)
-        for (auto &link : window.links)
-            link.favicon = browser_favicon_url(link.favicon.toString(QUrl::FullyEncoded), link.url);
 }
 
-QVector<browser_capture_window> foradeck::read_browser_session(const QString &profile_directory,
-                                                               const QString &family) {
-    if (profile_directory.isEmpty())
+QVector<browser_capture_window> profile_windows(const QString &profile_directory, const QString &family,
+                                                const std::stop_token stop) {
+    if (profile_directory.isEmpty() || stop.stop_requested())
         return {};
-    if (family == "firefox") {
-        auto windows = firefox_windows(QDir(profile_directory));
-        load_browser_favicons(profile_directory, family, windows);
-        return windows;
-    }
+    if (family == "firefox")
+        return firefox_windows(QDir(profile_directory), stop);
     if (!chromium_family(family))
         return {};
     const auto path = latest_chromium_session(profile_directory);
     if (path.isEmpty())
         return {};
-    auto windows = chromium_windows(read_session_file(path), family);
+    auto windows = chromium_windows(read_session_file(path), family, nullptr, stop);
     const auto saved_at = QFileInfo(path).lastModified().toMSecsSinceEpoch();
     for (auto &window : windows)
         window.saved_at_ms = saved_at;
+    return windows;
+}
+}
+
+qsizetype foradeck::load_browser_favicons(const QString &profile_directory, const QString &family,
+                                          QVector<browser_capture_window> &windows, const std::stop_token stop) {
+    auto remaining = favicon_budget;
+    load_favicons(profile_directory, family, windows, remaining, stop);
+    return remaining;
+}
+
+QVector<browser_capture_window> foradeck::read_browser_session(const QString &profile_directory,
+                                                               const QString &family) {
+    auto windows = profile_windows(profile_directory, family, {});
     load_browser_favicons(profile_directory, family, windows);
     return windows;
+}
+
+QVector<browser_capture_window> foradeck::read_browser_profiles(const QVector<std::pair<QString, QString>> &directories,
+                                                                const QString &family, const std::stop_token stop,
+                                                                const bool latest_only) {
+    QVector<browser_capture_window> result;
+    QString latest_directory;
+    auto remaining = favicon_budget;
+    for (const auto &[profile, directory] : directories) {
+        if (stop.stop_requested())
+            return {};
+        // The Opera root is an alternate layout. Prefer a readable Default session when both are available.
+        if (profile == "profile:." && !result.isEmpty())
+            continue;
+        auto windows = profile_windows(directory, family, stop);
+        for (auto &window : windows) {
+            window.profile_id = profile;
+            window.source = browser_capture_source::saved_session;
+        }
+        if (latest_only) {
+            const auto latest = std::ranges::min_element(windows, newer_browser_window);
+            if (latest != windows.end() && (result.isEmpty() || newer_browser_window(*latest, result.front()))) {
+                latest_directory = directory;
+                result.clear();
+                result.append(std::move(*latest));
+            }
+        } else {
+            load_favicons(directory, family, windows, remaining, stop);
+            result.append(std::move(windows));
+        }
+    }
+    if (latest_only)
+        load_favicons(latest_directory, family, result, remaining, stop);
+    if (stop.stop_requested())
+        return {};
+    return result;
 }

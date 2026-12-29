@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <QByteArray>
 #include <QSet>
@@ -8,9 +9,11 @@
 #include <QUuid>
 #include <QVector>
 #include <stop_token>
+#include <utility>
 #include <variant>
 
 struct app_record;
+class QJsonArray;
 
 struct browser_capture_link {
     QString title;
@@ -62,10 +65,24 @@ struct browser_tab_request {
 
 using browser_tab_check = std::variant<firefox_tab_check, chromium_tab_check>;
 
+namespace browser_session_detail {
+struct devtools_snapshot {
+    QVector<browser_capture_window> windows;
+    QVector<QStringList> target_ids;
+};
+
+devtools_snapshot devtools_windows(const QJsonArray &targets, const QJsonArray &discovery, const QString &context,
+                                   const QString &family, const std::function<int(const QString &)> &window_for_target,
+                                   std::stop_token stop = {});
+}
+
 namespace foradeck {
 QString workspace_browser_profile(const app_record &browser, const QString &profile);
 std::optional<browser_tab_check> begin_browser_tab_check(const QString &directory, const QString &family, bool cold);
 QString browser_tab_check_file(const browser_tab_check &before);
+// Empty means the source or correspondence is unreliable. Counts include repeated URLs.
+QVector<qsizetype> browser_tab_counts(const browser_tab_check &before, const QString &path,
+                                      const QVector<browser_tab_request> &requests);
 bool browser_tabs_found(const browser_tab_check &before, const QString &path,
                         const QVector<browser_tab_request> &requests);
 QString firefox_workspace_profile(const app_record &browser, const QString &profile);
@@ -73,10 +90,14 @@ std::optional<firefox_tab_check> begin_firefox_tab_check(const QString &director
 bool firefox_tabs_found(const firefox_tab_check &before, const QStringList &urls, qint64 launched);
 bool newer_browser_window(const browser_capture_window &left, const browser_capture_window &right);
 QUrl browser_favicon_url(const QString &source, const QString &page);
-void load_browser_favicons(const QString &profile_directory, const QString &family,
-                           QVector<browser_capture_window> &windows);
+// The optional DevTools fallback shares the remaining inline image budget with the profile cache.
+qsizetype load_browser_favicons(const QString &profile_directory, const QString &family,
+                                QVector<browser_capture_window> &windows, std::stop_token stop = {});
 QVector<browser_capture_window> read_browser_session(const QString &profile_directory, const QString &family);
-QVector<browser_capture_window> saved_browser_windows(const app_record &browser, const QString &profile = {});
+QVector<browser_capture_window> read_browser_profiles(const QVector<std::pair<QString, QString>> &directories,
+                                                      const QString &family, std::stop_token stop, bool latest_only);
+QVector<browser_capture_window> saved_browser_windows(const app_record &browser, const QString &profile = {},
+                                                      std::stop_token stop = {}, bool latest_only = false);
 QString browser_devtools_file(const app_record &browser);
 QVector<browser_capture_window> read_browser_devtools(const QString &connection_file, const QString &family,
                                                       std::stop_token stop = {});

@@ -36,6 +36,23 @@ inline constexpr Qt::CaseSensitivity path_case_sensitivity =
     Qt::CaseSensitive;
 #endif
 
+inline QString replace_path_root(const QString &path, const QString &old_root, const QString &new_root) {
+    if (path.isEmpty() || old_root.isEmpty())
+        return path;
+    const auto clean = QDir::cleanPath(QDir::fromNativeSeparators(path));
+    if (clean.compare(old_root, path_case_sensitivity) == 0)
+        return new_root;
+    const auto prefix = old_root.endsWith('/') ? old_root : old_root + '/';
+    if (!clean.startsWith(prefix, path_case_sensitivity))
+        return path;
+    return QDir(new_root).filePath(clean.mid(prefix.size()));
+}
+
+inline bool regular_update_target(const QString &path) {
+    const QFileInfo target(path);
+    return target.isFile() && normalized_path(target.canonicalFilePath()) == normalized_path(path);
+}
+
 inline QString effective_working_directory(const QString &path, const QString &directory,
                                            const bool use_default_directory = true) {
 #ifdef Q_OS_WIN

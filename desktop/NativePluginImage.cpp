@@ -6,16 +6,18 @@
 #include <QLibraryInfo>
 #include <QPluginLoader>
 #include <QScopeGuard>
+#include <QSettings>
+#include <QUuid>
 
 #include "../sdk/foradeck/plugin_v1.h"
 #include "NativePluginImage.h"
 #include "PluginPackage.h"
+#include "ProfileSettings.h"
 
 #ifdef Q_OS_WIN
 #include <aclapi.h>
 #include <array>
 #include <qt_windows.h>
-#include <QUuid>
 #include <sddl.h>
 #include <vector>
 #else
@@ -50,7 +52,7 @@ FileHandle open_path(const QString &path, DWORD access, DWORD sharing, bool dire
     FileHandle result(handle);
     BY_HANDLE_FILE_INFORMATION info{};
     if (!GetFileInformationByHandle(handle, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
-        bool(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != directory)
+        bool(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != directory || (!directory && info.nNumberOfLinks != 1))
         return {};
     return result;
 }
@@ -73,6 +75,44 @@ bool private_acl(HANDLE handle, PSID user) {
     auto *ace = static_cast<ACCESS_ALLOWED_ACE *>(first_ace);
     return ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE && ace->Header.AceFlags == 0 &&
            ace->Mask == FILE_ALL_ACCESS && EqualSid(&ace->SidStart, user);
+}
+
+QByteArray object_identity(HANDLE handle) {
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(handle, &info) || (!info.nFileIndexLow && !info.nFileIndexHigh))
+        return {};
+    return QByteArray::number(info.dwVolumeSerialNumber) + '/' + QByteArray::number(info.nFileIndexHigh) + '/' +
+           QByteArray::number(info.nFileIndexLow) + '/' + QByteArray::number(info.ftCreationTime.dwHighDateTime) + '/' +
+           QByteArray::number(info.ftCreationTime.dwLowDateTime);
+}
+
+bool remove_staged(const QString &path, const QByteArray &folder_id, const QByteArray &file_id, PSID user) {
+    const auto missing = [] {
+        const auto error = GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+    };
+    const auto remove = [](HANDLE handle) {
+        FILE_DISPOSITION_INFO disposition{TRUE};
+        return SetFileInformationByHandle(handle, FileDispositionInfo, &disposition, sizeof(disposition)) != FALSE;
+    };
+    // The TEMP parents are pinned by the caller. Never remove by name after the identity check.
+    constexpr auto access = READ_CONTROL | FILE_READ_ATTRIBUTES | DELETE;
+    const auto folder = open_path(path, access, FILE_SHARE_READ, true);
+    if (!folder)
+        return missing();
+    if (folder_id.isEmpty() || object_identity(folder.get()) != folder_id || !private_acl(folder.get(), user))
+        return false;
+    if (!file_id.isEmpty()) {
+        const auto name = path.section(u'\\', -1);
+        const auto file = open_path(path + u'\\' + name + ".dll", access, FILE_SHARE_READ, false);
+        if (!file) {
+            if (!missing())
+                return false;
+        } else if (object_identity(file.get()) != file_id || !private_acl(file.get(), user) || !remove(file.get())) {
+            return false;
+        }
+    }
+    return remove(folder.get());
 }
 #else
 bool trusted_temp_path(const QString &path) {
@@ -100,10 +140,57 @@ bool trusted_temp_path(const QString &path) {
 #endif
 }
 
-std::unique_ptr<QPluginLoader> load_native_plugin(const QByteArray &entry, QString &error) {
+QVariantMap native_plugin_image::retry_cleanup(const QVariantMap &pending, const QString &session,
+                                               const cleanup &remove) {
+    QVariantMap remaining;
+    for (auto it = pending.cbegin(); it != pending.cend(); ++it) {
+        const QUuid id(it.key());
+        const auto record = it.value().toMap();
+        const auto owner = record.value("session").toString();
+        const auto folder = record.value("folder").toByteArray();
+        if (id.isNull() || id.toString(QUuid::WithoutBraces) != it.key() || owner.isEmpty() || folder.isEmpty())
+            continue;
+        if (owner == session || !remove(it.key(), folder, record.value("file").toByteArray()))
+            remaining.insert(it.key(), record);
+    }
+    return remaining;
+}
+
+QString native_plugin_image::cleanup_key(const QSettings &store) {
+    return "nativeImages/" + profile_settings::profile_identity(store);
+}
+
+namespace {
+const QString &cleanup_session() {
+    static const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    return id;
+}
+
+void save_pending(QSettings &store, const QVariantMap &pending) {
+    const auto key = native_plugin_image::cleanup_key(store);
+    if (pending.isEmpty())
+        store.remove(key);
+    else
+        store.setValue(key, pending);
+    if (!profile_settings::sync(store))
+        qWarning("Cannot save the native plugin cleanup queue.");
+}
+
 #ifdef Q_OS_WIN
+struct private_temp {
+    QString path;
+    std::vector<FileHandle> parents;
+    alignas(TOKEN_USER) std::array<BYTE, sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE> token_data{};
+    PSID user() const { return reinterpret_cast<const TOKEN_USER *>(token_data.data())->User.Sid; }
+    QString staging_path(const QString &id) const {
+        return QDir::toNativeSeparators(QDir(path).filePath("foradeck-native-" + id));
+    }
+};
+
+bool pin_temp(private_temp &temp, QString &error) {
     error = message("Native plugins require a local fixed drive with access control for the TEMP folder.");
-    const auto temp_path = QDir::cleanPath(QDir::tempPath());
+    temp.path = QDir::cleanPath(QDir::tempPath());
+    const auto &temp_path = temp.path;
     if (temp_path.size() < 3 || temp_path.mid(1, 2) != ":/")
         return {};
     const auto root = QDir::toNativeSeparators(temp_path.first(3));
@@ -116,12 +203,11 @@ std::unique_ptr<QPluginLoader> load_native_plugin(const QByteArray &entry, QStri
     error = message("The temporary folder is unavailable or its permissions are unsuitable for native plugins.");
     // Pin each directory against writes and renames. Reject junctions and mount points.
     auto parent_path = root;
-    std::vector<FileHandle> parents;
     const auto pin_parent = [&] {
         auto handle = open_path(parent_path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, true);
         if (!handle)
             return false;
-        parents.push_back(std::move(handle));
+        temp.parents.push_back(std::move(handle));
         return true;
     };
     if (!pin_parent())
@@ -139,11 +225,49 @@ std::unique_ptr<QPluginLoader> load_native_plugin(const QByteArray &entry, QStri
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token_handle))
         return {};
     const FileHandle token(token_handle);
-    alignas(TOKEN_USER) std::array<BYTE, sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE> token_data{};
     DWORD token_size = 0;
-    if (!GetTokenInformation(token.get(), TokenUser, token_data.data(), token_data.size(), &token_size))
+    return GetTokenInformation(token.get(), TokenUser, temp.token_data.data(), temp.token_data.size(), &token_size);
+}
+#endif
+}
+
+void native_plugin_image::retry_pending(QSettings &store, const cleanup &remove) {
+    const auto pending = store.value(cleanup_key(store)).toMap();
+    if (pending.isEmpty())
+        return;
+    auto action = remove;
+#ifdef Q_OS_WIN
+    private_temp temp;
+    if (!action) {
+        QString error;
+        if (!pin_temp(temp, error))
+            return;
+        const auto profile = QFileInfo(store.fileName()).dir().canonicalPath();
+        if (profile.isEmpty())
+            return;
+        action = [&temp, profile](const auto &id, const auto &folder, const auto &file) {
+            const auto path = temp.staging_path(id);
+            const auto candidate = QDir::fromNativeSeparators(path) + '/';
+            const auto root = profile + '/';
+            if (candidate.startsWith(root, Qt::CaseInsensitive) || root.startsWith(candidate, Qt::CaseInsensitive))
+                return false;
+            return remove_staged(path, folder, file, temp.user());
+        };
+    }
+#endif
+    if (!action)
+        return;
+    const auto remaining = retry_cleanup(pending, cleanup_session(), action);
+    if (remaining != pending)
+        save_pending(store, remaining);
+}
+
+std::unique_ptr<QPluginLoader> load_native_plugin(const QByteArray &entry, QString &error, QSettings *store) {
+#ifdef Q_OS_WIN
+    private_temp temp;
+    if (!pin_temp(temp, error))
         return {};
-    const auto user = reinterpret_cast<const TOKEN_USER *>(token_data.data())->User.Sid;
+    const auto user = temp.user();
     wchar_t *sid = nullptr;
     if (!ConvertSidToStringSidW(user, &sid))
         return {};
@@ -156,35 +280,52 @@ std::unique_ptr<QPluginLoader> load_native_plugin(const QByteArray &entry, QStri
     const auto free_descriptor = qScopeGuard([&] { LocalFree(descriptor); });
     SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
 
-    const auto staging_name = "foradeck-native-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
-    const auto directory_path = QDir::toNativeSeparators(QDir(temp_path).filePath(staging_name));
+    const auto staging_id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const auto staging_name = "foradeck-native-" + staging_id;
+    const auto directory_path = temp.staging_path(staging_id);
     if (!CreateDirectoryW(wide(directory_path), &security))
         return {};
-    const auto remove_directory = qScopeGuard([&] { RemoveDirectoryW(wide(directory_path)); });
+    QByteArray folder_id, file_id;
+    const auto cleanup = qScopeGuard([&] {
+        if (!remove_staged(directory_path, folder_id, file_id, user)) {
+            if (store && !folder_id.isEmpty()) {
+                // Qt may retain the DLL until process exit. Retry at the next startup of this profile.
+                auto pending = store->value(native_plugin_image::cleanup_key(*store)).toMap();
+                pending.insert(staging_id,
+                               QVariantMap{{"session", cleanup_session()}, {"folder", folder_id}, {"file", file_id}});
+                save_pending(*store, pending);
+            } else
+                qWarning("Cannot remove the private native plugin image.");
+        }
+    });
     const auto directory = open_path(directory_path, READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ, true);
     if (!directory || !private_acl(directory.get(), user))
+        return {};
+    folder_id = object_identity(directory.get());
+    if (folder_id.isEmpty())
         return {};
 
     error = message("Could not write or verify the native plugin file. Check free space and folder permissions.");
     // A unique DLL name also keeps the Win32 loader from mistaking it for another module.
     const auto filename = QDir(QDir::fromNativeSeparators(directory_path)).filePath(staging_name + ".dll");
     const auto native_filename = QDir::toNativeSeparators(filename);
-    const auto writer =
-        CreateFileW(wide(native_filename), GENERIC_WRITE, 0, &security, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    const auto writer = CreateFileW(wide(native_filename), GENERIC_WRITE | FILE_READ_ATTRIBUTES, 0, &security,
+                                    CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (writer == INVALID_HANDLE_VALUE)
         return {};
-    const auto remove_image = qScopeGuard([&] { DeleteFileW(wide(native_filename)); });
+    file_id = object_identity(writer);
     const auto size = static_cast<DWORD>(entry.size());
     DWORD written = 0;
     const auto stored = WriteFile(writer, entry.constData(), size, &written, nullptr);
     CloseHandle(writer);
-    if (!stored || written != size)
+    if (!stored || written != size || file_id.isEmpty())
         return {};
     // Hold this handle while Qt reads metadata and the OS maps the image.
     const auto image = open_path(native_filename, GENERIC_READ, FILE_SHARE_READ, false);
-    if (!image || !private_acl(image.get(), user))
+    if (!image || !private_acl(image.get(), user) || object_identity(image.get()) != file_id)
         return {};
 #else
+    Q_UNUSED(store);
     error = message("The temporary folder is unavailable or its permissions are unsuitable for native plugins.");
     const auto temp_path = QFileInfo(QDir::tempPath()).canonicalFilePath();
     if (temp_path.isEmpty() || !trusted_temp_path(temp_path))

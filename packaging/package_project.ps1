@@ -207,9 +207,9 @@ if ($build_linux) {
             '--build-path', $linux_build, '--output-path', $linux_output, '--format', 'all')
     }
     $package_paths.Add("linux-x86_64/Fora.Deck-$version-linux-x86_64.AppImage")
-    $linux_info = Get-Content -LiteralPath "$output/linux-x86_64/build-info.json" -Raw | ConvertFrom-Json
-    if ($linux_info.version -ne $version) { throw 'Linux package version does not match VERSION.' }
-    $package_paths.Add("linux-x86_64/foradeck_$($linux_info.debian_version)_amd64.deb")
+    $debs = @(Get-ChildItem -LiteralPath "$output/linux-x86_64" -File -Filter 'foradeck_*_amd64.deb')
+    if ($debs.Count -ne 1) { throw 'Expected exactly one Linux DEB.' }
+    $package_paths.Add("linux-x86_64/$($debs[0].Name)")
 }
 if ((Get-Content -LiteralPath "$repository/VERSION" -Raw).Trim() -ne $version) {
     throw 'VERSION changed during packaging; no combined manifest was created.'
@@ -219,14 +219,17 @@ foreach ($relative_path in $package_paths) {
         throw "Expected package is missing: $relative_path"
     }
 }
-if ($ReleaseNotes) { Copy-Item -LiteralPath $notes -Destination "$output/RELEASE_NOTES.md" }
+if ($ReleaseNotes) {
+    Copy-Item -LiteralPath $notes -Destination "$output/RELEASE_NOTES.md"
+    $package_paths.Add('RELEASE_NOTES.md')
+}
 
-# The combined manifest replaces per-platform checksums and also includes metadata.
+# The combined manifest replaces per-platform checksums.
 if ($build_windows) { Remove-Item -LiteralPath "$windows_output/SHA256SUMS.txt" }
 if ($build_linux) { Remove-Item -LiteralPath "$output/linux-x86_64/SHA256SUMS.txt" }
-$manifest_lines = @(Get-ChildItem -LiteralPath $output -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
-    $relative_path = [IO.Path]::GetRelativePath($output, $_.FullName).Replace('\', '/')
-    $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+$manifest_lines = @($package_paths | Sort-Object | ForEach-Object {
+    $relative_path = $_
+    $hash = (Get-FileHash -LiteralPath (Join-Path $output $relative_path) -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $relative_path"
 })
 [IO.File]::WriteAllText("$output/SHA256SUMS.txt", ($manifest_lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))

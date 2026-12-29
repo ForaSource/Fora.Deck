@@ -27,15 +27,17 @@
 # Fora.Deck
 
 Fora.Deck by **ForaSource** brings your everyday tools, games, and portable apps into one library on Windows and Linux.
-Organize them with tags, find them from a compact launcher, and open everything you need for a project with a launch scenario.
+Organize them with tags, find them from a compact launcher, and save a workspace to reopen a project's apps, files and browser tabs together.
 
 Give your browser both `#work` and `#personal`, keep development tools under `#dev`, and find a document without leaving search.
-Your catalog and settings stay on your computer. The interface supports English and Russian.
+Fora.Deck stores your library and settings locally. [Optional AI features](docs/assistant.md) let you choose
+what to share with an assistant. The interface supports English and Russian.
 
 <table align="center">
   <tr>
-    <th width="50%">App library</th>
-    <th width="50%">Launch scenarios</th>
+    <th width="33%">App library</th>
+    <th width="34%">Quick search</th>
+    <th width="33%">Workspaces</th>
   </tr>
   <tr>
     <td align="center">
@@ -45,19 +47,6 @@ Your catalog and settings stay on your computer. The interface supports English 
         <img src="assets/screenshots/library_light.png" alt="App cards with favorites, tags and launch options" width="300">
       </picture>
     </td>
-    <td align="center">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/scenarios_dark.png">
-        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/scenarios_light.png">
-        <img src="assets/screenshots/scenarios_light.png" alt="Four apps set to launch in order with delays" width="300">
-      </picture>
-    </td>
-  </tr>
-  <tr>
-    <th width="50%">Quick search</th>
-    <th width="50%">Workspaces</th>
-  </tr>
-  <tr>
     <td align="center">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/quick_search_dark.png">
@@ -75,6 +64,8 @@ Your catalog and settings stay on your computer. The interface supports English 
   </tr>
 </table>
 
+The screenshots show an earlier sidebar layout. See the [user guide](docs/usage.md#overview) for the current navigation.
+
 ## Features
 
 | | What you can do |
@@ -82,10 +73,17 @@ Your catalog and settings stay on your computer. The interface supports English 
 | **One library** | Discover installed applications and Steam games, or add your own launch configurations. |
 | **Tags and favorites** | Organize apps your way and combine text search with tag filters and exclusions. |
 | **Quick search** | Find apps by name, filename, or alias, with typo and English/Russian keyboard layout correction. |
-| **Files and calculations** | Search supported documents and media by filename, save them to My files, browse folders, or calculate an expression. |
-| **Launch scenarios** | Open a group of apps in a defined order, with optional delays and browser profiles. |
-| **[Workspaces](docs/usage.md#workspaces)** | Open apps, files, folders and browser tabs together. Restore window positions on Windows and compatible X11 desktops. |
-| **[Plugins](docs/plugins.md)** | Browse the plugin market, install themes and choose which catalog data JavaScript plugins can access. |
+| **Files and calculations** | Find files by name, save them to My files, browse folders, or calculate an expression. [Smart search](docs/usage.md#smart-search) also finds document text and scenes in indexed photos and videos. |
+| **[Recent files](docs/file-search.md) and [attachments](docs/attachments.md)** | Find a new screenshot by the words in it, check the preview and drag the file into a draft. |
+| **[Smart folders](docs/organizer.md)** | Save a search as a smart folder or check the documents requested in a message. |
+| **[Backup and restore](docs/archives.md)** | Compare folders, find duplicates, copy missing files or restore a verified backup. |
+| **[Drives](docs/storage.md)** | Measure disk usage and compare snapshots before reviewing [cleanup candidates](docs/storage-cleanup.md). |
+| **[Workspaces](docs/usage.md#workspaces)** | Open apps, files, folders and tabs in order. Choose browser profiles and restore window positions on Windows and compatible X11 desktops. |
+| **[Recorded actions](docs/automation.md)** | Wait for a client to connect before opening selected resources. Use accessible controls on Windows or confirm readiness yourself. |
+| **[Running](docs/monitoring.md)** | See system charts and resource usage by app, inspect all processes and switch to a window. |
+| **[AI controls](docs/assistant.md)** | Choose what a local MCP client can do, or ask OpenAI or Claude directly with your own API key. Both connections start disabled. |
+| **[Plugins](docs/plugins.md)** | Add sidebar pages, customize themes, layouts and panels, choose a personal background for a compatible theme and control JavaScript access to the catalog. |
+| **[Create with AI](docs/plugin-authoring.md)** | Save a standalone API guide or connect a [local MCP client](docs/plugins.md#local-mcp-server) to check a plugin design. |
 | **Desktop integration** | Assign shortcuts, switch to running apps where supported, or launch a new instance. |
 | **Make it yours** | Choose a light, dark, or system theme, adjust text size, and use English or Russian. |
 | **Keep your library** | Transfer application entries as JSON or create a complete profile backup. |
@@ -111,7 +109,11 @@ Live tab sharing through a browser extension requires a [development build with 
 
 ## Quick start
 
-1. Take or dismiss the [quick tour](docs/usage.md#first-launch), then drag an app or shortcut into the library.
+Choose **Find a file** in the [quick tour](docs/usage.md#first-launch) to search one folder.
+For screenshots, enable text recognition and [check a match before attaching it](docs/attachments.md).
+To start with applications instead, follow these steps.
+
+1. Choose **Skip tour**, then drag an app or shortcut into the library.
 2. Add tags and favorites to the apps you use most.
 3. Open quick search with <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd>, type a name, and press <kbd>Enter</kbd>.
    On Wayland, configure a shortcut first; see [Linux setup](docs/usage.md#linux-setup).
@@ -120,7 +122,7 @@ Try `code`, `#dev code`, or `#work -#games`. Enable file search in Settings to f
 The full library opens with <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd>.
 Shortcuts can be changed in settings, and Fora.Deck must be running for its built-in global shortcuts.
 
-See the [user guide](docs/usage.md) for search, file indexing, shortcuts, and scenarios, or [catalog management](docs/catalog.md) for discovery and import.
+See the [user guide](docs/usage.md) for search, file indexing, shortcuts, and workspaces, or [catalog management](docs/catalog.md) for discovery and import.
 
 ## Contributing
 

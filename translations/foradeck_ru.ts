@@ -2,7 +2,2561 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="ru_RU" sourcelanguage="en">
 <context>
+    <name>AiCloud</name>
+    <message>
+        <source>Key saved for %1 in the system credential store.</source>
+        <translation>Ключ для %1 сохранён в системном хранилище.</translation>
+    </message>
+    <message>
+        <source>Key removed for %1.</source>
+        <translation>Ключ для %1 удалён.</translation>
+    </message>
+    <message>
+        <source>Key not saved. Enter a valid key for the selected provider.</source>
+        <translation>Ключ не сохранён. Укажите корректный ключ выбранного поставщика.</translation>
+    </message>
+    <message>
+        <source>The profile is unavailable. The key was not changed.</source>
+        <translation>Профиль недоступен. Ключ остался без изменений.</translation>
+    </message>
+    <message>
+        <source>Saving the key…</source>
+        <translation>Сохранение ключа…</translation>
+    </message>
+    <message>
+        <source>Removing the key…</source>
+        <translation>Удаление ключа…</translation>
+    </message>
+    <message>
+        <source>Request cancelled. Data already sent cannot be recalled.</source>
+        <translation>Запрос отменён. Уже отправленные данные отозвать нельзя.</translation>
+    </message>
+    <message>
+        <source>Request not sent. Cancelled.</source>
+        <translation>Запрос отменён до отправки.</translation>
+    </message>
+    <message>
+        <source>Request not sent. %1</source>
+        <translation>Запрос не отправлен. %1</translation>
+    </message>
+    <message>
+        <source>Connection check failed. %1</source>
+        <translation>Проверка подключения не удалась. %1</translation>
+    </message>
+    <message>
+        <source>Request failed. %1</source>
+        <translation>Ошибка запроса. %1</translation>
+    </message>
+    <message>
+        <source>Restart Fora.Deck to finish updating the profile.</source>
+        <translation>Перезапустите Fora.Deck, чтобы завершить обновление профиля.</translation>
+    </message>
+    <message>
+        <source>Wait for the profile to be ready.</source>
+        <translation>Дождитесь готовности профиля.</translation>
+    </message>
+    <message>
+        <source>Cloud AI is disabled for this profile or session.</source>
+        <translation>Облачный ИИ отключён для этого профиля или сеанса.</translation>
+    </message>
+    <message>
+        <source>Daily request limit reached.</source>
+        <translation>Достигнут дневной лимит запросов.</translation>
+    </message>
+    <message>
+        <source>Choose a provider and a valid model, then apply the settings.</source>
+        <translation>Выберите поставщика и доступную модель, затем примените настройки.</translation>
+    </message>
+    <message>
+        <source>Allow cloud access to run reports on the Access tab.</source>
+        <translation>На вкладке «Доступ» разрешите облачному ИИ читать отчёты о запусках.</translation>
+    </message>
+    <message>
+        <source>First complete a workspace run.</source>
+        <translation>Сначала запустите пространство и дождитесь завершения запуска.</translation>
+    </message>
+    <message>
+        <source>Allow cloud access to system usage on the Access tab.</source>
+        <translation>На вкладке «Доступ» разрешите облачному ИИ читать показатели нагрузки на систему.</translation>
+    </message>
+    <message>
+        <source>Collecting system measurements. Try again in a few seconds.</source>
+        <translation>Идёт сбор показателей системы. Повторите запрос через несколько секунд.</translation>
+    </message>
+    <message>
+        <source>Allow the cloud provider to view applications on the Access tab.</source>
+        <translation>На вкладке «Доступ» разрешите облачному ИИ просматривать приложения.</translation>
+    </message>
+    <message>
+        <source>The selection changed. Review the selected applications.</source>
+        <translation>Список изменился. Проверьте выбранные приложения.</translation>
+    </message>
+    <message>
+        <source>Select applications in the library first.</source>
+        <translation>Сначала выделите приложения в библиотеке.</translation>
+    </message>
+    <message>
+        <source>Allow the cloud provider to manage tags on the Access tab.</source>
+        <translation>На вкладке «Доступ» разрешите облачному ИИ управлять тегами.</translation>
+    </message>
+    <message>
+        <source>Describe what you want to do.</source>
+        <translation>Опишите задачу.</translation>
+    </message>
+    <message>
+        <source>Enter a question.</source>
+        <translation>Введите вопрос.</translation>
+    </message>
+    <message>
+        <source>Choose a request type.</source>
+        <translation>Выберите тип запроса.</translation>
+    </message>
+    <message>
+        <source>Shorten the request. The limit is 4,000 characters including instructions.</source>
+        <translation>Сократите запрос. Вместе со служебными инструкциями он может содержать до 4000 символов.</translation>
+    </message>
+    <message>
+        <source>The request is too large. Reduce the selection or shorten the request.</source>
+        <translation>Запрос слишком большой. Выберите меньше приложений или сократите текст.</translation>
+    </message>
+    <message>
+        <source>The request text may contain sensitive information. Check for passwords or keys.</source>
+        <translation>Проверьте текст запроса. В нём может быть пароль или ключ.</translation>
+    </message>
+    <message>
+        <source>Check the name of application %1 in the list for a password or key.</source>
+        <translation>Проверьте название приложения под номером %1 в списке. В нём может быть пароль или ключ.</translation>
+    </message>
+    <message>
+        <source>Check the tags of application %1 in the list for a password or key.</source>
+        <translation>Проверьте теги приложения под номером %1 в списке. В них может быть пароль или ключ.</translation>
+    </message>
+    <message>
+        <source>The selected data may contain a password or key. Check it before retrying.</source>
+        <translation>Проверьте выбранные данные перед повторной отправкой. В них может быть пароль или ключ.</translation>
+    </message>
+    <message>
+        <source>The request could not be prepared with the current permissions.</source>
+        <translation>Текущих разрешений недостаточно для подготовки запроса.</translation>
+    </message>
+    <message>
+        <source>Reading the provider key from the system credential store…</source>
+        <translation>Получение ключа поставщика из системного хранилища…</translation>
+    </message>
+    <message>
+        <source>The request is no longer authorized.</source>
+        <translation>Разрешение на запрос больше не действует.</translation>
+    </message>
+    <message>
+        <source>No usable key was found for this provider and profile.</source>
+        <translation>Для выбранного поставщика и профиля нет доступного ключа.</translation>
+    </message>
+    <message>
+        <source>The request counter could not be saved.</source>
+        <translation>Не удалось сохранить счётчик запросов.</translation>
+    </message>
+    <message>
+        <source>Request sent. Waiting for %1. This request may incur API charges.</source>
+        <translation>Запрос отправлен. Ожидание ответа от %1. Поставщик может списать плату за запрос.</translation>
+    </message>
+    <message>
+        <source>The provider response was too large.</source>
+        <translation>Ответ поставщика слишком большой.</translation>
+    </message>
+    <message>
+        <source>The provider rejected the key or model access.</source>
+        <translation>Поставщик отклонил ключ или отказал в доступе к модели.</translation>
+    </message>
+    <message>
+        <source>The provider rate limit or account quota was reached.</source>
+        <translation>Поставщик ограничил частоту запросов или исчерпана квота аккаунта.</translation>
+    </message>
+    <message>
+        <source>The provider returned HTTP %1.</source>
+        <translation>Поставщик вернул код HTTP %1.</translation>
+    </message>
+    <message>
+        <source>The connection timed out. No retry was sent.</source>
+        <translation>Время ожидания истекло. Повторного запроса не было.</translation>
+    </message>
+    <message>
+        <source>Could not reach the provider. Check your network connection.</source>
+        <translation>Не удалось связаться с поставщиком. Проверьте подключение к сети.</translation>
+    </message>
+    <message>
+        <source>Connecting to %1…</source>
+        <translation>Подключение к %1…</translation>
+    </message>
+    <message>
+        <source>The target or permissions changed. No changes were applied.</source>
+        <translation>Цель или разрешения изменились. Изменения не применены.</translation>
+    </message>
+    <message>
+        <source>Incomplete or unsupported response. No changes were applied.</source>
+        <translation>Ответ неполный или не поддерживается. Изменения не применены.</translation>
+    </message>
+    <message>
+        <source>The response referred to an application outside your selection.</source>
+        <translation>В ответе указано приложение, которого нет среди выбранных.</translation>
+    </message>
+    <message>
+        <source>Connection successful.</source>
+        <translation>Подключение проверено. Модель ответила.</translation>
+    </message>
+    <message>
+        <source>Answer received.</source>
+        <translation>Ответ получен.</translation>
+    </message>
+    <message>
+        <source>The model returned no supported tag changes.</source>
+        <translation>Модель не предложила поддерживаемых изменений тегов.</translation>
+    </message>
+    <message>
+        <source>Answer received. Reviewing proposed actions…</source>
+        <translation>Ответ получен. Идёт проверка предложенных действий…</translation>
+    </message>
+    <message>
+        <source>The remaining actions were stopped because the target or permissions changed.</source>
+        <translation>Остальные действия остановлены, поскольку цель или разрешения изменились.</translation>
+    </message>
+</context>
+<context>
+    <name>AiService</name>
+    <message>
+        <source>Fora.Deck plugin market (GitHub)</source>
+        <translation>Магазин плагинов Fora.Deck на GitHub</translation>
+    </message>
+    <message>
+        <source>Restore the last removed cards and their unchanged links in this session.</source>
+        <translation>Восстановить последние удалённые за этот сеанс карточки и их неизменённые связи.</translation>
+    </message>
+    <message>
+        <source>Download a verified package and install it disabled.</source>
+        <translation>Скачать проверенный пакет и установить его. Плагин останется выключенным.</translation>
+    </message>
+    <message>
+        <source>Allow</source>
+        <translation>Разрешить</translation>
+    </message>
+    <message>
+        <source>External assistant</source>
+        <translation>Внешний помощник</translation>
+    </message>
+    <message>
+        <source>Could not start the local AI connection.</source>
+        <translation>Не удалось запустить локальное подключение ИИ.</translation>
+    </message>
+    <message>
+        <source>No access to your data or actions.</source>
+        <translation>Нет доступа к данным и действиям.</translation>
+    </message>
+    <message>
+        <source>Connect an assistant?</source>
+        <translation>Подключить помощника?</translation>
+    </message>
+    <message>
+        <source>Allow only if you just started the connection. The other app may share these details with its provider.</source>
+        <translation>Разрешите подключение, только если сами его начали. Другое приложение может передать эти данные своему поставщику.</translation>
+    </message>
+    <message>
+        <source>Automatic approval</source>
+        <translation>Автоматическое одобрение</translation>
+    </message>
+    <message>
+        <source>Manual approval</source>
+        <translation>Ручное подтверждение</translation>
+    </message>
+    <message>
+        <source>Review AI action</source>
+        <translation>Проверка действия ИИ</translation>
+    </message>
+    <message>
+        <source>Permission</source>
+        <translation>Разрешение</translation>
+    </message>
+    <message>
+        <source>Other app</source>
+        <translation>Другое приложение</translation>
+    </message>
+    <message>
+        <source>Cloud</source>
+        <translation>Облако</translation>
+    </message>
+    <message>
+        <source>Choose permissions separately for each connection</source>
+        <translation>Выберите разрешения для каждого подключения</translation>
+    </message>
+    <message>
+        <source>Only available to a connected app.</source>
+        <translation>Доступно только через другое приложение.</translation>
+    </message>
+    <message>
+        <source>View applications, other names and favorites</source>
+        <translation>Видеть приложения, их псевдонимы и избранное</translation>
+    </message>
+    <message>
+        <source>Add applications</source>
+        <translation>Добавлять приложения</translation>
+    </message>
+    <message>
+        <source>Edit applications, aliases and favorites</source>
+        <translation>Менять карточки, псевдонимы и избранное</translation>
+    </message>
+    <message>
+        <source>Remove applications from the library</source>
+        <translation>Удалять приложения из библиотеки</translation>
+    </message>
+    <message>
+        <source>Undo the last removal</source>
+        <translation>Отменять последнее удаление</translation>
+    </message>
+    <message>
+        <source>Scan for installed applications</source>
+        <translation>Искать установленные приложения</translation>
+    </message>
+    <message>
+        <source>Read tags</source>
+        <translation>Читать теги</translation>
+    </message>
+    <message>
+        <source>Create, rename and assign tags</source>
+        <translation>Создавать, переименовывать и назначать теги</translation>
+    </message>
+    <message>
+        <source>Remove tags</source>
+        <translation>Удалять теги</translation>
+    </message>
+    <message>
+        <source>Read saved filters and queries</source>
+        <translation>Читать сохранённые фильтры и запросы</translation>
+    </message>
+    <message>
+        <source>Create and edit saved filters</source>
+        <translation>Создавать и менять фильтры</translation>
+    </message>
+    <message>
+        <source>Remove saved filters</source>
+        <translation>Удалять сохранённые фильтры</translation>
+    </message>
+    <message>
+        <source>Read paths and working folders</source>
+        <translation>Читать пути и рабочие папки</translation>
+    </message>
+    <message>
+        <source>Read launch arguments and profiles</source>
+        <translation>Читать аргументы и профили запуска</translation>
+    </message>
+    <message>
+        <source>Set launch targets and saved parameters</source>
+        <translation>Задавать цели и постоянные параметры запуска</translation>
+    </message>
+    <message>
+        <source>Launch applications</source>
+        <translation>Запускать приложения</translation>
+    </message>
+    <message>
+        <source>Supply one-time arguments or a profile</source>
+        <translation>Задавать разовые аргументы или профиль</translation>
+    </message>
+    <message>
+        <source>Read app and scenario shortcuts</source>
+        <translation>Читать сочетания клавиш приложений и сценариев</translation>
+    </message>
+    <message>
+        <source>Set app and scenario shortcuts</source>
+        <translation>Назначать сочетания клавиш приложениям и сценариям</translation>
+    </message>
+    <message>
+        <source>View workspaces</source>
+        <translation>Видеть рабочие пространства</translation>
+    </message>
+    <message>
+        <source>Create and edit workspaces</source>
+        <translation>Создавать и менять рабочие пространства</translation>
+    </message>
+    <message>
+        <source>Remove workspaces</source>
+        <translation>Удалять рабочие пространства</translation>
+    </message>
+    <message>
+        <source>Run and cancel workspaces</source>
+        <translation>Запускать и отменять рабочие пространства</translation>
+    </message>
+    <message>
+        <source>View scenarios</source>
+        <translation>Видеть сценарии</translation>
+    </message>
+    <message>
+        <source>Create and edit scenarios</source>
+        <translation>Создавать и менять сценарии</translation>
+    </message>
+    <message>
+        <source>Remove scenarios</source>
+        <translation>Удалять сценарии</translation>
+    </message>
+    <message>
+        <source>Run and cancel scenarios</source>
+        <translation>Запускать и отменять сценарии</translation>
+    </message>
+    <message>
+        <source>Read resources, steps and conditions</source>
+        <translation>Читать ресурсы, шаги и условия</translation>
+    </message>
+    <message>
+        <source>Set resources, steps and conditions</source>
+        <translation>Задавать ресурсы, шаги и условия</translation>
+    </message>
+    <message>
+        <source>Request playback at sign-in</source>
+        <translation>Запрашивать повтор при входе в систему</translation>
+    </message>
+    <message>
+        <source>Request actions inside applications</source>
+        <translation>Запрашивать действия внутри приложений</translation>
+    </message>
+    <message>
+        <source>View run reports</source>
+        <translation>Читать отчёты о запуске</translation>
+    </message>
+    <message>
+        <source>View web addresses and browser tabs</source>
+        <translation>Видеть ссылки и вкладки браузера</translation>
+    </message>
+    <message>
+        <source>Open web links</source>
+        <translation>Открывать веб-ссылки</translation>
+    </message>
+    <message>
+        <source>Read saved file names and favorites</source>
+        <translation>Читать имена сохранённых файлов и избранное</translation>
+    </message>
+    <message>
+        <source>Save files and edit their details</source>
+        <translation>Сохранять файлы и менять их свойства</translation>
+    </message>
+    <message>
+        <source>Remove saved file entries</source>
+        <translation>Убирать записи о сохранённых файлах</translation>
+    </message>
+    <message>
+        <source>Open files and folders</source>
+        <translation>Открывать файлы и папки</translation>
+    </message>
+    <message>
+        <source>View running apps and their windows</source>
+        <translation>Видеть запущенные приложения и их окна</translation>
+    </message>
+    <message>
+        <source>Read window titles and control labels</source>
+        <translation>Читать заголовки окон и подписи элементов</translation>
+    </message>
+    <message>
+        <source>Read recent usage history</source>
+        <translation>Читать недавнюю историю нагрузки</translation>
+    </message>
+    <message>
+        <source>Switch to a window</source>
+        <translation>Перейти к окну</translation>
+    </message>
+    <message>
+        <source>Ask a window to close</source>
+        <translation>Запрашивать закрытие окна</translation>
+    </message>
+    <message>
+        <source>Request force quit</source>
+        <translation>Запрашивать принудительное завершение</translation>
+    </message>
+    <message>
+        <source>Navigate and apply filters</source>
+        <translation>Переходить по разделам и применять фильтры</translation>
+    </message>
+    <message>
+        <source>Read interface and monitoring preferences</source>
+        <translation>Читать настройки интерфейса и мониторинга</translation>
+    </message>
+    <message>
+        <source>Edit interface and monitoring preferences</source>
+        <translation>Менять настройки интерфейса и мониторинга</translation>
+    </message>
+    <message>
+        <source>Read installed plugins</source>
+        <translation>Просматривать установленные плагины</translation>
+    </message>
+    <message>
+        <source>Manage plugins and plugin themes</source>
+        <translation>Управлять плагинами и их темами</translation>
+    </message>
+    <message>
+        <source>Artificial intelligence</source>
+        <translation>Искусственный интеллект</translation>
+    </message>
+    <message>
+        <source>AI is unavailable in this session.</source>
+        <translation>В этом сеансе ИИ недоступен.</translation>
+    </message>
+    <message>
+        <source>Enable AI</source>
+        <translation>Включить ИИ</translation>
+    </message>
+    <message>
+        <source>Apply AI settings</source>
+        <translation>Применить настройки ИИ</translation>
+    </message>
+    <message>
+        <source>Ask what went wrong with a launch or get help organizing your apps. You choose what to share.</source>
+        <translation>Узнайте, почему не открылось нужное окно, или попросите помочь с тегами. Вы сами выбираете, чем делиться.</translation>
+    </message>
+    <message>
+        <source>Access</source>
+        <translation>Доступ</translation>
+    </message>
+    <message>
+        <source>Connect an assistant from another app</source>
+        <translation>Подключить помощника из другого приложения</translation>
+    </message>
+    <message>
+        <source>Ask OpenAI or Claude from Fora.Deck</source>
+        <translation>Задавать вопросы OpenAI или Claude в Fora.Deck</translation>
+    </message>
+    <message>
+        <source>Choose individual permissions</source>
+        <translation>Настроить разрешения по отдельности</translation>
+    </message>
+    <message>
+        <source>No library or activity access</source>
+        <translation>Без доступа к библиотеке и нагрузке</translation>
+    </message>
+    <message>
+        <source>Only my question</source>
+        <translation>Только мой вопрос</translation>
+    </message>
+    <message>
+        <source>Explain launches and system activity</source>
+        <translation>Объяснять запуски и нагрузку</translation>
+    </message>
+    <message>
+        <source>View apps and manage tags</source>
+        <translation>Видеть приложения и управлять тегами</translation>
+    </message>
+    <message>
+        <source>Explain launches, check activity and manage tags</source>
+        <translation>Объяснять запуски и нагрузку, управлять тегами</translation>
+    </message>
+    <message>
+        <source>Custom access</source>
+        <translation>Свой набор разрешений</translation>
+    </message>
+    <message>
+        <source>Confirm each change</source>
+        <translation>Подтверждать каждое изменение</translation>
+    </message>
+    <message>
+        <source>Automatically approve permitted actions</source>
+        <translation>Автоматически одобрять разрешённые действия</translation>
+    </message>
+    <message>
+        <source>When should Fora.Deck ask you?</source>
+        <translation>Когда спрашивать разрешение?</translation>
+    </message>
+    <message>
+        <source>Removing data and other sensitive actions always require confirmation.</source>
+        <translation>Удаление данных и другие важные действия всегда требуют подтверждения.</translation>
+    </message>
+    <message>
+        <source>Find a permission</source>
+        <translation>Найти разрешение</translation>
+    </message>
+    <message>
+        <source>Connection</source>
+        <translation>Подключение</translation>
+    </message>
+    <message>
+        <source>Copy the settings into your assistant’s MCP connections. Confirm the connection in Fora.Deck only if you started it.</source>
+        <translation>Скопируйте настройки в раздел подключений MCP вашего помощника. Подтверждайте только то подключение, которое начали сами.</translation>
+    </message>
+    <message>
+        <source>Copy connection settings</source>
+        <translation>Скопировать настройки</translation>
+    </message>
+    <message>
+        <source>Show launch options</source>
+        <translation>Показать параметры запуска</translation>
+    </message>
+    <message>
+        <source>Launch options</source>
+        <translation>Параметры запуска</translation>
+    </message>
+    <message>
+        <source>Apply your settings to connect.</source>
+        <translation>Примените настройки для подключения.</translation>
+    </message>
+    <message>
+        <source>Connection settings copied.</source>
+        <translation>Настройки подключения скопированы.</translation>
+    </message>
+    <message>
+        <source>Could not copy the connection settings.</source>
+        <translation>Не удалось скопировать настройки подключения.</translation>
+    </message>
+    <message>
+        <source>Disconnect client</source>
+        <translation>Отключить клиент</translation>
+    </message>
+    <message>
+        <source>The other app may share permitted data. Copy new settings after restarting or changing access.</source>
+        <translation>Другое приложение может передавать разрешённые данные. После перезапуска или изменения доступа скопируйте настройки заново.</translation>
+    </message>
+    <message>
+        <source>Provider</source>
+        <translation>Поставщик</translation>
+    </message>
+    <message>
+        <source>Cloud provider</source>
+        <translation>Облачный поставщик</translation>
+    </message>
+    <message>
+        <source>Enter the model name from your provider</source>
+        <translation>Введите название модели от поставщика</translation>
+    </message>
+    <message>
+        <source>Model</source>
+        <translation>Модель</translation>
+    </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>Выберите модель</translation>
+    </message>
+    <message>
+        <source>Enter another model…</source>
+        <translation>Указать другую модель…</translation>
+    </message>
+    <message>
+        <source>Confirmation for this model</source>
+        <translation>Подтверждение действий этой модели</translation>
+    </message>
+    <message>
+        <source>Use the default</source>
+        <translation>Использовать общее правило</translation>
+    </message>
+    <message>
+        <source>Personal API key</source>
+        <translation>Личный API-ключ</translation>
+    </message>
+    <message>
+        <source>Your key stays in the system credential store. The provider may charge for tests and requests.</source>
+        <translation>Ключ хранится в защищённом хранилище системы. Поставщик может взимать плату за проверки и запросы.</translation>
+    </message>
+    <message>
+        <source>Save or replace key</source>
+        <translation>Сохранить или заменить ключ</translation>
+    </message>
+    <message>
+        <source>Delete key</source>
+        <translation>Удалить ключ</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>Проверить подключение</translation>
+    </message>
+    <message>
+        <source>Delete API key</source>
+        <translation>Удаление API-ключа</translation>
+    </message>
+    <message>
+        <source>Remove the %1 key from this profile&apos;s system credential store?</source>
+        <translation>Удалить ключ %1 для этого профиля из системного хранилища?</translation>
+    </message>
+    <message>
+        <source>Automatic help</source>
+        <translation>Автопомощь</translation>
+    </message>
+    <message>
+        <source>When should AI offer an explanation? These requests can cost money and never change your library.</source>
+        <translation>Когда просить ИИ объяснить, что произошло? Такие запросы могут быть платными. Изменений в библиотеке не будет.</translation>
+    </message>
+    <message>
+        <source>Failed or partial workspace run</source>
+        <translation>Ошибка или частичный запуск пространства</translation>
+    </message>
+    <message>
+        <source>CPU at 85% or more for 20 seconds</source>
+        <translation>Нагрузка на ЦП от 85% в течение 20 секунд</translation>
+    </message>
+    <message>
+        <source>New applications after a scan</source>
+        <translation>Новые приложения после сканирования</translation>
+    </message>
+    <message>
+        <source>Requests per day, including your own</source>
+        <translation>Запросов в день, включая ваши</translation>
+    </message>
+    <message>
+        <source>At most once per minute and once per period of high load. This limit counts requests, not charges.</source>
+        <translation>Не чаще раза в минуту и один раз за период высокой нагрузки. Лимит ограничивает число запросов, сумма зависит от тарифа.</translation>
+    </message>
+    <message>
+        <source>Ask</source>
+        <translation>Запрос</translation>
+    </message>
+    <message>
+        <source>Request type</source>
+        <translation>Тип запроса</translation>
+    </message>
+    <message>
+        <source>Suggest tags for selected applications</source>
+        <translation>Предложить теги для выбранных приложений</translation>
+    </message>
+    <message>
+        <source>Explain the last workspace run</source>
+        <translation>Объяснить последний запуск пространства</translation>
+    </message>
+    <message>
+        <source>Explain current system usage</source>
+        <translation>Объяснить текущую нагрузку</translation>
+    </message>
+    <message>
+        <source>Propose actions using selected applications</source>
+        <translation>Предложить действия с выбранными приложениями</translation>
+    </message>
+    <message>
+        <source>Describe the task. Do not enter passwords, keys or private messages.</source>
+        <translation>Опишите задачу. Не вводите пароли, ключи или личную переписку.</translation>
+    </message>
+    <message>
+        <source>Your request</source>
+        <translation>Ваш запрос</translation>
+    </message>
+    <message>
+        <source>Send request</source>
+        <translation>Отправить запрос</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>Отменить запрос</translation>
+    </message>
+    <message>
+        <source>Answer and changes</source>
+        <translation>Ответ и изменения</translation>
+    </message>
+    <message>
+        <source>Activity</source>
+        <translation>Журнал</translation>
+    </message>
+    <message>
+        <source>Recent actions</source>
+        <translation>Последние действия</translation>
+    </message>
+    <message>
+        <source>Last request without your key</source>
+        <translation>Последний запрос без ключа</translation>
+    </message>
+    <message>
+        <source>Show what was sent</source>
+        <translation>Показать отправленные данные</translation>
+    </message>
+    <message>
+        <source>Choose a model on the Provider tab.</source>
+        <translation>Выберите модель на вкладке «Поставщик».</translation>
+    </message>
+    <message>
+        <source>Apply these settings before making a request.</source>
+        <translation>Примените настройки перед отправкой запроса.</translation>
+    </message>
+    <message>
+        <source>A client is connected.</source>
+        <translation>Клиент подключён.</translation>
+    </message>
+    <message>
+        <source>No client connected.</source>
+        <translation>Нет подключённых клиентов.</translation>
+    </message>
+    <message>
+        <source>No actions yet.</source>
+        <translation>Действий пока нет.</translation>
+    </message>
+    <message>
+        <source>Applications to include in this request</source>
+        <translation>Приложения для этого запроса</translation>
+    </message>
+    <message>
+        <source>Show list</source>
+        <translation>Показать список</translation>
+    </message>
+    <message>
+        <source>Hide list</source>
+        <translation>Скрыть список</translation>
+    </message>
+    <message>
+        <source>Wait for the profile operation to finish or restart Fora.Deck if required.</source>
+        <translation>Дождитесь завершения операции с профилем. Если требуется перезапуск, перезапустите Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>Save or clear the key on the Provider tab before sending a request.</source>
+        <translation>Перед отправкой сохраните ключ или очистите поле на вкладке «Поставщик».</translation>
+    </message>
+    <message>
+        <source>Select applications in the library before asking for tags.</source>
+        <translation>Чтобы предложить теги, сначала выделите приложения в библиотеке.</translation>
+    </message>
+    <message>
+        <source>No applications selected.</source>
+        <translation>Нет выбранных приложений.</translation>
+    </message>
+    <message>
+        <source>Applications in this request (%1) — %2</source>
+        <translation>Приложения в запросе (%1) — %2</translation>
+    </message>
+    <message>
+        <source>Choose how to connect on the Access tab.</source>
+        <translation>Выберите способ подключения на вкладке «Доступ».</translation>
+    </message>
+    <message>
+        <source>The report excludes application names, URLs and window titles.</source>
+        <translation>Отчёт не содержит названий приложений, адресов и заголовков окон.</translation>
+    </message>
+    <message>
+        <source>Only aggregate measurements will be sent.</source>
+        <translation>Будут отправлены только общие показатели.</translation>
+    </message>
+    <message>
+        <source>No catalog or monitoring data will be included.</source>
+        <translation>Каталог и показатели нагрузки в запрос не войдут.</translation>
+    </message>
+    <message>
+        <source>Settings could not be saved. AI has been turned off.</source>
+        <translation>Не удалось сохранить настройки. ИИ выключен.</translation>
+    </message>
+    <message>
+        <source>AI settings applied.</source>
+        <translation>Настройки ИИ применены.</translation>
+    </message>
+    <message>
+        <source>AI is off for this session. Retry saving to keep it off after a restart.</source>
+        <translation>ИИ выключен до конца сеанса. Повторите сохранение, чтобы он оставался выключенным после перезапуска.</translation>
+    </message>
+    <message>
+        <source>Read current CPU and memory usage and process count</source>
+        <translation>Читать текущую нагрузку на ЦП, использование памяти и число процессов</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Повторить</translation>
+    </message>
+</context>
+<context>
+    <name>PluginCatalog</name>
+    <message>
+        <source>Plugin catalog proposal</source>
+        <translation>Предложение плагина по каталогу</translation>
+    </message>
+    <message>
+        <source>Review AI changes</source>
+        <translation>Проверка изменений от ИИ</translation>
+    </message>
+    <message>
+        <source>Review the catalog change requested by %1.</source>
+        <translation>Проверьте изменение каталога по запросу %1.</translation>
+    </message>
+    <message>
+        <source>Review the change requested by %1.</source>
+        <translation>Проверьте изменение по запросу %1.</translation>
+    </message>
+    <message>
+        <source>a loaded plugin</source>
+        <translation>загруженного плагина</translation>
+    </message>
+    <message>
+        <source>Proposed catalog changes</source>
+        <translation>Предлагаемые изменения каталога</translation>
+    </message>
+    <message>
+        <source>Removal also excludes this launch target from future discovery.</source>
+        <translation>После удаления эта цель запуска также будет исключена из последующих сканирований.</translation>
+    </message>
+    <message>
+        <source>Apply change</source>
+        <translation>Применить изменение</translation>
+    </message>
+</context>
+<context>
+    <name>AiReview</name>
+    <message>
+        <source>Name</source>
+        <translation>Название</translation>
+    </message>
+    <message>
+        <source>Tags</source>
+        <translation>Теги</translation>
+    </message>
+    <message>
+        <source>Other names</source>
+        <translation>Другие названия</translation>
+    </message>
+    <message>
+        <source>Favorite</source>
+        <translation>Избранное</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>Файл</translation>
+    </message>
+    <message>
+        <source>Location</source>
+        <translation>Расположение</translation>
+    </message>
+    <message>
+        <source>Working folder</source>
+        <translation>Рабочая папка</translation>
+    </message>
+    <message>
+        <source>Launch options</source>
+        <translation>Параметры запуска</translation>
+    </message>
+    <message>
+        <source>Launch profile</source>
+        <translation>Профиль запуска</translation>
+    </message>
+    <message>
+        <source>Profile</source>
+        <translation>Профиль</translation>
+    </message>
+    <message>
+        <source>Shortcut</source>
+        <translation>Сочетание клавиш</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>Поиск</translation>
+    </message>
+    <message>
+        <source>Tag</source>
+        <translation>Тег</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>Включено</translation>
+    </message>
+    <message>
+        <source>Theme</source>
+        <translation>Тема</translation>
+    </message>
+    <message>
+        <source>Rows in quick search</source>
+        <translation>Строк в быстром поиске</translation>
+    </message>
+    <message>
+        <source>When opening again</source>
+        <translation>При повторном запуске</translation>
+    </message>
+    <message>
+        <source>Show CPU usage</source>
+        <translation>Показывать нагрузку на процессор</translation>
+    </message>
+    <message>
+        <source>Show memory usage</source>
+        <translation>Показывать занятую память</translation>
+    </message>
+    <message>
+        <source>Keep history for this many minutes</source>
+        <translation>Сколько минут хранить историю</translation>
+    </message>
+    <message>
+        <source>Plugin theme</source>
+        <translation>Тема плагина</translation>
+    </message>
+    <message>
+        <source>Library</source>
+        <translation>Библиотека</translation>
+    </message>
+    <message>
+        <source>Favorites</source>
+        <translation>Избранное</translation>
+    </message>
+    <message>
+        <source>Running applications</source>
+        <translation>Запущенные приложения</translation>
+    </message>
+    <message>
+        <source>Workspaces</source>
+        <translation>Рабочие пространства</translation>
+    </message>
+    <message>
+        <source>Scenarios</source>
+        <translation>Сценарии</translation>
+    </message>
+    <message>
+        <source>My files</source>
+        <translation>Мои файлы</translation>
+    </message>
+    <message>
+        <source>Plugins</source>
+        <translation>Плагины</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>Настройки</translation>
+    </message>
+    <message>
+        <source>System activity</source>
+        <translation>Нагрузка системы</translation>
+    </message>
+    <message>
+        <source>Quick tour</source>
+        <translation>Обучение</translation>
+    </message>
+    <message>
+        <source>Welcome</source>
+        <translation>Знакомство</translation>
+    </message>
+    <message>
+        <source>Library health</source>
+        <translation>Состояние библиотеки</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>Обновления</translation>
+    </message>
+    <message>
+        <source>Light</source>
+        <translation>Светлая</translation>
+    </message>
+    <message>
+        <source>Dark</source>
+        <translation>Тёмная</translation>
+    </message>
+    <message>
+        <source>System theme</source>
+        <translation>Как в системе</translation>
+    </message>
+    <message>
+        <source>Switch to the open window</source>
+        <translation>Перейти к открытому окну</translation>
+    </message>
+    <message>
+        <source>Open a new window</source>
+        <translation>Открыть новое окно</translation>
+    </message>
+    <message>
+        <source>Yes</source>
+        <translation>Да</translation>
+    </message>
+    <message>
+        <source>No</source>
+        <translation>Нет</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Убрать</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Выключено</translation>
+    </message>
+    <message>
+        <source>Wait for a connection</source>
+        <translation>Дождаться подключения</translation>
+    </message>
+    <message>
+        <source>After connection</source>
+        <translation>После подключения</translation>
+    </message>
+    <message>
+        <source>Assign tags</source>
+        <translation>Назначить теги</translation>
+    </message>
+    <message>
+        <source>Restore removed applications</source>
+        <translation>Вернуть удалённые приложения</translation>
+    </message>
+    <message>
+        <source>Launch an application</source>
+        <translation>Запустить приложение</translation>
+    </message>
+    <message>
+        <source>View launch options</source>
+        <translation>Посмотреть варианты запуска</translation>
+    </message>
+    <message>
+        <source>View a shortcut</source>
+        <translation>Посмотреть сочетание клавиш</translation>
+    </message>
+    <message>
+        <source>Change a shortcut</source>
+        <translation>Изменить сочетание клавиш</translation>
+    </message>
+    <message>
+        <source>Open an application folder</source>
+        <translation>Открыть папку приложения</translation>
+    </message>
+    <message>
+        <source>Check installed applications</source>
+        <translation>Проверить установленные приложения</translation>
+    </message>
+    <message>
+        <source>Find installed applications</source>
+        <translation>Найти установленные приложения</translation>
+    </message>
+    <message>
+        <source>View scan progress</source>
+        <translation>Посмотреть ход поиска приложений</translation>
+    </message>
+    <message>
+        <source>Stop the scan</source>
+        <translation>Остановить поиск приложений</translation>
+    </message>
+    <message>
+        <source>Check a workspace</source>
+        <translation>Проверить рабочее пространство</translation>
+    </message>
+    <message>
+        <source>Run a workspace</source>
+        <translation>Запустить рабочее пространство</translation>
+    </message>
+    <message>
+        <source>Check tabs again</source>
+        <translation>Проверить вкладки ещё раз</translation>
+    </message>
+    <message>
+        <source>Stop a workspace run</source>
+        <translation>Остановить запуск пространства</translation>
+    </message>
+    <message>
+        <source>View a run report</source>
+        <translation>Посмотреть отчёт о запуске</translation>
+    </message>
+    <message>
+        <source>View recent runs</source>
+        <translation>Посмотреть последние запуски</translation>
+    </message>
+    <message>
+        <source>Run a scenario</source>
+        <translation>Запустить сценарий</translation>
+    </message>
+    <message>
+        <source>Stop a scenario</source>
+        <translation>Остановить сценарий</translation>
+    </message>
+    <message>
+        <source>Check scenario progress</source>
+        <translation>Проверить ход сценария</translation>
+    </message>
+    <message>
+        <source>Change what runs at sign-in</source>
+        <translation>Изменить запуск при входе</translation>
+    </message>
+    <message>
+        <source>View system activity</source>
+        <translation>Посмотреть нагрузку системы</translation>
+    </message>
+    <message>
+        <source>View running applications</source>
+        <translation>Посмотреть запущенные приложения</translation>
+    </message>
+    <message>
+        <source>View recent system activity</source>
+        <translation>Посмотреть историю нагрузки</translation>
+    </message>
+    <message>
+        <source>Switch to a window</source>
+        <translation>Перейти к окну</translation>
+    </message>
+    <message>
+        <source>Close a window</source>
+        <translation>Закрыть окно</translation>
+    </message>
+    <message>
+        <source>Force quit an application</source>
+        <translation>Принудительно завершить приложение</translation>
+    </message>
+    <message>
+        <source>View saved files</source>
+        <translation>Посмотреть сохранённые файлы</translation>
+    </message>
+    <message>
+        <source>Add to My files</source>
+        <translation>Добавить в «Мои файлы»</translation>
+    </message>
+    <message>
+        <source>Change saved file details</source>
+        <translation>Изменить сведения о файле</translation>
+    </message>
+    <message>
+        <source>Remove from My files</source>
+        <translation>Убрать из «Моих файлов»</translation>
+    </message>
+    <message>
+        <source>Open a file</source>
+        <translation>Открыть файл</translation>
+    </message>
+    <message>
+        <source>Open a web page</source>
+        <translation>Открыть страницу</translation>
+    </message>
+    <message>
+        <source>Apply a filter</source>
+        <translation>Применить фильтр</translation>
+    </message>
+    <message>
+        <source>View settings</source>
+        <translation>Посмотреть настройки</translation>
+    </message>
+    <message>
+        <source>Change settings</source>
+        <translation>Изменить настройки</translation>
+    </message>
+    <message>
+        <source>View installed plugins</source>
+        <translation>Посмотреть установленные плагины</translation>
+    </message>
+    <message>
+        <source>Browse available plugins</source>
+        <translation>Посмотреть доступные плагины</translation>
+    </message>
+    <message>
+        <source>Refresh available plugins</source>
+        <translation>Обновить список плагинов</translation>
+    </message>
+    <message>
+        <source>Install a plugin</source>
+        <translation>Установить плагин</translation>
+    </message>
+    <message>
+        <source>Uninstall a plugin</source>
+        <translation>Удалить плагин</translation>
+    </message>
+    <message>
+        <source>Change a plugin</source>
+        <translation>Изменить состояние плагина</translation>
+    </message>
+    <message>
+        <source>Open a section</source>
+        <translation>Открыть раздел</translation>
+    </message>
+    <message>
+        <source>Add an application</source>
+        <translation>Добавить приложение</translation>
+    </message>
+    <message>
+        <source>Edit an application</source>
+        <translation>Изменить приложение</translation>
+    </message>
+    <message>
+        <source>Remove an application from the library</source>
+        <translation>Убрать приложение из библиотеки</translation>
+    </message>
+    <message>
+        <source>Create a tag</source>
+        <translation>Создать тег</translation>
+    </message>
+    <message>
+        <source>Rename a tag</source>
+        <translation>Переименовать тег</translation>
+    </message>
+    <message>
+        <source>Remove a tag</source>
+        <translation>Удалить тег</translation>
+    </message>
+    <message>
+        <source>Create a filter</source>
+        <translation>Создать фильтр</translation>
+    </message>
+    <message>
+        <source>Edit a filter</source>
+        <translation>Изменить фильтр</translation>
+    </message>
+    <message>
+        <source>Delete a filter</source>
+        <translation>Удалить фильтр</translation>
+    </message>
+    <message>
+        <source>Create a scenario</source>
+        <translation>Создать сценарий</translation>
+    </message>
+    <message>
+        <source>Edit a scenario</source>
+        <translation>Изменить сценарий</translation>
+    </message>
+    <message>
+        <source>Delete a scenario</source>
+        <translation>Удалить сценарий</translation>
+    </message>
+    <message>
+        <source>Create a workspace</source>
+        <translation>Создать рабочее пространство</translation>
+    </message>
+    <message>
+        <source>Edit a workspace</source>
+        <translation>Изменить рабочее пространство</translation>
+    </message>
+    <message>
+        <source>Delete a workspace</source>
+        <translation>Удалить рабочее пространство</translation>
+    </message>
+    <message>
+        <source>View applications</source>
+        <translation>Просмотр приложений</translation>
+    </message>
+    <message>
+        <source>View workspaces</source>
+        <translation>Видеть рабочие пространства</translation>
+    </message>
+    <message>
+        <source>View scenarios</source>
+        <translation>Видеть сценарии</translation>
+    </message>
+    <message>
+        <source>View tags</source>
+        <translation>Просмотр тегов</translation>
+    </message>
+    <message>
+        <source>View filters</source>
+        <translation>Просмотр фильтров</translation>
+    </message>
+    <message>
+        <source>Review changes</source>
+        <translation>Проверка изменений</translation>
+    </message>
+    <message>
+        <source>Changes saved</source>
+        <translation>Изменения сохранены</translation>
+    </message>
+    <message>
+        <source>Request accepted</source>
+        <translation>Запрос принят</translation>
+    </message>
+    <message>
+        <source>Waiting for confirmation</source>
+        <translation>Ожидает подтверждения</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>Отменено</translation>
+    </message>
+    <message>
+        <source>Timed out</source>
+        <translation>Время ожидания истекло</translation>
+    </message>
+    <message>
+        <source>Check the result before trying again</source>
+        <translation>Проверьте результат перед повтором</translation>
+    </message>
+    <message>
+        <source>Access withdrawn</source>
+        <translation>Доступ отозван</translation>
+    </message>
+    <message>
+        <source>Permission required</source>
+        <translation>Нет разрешения</translation>
+    </message>
+    <message>
+        <source>Check the supplied details</source>
+        <translation>Проверьте введённые данные</translation>
+    </message>
+    <message>
+        <source>The selection changed</source>
+        <translation>Выбранный объект изменился</translation>
+    </message>
+    <message>
+        <source>Wait for the current action to finish</source>
+        <translation>Дождитесь завершения текущего действия</translation>
+    </message>
+    <message>
+        <source>Viewed</source>
+        <translation>Просмотрено</translation>
+    </message>
+    <message>
+        <source>Checking before launch</source>
+        <translation>Проверяем перед запуском</translation>
+    </message>
+    <message>
+        <source>Already up to date</source>
+        <translation>Уже настроено</translation>
+    </message>
+    <message>
+        <source>Already saved</source>
+        <translation>Уже сохранено</translation>
+    </message>
+    <message>
+        <source>Opened</source>
+        <translation>Открыто</translation>
+    </message>
+    <message>
+        <source>Searching</source>
+        <translation>Идёт поиск</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>Идёт проверка</translation>
+    </message>
+    <message>
+        <source>Refreshing</source>
+        <translation>Обновляем список</translation>
+    </message>
+    <message>
+        <source>Stopping</source>
+        <translation>Останавливаем</translation>
+    </message>
+    <message>
+        <source>Restart Fora.Deck to finish</source>
+        <translation>Перезапустите Fora.Deck</translation>
+    </message>
+    <message>
+        <source>Settings saved</source>
+        <translation>Настройки сохранены</translation>
+    </message>
+    <message>
+        <source>Installed and turned off</source>
+        <translation>Установлено, пока выключено</translation>
+    </message>
+    <message>
+        <source>Removed</source>
+        <translation>Удалено</translation>
+    </message>
+    <message>
+        <source>Access denied</source>
+        <translation>Нет доступа</translation>
+    </message>
+    <message>
+        <source>Window changed</source>
+        <translation>Окно изменилось</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>Недоступно</translation>
+    </message>
+    <message>
+        <source>Could not complete the action</source>
+        <translation>Не удалось выполнить действие</translation>
+    </message>
+    <message>
+        <source>Add tags %1</source>
+        <translation>Добавить теги %1</translation>
+    </message>
+    <message>
+        <source>Ignore saved launch options this time</source>
+        <translation>На этот раз не использовать сохранённые параметры</translation>
+    </message>
+    <message>
+        <source>Use once — %1</source>
+        <translation>Использовать один раз — %1</translation>
+    </message>
+    <message>
+        <source>New order</source>
+        <translation>Новый порядок</translation>
+    </message>
+    <message>
+        <source>Check which steps will wait for a connection before you save.</source>
+        <translation>Перед сохранением проверьте, какие шаги дождутся подключения.</translation>
+    </message>
+    <message>
+        <source>Also affects %1</source>
+        <translation>Также изменятся связи с %1</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>Подробнее</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>Приостановлено</translation>
+    </message>
+    <message>
+        <source>Remove the smart folder rule and %1 exclusions. Files will be kept.</source>
+        <translation>Удалить правило умной папки и исключения (%1). Файлы сохранятся.</translation>
+    </message>
+    <message>
+        <source>Targets: %1</source>
+        <translation>Количество целей — %1</translation>
+    </message>
+</context>
+<context>
+    <name>Automation</name>
+    <message>
+        <source>Readiness was lost. The application was not launched.</source>
+        <translation>Подключение не подтверждено. Приложение не запущено.</translation>
+    </message>
+    <message>
+        <source>Choose an enabled client with window reuse and a valid readiness check.</source>
+        <translation>Выберите приложение, разрешите использовать уже открытое окно и проверьте условие подключения.</translation>
+    </message>
+    <message>
+        <source>Move the client before every dependent resource.</source>
+        <translation>Переместите приложение для подключения выше всех пунктов, которые должны его ждать.</translation>
+    </message>
+    <message>
+        <source>A workspace can have one readiness check.</source>
+        <translation>В одном пространстве можно проверить только одно подключение.</translation>
+    </message>
+    <message>
+        <source>Confirmed manually for this run.</source>
+        <translation>Подтверждено вручную для этого запуска.</translation>
+    </message>
+    <message>
+        <source>Manual confirmation was declined.</source>
+        <translation>Вы не подтвердили подключение.</translation>
+    </message>
+    <message>
+        <source>Readiness verified.</source>
+        <translation>Подключение подтверждено.</translation>
+    </message>
+    <message>
+        <source>Could not verify the selected window or action. Record again or use a manual check.</source>
+        <translation>Не удалось проверить окно или кнопку. Повторите запись или подтвердите подключение вручную.</translation>
+    </message>
+    <message>
+        <source>Button invoked once. Waiting for the selected status. Enter any code in the client.</source>
+        <translation>Кнопка нажата один раз. Ждём подключения. Если нужен код, введите его в приложении.</translation>
+    </message>
+    <message>
+        <source>Readiness timed out. Check the client, button and status before trying again.</source>
+        <translation>Время ожидания истекло. Проверьте приложение, кнопку и надпись о подключении.</translation>
+    </message>
+    <message>
+        <source>Readiness was not confirmed or was lost. No request was sent.</source>
+        <translation>Подключение не подтверждено или прервалось. Этот пункт не открыт.</translation>
+    </message>
+    <message>
+        <source>Confirm readiness in the client for this run.</source>
+        <translation>Проверьте подключение и подтвердите его для этого запуска.</translation>
+    </message>
+    <message>
+        <source>Waiting for the selected client status.</source>
+        <translation>Ждём подтверждения подключения.</translation>
+    </message>
+    <message>
+        <source>Readiness timed out.</source>
+        <translation>Время ожидания подключения истекло.</translation>
+    </message>
+    <message>
+        <source>No unique client window was verified.</source>
+        <translation>Не удалось найти нужное окно. Оставьте открытым только одно окно приложения.</translation>
+    </message>
+    <message>
+        <source>Record actions</source>
+        <translation>Записать действия</translation>
+    </message>
+    <message>
+        <source>Run once</source>
+        <translation>Выполнить один раз</translation>
+    </message>
+    <message>
+        <source>Edit recorded actions</source>
+        <translation>Изменить запись</translation>
+    </message>
+    <message>
+        <source>Run at login</source>
+        <translation>Запускать при входе</translation>
+    </message>
+    <message>
+        <source>Stop running at login</source>
+        <translation>Отменить запуск при входе</translation>
+    </message>
+    <message>
+        <source>Open the application and point inside its window.</source>
+        <translation>Откройте приложение и наведите указатель на его окно.</translation>
+    </message>
+    <message>
+        <source>Point inside the application you chose.</source>
+        <translation>Наведите указатель на окно выбранного приложения.</translation>
+    </message>
+    <message>
+        <source>Windows can’t read this window. Choose manual confirmation.</source>
+        <translation>Windows не может прочитать это окно. Включите подтверждение вручную.</translation>
+    </message>
+    <message>
+        <source>Point directly at the button or the text that shows the connection status.</source>
+        <translation>Наведите указатель прямо на кнопку или на надпись о состоянии подключения.</translation>
+    </message>
+    <message>
+        <source>Several items look alike. Choose a different one or confirm the connection yourself.</source>
+        <translation>Не удалось точно определить выбранный элемент. Выберите другой или включите подтверждение вручную.</translation>
+    </message>
+    <message>
+        <source>This button can’t be clicked. Check that it’s available or confirm the connection yourself.</source>
+        <translation>Эту кнопку нельзя нажать. Проверьте, доступна ли она, или включите подтверждение вручную.</translation>
+    </message>
+    <message>
+        <source>Keep the window open and choose a short, visible label.</source>
+        <translation>Оставьте окно открытым и выберите короткую надпись.</translation>
+    </message>
+    <message>
+        <source>Connect in “%1” and confirm the connection yourself.</source>
+        <translation>Подключитесь в приложении «%1» и подтвердите это вручную.</translation>
+    </message>
+    <message>
+        <source>In “%1”, Fora.Deck will click “%2” only if it sees “%3”. It will wait for “%4”.</source>
+        <translation>В приложении «%1» Fora.Deck нажмёт «%2» только при надписи «%3». Затем дождётся надписи «%4».</translation>
+    </message>
+    <message>
+        <source>“%1”</source>
+        <translation>«%1»</translation>
+    </message>
+    <message>
+        <source>Once connected, open %1.</source>
+        <translation>После подключения открыть %1.</translation>
+    </message>
+    <message>
+        <source>Once connected, open %1 and %2 more.</source>
+        <translation>После подключения открыть %1 и ещё %2.</translation>
+    </message>
+    <message>
+        <source>Unchecked items may open even if the connection fails.</source>
+        <translation>Пункты без отметки могут открыться, даже если подключиться не удастся.</translation>
+    </message>
+    <message>
+        <source>After readiness</source>
+        <translation>После подключения</translation>
+    </message>
+    <message>
+        <source>Manual check</source>
+        <translation>Ручная проверка</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>Stop running the selected workspace at login?</source>
+        <translation>Больше не запускать это пространство при входе?</translation>
+    </message>
+    <message>
+        <source>Stop repeating</source>
+        <translation>Отключить</translation>
+    </message>
+    <message>
+        <source>Enable Start at login in Settings first.</source>
+        <translation>Сначала включите «Запускать при входе в систему» в настройках.</translation>
+    </message>
+    <message>
+        <source>Couldn’t set up automatic runs. Check that the saved applications are available and try again.</source>
+        <translation>Не удалось включить автозапуск. Убедитесь, что сохранённые приложения доступны, и попробуйте снова.</translation>
+    </message>
+    <message>
+        <source>Run “%1” each time you sign in on this computer? This replaces the previous choice. Check everything that will open in Details.
+%2</source>
+        <translation>Запускать «%1» при каждом входе на этом компьютере? Это заменит прежний выбор. В подробностях проверьте всё, что откроется.
+%2</translation>
+    </message>
+    <message>
+        <source>Allow automatic runs</source>
+        <translation>Разрешить автозапуск</translation>
+    </message>
+    <message>
+        <source>Login workspace changed. Review it and approve automatic runs again.</source>
+        <translation>Пространство изменилось. Проверьте его и заново разрешите запуск при входе.</translation>
+    </message>
+    <message>
+        <source>Check before running</source>
+        <translation>Проверьте перед запуском</translation>
+    </message>
+    <message>
+        <source>Are you connected?</source>
+        <translation>Подключение установлено?</translation>
+    </message>
+    <message>
+        <source>Check the connection in “%1”. Confirm only if connected. You have %2 seconds. This applies to this run only.</source>
+        <translation>Проверьте подключение в приложении «%1». Подтвердите только после подключения. У вас %2 с. Подтверждение действует один раз.</translation>
+    </message>
+    <message>
+        <source>I’m connected</source>
+        <translation>Подключение есть</translation>
+    </message>
+    <message>
+        <source>Application to connect with</source>
+        <translation>Приложение для подключения</translation>
+    </message>
+    <message>
+        <source>I will confirm the connection each time</source>
+        <translation>Подтверждать подключение вручную</translation>
+    </message>
+    <message>
+        <source>Only the items you choose are recorded. No screenshots or keystrokes are saved. Never select private messages, passwords or codes.</source>
+        <translation>В запись попадёт только то, что вы выберете. Снимки экрана и нажатия клавиш не сохраняются. Не выбирайте личные сообщения, пароли и коды.</translation>
+    </message>
+    <message>
+        <source>Open application now</source>
+        <translation>Открыть приложение сейчас</translation>
+    </message>
+    <message>
+        <source>1. Choose button</source>
+        <translation>1. Выбрать кнопку</translation>
+    </message>
+    <message>
+        <source>2. Before connecting</source>
+        <translation>2. До подключения</translation>
+    </message>
+    <message>
+        <source>3. After connecting</source>
+        <translation>3. После подключения</translation>
+    </message>
+    <message>
+        <source>What should open after connecting?</source>
+        <translation>Что открыть после подключения?</translation>
+    </message>
+    <message>
+        <source>Wait for a connection before opening these items</source>
+        <translation>Дождаться подключения перед открытием</translation>
+    </message>
+    <message>
+        <source>Only checked items will wait. Unchecked items can open even if the connection fails.</source>
+        <translation>Только отмеченные пункты будут ждать. Остальные могут открыться, даже если подключиться не удастся.</translation>
+    </message>
+    <message>
+        <source>What to add</source>
+        <translation>Что добавить</translation>
+    </message>
+    <message>
+        <source>Add to list</source>
+        <translation>Добавить в список</translation>
+    </message>
+    <message>
+        <source>If your browser restores tabs, include the whole profile. This rule only affects what Fora.Deck opens.</source>
+        <translation>Если браузер восстанавливает вкладки, отметьте весь профиль. Правило действует только на то, что открывает Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>More options</source>
+        <translation>Дополнительно</translation>
+    </message>
+    <message>
+        <source>How long to wait, in seconds</source>
+        <translation>Сколько секунд ждать подключения</translation>
+    </message>
+    <message>
+        <source>Text shown when connected (you can enter it instead of step 3)</source>
+        <translation>Надпись после подключения (можно ввести вместо шага 3)</translation>
+    </message>
+    <message>
+        <source>Remember the window position</source>
+        <translation>Запомнить положение окна</translation>
+    </message>
+    <message>
+        <source>Stop waiting for a connection</source>
+        <translation>Убрать ожидание подключения</translation>
+    </message>
+    <message>
+        <source>Start recording</source>
+        <translation>Начать запись</translation>
+    </message>
+    <message>
+        <source>Pause</source>
+        <translation>Пауза</translation>
+    </message>
+    <message>
+        <source>Finish recording</source>
+        <translation>Завершить запись</translation>
+    </message>
+    <message>
+        <source>Resume to continue choosing items. Cancel to discard this recording.</source>
+        <translation>Нажмите «Продолжить», чтобы вернуться к записи. «Отмена» удалит эту запись.</translation>
+    </message>
+    <message>
+        <source>Here you’ll confirm the connection yourself. To record a button, open Fora.Deck on a Windows desktop.</source>
+        <translation>Здесь подключение можно подтвердить только вручную. Чтобы записать нажатие кнопки, откройте Fora.Deck на рабочем столе Windows.</translation>
+    </message>
+    <message>
+        <source>Each time you run this workspace, connect in the application and confirm here. Only then will the checked items open.</source>
+        <translation>При каждом запуске подключитесь в приложении и подтвердите это в Fora.Deck. Только после этого откроются отмеченные пункты.</translation>
+    </message>
+    <message>
+        <source>Choose the application you use to connect. Next, show Fora.Deck how to tell when you’re connected.</source>
+        <translation>Выберите приложение для подключения. Затем покажите Fora.Deck, как определить, что вы подключились.</translation>
+    </message>
+    <message>
+        <source>Open one window of “%1”. Choose step 1 and point to its connect button without clicking.</source>
+        <translation>Откройте одно окно «%1». Нажмите «1. Выбрать кнопку» и наведите указатель на кнопку подключения. Пока не нажимайте её.</translation>
+    </message>
+    <message>
+        <source>Before connecting, choose step 2 and point to the text that shows you’re offline.</source>
+        <translation>Нажмите «2. До подключения» и наведите указатель на надпись о том, что подключения пока нет.</translation>
+    </message>
+    <message>
+        <source>Click “%1” in the application. Once connected, choose step 3 and point to the same status again.</source>
+        <translation>Нажмите «%1» в приложении. После подключения нажмите «3. После подключения» и снова наведите указатель на ту же надпись.</translation>
+    </message>
+    <message>
+        <source>Check the button and both messages. Add what should open next, then finish recording.</source>
+        <translation>Проверьте кнопку и обе надписи. Добавьте то, что нужно открыть после подключения, и завершите запись.</translation>
+    </message>
+    <message>
+        <source>How should Fora.Deck check the connection?</source>
+        <translation>Как проверить подключение?</translation>
+    </message>
+    <message>
+        <source>Recording paused</source>
+        <translation>Запись приостановлена</translation>
+    </message>
+    <message>
+        <source>Recording · %1</source>
+        <translation>Идёт запись · %1</translation>
+    </message>
+    <message>
+        <source>Resume</source>
+        <translation>Продолжить</translation>
+    </message>
+    <message>
+        <source>Button “%1”</source>
+        <translation>Кнопка «%1»</translation>
+    </message>
+    <message>
+        <source>Before “%1”</source>
+        <translation>До подключения «%1»</translation>
+    </message>
+    <message>
+        <source>After “%1”</source>
+        <translation>После подключения «%1»</translation>
+    </message>
+    <message>
+        <source>Check that the application opened.</source>
+        <translation>Убедитесь, что приложение открылось.</translation>
+    </message>
+    <message>
+        <source>Couldn’t open the application. Try opening it yourself.</source>
+        <translation>Не удалось открыть приложение. Попробуйте открыть его самостоятельно.</translation>
+    </message>
+    <message>
+        <source>Point to the connect button. Keep the pointer there for %1 s.</source>
+        <translation>Наведите указатель на кнопку подключения. До выбора осталось %1 с.</translation>
+    </message>
+    <message>
+        <source>Point to the connection status. Keep the pointer there for %1 s.</source>
+        <translation>Наведите указатель на надпись о подключении. До выбора осталось %1 с.</translation>
+    </message>
+    <message>
+        <source>Checking your selection…</source>
+        <translation>Проверяем ваш выбор…</translation>
+    </message>
+    <message>
+        <source>Choose an item in the same window, or confirm the connection yourself.</source>
+        <translation>Выберите элемент в том же окне или включите подтверждение вручную.</translation>
+    </message>
+    <message>
+        <source>Point to the same text you chose before connecting.</source>
+        <translation>Укажите ту же надпись, которую выбрали до подключения.</translation>
+    </message>
+    <message>
+        <source>The text hasn’t changed. Wait until you’re connected, then try step 3 again.</source>
+        <translation>Надпись не изменилась. Дождитесь подключения и повторите шаг 3.</translation>
+    </message>
+    <message>
+        <source>Remove the connection check?</source>
+        <translation>Убрать проверку подключения?</translation>
+    </message>
+    <message>
+        <source>Everything in this workspace will open without waiting for the connection.</source>
+        <translation>Всё в этом пространстве будет открываться без ожидания подключения.</translation>
+    </message>
+    <message>
+        <source>Choose the button and the two different messages shown before and after connecting.</source>
+        <translation>Выберите кнопку и две разные надписи, которые видны до и после подключения.</translation>
+    </message>
+    <message>
+        <source>Move the connection application before all items that should wait for it.</source>
+        <translation>Переместите приложение для подключения выше всех пунктов, которые должны его ждать.</translation>
+    </message>
+    <message>
+        <source>The client changed. Record its actions again before running this workspace.</source>
+        <translation>Клиент изменился. Перед запуском этого рабочего пространства запишите его действия заново.</translation>
+    </message>
+</context>
+<context>
+    <name>SystemMonitor</name>
+    <message>
+        <source>Force quit this application?</source>
+        <translation>Завершить приложение принудительно?</translation>
+    </message>
+    <message>
+        <source>Force quit %1? This affects %2 open window(s), including “%3”. Unsaved work may be lost.</source>
+        <translation>Завершить %1? Закроются все его окна (%2), включая «%3». Несохранённые данные могут быть потеряны.</translation>
+    </message>
+    <message>
+        <source>Force quit</source>
+        <translation>Завершить принудительно</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Peak</source>
+        <translation>Пик</translation>
+    </message>
+    <message>
+        <source>Last launch</source>
+        <translation>Последний запуск</translation>
+    </message>
+    <message>
+        <source>Live</source>
+        <translation>Сейчас</translation>
+    </message>
+    <message>
+        <source>CPU</source>
+        <translation>ЦП</translation>
+    </message>
+    <message>
+        <source>Memory</source>
+        <translation>Память</translation>
+    </message>
+    <message>
+        <source>Switch to</source>
+        <translation>Перейти</translation>
+    </message>
+    <message>
+        <source>Close window</source>
+        <translation>Закрыть окно</translation>
+    </message>
+    <message>
+        <source>The window changed or access was denied. Select it again.</source>
+        <translation>Окно изменилось или доступ запрещён. Выберите окно заново.</translation>
+    </message>
+    <message>
+        <source>Close requested. The window is still visible.</source>
+        <translation>Отправлен запрос на закрытие. Окно ещё видно.</translation>
+    </message>
+    <message>
+        <source>Close requested. The window is no longer listed. The app may still be running.</source>
+        <translation>Запрошено закрытие. Окно исчезло из списка, но приложение может продолжать работу.</translation>
+    </message>
+    <message>
+        <source>Termination requested. Exit could not be verified.</source>
+        <translation>Отправлен запрос на завершение. Выход процесса пока не подтверждён.</translation>
+    </message>
+    <message>
+        <source>The selected process exited.</source>
+        <translation>Выбранный процесс завершился.</translation>
+    </message>
+    <message>
+        <source>CPU power</source>
+        <translation>Мощность ЦП</translation>
+    </message>
+    <message>
+        <source>%1 W</source>
+        <translation>%1 Вт</translation>
+    </message>
+    <message>
+        <source>Expand chart</source>
+        <translation>Развернуть график</translation>
+    </message>
+    <message>
+        <source>Collapse chart</source>
+        <translation>Свернуть график</translation>
+    </message>
+    <message>
+        <source>Waiting for a system sample…</source>
+        <translation>Ожидание показателей системы…</translation>
+    </message>
+    <message>
+        <source>%1 · History (read only)</source>
+        <translation>%1 · История (только просмотр)</translation>
+    </message>
+    <message>
+        <source>%1 · Live</source>
+        <translation>%1 · Текущие показатели</translation>
+    </message>
+    <message>
+        <source>Sampling gap</source>
+        <translation>Пропуск измерений</translation>
+    </message>
+    <message>
+        <source>Workspace started</source>
+        <translation>Запущено рабочее пространство</translation>
+    </message>
+    <message>
+        <source>Scenario started</source>
+        <translation>Запущен сценарий</translation>
+    </message>
+    <message>
+        <source>App launch requested</source>
+        <translation>Запрошен запуск приложения</translation>
+    </message>
+    <message>
+        <source>No controllable windows on this desktop</source>
+        <translation>Нет доступных для управления окон</translation>
+    </message>
+    <message>
+        <source>Expand an app to select a window</source>
+        <translation>Разверните строку приложения и выберите окно</translation>
+    </message>
+    <message>
+        <source>%1 · Not responding</source>
+        <translation>%1 · Не отвечает</translation>
+    </message>
+    <message>
+        <source>PID %1</source>
+        <translation>PID %1</translation>
+    </message>
+    <message>
+        <source>System activity</source>
+        <translation>Нагрузка системы</translation>
+    </message>
+    <message>
+        <source>History in memory</source>
+        <translation>История в оперативной памяти</translation>
+    </message>
+    <message>
+        <source>History off</source>
+        <translation>История отключена</translation>
+    </message>
+    <message>
+        <source>History · %1 min</source>
+        <translation>История · %1 мин</translation>
+    </message>
+    <message>
+        <source>Time of sample</source>
+        <translation>Время измерения</translation>
+    </message>
+    <message>
+        <source>Find an app, process or window</source>
+        <translation>Поиск приложения, процесса или окна</translation>
+    </message>
+    <message>
+        <source>Application</source>
+        <translation>Приложение</translation>
+    </message>
+    <message>
+        <source>— means unavailable. Shared memory may be counted more than once.</source>
+        <translation>Прочерк означает, что измерение недоступно. Общая память может учитываться несколько раз.</translation>
+    </message>
+    <message>
+        <source>Could not save the selected history duration.</source>
+        <translation>Не удалось сохранить выбранную длительность истории.</translation>
+    </message>
+    <message>
+        <source>Clear observations</source>
+        <translation>Очистить историю наблюдений</translation>
+    </message>
+    <message>
+        <source>Clock changed</source>
+        <translation>Время изменилось</translation>
+    </message>
+    <message>
+        <source>Include application</source>
+        <translation>Учитывать приложение</translation>
+    </message>
+    <message>
+        <source>Exclude application</source>
+        <translation>Исключить приложение</translation>
+    </message>
+    <message>
+        <source>Excluded</source>
+        <translation>Исключено</translation>
+    </message>
+    <message>
+        <source>No matching library applications with a known executable.</source>
+        <translation>В библиотеке нет подходящих приложений с известным исполняемым файлом.</translation>
+    </message>
+    <message>
+        <source>Showing %1 of %2 executables. Shortcuts to the same program share a count.</source>
+        <translation>Исполняемые файлы — %1 из %2. У ярлыков одной программы общий счётчик.</translation>
+    </message>
+    <message>
+        <source>Open a library to manage observations.</source>
+        <translation>Откройте библиотеку, чтобы настроить учёт запусков.</translation>
+    </message>
+    <message>
+        <source>Enable observations</source>
+        <translation>Включить учёт запусков</translation>
+    </message>
+    <message>
+        <source>Turn off</source>
+        <translation>Выключить</translation>
+    </message>
+    <message>
+        <source>Resume</source>
+        <translation>Возобновить</translation>
+    </message>
+    <message>
+        <source>Pause</source>
+        <translation>Приостановить</translation>
+    </message>
+    <message>
+        <source>Local observations are unavailable. Clear observations to reset.</source>
+        <translation>История наблюдений недоступна. Очистите её для сброса.</translation>
+    </message>
+    <message>
+        <source>Waiting for the profile.</source>
+        <translation>Ожидание доступа к профилю.</translation>
+    </message>
+    <message>
+        <source>Observations off</source>
+        <translation>Учёт запусков выключен</translation>
+    </message>
+    <message>
+        <source>Observations paused</source>
+        <translation>Учёт запусков приостановлен</translation>
+    </message>
+    <message>
+        <source>Observations on</source>
+        <translation>Учёт запусков включён</translation>
+    </message>
+    <message>
+        <source>No readings yet.</source>
+        <translation>Наблюдений пока нет.</translation>
+    </message>
+    <message>
+        <source>Since %1 · Last reading %2</source>
+        <translation>С %1 · Последнее наблюдение %2</translation>
+    </message>
+    <message>
+        <source>Could not save local observations.</source>
+        <translation>Не удалось сохранить историю наблюдений на этом устройстве.</translation>
+    </message>
+    <message>
+        <source>Count new instances of library apps, including starts outside Fora.Deck. Already running apps and starts during gaps are skipped. The launch source is unknown.</source>
+        <translation>Учитываются новые запуски приложений из библиотеки, в том числе запущенных вне Fora.Deck. Уже работающие приложения и запуски в перерывах пропускаются. Источник запуска неизвестен.</translation>
+    </message>
+    <message>
+        <source>Stored only on this device. No window titles, messages or command lines. Turning off keeps saved counts.</source>
+        <translation>Данные хранятся только на этом устройстве. Заголовки окон, переписка и командные строки не сохраняются. При выключении счётчики сохранятся.</translation>
+    </message>
+    <message>
+        <source>Find a library app or executable</source>
+        <translation>Найти приложение из библиотеки или исполняемый файл</translation>
+    </message>
+    <message>
+        <source>Observed starts</source>
+        <translation>Замеченные запуски</translation>
+    </message>
+    <message>
+        <source>Latest start seen</source>
+        <translation>Последний замеченный запуск</translation>
+    </message>
+    <message>
+        <source>From</source>
+        <translation>Начало</translation>
+    </message>
+    <message>
+        <source>To</source>
+        <translation>Конец</translation>
+    </message>
+    <message>
+        <source>Gap before (h:mm:ss)</source>
+        <translation>Перерыв (ч:мм:сс)</translation>
+    </message>
+    <message>
+        <source>Observation periods · latest 100</source>
+        <translation>Последние 100 периодов наблюдения</translation>
+    </message>
+    <message>
+        <source>Clear observed starts and observation periods? Application exclusions and the library open counter are kept.</source>
+        <translation>Очистить данные о запусках и периодах наблюдения? Исключения и счётчик открытий через библиотеку сохранятся.</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>Очистить</translation>
+    </message>
+    <message>
+        <source>Stop observing %1 and clear its observed starts?</source>
+        <translation>Прекратить учёт запусков «%1» и очистить данные об этих запусках?</translation>
+    </message>
+    <message>
+        <source>Exclude</source>
+        <translation>Исключить</translation>
+    </message>
+    <message>
+        <source>Back to live readings</source>
+        <translation>К текущей активности</translation>
+    </message>
+    <message>
+        <source>Another instance is using these observations. Reopen the library after it closes.</source>
+        <translation>Эти наблюдения открыты в другом экземпляре приложения. Закройте его и снова откройте библиотеку.</translation>
+    </message>
+    <message>
+        <source>The library changed or is unavailable. Reopen it to manage observations.</source>
+        <translation>Библиотека изменилась или недоступна. Откройте её заново, чтобы управлять наблюдениями.</translation>
+    </message>
+    <message>
+        <source>Running</source>
+        <translation>Запущенные</translation>
+    </message>
+    <message>
+        <source>All processes</source>
+        <translation>Все процессы</translation>
+    </message>
+    <message>
+        <source>Find a running app or tag</source>
+        <translation>Поиск по приложению или тегу</translation>
+    </message>
+</context>
+<context>
+    <name>ContentModels</name>
+    <message>
+        <source>Cannot create the model folder or there is not enough free space.</source>
+        <translation>Не удалось создать папку модели или недостаточно места на диске.</translation>
+    </message>
+    <message>
+        <source>Cannot write the model files.</source>
+        <translation>Не удалось записать файлы модели.</translation>
+    </message>
+    <message>
+        <source>Could not save the model. Check the disk space and try again.</source>
+        <translation>Не удалось сохранить модель. Проверьте свободное место и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Model download failed. Check your connection and try again.</source>
+        <translation>Не удалось скачать модель. Проверьте подключение и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Model verification failed. Please download it again.</source>
+        <translation>Модель не прошла проверку. Скачайте её заново.</translation>
+    </message>
+    <message>
+        <source>Some model files could not be removed.</source>
+        <translation>Часть файлов модели не удалось удалить.</translation>
+    </message>
+</context>
+<context>
+    <name>FileManager</name>
+    <message>
+        <source>Manual mode. Resume indexing for one pass.</source>
+        <translation>Ручной режим. Возобновите индексацию для одного прохода.</translation>
+    </message>
+    <message>
+        <source>Waiting for the selected applications to close.</source>
+        <translation>Индексация продолжится после закрытия выбранных приложений.</translation>
+    </message>
+    <message>
+        <source>Waiting for five minutes of inactivity.</source>
+        <translation>Ожидание пяти минут бездействия.</translation>
+    </message>
+    <message>
+        <source>Index size limit reached. Raise the limit or clear the index.</source>
+        <translation>Индекс достиг ограничения по размеру. Увеличьте лимит или очистите индекс.</translation>
+    </message>
+    <message>
+        <source>Clearing the content index…</source>
+        <translation>Очищаем индекс содержимого…</translation>
+    </message>
+    <message>
+        <source>Smart search is off. The index stays on disk until you clear it.</source>
+        <translation>Умный поиск выключен. Данные останутся на диске до очистки индекса.</translation>
+    </message>
+    <message>
+        <source> Reused from disk: %1.</source>
+        <translation> Из кэша на диске — %1.</translation>
+    </message>
+    <message>
+        <source>Checking indexed files…</source>
+        <translation>Проверяем проиндексированные файлы…</translation>
+    </message>
+    <message>
+        <source>Indexed files checked.</source>
+        <translation>Проиндексированные файлы проверены.</translation>
+    </message>
+    <message>
+        <source>Choose folders and save your settings.</source>
+        <translation>Выберите папки и сохраните настройки.</translation>
+    </message>
+    <message>
+        <source>Enable Basic or Full in File search to index these folders.</source>
+        <translation>Включите базовый или полный режим в разделе «Файловый поиск».</translation>
+    </message>
+    <message>
+        <source>Paused. You can still search indexed files.</source>
+        <translation>Индексация приостановлена. Уже обработанные файлы доступны для поиска.</translation>
+    </message>
+    <message>
+        <source>Waiting for the file index…</source>
+        <translation>Ожидание индекса файлов…</translation>
+    </message>
+    <message>
+        <source>No supported files found. Check folder access and exclusions.</source>
+        <translation>Нет подходящих файлов. Проверьте доступ к папкам и список исключений.</translation>
+    </message>
+    <message>
+        <source>Indexing files. %1 of %2 ready, %3 skipped.</source>
+        <translation>Идёт индексация. Готово %1 из %2, пропущено %3.</translation>
+    </message>
+    <message>
+        <source>Files indexed. %1 of %2 ready, %3 skipped.</source>
+        <translation>Индексация завершена. Готово %1 из %2, пропущено %3.</translation>
+    </message>
+    <message>
+        <source>Could not clear the content index. Try again.</source>
+        <translation>Не удалось очистить индекс содержимого. Повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Not enough disk space for the content index.</source>
+        <translation>Недостаточно места для индекса содержимого.</translation>
+    </message>
+    <message>
+        <source>Content indexing failed. Check the model and folder access.</source>
+        <translation>Ошибка индексации содержимого. Проверьте модель и доступ к папкам.</translation>
+    </message>
+    <message>
+        <source>Content search failed. Check the index and try again.</source>
+        <translation>Поиск по содержимому не удался. Проверьте индекс и повторите попытку.</translation>
+    </message>
+</context>
+<context>
     <name>Fora.Deck</name>
+    <message>
+        <source>In the background</source>
+        <translation>В фоне</translation>
+    </message>
+    <message>
+        <source>Manually</source>
+        <translation>Вручную</translation>
+    </message>
+    <message>
+        <source>After 5 minutes of inactivity</source>
+        <translation>После 5 минут бездействия</translation>
+    </message>
+    <message>
+        <source>When to index</source>
+        <translation>Когда индексировать</translation>
+    </message>
+    <message>
+        <source>Pause while these applications are running</source>
+        <translation>Приостанавливать при запуске выбранных приложений</translation>
+    </message>
+    <message>
+        <source>Search sources</source>
+        <translation>Где искать</translation>
+    </message>
+    <message>
+        <source>Document text</source>
+        <translation>Текст документов</translation>
+    </message>
+    <message>
+        <source>Photo descriptions</source>
+        <translation>Сюжеты фотографий</translation>
+    </message>
+    <message>
+        <source>Video scenes</source>
+        <translation>Сцены в видео</translation>
+    </message>
+    <message>
+        <source>Text in images (OCR)</source>
+        <translation>Текст на изображениях (OCR)</translation>
+    </message>
+    <message>
+        <source>No local OCR engine found.</source>
+        <translation>Распознавание текста на этом устройстве недоступно.</translation>
+    </message>
+    <message>
+        <source>Speech in audio and video</source>
+        <translation>Речь в аудио и видео</translation>
+    </message>
+    <message>
+        <source>Local Whisper model</source>
+        <translation>Локальная модель Whisper</translation>
+    </message>
+    <message>
+        <source>Choose Whisper model</source>
+        <translation>Выбрать модель Whisper</translation>
+    </message>
+    <message>
+        <source>Speech recognition is ready. Processing stays local.</source>
+        <translation>Распознавание речи доступно. Обработка выполняется на компьютере.</translation>
+    </message>
+    <message>
+        <source>Requires FFmpeg, whisper-cli and a local multilingual model (.bin).</source>
+        <translation>Нужны FFmpeg, whisper-cli и локальная многоязычная модель (.bin).</translation>
+    </message>
+    <message>
+        <source>Index limit (GiB)</source>
+        <translation>Размер индекса до (ГиБ)</translation>
+    </message>
+    <message>
+        <source>Index on disk: %1</source>
+        <translation>Индекс на диске — %1</translation>
+    </message>
+    <message>
+        <source>Photos</source>
+        <translation>Фотографии</translation>
+    </message>
+    <message>
+        <source>Text in images</source>
+        <translation>Текст на изображениях</translation>
+    </message>
+    <message>
+        <source>Speech</source>
+        <translation>Речь</translation>
+    </message>
+    <message>
+        <source>Choose sample image</source>
+        <translation>Выбрать образец</translation>
+    </message>
+    <message>
+        <source>Remove sample image</source>
+        <translation>Убрать образец</translation>
+    </message>
+    <message>
+        <source>Similar image</source>
+        <translation>Похожее изображение</translation>
+    </message>
+    <message>
+        <source>Speech at %1</source>
+        <translation>Речь · %1</translation>
+    </message>
+    <message>
+        <source>Page %1</source>
+        <translation>Страница %1</translation>
+    </message>
+    <message>
+        <source>Paragraph %1</source>
+        <translation>Абзац %1</translation>
+    </message>
+    <message>
+        <source>Line %1</source>
+        <translation>Строка %1</translation>
+    </message>
+    <message>
+        <source>Find similar</source>
+        <translation>Найти похожие</translation>
+    </message>
+    <message>
+        <source>Copy excerpt</source>
+        <translation>Скопировать фрагмент</translation>
+    </message>
+    <message>
+        <source>Play from %1</source>
+        <translation>Смотреть с %1</translation>
+    </message>
+    <message>
+        <source>Copy time %1</source>
+        <translation>Скопировать время %1</translation>
+    </message>
+    <message>
+        <source>Some folders are unavailable or have moved. Select them again to allow indexing.</source>
+        <translation>Некоторые папки перемещены или недоступны. Выберите их заново, чтобы разрешить индексацию.</translation>
+    </message>
+    <message>
+        <source>Folder unavailable or drive changed. Remove the folder and select it again.</source>
+        <translation>Папка недоступна или диск сменился. Уберите папку из списка и выберите её заново.</translation>
+    </message>
+    <message>
+        <source>Select the original folder instead of a link.</source>
+        <translation>Выберите саму папку, а не ссылку на неё.</translation>
+    </message>
+    <message>
+        <source>Document text · %1</source>
+        <translation>Текст документа · %1</translation>
+    </message>
+    <message>
+        <source>Video · %1</source>
+        <translation>Видео · %1</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>Идёт поиск…</translation>
+    </message>
+    <message>
+        <source>Videos are sampled every 5 seconds with FFmpeg. Document search needs no model.</source>
+        <translation>FFmpeg берёт из видео по кадру каждые 5 секунд. Для поиска по документам модель не нужна.</translation>
+    </message>
+    <message>
+        <source>Add FFmpeg to PATH and restart to search videos. Document search needs no model.</source>
+        <translation>Для поиска по видео добавьте FFmpeg в PATH и перезапустите приложение. Для документов модель не нужна.</translation>
+    </message>
+    <message>
+        <source>Smart search</source>
+        <translation>Умный поиск</translation>
+    </message>
+    <message>
+        <source>Search file contents</source>
+        <translation>Искать по содержимому файлов</translation>
+    </message>
+    <message>
+        <source>In Files, enter words from a document or describe a photo or video scene. Processing stays local. Source code, programs and system files are excluded.</source>
+        <translation>Во вкладке «Файлы» введите слова из документа или опишите сцену на фото или видео. Обработка идёт на компьютере. Исходный код, программы и системные файлы исключены.</translation>
+    </message>
+    <message>
+        <source>Uses the same folders and exclusions as File search. Full mode includes all indexed local drives.</source>
+        <translation>Папки и исключения берутся из раздела «Файловый поиск». В полном режиме поиск охватывает все проиндексированные локальные диски.</translation>
+    </message>
+    <message>
+        <source>Limit to selected folders</source>
+        <translation>Ограничить поиск выбранными папками</translation>
+    </message>
+    <message>
+        <source>Folders to index</source>
+        <translation>Папки для индексации</translation>
+    </message>
+    <message>
+        <source>No folders selected yet</source>
+        <translation>Папки пока не выбраны</translation>
+    </message>
+    <message>
+        <source>Save to index these folders and their subfolders. File search exclusions apply.</source>
+        <translation>После сохранения поиск охватит выбранные папки и их подпапки с учётом исключений из раздела «Файловый поиск».</translation>
+    </message>
+    <message>
+        <source>Saving your first folder also enables Basic file search. It indexes names in Desktop, Documents, Downloads and the top levels of local drives.</source>
+        <translation>При сохранении первой папки включится базовый поиск файлов по именам на рабочем столе, в документах, загрузках и на верхних уровнях локальных дисков.</translation>
+    </message>
+    <message>
+        <source>Photos and videos</source>
+        <translation>Фотографии и видео</translation>
+    </message>
+    <message>
+        <source>SigLIP 2 Base 224 · CPU · %1</source>
+        <translation>SigLIP 2 Base 224 · Процессор · %1</translation>
+    </message>
+    <message>
+        <source>Model download</source>
+        <translation>Загрузка модели</translation>
+    </message>
+    <message>
+        <source>Download model</source>
+        <translation>Скачать модель</translation>
+    </message>
+    <message>
+        <source>Remove model</source>
+        <translation>Удалить модель</translation>
+    </message>
+    <message>
+        <source>Content index</source>
+        <translation>Индекс содержимого</translation>
+    </message>
+    <message>
+        <source>Clear content index</source>
+        <translation>Очистить индекс содержимого</translation>
+    </message>
+    <message>
+        <source>This build has no image search runtime.</source>
+        <translation>В этой сборке нет движка поиска по фотографиям.</translation>
+    </message>
+    <message>
+        <source>Downloading %1 of %2</source>
+        <translation>Загружено %1 из %2</translation>
+    </message>
+    <message>
+        <source>Installed in this profile. Search works offline.</source>
+        <translation>Модель установлена в этом профиле. Поиск работает без интернета.</translation>
+    </message>
+    <message>
+        <source>Download from Hugging Face to this profile. Allow 1.5 GiB of free space plus the index.</source>
+        <translation>Модель загрузится с Hugging Face в этот профиль. Понадобится 1,5 ГиБ и место для индекса.</translation>
+    </message>
+    <message>
+        <source>Resume indexing</source>
+        <translation>Продолжить индексацию</translation>
+    </message>
+    <message>
+        <source>Pause indexing</source>
+        <translation>Приостановить индексацию</translation>
+    </message>
+    <message>
+        <source>Search files by</source>
+        <translation>Способ поиска файлов</translation>
+    </message>
+    <message>
+        <source>Everywhere</source>
+        <translation>Везде</translation>
+    </message>
+    <message>
+        <source>By content</source>
+        <translation>По содержимому</translation>
+    </message>
+    <message>
+        <source>Describe a scene or enter words from a document</source>
+        <translation>Опишите сцену или введите слова из документа</translation>
+    </message>
+    <message>
+        <source>Image content</source>
+        <translation>Сюжет фотографии</translation>
+    </message>
     <message>
         <source>Quick actions</source>
         <translation>Быстрые действия</translation>
@@ -113,7 +2667,7 @@
     </message>
     <message>
         <source>Add to My files</source>
-        <translation>Добавить в «Свои файлы»</translation>
+        <translation>Добавить в «Мои файлы»</translation>
     </message>
     <message>
         <source>Choose files…</source>
@@ -121,7 +2675,7 @@
     </message>
     <message>
         <source>Drop documents to add to My files</source>
-        <translation>Перетащите документы в «Свои файлы»</translation>
+        <translation>Перетащите документы в «Мои файлы»</translation>
     </message>
     <message>
         <source>Drop an application file or shortcut here</source>
@@ -185,14 +2739,14 @@
     </message>
     <message>
         <source>Added 1 file to My files</source>
-        <translation>В «Свои файлы» добавлен 1 файл</translation>
+        <translation>В «Мои файлы» добавлен 1 файл</translation>
     </message>
     <message numerus="yes">
         <source>Added %n files to My files</source>
         <translation>
-            <numerusform>В «Свои файлы» добавлен %n файл</numerusform>
-            <numerusform>В «Свои файлы» добавлено %n файла</numerusform>
-            <numerusform>В «Свои файлы» добавлено %n файлов</numerusform>
+            <numerusform>В «Мои файлы» добавлен %n файл</numerusform>
+            <numerusform>В «Мои файлы» добавлено %n файла</numerusform>
+            <numerusform>В «Мои файлы» добавлено %n файлов</numerusform>
         </translation>
     </message>
     <message numerus="yes">
@@ -213,7 +2767,7 @@
     </message>
     <message>
         <source>Could not add files to My files.</source>
-        <translation>Не удалось добавить файлы в «Свои файлы».</translation>
+        <translation>Не удалось добавить файлы в «Мои файлы».</translation>
     </message>
     <message>
         <source>Use Add or save a file from the search result menu. Removing a saved file keeps it on disk.</source>
@@ -294,6 +2848,14 @@
     <message>
         <source>No operation errors recorded this session.</source>
         <translation>В этом сеансе ошибки операций не зафиксированы.</translation>
+    </message>
+    <message>
+        <source>No application issues to display.</source>
+        <translation>В списке нет приложений с ошибками.</translation>
+    </message>
+    <message>
+        <source>Scan results will appear here.</source>
+        <translation>Здесь появятся результаты сканирования.</translation>
     </message>
     <message>
         <source>Last operation error this session: %1</source>
@@ -832,18 +3394,6 @@
         <translation>Псевдонимы для поиска, каждый с новой строки</translation>
     </message>
     <message>
-        <source>Edit scenario</source>
-        <translation>Изменить сценарий</translation>
-    </message>
-    <message>
-        <source>Create scenario</source>
-        <translation>Создать сценарий</translation>
-    </message>
-    <message>
-        <source>Scenario name</source>
-        <translation>Название сценария</translation>
-    </message>
-    <message>
         <source>Applications · delay before launch</source>
         <translation>Приложения · задержка перед запуском</translation>
     </message>
@@ -858,10 +3408,6 @@
     <message>
         <source>Delay, s</source>
         <translation>Задержка, с</translation>
-    </message>
-    <message>
-        <source>Scenario steps</source>
-        <translation>Шаги сценария</translation>
     </message>
     <message>
         <source>Application for step </source>
@@ -892,16 +3438,8 @@
         <translation>Ниже</translation>
     </message>
     <message>
-        <source>Save and run scenario</source>
-        <translation>Сохранить и запустить сценарий</translation>
-    </message>
-    <message>
         <source>Enter a name and add an application.</source>
         <translation>Укажите название и добавьте приложение.</translation>
-    </message>
-    <message>
-        <source>Could not save the scenario.</source>
-        <translation>Не удалось сохранить сценарий.</translation>
     </message>
     <message>
         <source>Running</source>
@@ -954,10 +3492,6 @@
     <message>
         <source>Running applications</source>
         <translation>Запущенные</translation>
-    </message>
-    <message>
-        <source>Scenarios</source>
-        <translation>Сценарии</translation>
     </message>
     <message>
         <source>My tags</source>
@@ -1128,14 +3662,6 @@
         <translation>Аргументы: </translation>
     </message>
     <message>
-        <source>Create a scenario to open several applications in order.</source>
-        <translation>Создайте сценарий, чтобы открыть несколько приложений по порядку.</translation>
-    </message>
-    <message>
-        <source>Run scenario</source>
-        <translation>Запустить сценарий</translation>
-    </message>
-    <message>
         <source>Stop</source>
         <translation>Остановить</translation>
     </message>
@@ -1144,14 +3670,6 @@
 Applications: %1</source>
         <translation>
 Приложений: %1</translation>
-    </message>
-    <message>
-        <source>Remove scenario</source>
-        <translation>Удалить сценарий</translation>
-    </message>
-    <message>
-        <source>Remove scenario “%1”?</source>
-        <translation>Удалить сценарий «%1»?</translation>
     </message>
     <message>
         <source>Application details</source>
@@ -1252,10 +3770,6 @@ Applications: %1</source>
     <message>
         <source>Application saved. Could not change the shortcut: %1</source>
         <translation>Приложение сохранено. Не удалось изменить горячую клавишу: %1</translation>
-    </message>
-    <message>
-        <source>Scenario saved. Could not change the shortcut: %1</source>
-        <translation>Сценарий сохранён. Не удалось изменить горячую клавишу: %1</translation>
     </message>
     <message>
         <source>Could not connect to the X11 server for the global shortcut.</source>
@@ -2188,14 +4702,6 @@ Technical reason: %3</source>
         <translation>Привязки тегов: %1</translation>
     </message>
     <message>
-        <source>Scenarios: %1</source>
-        <translation>Сценарии: %1</translation>
-    </message>
-    <message>
-        <source>Scenario steps: %1</source>
-        <translation>Шаги сценариев: %1</translation>
-    </message>
-    <message>
         <source>Discovery sources: %1</source>
         <translation>Источники приложений: %1</translation>
     </message>
@@ -2226,10 +4732,6 @@ Technical reason: %3</source>
     <message>
         <source>Preview path recovery</source>
         <translation>Предварительная проверка новых путей</translation>
-    </message>
-    <message>
-        <source>Select the valid replacements to apply. Application IDs, arguments, tags, favorites, history, and scenario steps are preserved.</source>
-        <translation>Выберите найденные пути, которые нужно применить. Идентификаторы приложений, аргументы, теги, избранное, история и шаги сценариев сохранятся.</translation>
     </message>
     <message>
         <source>Checking replacement paths…</source>
@@ -2362,10 +4864,6 @@ Technical reason: %3</source>
     <message>
         <source>Settings cannot be saved while a profile operation is running or a restart is required.</source>
         <translation>Нельзя сохранить настройки, пока выполняется операция с профилем или требуется перезапуск.</translation>
-    </message>
-    <message>
-        <source>Uses existing launch configuration</source>
-        <translation>Использует существующую конфигурацию запуска</translation>
     </message>
     <message>
         <source>Ready</source>
@@ -2736,8 +5234,8 @@ Technical reason: %3</source>
         <translation>Не назначено</translation>
     </message>
     <message>
-        <source>On Wayland, configure a desktop shortcut for foradeck --launch-id &lt;id&gt; or foradeck --scenario-id &lt;id&gt;.</source>
-        <translation>В Wayland назначьте системное сочетание клавиш для команды foradeck --launch-id &lt;id&gt; или foradeck --scenario-id &lt;id&gt;.</translation>
+        <source>On Wayland, configure a desktop shortcut for foradeck --launch-id &lt;id&gt;.</source>
+        <translation>В Wayland назначьте системное сочетание клавиш для команды foradeck --launch-id &lt;id&gt;.</translation>
     </message>
     <message>
         <source>Checking Steam libraries</source>
@@ -3108,8 +5606,8 @@ Technical reason: %3</source>
         <translation>Доступна новая версия: %1 (канал: %2)</translation>
     </message>
     <message>
-        <source>The GlobalShortcuts portal did not register the shortcut. Use system keyboard settings: KDE: Keyboard → Shortcuts; GNOME: Keyboard → Custom Shortcuts; Xfce: Keyboard → Application Shortcuts. Command: foradeck --overlay (quick search) or foradeck (library). For applications/scenarios use the command in their editor.</source>
-        <translation>Портал GlobalShortcuts не зарегистрировал сочетание. Используйте системные настройки клавиатуры: KDE: Клавиатура → Комбинации клавиш; GNOME: Клавиатура → Пользовательские комбинации; Xfce: Клавиатура → Комбинации клавиш приложений. Команда: foradeck --overlay (быстрый поиск) или foradeck (библиотека). Для приложений и сценариев используйте команду из их редактора.</translation>
+        <source>The GlobalShortcuts portal did not register the shortcut. Bind foradeck --overlay for quick search or foradeck for the library in your system keyboard settings. For an individual application, use the command in its editor.</source>
+        <translation>Портал GlobalShortcuts не зарегистрировал сочетание. В системных настройках клавиатуры назначьте foradeck --overlay для быстрого поиска или foradeck для библиотеки. Для отдельного приложения используйте команду из его редактора.</translation>
     </message>
     <message>
         <source>Fora.Deck shortcut</source>
@@ -3282,8 +5780,8 @@ Qt: %4
         <translation>Сбросить настройки…</translation>
     </message>
     <message>
-        <source>Restore default interface, shortcuts, sources and behavior settings? Applications, tags, scenarios, history and saved credentials will be kept. Fora.Deck will need a restart.</source>
-        <translation>Восстановить стандартные настройки интерфейса, сочетаний клавиш, источников и поведения? Приложения, теги, сценарии, история и сохранённые учётные данные останутся. Потребуется перезапуск Fora.Deck.</translation>
+        <source>Restore default interface, shortcuts, sources and behavior settings? Applications, tags, workspaces, history and saved credentials will be kept. Fora.Deck will need a restart.</source>
+        <translation>Восстановить стандартные настройки интерфейса, сочетаний клавиш, источников и поведения? Приложения, теги, рабочие пространства, история и сохранённые учётные данные останутся. Потребуется перезапуск Fora.Deck.</translation>
     </message>
     <message>
         <source>Settings reset. Restart Fora.Deck to apply the defaults. Your catalog was kept.</source>
@@ -3339,23 +5837,11 @@ Qt: %4
     </message>
     <message>
         <source>Drop a document into the window to add it to My files. To find other files by name, enable file search, save your settings and switch to Files above the results.</source>
-        <translation>Перетащите документ в окно, чтобы добавить его в «Свои файлы». Для поиска других документов по имени включите файловый поиск, сохраните настройки и выберите «Файлы» над результатами.</translation>
+        <translation>Перетащите документ в окно, чтобы добавить его в «Мои файлы». Для поиска других документов по имени включите файловый поиск, сохраните настройки и выберите «Файлы» над результатами.</translation>
     </message>
     <message>
         <source>Settings → File search</source>
         <translation>Настройки → Файловый поиск</translation>
-    </message>
-    <message>
-        <source>Launch apps in sequence</source>
-        <translation>Запускайте программы по порядку</translation>
-    </message>
-    <message>
-        <source>Create a scenario and set a delay before each launch. For example, give your local server time to start before opening a browser. Stopping a scenario leaves open apps running.</source>
-        <translation>Создайте сценарий и задайте задержку перед каждым запуском. Например, дайте локальному серверу время запуститься перед открытием браузера. При остановке сценария открытые программы продолжат работать.</translation>
-    </message>
-    <message>
-        <source>Server → 5 seconds → Browser</source>
-        <translation>Сервер → 5 секунд → Браузер</translation>
     </message>
     <message>
         <source>Reopen a project</source>
@@ -3386,8 +5872,8 @@ Qt: %4
         <translation>Настройте горячие клавиши</translation>
     </message>
     <message>
-        <source>Choose shortcuts for the library and quick search. To launch a favorite app or scenario directly, assign a shortcut in its editor.</source>
-        <translation>Задайте сочетания для библиотеки и быстрого поиска. Для запуска отдельной программы или сценария откройте редактор и назначьте горячие клавиши.</translation>
+        <source>Choose shortcuts for the library and quick search. To launch a favorite app directly, assign a shortcut in its editor.</source>
+        <translation>Задайте сочетания для библиотеки и быстрого поиска. Для запуска отдельной программы откройте её редактор и назначьте горячие клавиши.</translation>
     </message>
     <message>
         <source>Settings → Keyboard shortcuts</source>
@@ -3398,8 +5884,8 @@ Qt: %4
         <translation>Сохраните копию библиотеки</translation>
     </message>
     <message>
-        <source>A profile backup keeps your library, scenarios, workspaces and settings together. Copy your documents separately. You can reopen this tour in Settings → Quick help.</source>
-        <translation>В резервную копию профиля входят библиотека, сценарии, рабочие пространства и настройки. Сами документы скопируйте отдельно. Повторить обучение можно в разделе «Настройки → Краткая справка».</translation>
+        <source>A profile backup keeps your library, workspaces and settings together. Copy your documents separately. You can reopen this tour in Settings → Quick help.</source>
+        <translation>В резервную копию профиля входят библиотека, рабочие пространства и настройки. Сами документы скопируйте отдельно. Повторить обучение можно в разделе «Настройки → Краткая справка».</translation>
     </message>
     <message>
         <source>Settings → Profile → Back up profile…</source>
@@ -3422,12 +5908,12 @@ Qt: %4
         <translation>Шаг %1 из %2</translation>
     </message>
     <message>
-        <source>Take a quick tour</source>
-        <translation>Пройти обучение</translation>
+        <source>Skip tour</source>
+        <translation>Пропустить</translation>
     </message>
     <message>
-        <source>Waiting → Delay → Launching → Success</source>
-        <translation>Ожидание → Задержка → Запуск → Успех</translation>
+        <source>Take a quick tour</source>
+        <translation>Пройти обучение</translation>
     </message>
     <message>
         <source>Restart</source>
@@ -3446,10 +5932,6 @@ Qt: %4
         <translation>Не удалось проверить сценарий.</translation>
     </message>
     <message>
-        <source>Scenario issues</source>
-        <translation>Проблемы сценария</translation>
-    </message>
-    <message>
         <source>Files</source>
         <translation>Файлы</translation>
     </message>
@@ -3463,15 +5945,15 @@ Qt: %4
     </message>
     <message>
         <source>My files</source>
-        <translation>Свои файлы</translation>
+        <translation>Мои файлы</translation>
     </message>
     <message>
         <source>Save to My files</source>
-        <translation>Сохранить в свои файлы</translation>
+        <translation>Сохранить в «Мои файлы»</translation>
     </message>
     <message>
         <source>Remove from My files</source>
-        <translation>Убрать из своих файлов</translation>
+        <translation>Убрать из «Моих файлов»</translation>
     </message>
     <message>
         <source>File search folders</source>
@@ -3527,7 +6009,7 @@ Qt: %4
     </message>
     <message>
         <source>Folder changes take effect after Save. An empty list means all drives. The index refreshes every 15 minutes; unavailable locations are skipped. Right-click a search result to save it to My files.</source>
-        <translation>Изменения папок применяются после сохранения. Пустой список означает все диски. Индекс обновляется каждые 15 минут; недоступные папки пропускаются. Нажмите на результат правой кнопкой мыши, чтобы сохранить его в свои файлы.</translation>
+        <translation>Изменения папок применяются после сохранения. Пустой список означает все диски. Индекс обновляется каждые 15 минут; недоступные папки пропускаются. Нажмите на результат правой кнопкой мыши, чтобы сохранить его в «Мои файлы».</translation>
     </message>
     <message>
         <source>Save files from search results using the context menu. Removing a saved file keeps it on disk.</source>
@@ -3624,14 +6106,6 @@ Qt: %4
     <message>
         <source>More actions</source>
         <translation>Другие действия</translation>
-    </message>
-    <message>
-        <source>Select a scenario</source>
-        <translation>Выберите сценарий</translation>
-    </message>
-    <message>
-        <source>Delay: %1 s</source>
-        <translation>Задержка: %1 с</translation>
     </message>
     <message>
         <source>Copy launch target</source>
@@ -4014,6 +6488,118 @@ Qt: %4
         <translation>Не удалось установить плагин. Проверьте папку профиля и свободное место на диске.</translation>
     </message>
     <message>
+        <source>Create with AI…</source>
+        <translation>Создать с ИИ…</translation>
+    </message>
+    <message>
+        <source>Create a plugin with AI</source>
+        <translation>Создание плагина с ИИ</translation>
+    </message>
+    <message>
+        <source>Plugin authoring guide</source>
+        <translation>Руководство по созданию плагинов</translation>
+    </message>
+    <message>
+        <source>Attach the guide to a chat and describe your idea. It includes the API, examples and installation steps.</source>
+        <translation>Прикрепите руководство к чату и опишите свою идею. В файле есть описание API, примеры и порядок установки.</translation>
+    </message>
+    <message>
+        <source>Save guide…</source>
+        <translation>Сохранить руководство…</translation>
+    </message>
+    <message>
+        <source>Save plugin authoring guide</source>
+        <translation>Сохранение руководства по созданию плагинов</translation>
+    </message>
+    <message>
+        <source>Markdown files (*.md)</source>
+        <translation>Файлы Markdown (*.md)</translation>
+    </message>
+    <message>
+        <source>Plugin guide saved.</source>
+        <translation>Руководство по созданию плагинов сохранено.</translation>
+    </message>
+    <message>
+        <source>Could not save the plugin guide.</source>
+        <translation>Не удалось сохранить руководство по созданию плагинов.</translation>
+    </message>
+    <message>
+        <source>Local MCP server</source>
+        <translation>Локальный MCP-сервер</translation>
+    </message>
+    <message>
+        <source>If your client supports MCP, add this configuration to check plugin designs without opening your library.</source>
+        <translation>Если клиент поддерживает MCP, добавьте эти настройки. Сервер проверит оформление плагина без доступа к библиотеке.</translation>
+    </message>
+    <message>
+        <source>Keep this configuration private. It contains a local path.</source>
+        <translation>Не публикуйте эти настройки. В них указан локальный путь.</translation>
+    </message>
+    <message>
+        <source>MCP configuration</source>
+        <translation>Настройки MCP</translation>
+    </message>
+    <message>
+        <source>Copy configuration</source>
+        <translation>Копировать настройки</translation>
+    </message>
+    <message>
+        <source>The application path is unavailable. Restart Fora.Deck to try again.</source>
+        <translation>Путь к приложению недоступен. Перезапустите Fora.Deck и попробуйте снова.</translation>
+    </message>
+    <message>
+        <source>Choose a theme background</source>
+        <translation>Выбор фона темы</translation>
+    </message>
+    <message>
+        <source>Pictures (*.png *.jpg *.jpeg)</source>
+        <translation>Изображения (*.png *.jpg *.jpeg)</translation>
+    </message>
+    <message>
+        <source>Choose a valid PNG or JPEG up to 16 MiB, 8192 pixels per side and 24 megapixels.</source>
+        <translation>Выберите PNG или JPEG размером до 16 МиБ, до 8192 пикселей по каждой стороне и до 24 мегапикселей.</translation>
+    </message>
+    <message>
+        <source>Could not save the background. Check the profile folder and free space.</source>
+        <translation>Не удалось сохранить фон. Проверьте доступ к папке профиля и свободное место.</translation>
+    </message>
+    <message>
+        <source>Theme background saved.</source>
+        <translation>Фон темы сохранён.</translation>
+    </message>
+    <message>
+        <source>Could not remove the background copy.</source>
+        <translation>Не удалось удалить копию фонового изображения.</translation>
+    </message>
+    <message>
+        <source>Background copy removed. The original picture is unchanged.</source>
+        <translation>Копия фона удалена. Исходное изображение сохранено.</translation>
+    </message>
+    <message>
+        <source>Theme background</source>
+        <translation>Фон темы</translation>
+    </message>
+    <message>
+        <source>Fora.Deck stores a local copy for this version of the plugin. JavaScript cannot read the picture or its path.</source>
+        <translation>Fora.Deck хранит локальную копию для этой версии плагина. JavaScript не получает изображение и путь к нему.</translation>
+    </message>
+    <message>
+        <source>Change picture…</source>
+        <translation>Заменить изображение…</translation>
+    </message>
+    <message>
+        <source>Choose picture…</source>
+        <translation>Выбрать изображение…</translation>
+    </message>
+    <message>
+        <source>Remove copy</source>
+        <translation>Удалить копию</translation>
+    </message>
+    <message>
+        <source>Remove %1, its files and its saved background copy from this profile?</source>
+        <translation>Удалить %1, его файлы и сохранённую копию фона из этого профиля?</translation>
+    </message>
+    <message>
         <source>Refresh plugins</source>
         <translation>Обновить список плагинов</translation>
     </message>
@@ -4246,12 +6832,8 @@ Qt: %4
         <translation>Включите файловый поиск и выберите «Файлы». Запрос *.pdf найдёт PDF-файлы, а отчёт-??.txt — файлы вида отчёт-01.txt.</translation>
     </message>
     <message>
-        <source>Arrange applications in launch order and set delays between steps. Stopping a scenario leaves opened applications running.</source>
-        <translation>Задайте порядок запуска приложений и задержки между шагами. При остановке сценария открытые приложения продолжат работать.</translation>
-    </message>
-    <message>
-        <source>Change shortcuts in Settings → Keyboard shortcuts. You can also assign one in an application or scenario editor.</source>
-        <translation>Меняйте сочетания в разделе «Горячие клавиши». Для приложения или сценария их также можно задать в редакторе.</translation>
+        <source>Change shortcuts in Settings → Keyboard shortcuts. You can also assign one in the application editor.</source>
+        <translation>Меняйте сочетания в разделе «Настройки → Горячие клавиши». Для приложения их также можно задать в его редакторе.</translation>
     </message>
     <message>
         <source>Version %1 · ForaSource</source>
@@ -4304,8 +6886,8 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Отчёт содержит пути к файлам профиля. Проверьте их перед отправкой.</translation>
     </message>
     <message>
-        <source>Backups include the library, scenarios, workspaces, history and settings, including private paths and arguments. Copy documents and plugins separately. Tokens are excluded.</source>
-        <translation>В копию входят библиотека, сценарии, рабочие пространства, история и настройки, включая личные пути и аргументы. Документы и плагины перенесите отдельно. Токены в копию не входят.</translation>
+        <source>Backups include the library, workspaces, history and settings, including private paths and arguments. Copy documents and plugins separately. Tokens are excluded.</source>
+        <translation>В копию входят библиотека, рабочие пространства, история и настройки, включая личные пути и аргументы. Документы и плагины перенесите отдельно. Токены в копию не входят.</translation>
     </message>
     <message>
         <source>If you moved a folder, review the new application paths before applying them.</source>
@@ -4314,6 +6896,1578 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
     <message>
         <source>Fora.Deck checks for new applications at startup. Manually removed entries stay hidden until you reset exclusions.</source>
         <translation>При запуске Fora.Deck предлагает новые приложения. Удалённые вручную записи скрыты до сброса исключений.</translation>
+    </message>
+    <message>
+        <source>Not found in checked files</source>
+        <translation>Нет среди проверенных</translation>
+    </message>
+    <message>
+        <source>Exact copy</source>
+        <translation>Точная копия</translation>
+    </message>
+    <message>
+        <source>Similar picture</source>
+        <translation>Похожее изображение</translation>
+    </message>
+    <message>
+        <source>Possible edition</source>
+        <translation>Возможная редакция</translation>
+    </message>
+    <message>
+        <source>Hard link · same file</source>
+        <translation>Жёсткая ссылка · тот же файл</translation>
+    </message>
+    <message>
+        <source>Path conflict</source>
+        <translation>Конфликт путей</translation>
+    </message>
+    <message>
+        <source>Not checked</source>
+        <translation>Не проверено</translation>
+    </message>
+    <message>
+        <source>Copied and verified</source>
+        <translation>Скопировано и проверено</translation>
+    </message>
+    <message>
+        <source>Ready to copy</source>
+        <translation>Готово к копированию</translation>
+    </message>
+    <message>
+        <source>Verified in backup</source>
+        <translation>Проверено в копии</translation>
+    </message>
+    <message>
+        <source>Changed or unreadable</source>
+        <translation>Изменено или недоступно</translation>
+    </message>
+    <message>
+        <source>Incomplete</source>
+        <translation>Не завершено</translation>
+    </message>
+    <message>
+        <source>Not selected</source>
+        <translation>Не выбрано</translation>
+    </message>
+    <message>
+        <source>Copy not verified</source>
+        <translation>Копия не проверена</translation>
+    </message>
+    <message>
+        <source>Same volume. These copies cannot protect against drive failure.</source>
+        <translation>Обе папки на одном томе. При поломке диска можно потерять обе копии.</translation>
+    </message>
+    <message>
+        <source>Different volumes on the same physical drive.</source>
+        <translation>Разные тома на одном физическом диске.</translation>
+    </message>
+    <message>
+        <source>The system reports different physical drives.</source>
+        <translation>По данным системы, это разные физические диски.</translation>
+    </message>
+    <message>
+        <source>Could not confirm whether the drives are independent.</source>
+        <translation>Не удалось подтвердить независимость накопителей.</translation>
+    </message>
+    <message>
+        <source>Verified: %1 · One known copy: %2 · Changed since copying: %3 · Unchecked: %4</source>
+        <translation>Проверено: %1 · Единственный экземпляр: %2 · Изменено после копирования: %3 · Не проверено: %4</translation>
+    </message>
+    <message>
+        <source>Stopped. Verified before stopping: %1. Check again to continue.</source>
+        <translation>Остановлено. До остановки проверено: %1. Для продолжения повторите проверку.</translation>
+    </message>
+    <message>
+        <source> · Missing: %1 · Changed or unreadable: %2</source>
+        <translation> · Отсутствует: %1 · Изменено или недоступно: %2</translation>
+    </message>
+    <message>
+        <source> · Verified: %1</source>
+        <translation> · Проверено: %1</translation>
+    </message>
+    <message>
+        <source> · Ready to copy: %1</source>
+        <translation> · Готово к копированию: %1</translation>
+    </message>
+    <message>
+        <source> · Empty folders: %1</source>
+        <translation> · Пустых папок: %1</translation>
+    </message>
+    <message>
+        <source>This transfer covers a selection of files.</source>
+        <translation>Перенос включает только выбранные файлы.</translation>
+    </message>
+    <message>
+        <source> · Copied and verified: %1 · Failed: %2</source>
+        <translation> · Скопировано и проверено: %1 · Ошибок: %2</translation>
+    </message>
+    <message>
+        <source>Change tracking is limited to 10,000 files per folder.</source>
+        <translation>Для отслеживания изменений сохраняются данные не более чем о 10 000 файлах в каждой папке.</translation>
+    </message>
+    <message>
+        <source>Partial check. Counts cover only the files that could be checked.</source>
+        <translation>Проверка выполнена частично. Учтены только доступные для проверки файлы.</translation>
+    </message>
+    <message>
+        <source>Match: %1</source>
+        <translation>Совпадение: %1</translation>
+    </message>
+    <message>
+        <source>Destination: %1</source>
+        <translation>Назначение: %1</translation>
+    </message>
+    <message>
+        <source>Review this candidate. Its contents are different.</source>
+        <translation>Сравните с найденным вариантом. Содержимое различается.</translation>
+    </message>
+    <message>
+        <source>Only one instance was found in the two folders.</source>
+        <translation>В двух папках найден только один экземпляр.</translation>
+    </message>
+    <message>
+        <source>The original changed since the copy verified on %1.</source>
+        <translation>Оригинал изменился после проверки копии от %1.</translation>
+    </message>
+    <message>
+        <source>New path since the previous check.</source>
+        <translation>Новый путь с прошлой проверки.</translation>
+    </message>
+    <message>
+        <source>Contents changed since the previous check.</source>
+        <translation>Содержимое изменилось с прошлой проверки.</translation>
+    </message>
+    <message>
+        <source>Match or destination</source>
+        <translation>Совпадение или назначение</translation>
+    </message>
+    <message>
+        <source>Changed since copying</source>
+        <translation>Изменено после копирования</translation>
+    </message>
+    <message>
+        <source>Unknown size</source>
+        <translation>Размер неизвестен</translation>
+    </message>
+    <message>
+        <source>Compare pictures</source>
+        <translation>Сравнение изображений</translation>
+    </message>
+    <message>
+        <source>Archive candidate</source>
+        <translation>Вариант из архива</translation>
+    </message>
+    <message>
+        <source>Original</source>
+        <translation>Оригинал</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>Загрузка…</translation>
+    </message>
+    <message>
+        <source>Image unavailable or changed. Check again.</source>
+        <translation>Изображение недоступно или изменилось. Повторите проверку.</translation>
+    </message>
+    <message>
+        <source>Last check on %1. Current files have not been checked.</source>
+        <translation>Последняя проверка — %1. Текущее состояние файлов ещё не проверено.</translation>
+    </message>
+    <message>
+        <source>Choose an empty folder</source>
+        <translation>Выберите пустую папку</translation>
+    </message>
+    <message>
+        <source>Select missing</source>
+        <translation>Выбрать недостающие</translation>
+    </message>
+    <message>
+        <source>Select ready files</source>
+        <translation>Выбрать готовые файлы</translation>
+    </message>
+    <message>
+        <source>Copy folder structure</source>
+        <translation>Копировать структуру папок</translation>
+    </message>
+    <message>
+        <source>Restore selected (%1 · %2)</source>
+        <translation>Восстановить выбранные (%1 · %2)</translation>
+    </message>
+    <message>
+        <source>Copy selected (%1 · %2)</source>
+        <translation>Копировать выбранные (%1 · %2)</translation>
+    </message>
+    <message>
+        <source>Checking folders…</source>
+        <translation>Проверка папок…</translation>
+    </message>
+    <message>
+        <source>Add folder…</source>
+        <translation>Добавить папку…</translation>
+    </message>
+    <message>
+        <source>Remove from list</source>
+        <translation>Убрать из списка</translation>
+    </message>
+    <message>
+        <source>Choose an accessible local folder without links.</source>
+        <translation>Выберите доступную локальную папку без ссылок в пути.</translation>
+    </message>
+    <message>
+        <source>Cannot save protected folders.</source>
+        <translation>Не удалось сохранить защищённые папки.</translation>
+    </message>
+    <message>
+        <source>Use this location</source>
+        <translation>Использовать эту папку</translation>
+    </message>
+    <message>
+        <source>Confirm file copy</source>
+        <translation>Подтвердите копирование файлов</translation>
+    </message>
+    <message>
+        <source>New files: %1 · %2</source>
+        <translation>Новые файлы: %1 · %2</translation>
+    </message>
+    <message>
+        <source>Selected file paths</source>
+        <translation>Пути выбранных файлов</translation>
+    </message>
+    <message>
+        <source>Only the listed files will be copied. Originals stay in place. Existing files are never replaced. Each new copy will be read back.</source>
+        <translation>Будут скопированы только перечисленные файлы. Оригиналы останутся на месте. Существующие файлы сохранятся. Программа перечитает каждую новую копию.</translation>
+    </message>
+    <message>
+        <source>Fora.Deck.json will store the description, relative paths and checksums. File contents will be placed in Files.</source>
+        <translation>В Fora.Deck.json сохранятся описание, относительные пути и контрольные суммы, а в папке Files — сами файлы.</translation>
+    </message>
+    <message>
+        <source> · Folders: %1</source>
+        <translation> · Папок: %1</translation>
+    </message>
+    <message>
+        <source>Copy files</source>
+        <translation>Копировать файлы</translation>
+    </message>
+    <message>
+        <source>All results (%1)</source>
+        <translation>Все результаты (%1)</translation>
+    </message>
+    <message>
+        <source>One known copy (%1)</source>
+        <translation>Единственный экземпляр (%1)</translation>
+    </message>
+    <message>
+        <source>Changed since copying (%1)</source>
+        <translation>Изменено после копирования (%1)</translation>
+    </message>
+    <message>
+        <source>New or edited since %1 (%2)</source>
+        <translation>Новые или изменённые с %1 (%2)</translation>
+    </message>
+    <message>
+        <source>Original folder</source>
+        <translation>Папка с оригиналами</translation>
+    </message>
+    <message>
+        <source>Backup folder</source>
+        <translation>Папка резервной копии</translation>
+    </message>
+    <message>
+        <source>Choose the folder containing Fora.Deck.json</source>
+        <translation>Выберите папку с файлом Fora.Deck.json</translation>
+    </message>
+    <message>
+        <source>Compare two folders</source>
+        <translation>Сравнить две папки</translation>
+    </message>
+    <message>
+        <source>See which files already have copies and choose what to add.</source>
+        <translation>Узнайте, каких файлов не хватает во второй папке.</translation>
+    </message>
+    <message>
+        <source>Where are the files you want to check?</source>
+        <translation>Где лежат файлы, которые нужно проверить?</translation>
+    </message>
+    <message>
+        <source>Where should Fora.Deck look for copies?</source>
+        <translation>Где искать копии этих файлов?</translation>
+    </message>
+    <message>
+        <source>Find identical files in one folder and its subfolders. Nothing will be deleted.</source>
+        <translation>Найдите одинаковые файлы в папке и её подпапках.</translation>
+    </message>
+    <message>
+        <source>Folder to search</source>
+        <translation>Где искать дубликаты</translation>
+    </message>
+    <message>
+        <source>Choose a folder to search</source>
+        <translation>Выберите папку для поиска</translation>
+    </message>
+    <message>
+        <source>Create a backup</source>
+        <translation>Создать резервную копию</translation>
+    </message>
+    <message>
+        <source>Save a copy of your files to an empty folder, preferably on another drive.</source>
+        <translation>Сохраните файлы в пустую папку, лучше на другом диске.</translation>
+    </message>
+    <message>
+        <source>What to back up</source>
+        <translation>Что скопировать</translation>
+    </message>
+    <message>
+        <source>Choose the folder with your files</source>
+        <translation>Выберите папку с вашими файлами</translation>
+    </message>
+    <message>
+        <source>Where to save the backup</source>
+        <translation>Куда сохранить копию</translation>
+    </message>
+    <message>
+        <source>Review files</source>
+        <translation>Посмотреть файлы</translation>
+    </message>
+    <message>
+        <source>Find missing or changed files without needing the originals.</source>
+        <translation>Найдите пропавшие или изменённые файлы без оригиналов.</translation>
+    </message>
+    <message>
+        <source>Check backup</source>
+        <translation>Проверить копию</translation>
+    </message>
+    <message>
+        <source>Restore files</source>
+        <translation>Восстановить файлы</translation>
+    </message>
+    <message>
+        <source>Choose files from a verified backup and restore them to an empty folder.</source>
+        <translation>Верните нужные файлы из копии в пустую папку.</translation>
+    </message>
+    <message>
+        <source>Where to restore files</source>
+        <translation>Куда восстановить файлы</translation>
+    </message>
+    <message>
+        <source>Check files to restore</source>
+        <translation>Проверить файлы</translation>
+    </message>
+    <message>
+        <source>Finish an interrupted backup using the original files.</source>
+        <translation>Добавьте файлы, которые не успели скопироваться.</translation>
+    </message>
+    <message>
+        <source>Choose the same folder you backed up before</source>
+        <translation>Выберите ту же папку, откуда началось копирование</translation>
+    </message>
+    <message>
+        <source>Incomplete backup</source>
+        <translation>Незавершённая копия</translation>
+    </message>
+    <message>
+        <source>Check remaining files</source>
+        <translation>Проверить оставшиеся файлы</translation>
+    </message>
+    <message>
+        <source>Restart Fora.Deck to continue.</source>
+        <translation>Перезапустите Fora.Deck, чтобы продолжить.</translation>
+    </message>
+    <message>
+        <source>Wait for the current operation to finish.</source>
+        <translation>Дождитесь завершения текущей операции.</translation>
+    </message>
+    <message>
+        <source>Choose two different folders.</source>
+        <translation>Выберите две разные папки.</translation>
+    </message>
+    <message>
+        <source>Allow reading to start the check.</source>
+        <translation>Чтобы начать проверку, разрешите чтение файлов.</translation>
+    </message>
+    <message>
+        <source>What would you like to do?</source>
+        <translation>Что вы хотите сделать?</translation>
+    </message>
+    <message>
+        <source>Ordinary folders</source>
+        <translation>Обычные папки</translation>
+    </message>
+    <message>
+        <source>Fora.Deck backups</source>
+        <translation>Резервные копии Fora.Deck</translation>
+    </message>
+    <message>
+        <source>Only files listed in the backup will be checked. Nothing will be replaced.</source>
+        <translation>Проверим только файлы из списка резервной копии. Существующие файлы останутся на месте.</translation>
+    </message>
+    <message>
+        <source>Only missing files with unchanged originals can be added. Existing files stay in place.</source>
+        <translation>Можно добавить только недостающие файлы, если оригиналы не изменились. Существующие файлы останутся на месте.</translation>
+    </message>
+    <message>
+        <source>The check includes hidden files. ZIP and other archives stay closed. No files will be changed.</source>
+        <translation>Проверим и скрытые файлы. Содержимое ZIP и других архивов не проверяем. Файлы не изменятся.</translation>
+    </message>
+    <message>
+        <source>Folders saved. Cleanup will skip both folders.</source>
+        <translation>Папки сохранены. При очистке обе папки будут пропущены.</translation>
+    </message>
+    <message>
+        <source>Drive reconnected · Review changes…</source>
+        <translation>Диск подключён · Посмотреть изменения…</translation>
+    </message>
+    <message>
+        <source>All tasks</source>
+        <translation>Все задачи</translation>
+    </message>
+    <message>
+        <source>Resume this backup</source>
+        <translation>Продолжить копирование</translation>
+    </message>
+    <message>
+        <source>Remember these folders…</source>
+        <translation>Запомнить эти папки…</translation>
+    </message>
+    <message>
+        <source>Backup and restore</source>
+        <translation>Копии и восстановление</translation>
+    </message>
+    <message>
+        <source>Backups</source>
+        <translation>Копии</translation>
+    </message>
+    <message>
+        <source>This folder already contains a backup. Choose an empty folder for a new backup or check what remains to be copied.</source>
+        <translation>В этой папке уже есть резервная копия. Выберите пустую папку для новой копии или проверьте, что осталось скопировать.</translation>
+    </message>
+    <message>
+        <source>Drive reconnected. Open Backup and restore to check for changes.</source>
+        <translation>Диск снова подключён. Откройте «Копии и восстановление», чтобы проверить изменения.</translation>
+    </message>
+    <message>
+        <source>One of the checked folders is no longer available. Close this window and compare the folders again.</source>
+        <translation>Одна из проверенных папок недоступна. Закройте окно и сравните папки заново.</translation>
+    </message>
+    <message>
+        <source>Check the reconnected drive</source>
+        <translation>Проверить подключённый диск</translation>
+    </message>
+    <message>
+        <source>Previous folder: %1</source>
+        <translation>Прежняя папка: %1</translation>
+    </message>
+    <message>
+        <source>Folder with copies: %1</source>
+        <translation>Папка с копиями: %1</translation>
+    </message>
+    <message>
+        <source>Folders and options</source>
+        <translation>Папки и параметры</translation>
+    </message>
+    <message>
+        <source>No duplicates found.</source>
+        <translation>Дубликатов не найдено.</translation>
+    </message>
+    <message>
+        <source>No files in the original folder.</source>
+        <translation>В исходной папке нет файлов.</translation>
+    </message>
+    <message>
+        <source>Use Browse to fill in “%1”.</source>
+        <translation>Нажмите «Обзор…» рядом с полем «%1».</translation>
+    </message>
+    <message>
+        <source>Confirm the folder and start a new check to see changes since the last comparison. Nothing will be copied or deleted automatically.</source>
+        <translation>Подтвердите папку и запустите проверку, чтобы увидеть изменения с прошлой сверки. Автоматического копирования и удаления нет.</translation>
+    </message>
+    <message>
+        <source>The folder with copies is no longer available.</source>
+        <translation>Папка с копиями больше недоступна.</translation>
+    </message>
+    <message>
+        <source>Folder protection</source>
+        <translation>Защита папок</translation>
+    </message>
+    <message>
+        <source>Fora.Deck skips all folders listed here during cleanup. You decide when to check or copy files.</source>
+        <translation>При очистке Fora.Deck пропускает все папки из этого окна. Вы сами решаете, когда проверять и копировать файлы.</translation>
+    </message>
+    <message>
+        <source>Original folders</source>
+        <translation>Папки с оригиналами</translation>
+    </message>
+    <message>
+        <source>Add folders you compare regularly, such as Pictures.</source>
+        <translation>Добавьте папки, которые часто сверяете, например «Изображения».</translation>
+    </message>
+    <message>
+        <source>After comparison with the folder below, this device keeps the last result and checksums for each original folder.</source>
+        <translation>После сверки с папкой ниже Fora.Deck запомнит на этом устройстве результат и контрольные суммы для каждой папки с оригиналами.</translation>
+    </message>
+    <message>
+        <source>Unlink folder</source>
+        <translation>Отвязать папку</translation>
+    </message>
+    <message>
+        <source>Folder with copies</source>
+        <translation>Папка с копиями</translation>
+    </message>
+    <message>
+        <source>Choose a folder to use by default when comparing originals.</source>
+        <translation>Выберите папку с копиями. При сверке Fora.Deck подставит её автоматически.</translation>
+    </message>
+    <message>
+        <source>Remind me when the drive reconnects</source>
+        <translation>Напомнить при подключении диска</translation>
+    </message>
+    <message>
+        <source>Skip during cleanup only</source>
+        <translation>Только защита от очистки</translation>
+    </message>
+    <message>
+        <source>Add folders to protect without tracking checks.</source>
+        <translation>Добавьте папки, которые нужно пропускать при очистке без сохранения истории проверок.</translation>
+    </message>
+    <message>
+        <source>Saving will unlink the previous folder with copies and clear check history for all originals. Files will stay in place.</source>
+        <translation>При сохранении Fora.Deck отвяжет прежнюю папку с копиями и очистит историю сверок всех оригиналов. Файлы останутся на месте.</translation>
+    </message>
+    <message>
+        <source>Saving clears the check history of removed folders. Files will stay in place.</source>
+        <translation>При сохранении Fora.Deck очистит историю сверок для папок, убранных из списка. Файлы останутся на месте.</translation>
+    </message>
+    <message>
+        <source>Change folder…</source>
+        <translation>Сменить папку…</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>Выбрать папку…</translation>
+    </message>
+    <message>
+        <source>While running, Fora.Deck checks only the drive and folder IDs for this reminder.</source>
+        <translation>Для напоминания Fora.Deck проверяет только идентификаторы диска и папки, пока программа открыта.</translation>
+    </message>
+    <message>
+        <source>This drive cannot be identified reliably. Select the folder manually after reconnecting.</source>
+        <translation>Fora.Deck не сможет надёжно распознать этот диск. При следующем подключении выберите папку вручную.</translation>
+    </message>
+    <message>
+        <source>Connect the drive with copies or turn off the reminder.</source>
+        <translation>Подключите диск с копиями или отключите напоминание.</translation>
+    </message>
+    <message>
+        <source>Compare folders</source>
+        <translation>Сравнить папки</translation>
+    </message>
+    <message>
+        <source>Find duplicates</source>
+        <translation>Найти дубликаты</translation>
+    </message>
+    <message>
+        <source>Check a backup</source>
+        <translation>Проверить резервную копию</translation>
+    </message>
+    <message>
+        <source>Resume a backup</source>
+        <translation>Продолжить копирование</translation>
+    </message>
+    <message>
+        <source>Optional description saved with the files</source>
+        <translation>Описание копии (необязательно)</translation>
+    </message>
+    <message>
+        <source>Read files for this check</source>
+        <translation>Разрешить чтение файлов для этой проверки</translation>
+    </message>
+    <message>
+        <source>Compare pictures visually</source>
+        <translation>Искать похожие изображения</translation>
+    </message>
+    <message>
+        <source>Checking files</source>
+        <translation>Проверка файлов</translation>
+    </message>
+    <message>
+        <source>Filter by status</source>
+        <translation>Фильтр по состоянию</translation>
+    </message>
+    <message>
+        <source>Skipped paths…</source>
+        <translation>Пропущенные пути…</translation>
+    </message>
+    <message>
+        <source>File comparison</source>
+        <translation>Сверка файлов</translation>
+    </message>
+    <message>
+        <source>Selected file details</source>
+        <translation>Сведения о выбранном файле</translation>
+    </message>
+    <message>
+        <source>Compare pictures…</source>
+        <translation>Сравнить изображения…</translation>
+    </message>
+    <message>
+        <source>Find albums and dates…</source>
+        <translation>Найти альбомы и даты…</translation>
+    </message>
+    <message>
+        <source>Review application paths…</source>
+        <translation>Проверить пути приложений…</translation>
+    </message>
+    <message>
+        <source>Not checked. Reconnect the drive and check again.</source>
+        <translation>Не проверено. Подключите диск и повторите проверку.</translation>
+    </message>
+    <message>
+        <source>Album selected for this comparison only. Confirm the folders and check again before copying.</source>
+        <translation>Альбом выбран только для этой сверки. Подтвердите папки и проверьте их ещё раз перед копированием.</translation>
+    </message>
+    <message>
+        <source>Skipped paths</source>
+        <translation>Пропущенные пути</translation>
+    </message>
+    <message>
+        <source>Examples of paths that could not be checked. These may include links, unreadable files, nested drives or a folder exceeding the scan limit.</source>
+        <translation>Примеры путей, которые не удалось проверить. Среди них могут быть ссылки, недоступные файлы, вложенные тома и папки, превышающие лимит проверки.</translation>
+    </message>
+    <message>
+        <source>Attachments</source>
+        <translation>Вложения</translation>
+    </message>
+    <message>
+        <source>Choose an available local file.</source>
+        <translation>Выберите доступный локальный файл.</translation>
+    </message>
+    <message>
+        <source>This file is already in the set.</source>
+        <translation>Этот файл уже в комплекте.</translation>
+    </message>
+    <message>
+        <source>A set can hold up to %1 files.</source>
+        <translation>В комплект можно добавить до %1 файлов.</translation>
+    </message>
+    <message>
+        <source>Paste an image up to 40 megapixels.</source>
+        <translation>Вставьте изображение размером до 40 Мп.</translation>
+    </message>
+    <message>
+        <source>Could not create the temporary PNG.</source>
+        <translation>Не удалось создать временный PNG.</translation>
+    </message>
+    <message>
+        <source>%1 changed or is unavailable. Remove it and review the set again.</source>
+        <translation>Файл %1 изменился или недоступен. Уберите его и проверьте комплект ещё раз.</translation>
+    </message>
+    <message>
+        <source>Attachment set</source>
+        <translation>Комплект вложений</translation>
+    </message>
+    <message>
+        <source>Check the list, then drag any row to transfer all files. Clearing the set leaves the originals in place.</source>
+        <translation>Проверьте список и перетащите любую строку, чтобы передать все файлы. Очистка комплекта сохранит оригиналы.</translation>
+    </message>
+    <message>
+        <source>Clipboard PNGs stay available until you quit Fora.Deck.</source>
+        <translation>PNG из буфера обмена доступны до выхода из Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>Paste image as PNG</source>
+        <translation>Вставить как PNG</translation>
+    </message>
+    <message>
+        <source>Add files…</source>
+        <translation>Добавить файлы…</translation>
+    </message>
+    <message>
+        <source>Clear set</source>
+        <translation>Очистить комплект</translation>
+    </message>
+    <message>
+        <source>Create a copy…</source>
+        <translation>Создать копию…</translation>
+    </message>
+    <message>
+        <source>%1 files · %2</source>
+        <translation>Файлов · %1 · %2</translation>
+    </message>
+    <message>
+        <source>Files copied.</source>
+        <translation>Файлы скопированы.</translation>
+    </message>
+    <message>
+        <source>Recent items cleared.</source>
+        <translation>Список недавних очищен.</translation>
+    </message>
+    <message>
+        <source>This smart folder is paused.</source>
+        <translation>Эта умная папка приостановлена.</translation>
+    </message>
+    <message>
+        <source>Connect a folder first.</source>
+        <translation>Сначала подключите папку.</translation>
+    </message>
+    <message>
+        <source>Prepare attachments…</source>
+        <translation>Подготовить вложения…</translation>
+    </message>
+    <message>
+        <source>Install an English or Russian OCR language pack and restart.</source>
+        <translation>Установите английский или русский языковой пакет OCR и перезапустите приложение.</translation>
+    </message>
+    <message>
+        <source>Russian text recognition is unavailable. Install the Russian language pack and restart.</source>
+        <translation>Распознавание русского текста недоступно. Установите русский языковой пакет и перезапустите приложение.</translation>
+    </message>
+    <message>
+        <source>English text recognition is unavailable. Install the English language pack and restart.</source>
+        <translation>Распознавание английского текста недоступно. Установите английский языковой пакет и перезапустите приложение.</translation>
+    </message>
+    <message>
+        <source>Russian</source>
+        <translation>Русский</translation>
+    </message>
+    <message>
+        <source>English</source>
+        <translation>Английский</translation>
+    </message>
+    <message>
+        <source>Available OCR languages · %1</source>
+        <translation>Доступные языки распознавания · %1</translation>
+    </message>
+    <message>
+        <source>Connect a folder to search files.</source>
+        <translation>Подключите папку для поиска файлов.</translation>
+    </message>
+    <message>
+        <source>Text recognition in images is off.</source>
+        <translation>Распознавание текста на изображениях выключено.</translation>
+    </message>
+    <message>
+        <source>Document text search is off.</source>
+        <translation>Поиск по тексту документов выключен.</translation>
+    </message>
+    <message>
+        <source>This source is off in Smart search.</source>
+        <translation>Источник выключен в настройках умного поиска.</translation>
+    </message>
+    <message>
+        <source>Photo and video descriptions need the optional visual model.</source>
+        <translation>Для поиска фото и видео по описанию нужна дополнительная визуальная модель.</translation>
+    </message>
+    <message>
+        <source>Video scene search needs FFmpeg.</source>
+        <translation>Для поиска сцен в видео нужен FFmpeg.</translation>
+    </message>
+    <message>
+        <source>Enable speech recognition with FFmpeg, whisper-cli and a local model.</source>
+        <translation>Для распознавания речи подключите FFmpeg, whisper-cli и локальную модель.</translation>
+    </message>
+    <message>
+        <source>Checking folders. Results will update automatically.</source>
+        <translation>Проверяем папки. Результаты обновятся автоматически.</translation>
+    </message>
+    <message>
+        <source>No connected folder is available. Check the drive and exclusions.</source>
+        <translation>Подключённые папки недоступны. Проверьте диск и исключения.</translation>
+    </message>
+    <message>
+        <source>No recent files in the visible folders.</source>
+        <translation>В видимых папках нет недавних файлов.</translation>
+    </message>
+    <message>
+        <source>No folder is connected for content search.</source>
+        <translation>Для поиска по содержимому не подключено ни одной папки.</translation>
+    </message>
+    <message>
+        <source>No matches in checked files. %1 files were skipped.</source>
+        <translation>В проверенных файлах совпадений нет. Пропущено файлов · %1.</translation>
+    </message>
+    <message>
+        <source>No matches in the accessible folders. Some folders could not be checked.</source>
+        <translation>В доступных папках совпадений нет. Часть папок не удалось проверить.</translation>
+    </message>
+    <message>
+        <source>No matches. Text recognition in images is off.</source>
+        <translation>Совпадений нет. Распознавание текста на изображениях выключено.</translation>
+    </message>
+    <message>
+        <source>No matches in the connected folders.</source>
+        <translation>В подключённых папках совпадений нет.</translation>
+    </message>
+    <message>
+        <source>Connect a folder</source>
+        <translation>Подключить папку</translation>
+    </message>
+    <message>
+        <source>Find files in one folder</source>
+        <translation>Искать в одной папке</translation>
+    </message>
+    <message>
+        <source>Search names in this folder and its subfolders. Exclusions still apply. Content stays on this computer.</source>
+        <translation>Поиск по именам в этой папке и её подпапках с учётом исключений. Содержимое остаётся на компьютере.</translation>
+    </message>
+    <message>
+        <source>Recognize text in images</source>
+        <translation>Распознавать текст на изображениях</translation>
+    </message>
+    <message>
+        <source>Read document text</source>
+        <translation>Читать текст документов</translation>
+    </message>
+    <message>
+        <source>No model download. For example, search for LNK2019 to find a screenshot of that error.</source>
+        <translation>Загрузка модели не нужна. Например, введите LNK2019, чтобы найти снимок с этим кодом ошибки.</translation>
+    </message>
+    <message>
+        <source>Replace my search scope</source>
+        <translation>Заменить область поиска</translation>
+    </message>
+    <message>
+        <source>Only the folder and sources above will be searched. To keep other sources, use Settings → File search.</source>
+        <translation>Поиск будет идти только в указанной папке и выбранных источниках. Чтобы сохранить остальные, откройте «Настройки → Поиск файлов».</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Подключить</translation>
+    </message>
+    <message>
+        <source>Choose a readable folder inside a connected drive.</source>
+        <translation>Выберите доступную для чтения папку на подключённом диске.</translation>
+    </message>
+    <message>
+        <source>This folder is excluded in File search settings.</source>
+        <translation>Эта папка исключена из поиска в настройках.</translation>
+    </message>
+    <message>
+        <source>Overview</source>
+        <translation>Обзор</translation>
+    </message>
+    <message>
+        <source>Organizer</source>
+        <translation>Органайзер</translation>
+    </message>
+    <message>
+        <source>Storage</source>
+        <translation>Хранилище</translation>
+    </message>
+    <message>
+        <source>Save search</source>
+        <translation>Сохранить поиск</translation>
+    </message>
+    <message>
+        <source>Save this search as a smart folder</source>
+        <translation>Сохранить этот запрос как умную папку</translation>
+    </message>
+    <message>
+        <source>Close folder</source>
+        <translation>Закрыть папку</translation>
+    </message>
+    <message>
+        <source>Attachments · %1</source>
+        <translation>Вложения · %1</translation>
+    </message>
+    <message>
+        <source>Find a file</source>
+        <translation>Найти файл</translation>
+    </message>
+    <message>
+        <source>Check a folder</source>
+        <translation>Проверить папку</translation>
+    </message>
+    <message>
+        <source>Find files and applications</source>
+        <translation>Поиск файлов и приложений</translation>
+    </message>
+    <message>
+        <source>Search screenshots by text or add installed applications.</source>
+        <translation>Найдите снимок по тексту или добавьте установленные приложения.</translation>
+    </message>
+    <message>
+        <source>Opens via Fora.Deck</source>
+        <translation>Открытия через Fora.Deck</translation>
+    </message>
+    <message>
+        <source>Includes switching to an application already running.</source>
+        <translation>Включая переключение на уже запущенное приложение.</translation>
+    </message>
+    <message>
+        <source>Last opened via Fora.Deck</source>
+        <translation>Последнее открытие через Fora.Deck</translation>
+    </message>
+    <message>
+        <source>Manage installation</source>
+        <translation>Управление установкой</translation>
+    </message>
+    <message>
+        <source>Open the system list of installed applications to manage or uninstall a program.</source>
+        <translation>Открыть системный список установленных приложений для изменения или удаления программы.</translation>
+    </message>
+    <message>
+        <source>No supported system software manager was found.</source>
+        <translation>Поддерживаемый системный менеджер программ не найден.</translation>
+    </message>
+    <message>
+        <source>Could not open the system software manager.</source>
+        <translation>Не удалось открыть системный менеджер программ.</translation>
+    </message>
+    <message>
+        <source>Connect one folder and optionally search for text in screenshots.</source>
+        <translation>Подключите одну папку и при желании включите поиск текста на снимках.</translation>
+    </message>
+    <message>
+        <source>Drop a document into My files or connect a folder. To find a screenshot by its words, enable text recognition and type the error code. You can copy or drag the result.</source>
+        <translation>Перетащите документ в «Мои файлы» или подключите папку. Чтобы найти снимок по тексту, включите распознавание и введите код ошибки. Результат можно скопировать или перетащить.</translation>
+    </message>
+    <message>
+        <source>Example search → LNK2019</source>
+        <translation>Пример запроса → LNK2019</translation>
+    </message>
+    <message>
+        <source>EXIF capture (possible scan)</source>
+        <translation>Дата съёмки EXIF (возможно, скан)</translation>
+    </message>
+    <message>
+        <source>EXIF capture</source>
+        <translation>Дата съёмки EXIF</translation>
+    </message>
+    <message>
+        <source>EXIF digitization</source>
+        <translation>Оцифровка по EXIF</translation>
+    </message>
+    <message>
+        <source>EXIF modification</source>
+        <translation>Изменение по EXIF</translation>
+    </message>
+    <message>
+        <source>Folder name</source>
+        <translation>Имя папки</translation>
+    </message>
+    <message>
+        <source>File name</source>
+        <translation>Имя файла</translation>
+    </message>
+    <message>
+        <source>Possible stamp (OCR)</source>
+        <translation>Возможный штамп (OCR)</translation>
+    </message>
+    <message>
+        <source>File created here (may be a copy)</source>
+        <translation>Файл создан здесь (возможно, копия)</translation>
+    </message>
+    <message>
+        <source>File modified</source>
+        <translation>Изменение файла</translation>
+    </message>
+    <message>
+        <source>Exact file matches: %1</source>
+        <translation>Точные совпадения: %1</translation>
+    </message>
+    <message>
+        <source>Matching folder name</source>
+        <translation>Совпадает имя папки</translation>
+    </message>
+    <message>
+        <source>Matching file names: %1</source>
+        <translation>Совпадают имена файлов: %1</translation>
+    </message>
+    <message>
+        <source>Source to recheck: %1</source>
+        <translation>Источник для сверки: %1</translation>
+    </message>
+    <message>
+        <source>Existing album: %1</source>
+        <translation>Существующий альбом: %1</translation>
+    </message>
+    <message>
+        <source>No matching existing albums. Try a different year or a narrower source folder.</source>
+        <translation>Подходящих альбомов не найдено. Попробуйте выбрать другой год или более узкую исходную папку.</translation>
+    </message>
+    <message>
+        <source>Select an existing album and review both paths below. Matching subfolders are paired to avoid duplicating a year.</source>
+        <translation>Выберите существующий альбом и проверьте оба пути ниже. Для совпадающих вложенных папок программа предложит прямую сверку без повторного создания папки года.</translation>
+    </message>
+    <message>
+        <source>Possibly %1</source>
+        <translation>Возможно, %1</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Неизвестно</translation>
+    </message>
+    <message>
+        <source>Dates differ · Review</source>
+        <translation>Даты различаются · Проверьте</translation>
+    </message>
+    <message>
+        <source>Possible scan</source>
+        <translation>Возможно, скан</translation>
+    </message>
+    <message>
+        <source>All matching years</source>
+        <translation>Все подходящие годы</translation>
+    </message>
+    <message>
+        <source>Photos and videos: %1 · Different dates: %2</source>
+        <translation>Фото и видео: %1 · Различаются даты: %2</translation>
+    </message>
+    <message>
+        <source>With recognized text: %1</source>
+        <translation>С распознанным текстом: %1</translation>
+    </message>
+    <message>
+        <source>Partial suggestions. Some paths are unavailable, ambiguous or exceed the review limits.</source>
+        <translation>Подбор выполнен частично. Некоторые пути недоступны, неоднозначны или вышли за пределы проверки.</translation>
+    </message>
+    <message>
+        <source>Looking for existing albums and photo dates…</source>
+        <translation>Поиск существующих альбомов и дат снимков…</translation>
+    </message>
+    <message>
+        <source>Existing albums and photo dates</source>
+        <translation>Существующие альбомы и даты снимков</translation>
+    </message>
+    <message>
+        <source>Confirm a year for this comparison only. A visible date may be unrelated to the event. Photo metadata and protected folders stay unchanged.</source>
+        <translation>Подтвердите год для этой сверки. Видимая дата может не относиться к событию. Метаданные снимков и защищённые папки останутся без изменений.</translation>
+    </message>
+    <message>
+        <source>Album year</source>
+        <translation>Год альбома</translation>
+    </message>
+    <message>
+        <source>Check existing OCR for dates</source>
+        <translation>Найти даты в результатах OCR</translation>
+    </message>
+    <message>
+        <source>OCR uses only previously recognized images in approved search folders. It does not start recognition.</source>
+        <translation>Используется уже распознанный текст изображений из разрешённых для поиска папок. Новое распознавание не запускается.</translation>
+    </message>
+    <message>
+        <source>Matching albums</source>
+        <translation>Подходящие альбомы</translation>
+    </message>
+    <message>
+        <source>Date sources</source>
+        <translation>Источники дат</translation>
+    </message>
+    <message>
+        <source>Existing album</source>
+        <translation>Существующий альбом</translation>
+    </message>
+    <message>
+        <source>Why it matches</source>
+        <translation>Причины совпадения</translation>
+    </message>
+    <message>
+        <source>Examples</source>
+        <translation>Примеры</translation>
+    </message>
+    <message>
+        <source>Suggested year</source>
+        <translation>Возможный год</translation>
+    </message>
+    <message>
+        <source>Selected album or photo details</source>
+        <translation>Сведения о выбранном альбоме или снимке</translation>
+    </message>
+    <message>
+        <source>Confirm and use album</source>
+        <translation>Подтвердить и выбрать альбом</translation>
+    </message>
+    <message>
+        <source>Only checked files from this transfer are eligible. Choose trusted applications. Nothing launches automatically.</source>
+        <translation>Доступны только проверенные файлы из этого переноса. Выберите доверенные приложения. Программа ничего не запустит автоматически.</translation>
+    </message>
+    <message>
+        <source>Copies do not inherit executable permissions. Set permissions for trusted programs on the destination and check the files again.</source>
+        <translation>Копии не наследуют права на выполнение. Задайте их для доверенных программ на новом устройстве и повторите проверку файлов.</translation>
+    </message>
+    <message>
+        <source>This file changed or is unavailable. Search again to check it.</source>
+        <translation>Файл изменился или недоступен. Повторите поиск, чтобы проверить его.</translation>
+    </message>
+    <message>
+        <source>Added to attachments · %1</source>
+        <translation>Добавлено во вложения · %1</translation>
+    </message>
+    <message>
+        <source>File copied. Paste it into a compatible application.</source>
+        <translation>Файл скопирован. Вставьте его в приложение, которое поддерживает вставку файлов.</translation>
+    </message>
+    <message>
+        <source>Could not read the image. Try copying the file.</source>
+        <translation>Не удалось прочитать изображение. Попробуйте скопировать файл.</translation>
+    </message>
+    <message>
+        <source>Image copied.</source>
+        <translation>Изображение скопировано.</translation>
+    </message>
+    <message>
+        <source>File preview</source>
+        <translation>Просмотр файла</translation>
+    </message>
+    <message>
+        <source>Drag the file into a chat or editor.</source>
+        <translation>Перетащите файл в чат или редактор.</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Предыдущее совпадение</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Следующее совпадение</translation>
+    </message>
+    <message>
+        <source>To find spoken words, enable speech recognition in Smart search.</source>
+        <translation>Чтобы находить реплики, включите распознавание речи в умном поиске.</translation>
+    </message>
+    <message>
+        <source>Match in context</source>
+        <translation>Совпадение в контексте</translation>
+    </message>
+    <message>
+        <source>Matching moments</source>
+        <translation>Найденные моменты</translation>
+    </message>
+    <message>
+        <source>Copy time</source>
+        <translation>Скопировать время</translation>
+    </message>
+    <message>
+        <source>Copy file</source>
+        <translation>Скопировать файл</translation>
+    </message>
+    <message>
+        <source>Copy image</source>
+        <translation>Скопировать изображение</translation>
+    </message>
+    <message>
+        <source>Copy with source</source>
+        <translation>Скопировать с источником</translation>
+    </message>
+    <message>
+        <source>Add to attachments</source>
+        <translation>Во вложения</translation>
+    </message>
+    <message>
+        <source>Zoom to match</source>
+        <translation>Увеличить совпадение</translation>
+    </message>
+    <message>
+        <source>Fit page</source>
+        <translation>Страница целиком</translation>
+    </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>Показать в папке</translation>
+    </message>
+    <message>
+        <source>Loading preview…</source>
+        <translation>Загрузка предпросмотра…</translation>
+    </message>
+    <message>
+        <source>Preview unavailable</source>
+        <translation>Предпросмотр недоступен</translation>
+    </message>
+    <message>
+        <source>F3 Preview</source>
+        <translation>F3 Просмотр</translation>
+    </message>
+    <message>
+        <source>Tab Actions</source>
+        <translation>Tab Действия</translation>
+    </message>
+    <message>
+        <source>Clear recent</source>
+        <translation>Очистить недавние</translation>
+    </message>
+    <message>
+        <source>Exclude from this virtual folder</source>
+        <translation>Исключить из этой виртуальной папки</translation>
+    </message>
+    <message>
+        <source>Find screenshots by text in a folder you choose.</source>
+        <translation>Искать снимки экрана по тексту в выбранной папке.</translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>Всё</translation>
+    </message>
+    <message>
+        <source>Selected folders only</source>
+        <translation>Только выбранные папки</translation>
+    </message>
+    <message>
+        <source>Only the folders selected here and in Smart search are indexed, including subfolders.</source>
+        <translation>Индексируются только выбранные здесь и в умном поиске папки вместе с подпапками.</translation>
+    </message>
+    <message>
+        <source>Choose an indexing mode and save to search files in both windows.</source>
+        <translation>Выберите режим индексации и сохраните настройки для поиска файлов в обоих окнах.</translation>
+    </message>
+    <message>
+        <source>Folders to search recursively</source>
+        <translation>Папки для поиска с подпапками</translation>
+    </message>
+    <message>
+        <source>Hide folders from recent files</source>
+        <translation>Скрыть папки из недавних</translation>
+    </message>
+    <message>
+        <source>Clear recent items</source>
+        <translation>Очистить недавние</translation>
+    </message>
+    <message>
+        <source>Hides previous items in quick search. Your files and opening counts stay unchanged.</source>
+        <translation>Скрывает прежние результаты в быстром поиске. Файлы и счётчики открытий сохранятся.</translation>
+    </message>
+    <message>
+        <source>Saving your first folder enables file search only in the selected folders.</source>
+        <translation>После сохранения первой папки поиск файлов включится только для выбранных папок.</translation>
+    </message>
+    <message>
+        <source>File search is off. Choose a folder below or enable File search to start indexing.</source>
+        <translation>Поиск файлов выключен. Выберите папку ниже или включите поиск файлов для индексации.</translation>
+    </message>
+    <message>
+        <source>Connected folders · %1   Content search · %2</source>
+        <translation>Подключено папок · %1   Поиск по содержимому · %2</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <translation>По умолчанию</translation>
+    </message>
+    <message>
+        <source>This year already has an album at %1. Use Find albums and dates to compare it first.</source>
+        <translation>Уже есть альбом за этот год — %1. Сначала сверьте его через «Найти альбомы и даты».</translation>
+    </message>
+    <message>
+        <source>Could not verify both files. Check again.</source>
+        <translation>Не удалось сверить оба файла. Повторите проверку.</translation>
+    </message>
+    <message>
+        <source>Reconnect the selected drive or choose the folder again.</source>
+        <translation>Подключите выбранный диск или выберите папку заново.</translation>
+    </message>
+    <message>
+        <source>The file changed or could not be read.</source>
+        <translation>Файл изменился или недоступен для чтения.</translation>
+    </message>
+    <message>
+        <source>Choose two separate folders. One cannot contain the other.</source>
+        <translation>Выберите две отдельные папки без вложения одной в другую.</translation>
+    </message>
+    <message>
+        <source>A candidate in the archive could not be checked.</source>
+        <translation>Не удалось проверить один из подходящих файлов в архиве.</translation>
+    </message>
+    <message>
+        <source>Destination already exists or is blocked. Nothing will be replaced.</source>
+        <translation>Путь назначения занят или заблокирован. Программа ничего не заменит.</translation>
+    </message>
+    <message>
+        <source>Select missing files from a completed check.</source>
+        <translation>После проверки выберите недостающие файлы.</translation>
+    </message>
+    <message>
+        <source>Select an empty destination folder, or resume a previous backup.</source>
+        <translation>Выберите пустую папку или продолжите создание прежней копии.</translation>
+    </message>
+    <message>
+        <source>Choose a folder containing a readable, valid Fora.Deck.json backup description.</source>
+        <translation>Выберите папку с доступным и корректным описанием копии Fora.Deck.json.</translation>
+    </message>
+    <message>
+        <source>The listed file is unreadable or its size or SHA-256 differs. It will not be replaced.</source>
+        <translation>Файл из списка недоступен для чтения либо отличается размером или суммой SHA-256. Программа его не заменит.</translation>
+    </message>
+    <message>
+        <source>The listed file is missing from this backup.</source>
+        <translation>В копии нет этого файла из списка.</translation>
+    </message>
+    <message>
+        <source>No unchanged original was found to resume this file.</source>
+        <translation>Для продолжения копирования нужен неизменённый оригинал. Найти его не удалось.</translation>
+    </message>
+    <message>
+        <source>Some paths collide on a case-insensitive drive. Choose a smaller source folder.</source>
+        <translation>На диске без учёта регистра некоторые пути совпадают. Выберите более узкую исходную папку.</translation>
+    </message>
+    <message>
+        <source>The backup description changed. Check again.</source>
+        <translation>Описание копии изменилось. Повторите проверку.</translation>
+    </message>
+    <message>
+        <source>This selection is too large for one backup description.</source>
+        <translation>Для одного описания выбрано слишком много файлов.</translation>
+    </message>
+    <message>
+        <source>Not enough free space. The original is unchanged.</source>
+        <translation>На диске не хватает места. Исходный файл сохранён.</translation>
+    </message>
+    <message>
+        <source>Could not write and verify the backup description.</source>
+        <translation>Не удалось записать и проверить описание копии.</translation>
+    </message>
+    <message>
+        <source>Could not create the destination folder %1.</source>
+        <translation>Не удалось создать папку назначения %1.</translation>
+    </message>
+    <message>
+        <source>The source, drive or destination changed. Check again.</source>
+        <translation>Изменился источник, диск или путь назначения. Повторите проверку.</translation>
+    </message>
+    <message>
+        <source>Cannot create a new file in the selected folder.</source>
+        <translation>Не удалось создать новый файл в выбранной папке.</translation>
+    </message>
+    <message>
+        <source>Copy interrupted or file changed. Check the folder again.</source>
+        <translation>Копирование прервалось или файл изменился. Проверьте папку ещё раз.</translation>
+    </message>
+    <message>
+        <source>A file was written but could not be verified.</source>
+        <translation>Файл записан, но проверить его не удалось.</translation>
+    </message>
+    <message>
+        <source>Unreadable file, link, unfinished copy or unsupported path.</source>
+        <translation>Файл недоступен, является ссылкой, не докопирован или имеет неподдерживаемый путь.</translation>
+    </message>
+    <message>
+        <source>Choose a new name in an available folder. Nothing will be replaced.</source>
+        <translation>Укажите новое имя в доступной папке. Существующие файлы не изменятся.</translation>
+    </message>
+    <message>
+        <source>Check the file name and availability of %1.</source>
+        <translation>Проверьте имя и доступность файла %1.</translation>
+    </message>
+    <message>
+        <source>ZIP is unavailable for this set. Create a folder instead.</source>
+        <translation>Для этого комплекта ZIP недоступен. Создайте папку.</translation>
+    </message>
+    <message>
+        <source>The selection or destination changed. Review the set again.</source>
+        <translation>Состав комплекта или место назначения изменились. Проверьте ещё раз.</translation>
+    </message>
+    <message>
+        <source>Export did not finish. Check the destination before retrying.</source>
+        <translation>Экспорт не завершён. Проверьте папку назначения перед повторной попыткой.</translation>
+    </message>
+    <message>
+        <source>A transferred file changed. Check the transfer again.</source>
+        <translation>Перенесённый файл изменился. Проверьте перенос ещё раз.</translation>
+    </message>
+    <message>
+        <source>Enable file search to index these folders.</source>
+        <translation>Включите поиск файлов для индексации этих папок.</translation>
+    </message>
+    <message>
+        <source>Folders changed or unavailable. Compare them again.</source>
+        <translation>Папки изменились или недоступны. Сверьте их заново.</translation>
+    </message>
+    <message>
+        <source>The selected folder or drive changed or is unavailable. Choose it again.</source>
+        <translation>Выбранная папка или диск изменились либо недоступны. Выберите их заново.</translation>
+    </message>
+    <message>
+        <source>Could not total the checked space.</source>
+        <translation>Не удалось подсчитать объём проверенных данных.</translation>
+    </message>
+    <message>
+        <source>Could not read or save measurement history. The current measurement is still available.</source>
+        <translation>Не удалось прочитать или сохранить историю замеров. Текущий результат доступен.</translation>
+    </message>
+    <message>
+        <source>Review the previous folders and choose a file search mode before connecting this folder.</source>
+        <translation>Проверьте ранее выбранные папки и укажите режим поиска файлов, прежде чем подключать эту папку.</translation>
+    </message>
+    <message>
+        <source>File search changed in another window. Close this dialog and reopen it to review access.</source>
+        <translation>Поиск файлов изменён в другом окне. Закройте это окно и откройте его снова, чтобы проверить разрешения.</translation>
+    </message>
+    <message>
+        <source>File search changed in another window. Review the updated search settings and save again.</source>
+        <translation>Поиск файлов изменён в другом окне. Проверьте обновлённые настройки поиска и сохраните их ещё раз.</translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <translation>Текст</translation>
+    </message>
+    <message>
+        <source>Attach</source>
+        <translation>Вложить</translation>
+    </message>
+    <message>
+        <source>Enable OCR for this folder…</source>
+        <translation>Включить OCR для этой папки…</translation>
+    </message>
+    <message>
+        <source>This smart folder changed. Reopen it in My files → Smart folders.</source>
+        <translation>Умная папка изменилась. Откройте её заново в разделе «Мои файлы → Умные папки».</translation>
+    </message>
+    <message>
+        <source>Several new folders use the year %1. Review the paths and select the files yourself.</source>
+        <translation>Несколько новых папок относятся к %1 году. Проверьте пути и отметьте файлы вручную.</translation>
+    </message>
+    <message>
+        <source>Review My files links…</source>
+        <translation>Проверить ссылки в «Моих файлах»…</translation>
+    </message>
+    <message>
+        <source>Remove the sample image to save a smart folder.</source>
+        <translation>Уберите образец, чтобы сохранить умную папку.</translation>
+    </message>
+    <message>
+        <source>Update links in My files</source>
+        <translation>Обновление ссылок в «Моих файлах»</translation>
+    </message>
+    <message>
+        <source>Choose checked copies for My files. Originals and search permissions stay unchanged. Existing tags and favorites on the copies take priority.</source>
+        <translation>Выберите проверенные копии для «Моих файлов». Оригиналы и доступ к папкам для поиска не изменятся. Если у копий уже есть свои теги или отметки избранного, они сохранятся.</translation>
+    </message>
+    <message>
+        <source>No links to update. Check the previous folder path. Copies already in My files are skipped.</source>
+        <translation>Нет ссылок для обновления. Проверьте прежний путь к папке. Копии, которые уже есть в «Моих файлах», пропускаются.</translation>
+    </message>
+    <message>
+        <source>Links updated in My files: %1</source>
+        <translation>Обновлено ссылок в «Моих файлах»: %1</translation>
+    </message>
+    <message>
+        <source>A saved link or a checked file changed. Check the transfer again. No links were updated.</source>
+        <translation>Ссылка или проверенный файл изменились. Проверьте перенос ещё раз. Все ссылки остались прежними.</translation>
+    </message>
+    <message>
+        <source>Saved</source>
+        <translation>Сохранённые</translation>
+    </message>
+    <message>
+        <source>Smart folders</source>
+        <translation>Умные папки</translation>
+    </message>
+    <message>
+        <source>Drives</source>
+        <translation>Диски</translation>
+    </message>
+    <message>
+        <source>Favorites only</source>
+        <translation>Только избранное</translation>
+    </message>
+    <message>
+        <source>No saved files yet</source>
+        <translation>Сохранённых файлов пока нет</translation>
+    </message>
+    <message>
+        <source>Remove %1 applications from the library? Application files will be kept.</source>
+        <translation>Удалить приложения из библиотеки (%1)? Файлы приложений сохранятся.</translation>
+    </message>
+    <message>
+        <source>Backup description: %1</source>
+        <translation>Описание копии — %1</translation>
+    </message>
+    <message>
+        <source>Could not restore autostart. %1</source>
+        <translation>Не удалось восстановить автозапуск. %1</translation>
+    </message>
+    <message>
+        <source>Could not restore the shortcut for “%1”. %2</source>
+        <translation>Не удалось восстановить сочетание клавиш для действия «%1». %2</translation>
+    </message>
+    <message>
+        <source>Keep both cards #%1 and #%2</source>
+        <translation>Сохранить обе карточки №%1 и №%2</translation>
+    </message>
+    <message>
+        <source>Measurement history needs recovery.</source>
+        <translation>Необходимо восстановить историю замеров.</translation>
+    </message>
+    <message>
+        <source>Merge #%1 and #%2 into #%3</source>
+        <translation>Объединить №%1 и №%2 в карточку №%3</translation>
+    </message>
+    <message>
+        <source>No unique matching launch profile. Card skipped.</source>
+        <translation>Не удалось однозначно определить профиль запуска. Карточка пропущена.</translation>
+    </message>
+    <message>
+        <source>PID %1: process identity could not be verified.</source>
+        <translation>Для процесса с PID %1 не удалось подтвердить, что это тот же процесс.</translation>
+    </message>
+    <message>
+        <source>PID %1: the process is protected, unavailable or changed.</source>
+        <translation>Процесс с PID %1 защищён, недоступен или изменился.</translation>
+    </message>
+    <message>
+        <source>Replacement skips ambiguous matches.</source>
+        <translation>Неоднозначные совпадения будут пропущены при замене.</translation>
+    </message>
+    <message>
+        <source>Review the merges before selecting them. Workspaces, scenarios and shortcuts use the remaining ID. Update external --launch-id links that use the removed ID.</source>
+        <translation>Проверьте карточки перед объединением. Рабочие пространства, сценарии и сочетания клавиш будут использовать оставшийся ID. Обновите внешние ссылки --launch-id с ID удалённой карточки.</translation>
+    </message>
+    <message>
+        <source>Select the valid replacements to apply. Arguments, tags, favorites and history are preserved.</source>
+        <translation>Выберите подходящие замены. Аргументы, теги, избранное и история сохранятся.</translation>
+    </message>
+    <message>
+        <source>Several cards match. No unique profile was found, so replacement will be skipped.</source>
+        <translation>Подходят несколько карточек. Однозначно определить профиль не удалось, поэтому замена будет пропущена.</translation>
+    </message>
+    <message>
+        <source>The game can launch once Fora.Deck finds it in a local Steam library.</source>
+        <translation>Игру можно будет запустить, когда Fora.Deck найдёт её в локальной библиотеке Steam.</translation>
+    </message>
+    <message>
+        <source>The previous browser profile is unavailable for this target. Save again to use the configured arguments.</source>
+        <translation>Прежний профиль браузера недоступен для этой программы. Сохраните ещё раз, чтобы использовать заданные аргументы.</translation>
+    </message>
+    <message>
+        <source>The setting “%1” changed in another window. Save again to apply your edit.</source>
+        <translation>Настройка «%1» изменилась в другом окне. Чтобы применить свою правку, нажмите «Сохранить» ещё раз.</translation>
+    </message>
+    <message>
+        <source>There is no application removal to undo.</source>
+        <translation>Нет удалённых приложений для восстановления.</translation>
+    </message>
+    <message>
+        <source>This is a full profile backup. Use profile restore instead.</source>
+        <translation>Это полная резервная копия профиля. Используйте восстановление профиля.</translation>
+    </message>
+    <message>
+        <source>This measurement exceeds the history size limit. Choose a smaller folder.</source>
+        <translation>Замер превышает допустимый размер истории. Выберите папку поменьше.</translation>
+    </message>
+    <message>
+        <source>Visual comparison reached its limit. Some pictures were not compared.</source>
+        <translation>Достигнут предел визуального сравнения. Часть изображений осталась без сравнения.</translation>
+    </message>
+    <message>
+        <source>Confirm saved file</source>
+        <translation>Подтверждение сохранённого файла</translation>
+    </message>
+    <message>
+        <source>The original drive for this saved file is unknown. Use the file on the current drive and remember this drive while it can be identified?
+
+%1</source>
+        <translation>Исходный диск этого файла неизвестен. Использовать файл с текущего диска и запомнить привязку, пока диск можно опознать?
+
+%1</translation>
+    </message>
+    <message>
+        <source>This drive cannot be identified. Use this file just once?
+
+%1</source>
+        <translation>Не удаётся определить диск. Использовать файл только в этот раз?
+
+%1</translation>
+    </message>
+    <message>
+        <source>Use this file</source>
+        <translation>Использовать файл</translation>
     </message>
 </context>
 <context>
@@ -4325,10 +8479,6 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
 </context>
 <context>
     <name>BrowserSet</name>
-    <message>
-        <source>Restore captured window layout</source>
-        <translation>Восстановить сохранённое расположение окна</translation>
-    </message>
     <message>
         <source>Edit browser set</source>
         <translation>Изменить браузерный набор</translation>
@@ -4604,6 +8754,174 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
 <context>
     <name>Workspaces</name>
     <message>
+        <source>Choose an icon and color</source>
+        <translation>Выбрать значок и цвет</translation>
+    </message>
+    <message>
+        <source>On the left</source>
+        <translation>Слева</translation>
+    </message>
+    <message>
+        <source>On the right</source>
+        <translation>Справа</translation>
+    </message>
+    <message>
+        <source>In the center</source>
+        <translation>По центру</translation>
+    </message>
+    <message>
+        <source>Disconnected screen</source>
+        <translation>Экран отключён</translation>
+    </message>
+    <message>
+        <source>Main screen</source>
+        <translation>Основной экран</translation>
+    </message>
+    <message>
+        <source>Left screen</source>
+        <translation>Левый экран</translation>
+    </message>
+    <message>
+        <source>Right screen</source>
+        <translation>Правый экран</translation>
+    </message>
+    <message>
+        <source>Upper screen</source>
+        <translation>Верхний экран</translation>
+    </message>
+    <message>
+        <source>Lower screen</source>
+        <translation>Нижний экран</translation>
+    </message>
+    <message>
+        <source>Screen %1</source>
+        <translation>Экран %1</translation>
+    </message>
+    <message>
+        <source>Window preview</source>
+        <translation>Предпросмотр окна</translation>
+    </message>
+    <message>
+        <source>Always use the main screen</source>
+        <translation>Всегда на основном экране</translation>
+    </message>
+    <message>
+        <source>Saved position</source>
+        <translation>Как при сохранении</translation>
+    </message>
+    <message>
+        <source>Centered</source>
+        <translation>По центру</translation>
+    </message>
+    <message>
+        <source>Left half</source>
+        <translation>Левая половина</translation>
+    </message>
+    <message>
+        <source>Right half</source>
+        <translation>Правая половина</translation>
+    </message>
+    <message>
+        <source>Custom size and position</source>
+        <translation>Свой размер и положение</translation>
+    </message>
+    <message>
+        <source>Window position</source>
+        <translation>Расположение окна</translation>
+    </message>
+    <message>
+        <source>The window must fit on the screen.</source>
+        <translation>Окно должно помещаться на экране.</translation>
+    </message>
+    <message>
+        <source>The main screen will be used until this screen is reconnected.</source>
+        <translation>Пока экран отключён, окно откроется на основном.</translation>
+    </message>
+    <message>
+        <source>Move and maximize “%1” on %2?</source>
+        <translation>Перенести и развернуть окно «%1»? Выбран экран — %2.</translation>
+    </message>
+    <message>
+        <source>Move “%1” to its saved position on %2?</source>
+        <translation>Вернуть окно «%1» на сохранённое место? Выбран экран — %2.</translation>
+    </message>
+    <message>
+        <source>Check that this is the right window. Its tabs will stay as they are.</source>
+        <translation>Проверьте, что это нужное окно. Вкладки останутся как есть.</translation>
+    </message>
+    <message>
+        <source>New window found. Review it before moving it if the tabs cannot be verified.</source>
+        <translation>Найдено новое окно. Если вкладки не подтвердятся, проверьте окно перед переносом.</translation>
+    </message>
+    <message>
+        <source>Window selected manually.</source>
+        <translation>Окно выбрано вручную.</translation>
+    </message>
+    <message>
+        <source>Review window placement…</source>
+        <translation>Проверить и перенести окно…</translation>
+    </message>
+    <message>
+        <source>Checking the selected window…</source>
+        <translation>Проверка выбранного окна…</translation>
+    </message>
+    <message>
+        <source>Review window placement</source>
+        <translation>Проверка расположения окна</translation>
+    </message>
+    <message>
+        <source>Move window</source>
+        <translation>Перенести окно</translation>
+    </message>
+    <message>
+        <source>Keep the recorded client selected. To replace it, remove the check in the editor first.</source>
+        <translation>Оставьте записанный клиент выбранным. Для его замены сначала удалите проверку в редакторе.</translation>
+    </message>
+    <message>
+        <source>The workspace or launch options changed. Review them again.</source>
+        <translation>Рабочее пространство или параметры запуска изменились. Проверьте их ещё раз.</translation>
+    </message>
+    <message>
+        <source>Skipped during preflight.</source>
+        <translation>Пропущено при предварительной проверке.</translation>
+    </message>
+    <message>
+        <source>The chosen window changed. Review it again.</source>
+        <translation>Выбранное окно изменилось. Проверьте его ещё раз.</translation>
+    </message>
+    <message>
+        <source>Last verified %1 of %2 addresses. Check the browser before reopening.</source>
+        <translation>При последней проверке подтверждено адресов — %1 из %2. Перед повторным открытием проверьте браузер.</translation>
+    </message>
+    <message>
+        <source>Could not verify tabs. Check the browser before reopening.</source>
+        <translation>Проверить вкладки не удалось. Перед повторным открытием проверьте браузер.</translation>
+    </message>
+    <message>
+        <source>Verification cancelled. Open windows stay open.</source>
+        <translation>Проверка отменена. Открытые окна сохранены.</translation>
+    </message>
+    <message>
+        <source>Choose a different tab snapshot for each window.</source>
+        <translation>Выберите отдельный снимок вкладок для каждого окна.</translation>
+    </message>
+    <message>
+        <source>Retry resource</source>
+        <translation>Повторить шаг</translation>
+    </message>
+    <message>
+        <source>Verify tabs again</source>
+        <translation>Проверить вкладки ещё раз</translation>
+    </message>
+    <message>
+        <source>Addresses verified. Checking window placement…</source>
+        <translation>Адреса подтверждены. Проверяем расположение окна…</translation>
+    </message>
+    <message>
+        <source>Placement pending</source>
+        <translation>Ожидание размещения</translation>
+    </message>
+    <message>
         <source>%1 (window %2)</source>
         <translation>%1 (окно %2)</translation>
     </message>
@@ -4612,8 +8930,12 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Выберите окна и вкладки</translation>
     </message>
     <message>
-        <source>Check one window per application and the browser tabs you want to reopen.</source>
-        <translation>Отметьте по одному окну на приложение и вкладки, которые хотите открыть снова.</translation>
+        <source>Choose the windows and tabs to reopen.</source>
+        <translation>Выберите окна и вкладки для повторного открытия.</translation>
+    </message>
+    <message>
+        <source>Without tabs</source>
+        <translation>Без вкладок</translation>
     </message>
     <message>
         <source>Window or tab</source>
@@ -4720,8 +9042,8 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Поиск · @ для рабочих пространств</translation>
     </message>
     <message>
-        <source>Create a workspace in Fora.Deck first.</source>
-        <translation>Сначала создайте рабочее пространство в Fora.Deck.</translation>
+        <source>Choose applications, files or links</source>
+        <translation>Выберите приложения, файлы или ссылки</translation>
     </message>
     <message>
         <source>No workspaces match your search.</source>
@@ -4752,12 +9074,12 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Запрос принят. Проверяем нужные вкладки…</translation>
     </message>
     <message>
-        <source>Tabs: %1/%1</source>
-        <translation>Вкладки: %1/%1</translation>
+        <source>Addresses: %1/%2</source>
+        <translation>Адреса: %1/%2</translation>
     </message>
     <message>
-        <source>All requested tabs opened in one new window.</source>
-        <translation>Все запрошенные вкладки открылись в одном новом окне.</translation>
+        <source>All requested addresses were verified in one new window.</source>
+        <translation>Все запрошенные адреса подтверждены в одном новом окне.</translation>
     </message>
     <message>
         <source>Could not identify the browser window for positioning.</source>
@@ -5092,24 +9414,8 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Существующее окно подходит нескольким конфигурациям запуска. Отключите повторное использование окон, чтобы запросить новый запуск.</translation>
     </message>
     <message>
-        <source>Several windows match. This resource will be skipped while the match is ambiguous.</source>
-        <translation>Найдено несколько подходящих окон. Ресурс будет пропущен, пока совпадение неоднозначно.</translation>
-    </message>
-    <message>
-        <source>Existing windows cannot be reused with these launch options. A fresh launch will be requested.</source>
-        <translation>С этими параметрами нельзя использовать существующие окна. Будет запрошен новый запуск.</translation>
-    </message>
-    <message>
         <source>Window placement is unavailable.</source>
         <translation>Размещение окон недоступно.</translation>
-    </message>
-    <message>
-        <source>Window identity cannot be verified for this launch configuration.</source>
-        <translation>Для этой конфигурации запуска не удалось подтвердить принадлежность окна.</translation>
-    </message>
-    <message>
-        <source>Saved monitor unavailable. The primary monitor will be used if available.</source>
-        <translation>Сохранённый монитор недоступен. При наличии будет выбран основной монитор.</translation>
     </message>
     <message>
         <source>The system accepted the request. Opening remains unconfirmed.</source>
@@ -5181,7 +9487,7 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
     </message>
     <message>
         <source>Pending</source>
-        <translation>Ожидает</translation>
+        <translation>В очереди</translation>
     </message>
     <message>
         <source>Disabled</source>
@@ -5312,16 +9618,8 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Восстановить положение окна</translation>
     </message>
     <message>
-        <source>Primary monitor</source>
-        <translation>Основной монитор</translation>
-    </message>
-    <message>
         <source>Maximized</source>
         <translation>Развёрнуто</translation>
-    </message>
-    <message>
-        <source>Unavailable monitor · %1</source>
-        <translation>Монитор недоступен · %1</translation>
     </message>
     <message>
         <source>&amp;Monitor</source>
@@ -5424,28 +9722,20 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Перейти к редактированию</translation>
     </message>
     <message>
-        <source>Select only one window for each application.</source>
-        <translation>Выберите по одному окну для каждого приложения.</translation>
+        <source>Additional windows request a new instance. Review launch options for each project.</source>
+        <translation>Для дополнительных окон запрашивается новый экземпляр. Проверьте параметры запуска каждого проекта.</translation>
     </message>
     <message>
         <source>Select up to %1 windows.</source>
         <translation>Выберите не более %1 окон.</translation>
     </message>
     <message>
-        <source>Workspace preflight</source>
-        <translation>Проверка пространства</translation>
+        <source>The browser may use an existing window.</source>
+        <translation>Браузер может использовать уже открытое окно.</translation>
     </message>
     <message>
-        <source>Review these warnings before opening resources.</source>
-        <translation>Проверьте предупреждения перед открытием ресурсов.</translation>
-    </message>
-    <message>
-        <source>Warnings</source>
-        <translation>Предупреждения</translation>
-    </message>
-    <message>
-        <source>Preflight warnings</source>
-        <translation>Предупреждения предварительной проверки</translation>
+        <source>New browser window found. Review it before moving it.</source>
+        <translation>Найдено новое окно браузера. Проверьте его перед перемещением.</translation>
     </message>
     <message>
         <source>Run workspace</source>
@@ -5500,12 +9790,36 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Последний запуск среди всех пространств</translation>
     </message>
     <message>
-        <source>Workspace steps processed</source>
-        <translation>Обработанные шаги запуска</translation>
+        <source>Resources launched</source>
+        <translation>Запущенные ресурсы</translation>
     </message>
     <message>
-        <source>%1 / %2 steps processed</source>
-        <translation>Обработано шагов: %1 из %2</translation>
+        <source>%1 of %2 launched</source>
+        <translation>Запущено %1 из %2</translation>
+    </message>
+    <message>
+        <source>All resources are disabled</source>
+        <translation>Все ресурсы отключены</translation>
+    </message>
+    <message>
+        <source>Launched</source>
+        <translation>Запущено</translation>
+    </message>
+    <message>
+        <source>Waiting</source>
+        <translation>В ожидании</translation>
+    </message>
+    <message>
+        <source>Queued</source>
+        <translation>В очереди</translation>
+    </message>
+    <message>
+        <source>Launch failed</source>
+        <translation>Не удалось запустить</translation>
+    </message>
+    <message>
+        <source>Not verified</source>
+        <translation>Не подтверждено</translation>
     </message>
     <message>
         <source>Details</source>
@@ -5575,6 +9889,14 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <source>Saved window placements (%1)</source>
         <translation>Сохранённые положения окон (%1)</translation>
     </message>
+    <message>
+        <source>The workspace was renamed from “%1” to “%2”.</source>
+        <translation>Рабочее пространство «%1» переименовано в «%2».</translation>
+    </message>
+    <message>
+        <source>Use the new name to save your changes to the resources.</source>
+        <translation>Чтобы сохранить изменения ресурсов, используйте новое имя.</translation>
+    </message>
 </context>
   <context>
     <name>PluginRunner</name>
@@ -5603,4 +9925,1483 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Не удалось изолировать JavaScript-плагин. Проверьте, может ли Bubblewrap создавать пространства имён пользователей.</translation>
     </message>
   </context>
+<context>
+    <name>AttachmentExportDialog</name>
+    <message>
+        <source>Create a ZIP instead of a folder</source>
+        <translation>Создать ZIP вместо папки</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>Обзор…</translation>
+    </message>
+    <message>
+        <source>Review copies</source>
+        <translation>Проверить список</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Checking files and destination…</source>
+        <translation>Проверяем файлы и место назначения…</translation>
+    </message>
+    <message>
+        <source>%1 files · %2
+%3</source>
+        <translation>Файлов · %1 · %2
+%3</translation>
+    </message>
+    <message>
+        <source>Create ZIP</source>
+        <translation>Создать ZIP</translation>
+    </message>
+    <message>
+        <source>Create folder</source>
+        <translation>Создать папку</translation>
+    </message>
+    <message>
+        <source>Copying and verifying…</source>
+        <translation>Копируем и проверяем…</translation>
+    </message>
+    <message>
+        <source>Verified copies · %1
+%2</source>
+        <translation>Копий проверено · %1
+%2</translation>
+    </message>
+    <message>
+        <source>Copy ready · %1</source>
+        <translation>Копия готова · %1</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>Stopping after the current file…</source>
+        <translation>Остановка после текущего файла…</translation>
+    </message>
+    <message>
+        <source>Create a copy to share</source>
+        <translation>Создать копию для передачи</translation>
+    </message>
+    <message>
+        <source>Check the output names before copying. Files with the same name get a number. Existing items will stay in place.</source>
+        <translation>Проверьте имена перед копированием. К одинаковым именам добавятся номера. Существующие файлы останутся на месте.</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>Папка назначения</translation>
+    </message>
+    <message>
+        <source>Attachments %1</source>
+        <translation>Вложения %1</translation>
+    </message>
+    <message>
+        <source>New name</source>
+        <translation>Новое имя</translation>
+    </message>
+    <message>
+        <source>ZIP is available for sets up to %1.</source>
+        <translation>ZIP доступен для комплектов до %1.</translation>
+    </message>
+    <message>
+        <source>File names</source>
+        <translation>Имена файлов</translation>
+    </message>
+    <message>
+        <source>Original</source>
+        <translation>Оригинал</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Копировать</translation>
+    </message>
+</context>
+<context>
+    <name>CollectionEditor</name>
+    <message>
+        <source>Photo album</source>
+        <translation>Фотоальбом</translation>
+    </message>
+    <message>
+        <source>Favorites only</source>
+        <translation>Только избранное</translation>
+    </message>
+    <message>
+        <source>Pause this rule</source>
+        <translation>Приостановить правило</translation>
+    </message>
+    <message>
+        <source>Include again</source>
+        <translation>Вернуть в подборку</translation>
+    </message>
+    <message>
+        <source>Search uses the installed visual model where available.</source>
+        <translation>Поиск использует установленную визуальную модель, когда она доступна.</translation>
+    </message>
+    <message>
+        <source>Using names, tags and indexed text. No visual model is required.</source>
+        <translation>Поиск по именам, тегам и доступному тексту. Визуальная модель не нужна.</translation>
+    </message>
+    <message>
+        <source>Checking the current index…</source>
+        <translation>Проверяем текущий индекс…</translation>
+    </message>
+    <message>
+        <source>Choose a subfolder</source>
+        <translation>Выбрать вложенную папку</translation>
+    </message>
+    <message>
+        <source>Choose a folder inside an existing search location.</source>
+        <translation>Выберите папку в уже подключённой области поиска.</translation>
+    </message>
+    <message>
+        <source>Check the formats and exclusions. Use extensions such as PDF or DOCX.</source>
+        <translation>Проверьте форматы и исключения. Укажите расширения, например PDF или DOCX.</translation>
+    </message>
+    <message>
+        <source>Use a search phrase or tags. Choose the folder in the location list.</source>
+        <translation>Введите запрос или теги. Папку выберите в списке областей поиска.</translation>
+    </message>
+    <message>
+        <source>Connect a search folder to see a preview.</source>
+        <translation>Подключите папку для предварительного просмотра.</translation>
+    </message>
+    <message>
+        <source>First %1 matches. Uncheck a file to exclude it.</source>
+        <translation>Первые %1 совпадений. Снимите отметку, чтобы исключить файл.</translation>
+    </message>
+    <message>
+        <source>%1 matches. Uncheck a file to exclude it.</source>
+        <translation>Совпадений · %1. Снимите отметку, чтобы исключить файл.</translation>
+    </message>
+    <message>
+        <source>Enter a name for this smart folder.</source>
+        <translation>Укажите название умной папки.</translation>
+    </message>
+    <message>
+        <source>Edit smart folder</source>
+        <translation>Изменить умную папку</translation>
+    </message>
+    <message>
+        <source>Save smart folder</source>
+        <translation>Сохранить умную папку</translation>
+    </message>
+    <message>
+        <source>This is a live search. Originals stay in place and may appear in several folders.</source>
+        <translation>Результаты обновляются автоматически. Один файл может входить в несколько папок и останется на своём месте.</translation>
+    </message>
+    <message>
+        <source>Smart folder name</source>
+        <translation>Название умной папки</translation>
+    </message>
+    <message>
+        <source>Folder name, e.g. Order 452</source>
+        <translation>Например, Заказ 452</translation>
+    </message>
+    <message>
+        <source>Search phrase, date and tags</source>
+        <translation>Запрос, дата и теги</translation>
+    </message>
+    <message>
+        <source>Search files by</source>
+        <translation>Способ поиска файлов</translation>
+    </message>
+    <message>
+        <source>Try invoice #work, PDF yesterday or an exact phrase in quotes.</source>
+        <translation>Например, счёт #работа, PDF вчера или точная фраза в кавычках.</translation>
+    </message>
+    <message>
+        <source>Search location</source>
+        <translation>Где искать</translation>
+    </message>
+    <message>
+        <source>All connected folders</source>
+        <translation>Все подключённые папки</translation>
+    </message>
+    <message>
+        <source>Subfolder…</source>
+        <translation>Вложенная папка…</translation>
+    </message>
+    <message>
+        <source>PDF, DOCX</source>
+        <translation>PDF, DOCX</translation>
+    </message>
+    <message>
+        <source>File extensions</source>
+        <translation>Расширения файлов</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>Просмотр</translation>
+    </message>
+    <message>
+        <source>Include</source>
+        <translation>Включить</translation>
+    </message>
+    <message>
+        <source>Match or path</source>
+        <translation>Совпадение или путь</translation>
+    </message>
+    <message>
+        <source>Excluded files</source>
+        <translation>Исключённые файлы</translation>
+    </message>
+    <message>
+        <source>Choose Everywhere to search names, tags and indexed text without a visual model.</source>
+        <translation>Выберите «Везде», чтобы искать по именам, тегам и доступному тексту без визуальной модели.</translation>
+    </message>
+</context>
+<context>
+    <name>DocumentChecklist</name>
+    <message>
+        <source>Check list</source>
+        <translation>Проверить список</translation>
+    </message>
+    <message>
+        <source>Attachments</source>
+        <translation>Вложения</translation>
+    </message>
+    <message>
+        <source>Add selected file</source>
+        <translation>Добавить выбранный файл</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>Просмотр</translation>
+    </message>
+    <message>
+        <source>Related documents</source>
+        <translation>Связанные документы</translation>
+    </message>
+    <message>
+        <source>Names</source>
+        <translation>Имена файлов</translation>
+    </message>
+    <message>
+        <source>Document text</source>
+        <translation>Текст документов</translation>
+    </message>
+    <message>
+        <source>Text in images</source>
+        <translation>Текст на изображениях</translation>
+    </message>
+    <message>
+        <source>Checked sources · %1 · Folders · %2</source>
+        <translation>Проверенные источники · %1 · Папки · %2</translation>
+    </message>
+    <message>
+        <source> · Coverage is incomplete.</source>
+        <translation> · Область проверена частично.</translation>
+    </message>
+    <message>
+        <source>Select a file below the request. Check the edition and the recipient before attaching.</source>
+        <translation>Выберите файл под запросом. Перед добавлением проверьте редакцию и получателя.</translation>
+    </message>
+    <message>
+        <source>Found</source>
+        <translation>Найдено</translation>
+    </message>
+    <message>
+        <source>Options available</source>
+        <translation>Есть варианты</translation>
+    </message>
+    <message>
+        <source>Not found in the checked locations</source>
+        <translation>Не найдено в проверенной области</translation>
+    </message>
+    <message>
+        <source>Name match</source>
+        <translation>Совпадение по имени</translation>
+    </message>
+    <message>
+        <source>Check again</source>
+        <translation>Проверить снова</translation>
+    </message>
+    <message>
+        <source>Found · %1    Review · %2    Missing · %3</source>
+        <translation>Найдено · %1    Варианты · %2    Не найдено · %3</translation>
+    </message>
+    <message>
+        <source> · Some sources or results could not be checked.</source>
+        <translation> · Часть источников или результатов проверить не удалось.</translation>
+    </message>
+    <message>
+        <source>Checking %1 of %2</source>
+        <translation>Проверяем %1 из %2</translation>
+    </message>
+    <message>
+        <source>Enter between 1 and %1 requests, one per line.</source>
+        <translation>Введите от 1 до %1 запросов, каждый с новой строки.</translation>
+    </message>
+    <message>
+        <source>Check line %1. Use a short file name, document type or reference.</source>
+        <translation>Проверьте строку %1. Укажите короткое имя файла, тип или номер документа.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Check a document list</source>
+        <translation>Проверить комплект документов</translation>
+    </message>
+    <message>
+        <source>Invoice 452
+Contract 831
+approved terms.pdf</source>
+        <translation>Счёт 452
+Договор 831
+Согласованные условия.pdf</translation>
+    </message>
+    <message>
+        <source>Requested documents</source>
+        <translation>Запрошенные документы</translation>
+    </message>
+    <message>
+        <source>Request and file</source>
+        <translation>Запрос и файл</translation>
+    </message>
+    <message>
+        <source>Status and evidence</source>
+        <translation>Статус и основание</translation>
+    </message>
+    <message>
+        <source>Matching documents</source>
+        <translation>Подходящие документы</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>This file changed or is unavailable. Check the list again.</source>
+        <translation>Файл изменился или недоступен. Проверьте список ещё раз.</translation>
+    </message>
+    <message>
+        <source>Added to attachments · %1</source>
+        <translation>Добавлено во вложения · %1</translation>
+    </message>
+    <message>
+        <source>The index changed. Check the list again.</source>
+        <translation>Индекс изменился. Проверьте список ещё раз.</translation>
+    </message>
+    <message>
+        <source>Order 452: contract, invoice and certificate</source>
+        <translation>По заказу 452 нужны договор, счёт и акт</translation>
+    </message>
+    <message>
+        <source>Paste one file name, document type or reference per line. A type alone gives candidates to review. Only the local index is searched.</source>
+        <translation>Вставьте по одному имени файла, типу документа или номеру в строке. По одному типу программа предлагает варианты для проверки. Поиск идёт только по локальному индексу.</translation>
+    </message>
+</context>
+<context>
+    <name>DocumentReviewDialog</name>
+    <message>
+        <source>Refresh</source>
+        <translation>Обновить</translation>
+    </message>
+    <message>
+        <source>Check archive copies…</source>
+        <translation>Сверить с архивом…</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>Просмотр</translation>
+    </message>
+    <message>
+        <source>Related documents</source>
+        <translation>Связанные документы</translation>
+    </message>
+    <message>
+        <source>Add to attachments</source>
+        <translation>Добавить во вложения</translation>
+    </message>
+    <message>
+        <source>Set year</source>
+        <translation>Указать год</translation>
+    </message>
+    <message>
+        <source>Use detected year</source>
+        <translation>Вернуть найденный год</translation>
+    </message>
+    <message>
+        <source>Draft</source>
+        <translation>Черновик</translation>
+    </message>
+    <message>
+        <source>Revised</source>
+        <translation>Исправленная</translation>
+    </message>
+    <message>
+        <source>Final</source>
+        <translation>Итоговая</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>Подписанная</translation>
+    </message>
+    <message>
+        <source>Unclear</source>
+        <translation>Неясно</translation>
+    </message>
+    <message>
+        <source>Contract</source>
+        <translation>Договор</translation>
+    </message>
+    <message>
+        <source>Invoice</source>
+        <translation>Счёт</translation>
+    </message>
+    <message>
+        <source>Certificate</source>
+        <translation>Акт</translation>
+    </message>
+    <message>
+        <source>Order</source>
+        <translation>Заказ</translation>
+    </message>
+    <message>
+        <source>Report</source>
+        <translation>Отчёт</translation>
+    </message>
+    <message>
+        <source>Other</source>
+        <translation>Другое</translation>
+    </message>
+    <message>
+        <source>Same reference and party</source>
+        <translation>Совпадают номер и контрагент</translation>
+    </message>
+    <message>
+        <source>Another edition</source>
+        <translation>Другая редакция</translation>
+    </message>
+    <message>
+        <source>Not checked</source>
+        <translation>Не проверено</translation>
+    </message>
+    <message>
+        <source>No exact copy found</source>
+        <translation>Точная копия не найдена</translation>
+    </message>
+    <message>
+        <source>Exact · same volume</source>
+        <translation>Точная копия · тот же том</translation>
+    </message>
+    <message>
+        <source>Exact · same drive</source>
+        <translation>Точная копия · тот же диск</translation>
+    </message>
+    <message>
+        <source>Exact · separate drive</source>
+        <translation>Точная копия · другой диск</translation>
+    </message>
+    <message>
+        <source>Exact · drive unknown</source>
+        <translation>Точная копия · диск неизвестен</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Modified %1</source>
+        <translation>Изменено %1</translation>
+    </message>
+    <message>
+        <source>Opened via Fora.Deck %1</source>
+        <translation>Открыто через Fora.Deck %1</translation>
+    </message>
+    <message>
+        <source>No known opening</source>
+        <translation>Нет данных об открытии</translation>
+    </message>
+    <message>
+        <source>Favorite</source>
+        <translation>В избранном</translation>
+    </message>
+    <message>
+        <source>Used in %1</source>
+        <translation>Используется в %1</translation>
+    </message>
+    <message>
+        <source>Name only</source>
+        <translation>Только имя</translation>
+    </message>
+    <message>
+        <source>Protected folder</source>
+        <translation>Защищённая папка</translation>
+    </message>
+    <message>
+        <source>Checked %1</source>
+        <translation>Проверено %1</translation>
+    </message>
+    <message>
+        <source>Copy · %1</source>
+        <translation>Копия · %1</translation>
+    </message>
+    <message>
+        <source>Reference %1 · %2
+%3</source>
+        <translation>Номер %1 · %2
+%3</translation>
+    </message>
+    <message>
+        <source>Party not identified</source>
+        <translation>Контрагент не определён</translation>
+    </message>
+    <message>
+        <source>Check the edition and signature in the original.</source>
+        <translation>Проверьте редакцию и подпись в оригинале.</translation>
+    </message>
+    <message>
+        <source>No reliable reporting period was found.</source>
+        <translation>Не удалось надёжно определить отчётный период.</translation>
+    </message>
+    <message>
+        <source>Conflicting periods · %1</source>
+        <translation>Периоды расходятся · %1</translation>
+    </message>
+    <message>
+        <source>File name · %1</source>
+        <translation>Имя файла · %1</translation>
+    </message>
+    <message>
+        <source>Text · %1</source>
+        <translation>Текст · %1</translation>
+    </message>
+    <message>
+        <source>Your correction · %1
+%2</source>
+        <translation>Ваше исправление · %1
+%2</translation>
+    </message>
+    <message>
+        <source>Review this extra draft in Downloads. A byte-for-byte copy was checked on another drive. Use My files → Drives to review cleanup.</source>
+        <translation>Проверьте лишний черновик в «Загрузках». На другом диске подтверждена побайтовая копия. Для проверки перед очисткой откройте «Мои файлы → Диски».</translation>
+    </message>
+    <message>
+        <source>Check retention requirements. Consider archiving this file.</source>
+        <translation>Уточните срок хранения. Возможно, файл стоит добавить в архив.</translation>
+    </message>
+    <message>
+        <source>Check the archive before deciding what to keep.</source>
+        <translation>Сверьте файл с архивом, прежде чем решать, что оставить.</translation>
+    </message>
+    <message>
+        <source>Keep the original. A matching copy does not establish a retention period.</source>
+        <translation>Сохраните оригинал. Наличие копии не определяет срок хранения документа.</translation>
+    </message>
+    <message>
+        <source>No matches in the checked locations.</source>
+        <translation>В проверенной области совпадений нет.</translation>
+    </message>
+    <message>
+        <source>Documents · %1</source>
+        <translation>Документов · %1</translation>
+    </message>
+    <message>
+        <source> · Partial results. Check the index or narrow the search.</source>
+        <translation> · Проверена только часть. Проверьте индекс или сузьте поиск.</translation>
+    </message>
+    <message>
+        <source>Check again to see current results.</source>
+        <translation>Проверьте ещё раз, чтобы увидеть актуальные данные.</translation>
+    </message>
+    <message>
+        <source>No document number found. Use an indexed document with a reference in the heading or file name.</source>
+        <translation>Номер документа не найден. Выберите проиндексированный документ с номером в заголовке или имени.</translation>
+    </message>
+    <message>
+        <source>Selected · %1
+References · %2   %3</source>
+        <translation>Выбрано · %1
+Номера · %2   %3</translation>
+    </message>
+    <message>
+        <source>Reviewing indexed documents…</source>
+        <translation>Проверяем проиндексированные документы…</translation>
+    </message>
+    <message>
+        <source>This file changed or is unavailable. Check again.</source>
+        <translation>Файл изменился или недоступен. Проверьте ещё раз.</translation>
+    </message>
+    <message>
+        <source>Could not save your correction.</source>
+        <translation>Не удалось сохранить исправление.</translation>
+    </message>
+    <message>
+        <source>Checking the selected archive…</source>
+        <translation>Проверяем выбранный архив…</translation>
+    </message>
+    <message>
+        <source>Check archive copies</source>
+        <translation>Сверить с архивом</translation>
+    </message>
+    <message>
+        <source>Read the listed reports and files of matching sizes in the folder with copies to verify exact copies. Nothing will be written or removed.
+%1</source>
+        <translation>Для сверки Fora.Deck прочитает перечисленные отчёты и файлы такого же размера в папке с копиями. Файлы останутся без изменений.
+%1</translation>
+    </message>
+    <message>
+        <source>Reports to check</source>
+        <translation>Отчёты для проверки</translation>
+    </message>
+    <message>
+        <source>Compare files</source>
+        <translation>Сравнить файлы</translation>
+    </message>
+    <message>
+        <source>A source or copy changed or disconnected. Verify again.</source>
+        <translation>Исходник или копия изменились либо стали недоступны. Повторите проверку.</translation>
+    </message>
+    <message>
+        <source>Review reports</source>
+        <translation>Ревизия отчётов</translation>
+    </message>
+    <message>
+        <source>Look for the same document reference, type and party in indexed files.</source>
+        <translation>Поиск по номеру, типу документа и контрагенту среди проиндексированных файлов.</translation>
+    </message>
+    <message>
+        <source>Periods come from headings and file names. A comparison year or modification date does not establish a reporting period.</source>
+        <translation>Период определяется по заголовкам и именам файлов. Год для сравнения и дата изменения не определяют отчётный период.</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>Файл</translation>
+    </message>
+    <message>
+        <source>Type</source>
+        <translation>Тип</translation>
+    </message>
+    <message>
+        <source>Year</source>
+        <translation>Год</translation>
+    </message>
+    <message>
+        <source>Edition</source>
+        <translation>Редакция</translation>
+    </message>
+    <message>
+        <source>Link</source>
+        <translation>Связь</translation>
+    </message>
+    <message>
+        <source>Archive</source>
+        <translation>Архив</translation>
+    </message>
+    <message>
+        <source>Reporting year</source>
+        <translation>Отчётный год</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>Added to attachments · %1</source>
+        <translation>Добавлено во вложения · %1</translation>
+    </message>
+    <message>
+        <source>Check the details</source>
+        <translation>Проверьте реквизиты</translation>
+    </message>
+    <message>
+        <source>The party is missing or the document details differ. Verify the originals.</source>
+        <translation>Контрагент не указан или реквизиты различаются. Сверьте оригиналы.</translation>
+    </message>
+    <message>
+        <source>Backup and restore</source>
+        <translation>Копии и восстановление</translation>
+    </message>
+    <message>
+        <source>Choose a folder with copies in Backup and restore → Folder protection.</source>
+        <translation>Выберите папку с копиями в разделе «Копии и восстановление» → «Защита папок».</translation>
+    </message>
+    <message>
+        <source>Archive check incomplete. Keep the original until the entire archive can be checked.</source>
+        <translation>Проверка архива не завершена. Сохраните оригинал, пока не удастся проверить весь архив.</translation>
+    </message>
+</context>
+<context>
+    <name>OrganizerView</name>
+    <message>
+        <source>Review reports</source>
+        <translation>Ревизия отчётов</translation>
+    </message>
+    <message>
+        <source>Check a list</source>
+        <translation>Проверить список</translation>
+    </message>
+    <message>
+        <source>Connect a folder</source>
+        <translation>Подключить папку</translation>
+    </message>
+    <message>
+        <source>New smart folder</source>
+        <translation>Новая умная папка</translation>
+    </message>
+    <message>
+        <source>Photo album</source>
+        <translation>Фотоальбом</translation>
+    </message>
+    <message>
+        <source>Sort downloads</source>
+        <translation>Разобрать загрузки</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Открыть</translation>
+    </message>
+    <message>
+        <source>Edit</source>
+        <translation>Изменить</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Убрать</translation>
+    </message>
+    <message>
+        <source>Save a search such as “Order 452” to find new matches here.</source>
+        <translation>Сохраните запрос, например «Заказ 452». Новые совпадения появятся здесь.</translation>
+    </message>
+    <message>
+        <source>Attachments · %1</source>
+        <translation>Вложения · %1</translation>
+    </message>
+    <message>
+        <source>Pause</source>
+        <translation>Приостановить</translation>
+    </message>
+    <message>
+        <source>Resume</source>
+        <translation>Возобновить</translation>
+    </message>
+    <message>
+        <source>All connected folders</source>
+        <translation>Все подключённые папки</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>Приостановлено</translation>
+    </message>
+    <message>
+        <source>Search off</source>
+        <translation>Поиск выключен</translation>
+    </message>
+    <message>
+        <source>Album</source>
+        <translation>Альбом</translation>
+    </message>
+    <message>
+        <source>Live</source>
+        <translation>Активна</translation>
+    </message>
+    <message>
+        <source>Organizer</source>
+        <translation>Органайзер</translation>
+    </message>
+    <message>
+        <source>Collect files from several searches or check what is missing before sending.</source>
+        <translation>Соберите файлы из нескольких поисков или проверьте, чего не хватает перед отправкой.</translation>
+    </message>
+    <message>
+        <source>Smart folders</source>
+        <translation>Умные папки</translation>
+    </message>
+    <message>
+        <source>These searches update automatically. Your files stay where they are.</source>
+        <translation>Результаты обновляются автоматически. Файлы остаются на своих местах.</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Название</translation>
+    </message>
+    <message>
+        <source>Rule</source>
+        <translation>Правило</translation>
+    </message>
+    <message>
+        <source>Status</source>
+        <translation>Статус</translation>
+    </message>
+    <message>
+        <source>Downloaded documents</source>
+        <translation>Загруженные документы</translation>
+    </message>
+    <message>
+        <source>Remove smart folder</source>
+        <translation>Убрать умную папку</translation>
+    </message>
+    <message>
+        <source>Remove “%1”? The files will stay in place.</source>
+        <translation>Убрать папку «%1»? Файлы останутся на своих местах.</translation>
+    </message>
+    <message>
+        <source>Attachments and reports</source>
+        <translation>Вложения и отчёты</translation>
+    </message>
+</context>
+<context>
+    <name>Overview</name>
+    <message>
+        <source>%1 · %2 free of %3</source>
+        <translation>%1 · свободно %2 из %3</translation>
+    </message>
+    <message>
+        <source>Measured %1 · %2 · %3</source>
+        <translation>Замер %1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>+%1 · %2</source>
+        <translation>+%1 · %2</translation>
+    </message>
+    <message>
+        <source>Skipped during measurement · %1</source>
+        <translation>Пропущено при замере · %1</translation>
+    </message>
+    <message>
+        <source>No comparison yet</source>
+        <translation>Сверка ещё не проводилась</translation>
+    </message>
+    <message>
+        <source>Not checked · source or archive unavailable</source>
+        <translation>Не проверено · исходная папка или архив недоступны</translation>
+    </message>
+    <message>
+        <source>Last check %1</source>
+        <translation>Последняя проверка %1</translation>
+    </message>
+    <message>
+        <source>Exact copies %1 · Single files %2 · Changed %3 · Unchecked %4</source>
+        <translation>Точных копий · %1   Единственных экземпляров · %2   Изменено · %3   Не проверено · %4</translation>
+    </message>
+    <message>
+        <source>Partial check</source>
+        <translation>Неполная проверка</translation>
+    </message>
+    <message>
+        <source>Same drive</source>
+        <translation>Тот же диск</translation>
+    </message>
+    <message>
+        <source>Drive independence unknown</source>
+        <translation>Независимость дисков не подтверждена</translation>
+    </message>
+    <message>
+        <source>Overview</source>
+        <translation>Обзор</translation>
+    </message>
+    <message>
+        <source>Recent files</source>
+        <translation>Недавние файлы</translation>
+    </message>
+    <message>
+        <source>Organizer</source>
+        <translation>Органайзер</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Имя файла</translation>
+    </message>
+    <message>
+        <source>Folder</source>
+        <translation>Папка</translation>
+    </message>
+    <message>
+        <source>Last activity</source>
+        <translation>Последняя активность</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>Просмотр</translation>
+    </message>
+    <message>
+        <source>Add to attachments</source>
+        <translation>Добавить во вложения</translation>
+    </message>
+    <message>
+        <source>Disk space</source>
+        <translation>Место на дисках</translation>
+    </message>
+    <message>
+        <source>Storage</source>
+        <translation>Хранилище</translation>
+    </message>
+    <message>
+        <source>Important folders</source>
+        <translation>Важные папки</translation>
+    </message>
+    <message>
+        <source>Backup and restore</source>
+        <translation>Копии и восстановление</translation>
+    </message>
+</context>
+<context>
+    <name>StorageCleanupDialog</name>
+    <message>
+        <source>Download</source>
+        <translation>Загрузка</translation>
+    </message>
+    <message>
+        <source>Installer</source>
+        <translation>Установщик</translation>
+    </message>
+    <message>
+        <source>Large file</source>
+        <translation>Крупный файл</translation>
+    </message>
+    <message>
+        <source>Unchanged for %1 days</source>
+        <translation>Без изменений от %1 дней</translation>
+    </message>
+    <message>
+        <source>Verified copy on another drive</source>
+        <translation>Проверенная копия на другом накопителе</translation>
+    </message>
+    <message>
+        <source>Review retention · copy required</source>
+        <translation>Проверьте срок хранения · нужна копия</translation>
+    </message>
+    <message>
+        <source>%1 on disk (%2 bytes) · %3</source>
+        <translation>На диске %1 (%2 байт) · %3</translation>
+    </message>
+    <message>
+        <source>Modified %1 · Last opened via Fora.Deck %2</source>
+        <translation>Изменён %1 · Последнее открытие через Fora.Deck %2</translation>
+    </message>
+    <message>
+        <source>Verified copy in %1</source>
+        <translation>Проверенная копия в %1</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>Файл</translation>
+    </message>
+    <message>
+        <source>On disk</source>
+        <translation>На диске</translation>
+    </message>
+    <message>
+        <source>Reason for review</source>
+        <translation>Причина проверки</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>Изменён</translation>
+    </message>
+    <message>
+        <source>Last opened via Fora.Deck</source>
+        <translation>Последнее открытие через Fora.Deck</translation>
+    </message>
+    <message>
+        <source>Path</source>
+        <translation>Путь</translation>
+    </message>
+    <message>
+        <source>Check archived copy…</source>
+        <translation>Проверить архивную копию…</translation>
+    </message>
+    <message>
+        <source>Review selected files</source>
+        <translation>Проверить выбранные файлы</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>The folder or drive is unavailable. Measure it again.</source>
+        <translation>Папка или накопитель недоступны. Повторите замер.</translation>
+    </message>
+    <message>
+        <source>Protection settings or library links changed. Start a new review.</source>
+        <translation>Настройки защиты или связи с библиотекой изменились. Начните проверку заново.</translation>
+    </message>
+    <message>
+        <source>A file, link, permission or location changed. Measure the folder again.</source>
+        <translation>Файл, ссылка, разрешения или расположение изменились. Измерьте папку ещё раз.</translation>
+    </message>
+    <message>
+        <source>Check the files to review.</source>
+        <translation>Отметьте файлы для проверки.</translation>
+    </message>
+    <message>
+        <source>The selected size could not be verified.</source>
+        <translation>Не удалось подтвердить объём выбранных файлов.</translation>
+    </message>
+    <message>
+        <source>Check the archived copy on an independent drive first.</source>
+        <translation>Сначала проверьте архивную копию на независимом накопителе.</translation>
+    </message>
+    <message>
+        <source>Choose a regular file in the folder with copies.</source>
+        <translation>Выберите обычный файл в папке с копиями.</translation>
+    </message>
+    <message>
+        <source>The copies are on the same drive or drive independence could not be verified.</source>
+        <translation>Копии находятся на одном накопителе или их независимость не удалось подтвердить.</translation>
+    </message>
+    <message>
+        <source>The files differ or could not be read completely.</source>
+        <translation>Файлы различаются или их не удалось прочитать полностью.</translation>
+    </message>
+    <message>
+        <source>Stopped at your request.</source>
+        <translation>Остановлено по вашему запросу.</translation>
+    </message>
+    <message>
+        <source>The system could not confirm a move to Trash. Check the original location and Trash.</source>
+        <translation>Система не подтвердила отправку в корзину. Проверьте исходную папку и корзину.</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>Остановить</translation>
+    </message>
+    <message>
+        <source>Shown %1 · Selected %2 · Selected size on disk %3</source>
+        <translation>Показано %1 · Выбрано %2 · На диске %3</translation>
+    </message>
+    <message>
+        <source>Files for this operation</source>
+        <translation>Файлы для этой операции</translation>
+    </message>
+    <message>
+        <source>Choose the archived copy</source>
+        <translation>Выберите архивную копию</translation>
+    </message>
+    <message>
+        <source>Verify an archived copy</source>
+        <translation>Проверить архивную копию</translation>
+    </message>
+    <message>
+        <source>Allow reading both files byte for byte? They will be checked again before moving the selected file to Trash. The archive stays in place.</source>
+        <translation>Разрешить побайтовое чтение обоих файлов? Перед отправкой выбранного файла в корзину проверка повторится. Архив останется на месте.</translation>
+    </message>
+    <message>
+        <source>Read and compare</source>
+        <translation>Прочитать и сравнить</translation>
+    </message>
+    <message>
+        <source>Checking the drives and file contents…</source>
+        <translation>Проверка накопителей и содержимого файлов…</translation>
+    </message>
+    <message>
+        <source>Moved to Trash %1 of %2 · Selected size %3 · Moved size %4</source>
+        <translation>В корзине %1 из %2 · Выбрано %3 · Перемещено %4</translation>
+    </message>
+    <message>
+        <source>Free before %1 · Free after %2 · Measured change %3</source>
+        <translation>Свободно до %1 · После %2 · Измеренное изменение %3</translation>
+    </message>
+    <message>
+        <source>Trash can still occupy space on this drive. Other programs can also change the measured free space. Trash was not emptied.</source>
+        <translation>Корзина может по-прежнему занимать место на этом накопителе. На объём свободного места влияют и другие программы. Корзина не очищалась.</translation>
+    </message>
+    <message>
+        <source>Rechecking files, links and drive identity…</source>
+        <translation>Повторная проверка файлов, ссылок и накопителя…</translation>
+    </message>
+    <message>
+        <source>Review the move to Trash</source>
+        <translation>Проверка перед отправкой в корзину</translation>
+    </message>
+    <message>
+        <source>Move to Trash</source>
+        <translation>Отправить в корзину</translation>
+    </message>
+    <message>
+        <source>Checking again and moving selected files to Trash…</source>
+        <translation>Повторная проверка и отправка выбранных файлов в корзину…</translation>
+    </message>
+    <message>
+        <source>Stopping…</source>
+        <translation>Остановка…</translation>
+    </message>
+    <message>
+        <source>Review files</source>
+        <translation>Проверка файлов</translation>
+    </message>
+    <message>
+        <source>Measured %1 · %2</source>
+        <translation>Замер %1 · %2</translation>
+    </message>
+    <message>
+        <source>Only measured files are shown. Protected items and personal media are omitted. An old modification date alone does not mean a file is safe to remove.</source>
+        <translation>Показаны только измеренные файлы. Защищённые объекты и личные медиа пропущены. По одной дате изменения нельзя определить, безопасно ли удалять файл.</translation>
+    </message>
+    <message>
+        <source>The measurement is incomplete. Some locations could not be checked.</source>
+        <translation>Замер неполный. Часть расположений не удалось проверить.</translation>
+    </message>
+    <message>
+        <source>All review items</source>
+        <translation>Все файлы для проверки</translation>
+    </message>
+    <message>
+        <source>Downloads</source>
+        <translation>Загрузки</translation>
+    </message>
+    <message>
+        <source>Installers</source>
+        <translation>Установщики</translation>
+    </message>
+    <message>
+        <source>At least %1 on disk</source>
+        <translation>На диске от %1</translation>
+    </message>
+    <message>
+        <source>Files to review</source>
+        <translation>Файлы для проверки</translation>
+    </message>
+    <message>
+        <source>Documents and files shown only because of age require a verified copy on an independent drive. Choose the folder with copies in Backup and restore → Folder protection. A dash means no known date.</source>
+        <translation>Для документов и файлов, попавших в список только по возрасту, нужна проверенная копия на независимом накопителе. Выберите папку с копиями в разделе «Копии и восстановление» → «Защита папок». Прочерк означает, что дата неизвестна.</translation>
+    </message>
+    <message>
+        <source>Reviewing the measured files…</source>
+        <translation>Проверка файлов из замера…</translation>
+    </message>
+    <message>
+        <source>No eligible files were found in this measurement.</source>
+        <translation>В этом замере нет подходящих файлов.</translation>
+    </message>
+    <message>
+        <source>A protected location changed or is unavailable on this drive. Check protected folders and file search exclusions before reviewing again.</source>
+        <translation>На этом диске изменилась или недоступна защищённая папка. Проверьте защищённые папки и исключения из поиска файлов, затем повторите проверку.</translation>
+    </message>
+    <message>
+        <source>Move this selection to Trash? %1 selected · %2 on disk (%3 bytes). On this drive, expect 0 bytes freed now. Emptying Trash later could free about %2. Unverified files may be unique. The move stops on any error. Fora.Deck never empties Trash.</source>
+        <translation>Переместить выбранное в корзину? Выбрано файлов — %1, на диске — %2 (%3 байт). Обычно сразу освобождается 0 байт. После очистки корзины может освободиться около %2. У непроверенных файлов может не быть копий. При ошибке перенос остановится. Fora.Deck не очищает корзину.</translation>
+    </message>
+</context>
+<context>
+    <name>StorageView</name>
+    <message>
+        <source>Refresh</source>
+        <translation>Обновить</translation>
+    </message>
+    <message>
+        <source>Measure drive…</source>
+        <translation>Измерить весь диск…</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>Обзор…</translation>
+    </message>
+    <message>
+        <source>Measure</source>
+        <translation>Измерить</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Save this measurement for comparison</source>
+        <translation>Сохранить этот замер для сравнения</translation>
+    </message>
+    <message>
+        <source>Clear history</source>
+        <translation>Очистить историю</translation>
+    </message>
+    <message>
+        <source>Review files</source>
+        <translation>Проверить файлы</translation>
+    </message>
+    <message>
+        <source>Last saved on %1 · %2 in %3</source>
+        <translation>Последний замер %1 · %2 в %3</translation>
+    </message>
+    <message>
+        <source>Choose a folder to see which files and folders take up space.</source>
+        <translation>Выберите папку, чтобы узнать, какие файлы и каталоги занимают место.</translation>
+    </message>
+    <message>
+        <source>No local drive is available.</source>
+        <translation>Нет доступных локальных дисков.</translation>
+    </message>
+    <message>
+        <source>%1 used · %2 free · %3 total</source>
+        <translation>Занято %1 · Свободно %2 · Всего %3</translation>
+    </message>
+    <message>
+        <source> · %1 available to this account</source>
+        <translation> · Для этой учётной записи доступно %1</translation>
+    </message>
+    <message>
+        <source>The measured drive is unavailable. Reconnect it and measure again.</source>
+        <translation>Диск недоступен. Подключите его и повторите замер.</translation>
+    </message>
+    <message>
+        <source>Images</source>
+        <translation>Изображения</translation>
+    </message>
+    <message>
+        <source>Video</source>
+        <translation>Видео</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <translation>Аудио</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>Документы</translation>
+    </message>
+    <message>
+        <source>Archives and disk images</source>
+        <translation>Архивы и образы дисков</translation>
+    </message>
+    <message>
+        <source>Installers and executables</source>
+        <translation>Установщики и исполняемые файлы</translation>
+    </message>
+    <message>
+        <source>Directory data</source>
+        <translation>Данные каталогов</translation>
+    </message>
+    <message>
+        <source>Other files</source>
+        <translation>Другие файлы</translation>
+    </message>
+    <message>
+        <source>Other folders · %1</source>
+        <translation>Другие папки · %1</translation>
+    </message>
+    <message>
+        <source>Files here and directory data</source>
+        <translation>Файлы в этой папке и данные каталога</translation>
+    </message>
+    <message>
+        <source>First saved measurement for this folder and drive. Measure again to see changes.</source>
+        <translation>Это первый сохранённый замер для этой папки и диска. Повторите замер, чтобы увидеть изменения.</translation>
+    </message>
+    <message>
+        <source>No earlier measurement for this folder and drive. Earlier changes cannot be reconstructed.</source>
+        <translation>Для этой папки и диска нет предыдущего замера. Восстановить прошлые изменения нельзя.</translation>
+    </message>
+    <message>
+        <source>%1 → %2 · Measured space %3 · Free on drive %4</source>
+        <translation>%1 → %2 · Изменение объёма %3 · Изменение свободного места %4</translation>
+    </message>
+    <message>
+        <source>Unchecked or outside this folder · %1. Skipped · %2. Extra hard links · %3.</source>
+        <translation>Не проверено или вне этой папки · %1. Пропущено · %2. Дополнительных жёстких ссылок · %3.</translation>
+    </message>
+    <message>
+        <source>Measurement limit reached. Choose a smaller folder.</source>
+        <translation>Достигнут предел замера. Выберите папку меньшего объёма.</translation>
+    </message>
+    <message>
+        <source>Saved locally.</source>
+        <translation>Сохранено локально.</translation>
+    </message>
+    <message>
+        <source>Measuring…</source>
+        <translation>Идёт замер…</translation>
+    </message>
+    <message>
+        <source>Measurement cancelled.</source>
+        <translation>Замер отменён.</translation>
+    </message>
+    <message>
+        <source>Choose an available local folder.</source>
+        <translation>Выберите доступную локальную папку.</translation>
+    </message>
+    <message>
+        <source>Measure this drive?</source>
+        <translation>Измерить весь диск?</translation>
+    </message>
+    <message>
+        <source>Measure all accessible folders on %1, including hidden files and files excluded from search? This can take time. Inaccessible paths will be listed separately. File contents stay unread.</source>
+        <translation>Измерить все доступные папки на %1, включая скрытые и исключённые из поиска файлы? Это может занять время. Недоступные пути будут указаны отдельно. Содержимое файлов не считывается.</translation>
+    </message>
+    <message>
+        <source>Measure drive</source>
+        <translation>Измерить диск</translation>
+    </message>
+    <message>
+        <source>Clear measurement history?</source>
+        <translation>Очистить историю замеров?</translation>
+    </message>
+    <message>
+        <source>Remove all saved storage measurements in this profile? Original files stay in place.</source>
+        <translation>Удалить сохранённые в этом профиле замеры хранилища? Исходные файлы останутся на месте.</translation>
+    </message>
+    <message>
+        <source>Measurement history cleared.</source>
+        <translation>История замеров очищена.</translation>
+    </message>
+    <message>
+        <source>Could not clear measurement history.</source>
+        <translation>Не удалось очистить историю замеров.</translation>
+    </message>
+    <message>
+        <source>Storage</source>
+        <translation>Хранилище</translation>
+    </message>
+    <message>
+        <source>Local drive</source>
+        <translation>Локальный диск</translation>
+    </message>
+    <message>
+        <source>Used disk space</source>
+        <translation>Занятое место на диске</translation>
+    </message>
+    <message>
+        <source>Measure a folder</source>
+        <translation>Измерить папку</translation>
+    </message>
+    <message>
+        <source>Counts space on disk, including hidden files and items excluded from search. File contents stay unread. Links and inaccessible paths can leave gaps.</source>
+        <translation>Замер учитывает скрытые и исключённые из поиска файлы без чтения их содержимого. Ссылки и недоступные пути могут привести к пропускам.</translation>
+    </message>
+    <message>
+        <source>Choose a local folder</source>
+        <translation>Выберите локальную папку</translation>
+    </message>
+    <message>
+        <source>Folder</source>
+        <translation>Папка</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>Файлы</translation>
+    </message>
+    <message>
+        <source>Space on disk</source>
+        <translation>Место на диске</translation>
+    </message>
+    <message>
+        <source>File type</source>
+        <translation>Тип файла</translation>
+    </message>
+    <message>
+        <source>Largest increases by folder</source>
+        <translation>Папки с наибольшим ростом</translation>
+    </message>
+    <message>
+        <source>Growth</source>
+        <translation>Прирост</translation>
+    </message>
+    <message>
+        <source>Folders</source>
+        <translation>Папки</translation>
+    </message>
+    <message>
+        <source>File types</source>
+        <translation>Типы файлов</translation>
+    </message>
+    <message>
+        <source>Changes</source>
+        <translation>Изменения</translation>
+    </message>
+    <message>
+        <source>Skipped paths</source>
+        <translation>Пропущенные пути</translation>
+    </message>
+    <message>
+        <source>Skipped</source>
+        <translation>Пропущено</translation>
+    </message>
+    <message>
+        <source>Cancelling…</source>
+        <translation>Отмена…</translation>
+    </message>
+    <message>
+        <source>Checked entries · %1</source>
+        <translation>Проверено объектов · %1</translation>
+    </message>
+    <message>
+        <source>Moved or renamed · %1 (%2). Skipped before · %3. Skipped now · %4. Uncertain changes · %5. Other activity can also change free space.</source>
+        <translation>Перемещено или переименовано файлов · %1 (%2). Пропущено раньше · %3. Сейчас · %4. Неясных изменений · %5. На свободное место могут влиять и другие операции.</translation>
+    </message>
+    <message>
+        <source>Measured %1 · File count %2 · %3</source>
+        <translation>Занято %1 · Файлов %2 · %3</translation>
+    </message>
+    <message>
+        <source>Free space change since the previous measurement %1</source>
+        <translation>Изменение свободного места с прошлого замера %1</translation>
+    </message>
+    <message>
+        <source>Saved measurements keep paths, sizes, timestamps and IDs for files and folders locally. The 32 most recent measurements are retained.</source>
+        <translation>Локальная история хранит пути, размеры, даты и идентификаторы файлов и папок за последние 32 замера.</translation>
+    </message>
+    <message>
+        <source>Used</source>
+        <translation>Занято</translation>
+    </message>
+    <message>
+        <source>Free</source>
+        <translation>Свободно</translation>
+    </message>
+    <message>
+        <source>Total</source>
+        <translation>Всего</translation>
+    </message>
+    <message>
+        <source>Share</source>
+        <translation>Доля</translation>
+    </message>
+    <message>
+        <source>Up</source>
+        <translation>На уровень выше</translation>
+    </message>
+    <message>
+        <source>Show more folders · %1</source>
+        <translation>Показать ещё папки · %1</translation>
+    </message>
+    <message>
+        <source>Double-click a folder or press Enter to explore it.</source>
+        <translation>Дважды нажмите на папку или нажмите Enter, чтобы посмотреть размеры подпапок.</translation>
+    </message>
+    <message>
+        <source>Open in Drives</source>
+        <translation>Открыть в разделе «Диски»</translation>
+    </message>
+    <message>
+        <source>%1 available to this account</source>
+        <translation>Доступно для этой учётной записи · %1</translation>
+    </message>
+    <message>
+        <source>Could not recover measurement history.</source>
+        <translation>Не удалось восстановить историю замеров.</translation>
+    </message>
+    <message>
+        <source>Previous history kept separately.</source>
+        <translation>Прежняя история сохранена отдельно.</translation>
+    </message>
+    <message>
+        <source>Recover history</source>
+        <translation>Восстановить историю</translation>
+    </message>
+    <message>
+        <source>Recover measurement history?</source>
+        <translation>Восстановить историю замеров?</translation>
+    </message>
+    <message>
+        <source>This history is incomplete or belongs to a different profile. Keep the old file separately and start a new history the next time you save a measurement?</source>
+        <translation>История неполная или принадлежит другому профилю. Сохранить старый файл отдельно и начать новую историю при следующем сохранении замера?</translation>
+    </message>
+    <message>
+        <source>Measurement history is unavailable. Check the profile folder and try again.</source>
+        <translation>История замеров недоступна. Проверьте папку профиля и повторите попытку.</translation>
+    </message>
+</context>
+<context>
+    <name>SearchPreview</name>
+    <message>
+        <source>Preview</source>
+        <translation>Просмотр</translation>
+    </message>
+</context>
 </TS>

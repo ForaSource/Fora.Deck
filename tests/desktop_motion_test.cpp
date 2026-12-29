@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <QApplication>
 #include <QBuffer>
 #include <QCheckBox>
@@ -9,9 +10,12 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QDragEnterEvent>
 #include <QFile>
 #include <QFileDialog>
+#include <QFontDatabase>
+#include <QGroupBox>
 #include <QHash>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -19,6 +23,7 @@
 #include <QJsonDocument>
 #include <QKeySequenceEdit>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QLocalServer>
@@ -30,6 +35,7 @@
 #include <QNetworkProxy>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
@@ -44,7 +50,6 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStandardItemModel>
-#include <QStandardPaths>
 #include <QStyledItemDelegate>
 #include <QStyleOptionViewItem>
 #include <QTabBar>
@@ -54,6 +59,7 @@
 #include <QTemporaryDir>
 #include <QTextEdit>
 #include <QTimer>
+#include <QToolButton>
 #include <QTranslator>
 #include <QTreeWidget>
 #include <QtTest>
@@ -61,26 +67,43 @@
 #include <QUuid>
 #include <QVariantAnimation>
 
+#include "ai_cloud.h"
+#include "ai_service.h"
 #include "appearance.h"
 #include "browser_import.h"
 #include "browser_session_fixture.h"
 #include "BrowserImportProtocol.h"
+#include "content_search_fixture.h"
+#include "ContentModels.h"
+#include "desktop_fixture.h"
 #include "DesktopService.h"
 #include "MainWindow.h"
+#include "NotificationBanner.h"
 #include "PathHelpers.h"
 #include "PlatformIntegration.h"
+#include "PluginPresentation.h"
 #include "ProfileBackup.h"
 #include "SearchResults.h"
+#include "SettingsView.h"
+#include "workspace_window_fixture.h"
 #include "WorkspacesView.h"
 
 namespace {
-void capture_widget(QWidget *widget, const QString &filename) {
-    const auto directory = qEnvironmentVariable("FORADECK_TEST_CAPTURES");
-    if (!directory.isEmpty())
-        QVERIFY(widget->grab().save(QDir(directory).filePath(filename)));
+#ifdef FORADECK_ENABLE_BROWSER_EXTENSION
+bool browser_integration_enabled() {
+    return qEnvironmentVariableIntValue("FORADECK_TEST_BROWSER_INTEGRATION") == 1 ||
+           !qEnvironmentVariableIsEmpty("FORADECK_TEST_BROWSER_HOST");
 }
 
-#ifdef FORADECK_ENABLE_BROWSER_EXTENSION
+bool matches_browser_frame(const QByteArray &frame, const QByteArray &expected) {
+    quint32 length = 0;
+    constexpr qsizetype prefix = sizeof(length);
+    if (frame.size() < prefix)
+        return false;
+    std::memcpy(&length, frame.constData(), sizeof(length));
+    return frame.size() - prefix == qint64(length) && frame.sliced(prefix) == expected;
+}
+
 QString browser_host_program(QProcess &host) {
     const auto installed = qEnvironmentVariable("FORADECK_TEST_BROWSER_HOST");
     if (installed.isEmpty())
@@ -97,67 +120,28 @@ QString browser_host_program(QProcess &host) {
 }
 #endif
 
-class TestDesktop {
-    QTemporaryDir profile;
-
-public:
-    std::unique_ptr<DesktopService> service;
-    std::unique_ptr<MainWindow> window;
-
-    TestDesktop() {
-        QSettings settings(profile.filePath("settings.ini"), QSettings::IniFormat);
-        settings.setValue("onboarding/completed", false);
-        settings.setValue("appearance/animations", false);
-        settings.setValue("appearance/theme", qEnvironmentVariable("FORADECK_TEST_THEME", "dark"));
-        const auto scale = qEnvironmentVariableIntValue("FORADECK_TEST_SCALE");
-        settings.setValue("appearance/text_scale", scale > 0 ? scale : 100);
-        settings.setValue("shortcuts/global", "");
-        settings.setValue("shortcuts/overlay", "");
-        settings.setValue("search/overlay_rows", 7);
-        settings.sync();
-        reopen();
-    }
-
-    void reopen() {
-        window.reset();
-        service.reset();
-        service = std::make_unique<DesktopService>(nullptr, profile.path(), profile.filePath("library.sqlite"));
-        window = std::make_unique<MainWindow>(*service);
-        window->show();
-    }
-
-    void enable_file_search() {
-        QStringList exclusions;
-        for (const auto location :
-             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
-            exclusions.append(QStandardPaths::writableLocation(location));
-        service->files->configure(file_search_mode::basic, {}, exclusions);
-        service->set_searching_files(true);
-    }
-
-    QString file(const QString &name, const QByteArray &data) {
-        QFile fixture(profile.filePath(name));
-        if (!fixture.open(QIODevice::WriteOnly) || fixture.write(data) != data.size())
-            return {};
-        return fixture.fileName();
-    }
-
-    void trigger(const QString &name) {
-        if (auto *action = window->findChild<QAction *>(name))
-            action->trigger();
-    }
-
-    QString application_file(const QString &name) {
-#ifdef Q_OS_WIN
-        return file(name + ".cmd", "@echo off\r\n");
-#else
-        const auto path = file(name, "#!/bin/sh\nexit 0\n");
-        if (!QFile::setPermissions(path, QFile::permissions(path) | QFileDevice::ExeOwner))
-            return {};
-        return path;
-#endif
-    }
-};
+void choose_icon_action(QWidget *owner, const QVariant &value) {
+    QTimer::singleShot(0, owner, [value] {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu)
+            return;
+        for (auto *entry : menu->actions()) {
+            auto *submenu = entry->menu();
+            if (!submenu)
+                continue;
+            for (auto *option : submenu->actions()) {
+                if (option->data() != value)
+                    continue;
+                menu->setActiveAction(entry);
+                QTest::keyClick(menu, Qt::Key_Right);
+                submenu->setActiveAction(option);
+                QTest::keyClick(submenu, Qt::Key_Return);
+                return;
+            }
+        }
+        menu->close();
+    });
+}
 
 bool drop_urls(QWidget *target, const QList<QUrl> &urls, Qt::DropActions actions = Qt::CopyAction) {
     QMimeData mime;
@@ -203,11 +187,15 @@ bool choose_file_with_keyboard(QDialog *form, const QString &path) {
 
 class DesktopMotionTest : public QObject {
     Q_OBJECT
+public:
+    static void initMain() { qputenv("QT_QPA_PLATFORM", "offscreen"); }
+
 signals:
     void link_opened(const QUrl &url);
 
 private slots:
     void initTestCase() {
+        QCOMPARE(QGuiApplication::platformName(), QString("offscreen"));
         qApp->setStyle("Fusion");
         qApp->setApplicationDisplayName("Fora.Deck");
         qApp->setAttribute(Qt::AA_DontUseNativeDialogs);
@@ -225,6 +213,31 @@ private slots:
         QVERIFY(!messages.isEmpty());
         QVERIFY(desktop.window->isVisible());
         QVERIFY(desktop.service->catalog().tags.isEmpty());
+    }
+
+    void scaled_size_handles_extreme_settings() {
+        TestDesktop desktop;
+        auto &settings = desktop.service->settings;
+        for (const int scale : {100, 200}) {
+            settings.setValue("appearance/text_scale", scale);
+            QCOMPARE(appearance::scaled(settings, 0), 0);
+            QCOMPARE(appearance::scaled(settings, 19), scale == 200 ? 38 : 19);
+            QCOMPARE(appearance::scaled(settings, 30'000'000), scale == 200 ? 60'000'000 : 30'000'000);
+            QCOMPARE(appearance::scaled(settings, std::numeric_limits<int>::max()), std::numeric_limits<int>::max());
+            QCOMPARE(appearance::scaled(settings, std::numeric_limits<int>::min()), std::numeric_limits<int>::min());
+        }
+    }
+
+    void library_splitter_updates_handle_width() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        auto *splitter = desktop.window->findChild<QSplitter *>("library_splitter");
+        QVERIFY(splitter);
+        for (const int scale : {100, 200, 100}) {
+            desktop.service->settings.setValue("appearance/text_scale", scale);
+            emit desktop.service->appearance_changed();
+            QCOMPARE(splitter->handleWidth(), scale == 200 ? 38 : 19);
+        }
     }
 
     void quit_shows_pending_export_errors_data() {
@@ -271,12 +284,12 @@ private slots:
         const auto database = profile.filePath("library.sqlite");
         constexpr int count = 32;
         {
-            DesktopService service(nullptr, profile.path(), database);
+            DesktopService service(nullptr, checked_fixture_path(profile), database, {}, fixture_environment());
             QTRY_VERIFY(service.is_ready());
             for (int i = 0; i < count; ++i)
                 service.save_tag({}, QString("Tag%1").arg(i));
         }
-        DesktopService reopened(nullptr, profile.path(), database);
+        DesktopService reopened(nullptr, checked_fixture_path(profile), database, {}, fixture_environment());
         QTRY_VERIFY(reopened.is_ready());
         QCOMPARE(reopened.catalog().tags.size(), count);
     }
@@ -314,6 +327,7 @@ private slots:
         QTest::addColumn<QString>("dismissal");
         QTest::newRow("close") << QString("close");
         QTest::newRow("escape") << QString("escape");
+        QTest::newRow("skip") << QString("skip");
         QTest::newRow("finish") << QString("finish");
     }
 
@@ -342,6 +356,13 @@ private slots:
             QVERIFY(dialog->close());
         } else if (dismissal == "escape") {
             QTest::keyClick(dialog, Qt::Key_Escape);
+        } else if (dismissal == "skip") {
+            auto *skip = dialog->findChild<QPushButton *>("tutorial_skip");
+            QVERIFY(skip && skip->isVisible() && skip->isEnabled());
+            QTest::mouseClick(skip, Qt::LeftButton);
+            QVERIFY(!dialog->isVisible());
+            QVERIFY(desktop.service->catalog().applications.isEmpty());
+            QVERIFY(!desktop.service->files->is_enabled());
         } else {
             auto *surface = dialog->findChild<QFrame *>("tutorial_surface");
             auto *pages = dialog->findChild<QStackedWidget *>();
@@ -392,13 +413,18 @@ private slots:
     void large_text_keeps_navigation_and_plugin_actions_separate() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());
+        auto *tag_search = desktop.window->findChild<QLineEdit *>("tag_search");
+        QVERIFY(tag_search && !tag_search->isVisible());
+        QVERIFY(desktop.service->save_tag({}, "Work"));
+        QTRY_VERIFY(tag_search->isVisible());
         desktop.service->settings.setValue("appearance/text_scale", 200);
         desktop.service->settings.setValue("appearance/theme", "light");
         emit desktop.service->appearance_changed();
         desktop.service->navigate("plugins");
         auto *navigation = desktop.window->findChild<QScrollArea *>("navigation");
+        auto *toggle = desktop.window->findChild<QPushButton *>("navigation_toggle");
         auto *page = desktop.window->findChild<QWidget *>("plugins_page");
-        QVERIFY(navigation && page);
+        QVERIFY(navigation && toggle && page);
         auto *brand = navigation->findChild<QLabel *>("brand_wordmark");
         auto *tabs = page->findChild<QTabBar *>("application_options_tabs");
         auto *reload = page->findChild<QPushButton *>("refresh_plugins");
@@ -408,7 +434,16 @@ private slots:
             desktop.window->resize(size);
             desktop.service->notify("Plugin notification");
             QCoreApplication::processEvents();
+            QVERIFY(page->isVisible());
             capture_widget(desktop.window.get(), "plugins-" + QString::number(size.width()) + ".png");
+            if (toggle->isVisible()) {
+                QVERIFY(!navigation->isVisible());
+                toggle->click();
+                QTRY_VERIFY(!page->isVisible());
+                QCoreApplication::processEvents();
+                capture_widget(desktop.window.get(), "navigation-" + QString::number(size.width()) + ".png");
+            }
+            QTRY_VERIFY(navigation->isVisible());
             QVERIFY(brand->height() >= brand->minimumSizeHint().height());
             QCOMPARE(navigation->horizontalScrollBar()->maximum(), 0);
             QVERIFY(navigation->verticalScrollBar()->maximum() > 0);
@@ -421,6 +456,11 @@ private slots:
                 bottom = button->geometry().bottom();
             }
             QVERIFY(navigation->findChild<QLineEdit *>()->y() > bottom);
+            if (toggle->isChecked()) {
+                toggle->click();
+                QCoreApplication::processEvents();
+            }
+            QTRY_VERIFY(page->isVisible());
             QVERIFY(!reload->geometry().intersects(add->geometry()));
             QVERIFY(tabs->y() > qMax(reload->geometry().bottom(), add->geometry().bottom()));
         }
@@ -715,26 +755,7 @@ private slots:
         QVERIFY(tags);
         QTRY_COMPARE(tags->count(), 1);
         const auto choose = [tags](const QVariant &value) {
-            QTimer::singleShot(0, tags, [value] {
-                auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-                if (!menu)
-                    return;
-                for (auto *entry : menu->actions()) {
-                    auto *submenu = entry->menu();
-                    if (!submenu)
-                        continue;
-                    for (auto *option : submenu->actions()) {
-                        if (option->data() != value)
-                            continue;
-                        menu->setActiveAction(entry);
-                        QTest::keyClick(menu, Qt::Key_Right);
-                        submenu->setActiveAction(option);
-                        QTest::keyClick(submenu, Qt::Key_Return);
-                        return;
-                    }
-                }
-                menu->close();
-            });
+            choose_icon_action(tags, value);
             emit tags->customContextMenuRequested(tags->visualItemRect(tags->item(0)).center());
         };
         choose(QStringLiteral("keyboard"));
@@ -756,8 +777,8 @@ private slots:
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());
         desktop.service->navigate("files");
-        auto *launcher = desktop.window->findChild<QPushButton *>("contextual_add");
-        QVERIFY(launcher);
+        auto *launcher = desktop.window->findChild<QPushButton *>("saved_files_add");
+        QVERIFY(launcher && launcher->isVisible());
         QCOMPARE(launcher->text(), QString("Add"));
         QVERIFY(!desktop.window->findChild<QPushButton *>("contextual_add_menu"));
         QVERIFY(!desktop.window->findChild<QPushButton *>("discover_applications"));
@@ -900,13 +921,16 @@ private slots:
         QTest::newRow("offer again") << false << QString("library");
         QTest::newRow("overlay") << false << QString("overlay");
         QTest::newRow("tray") << false << QString("tray");
+        QTest::newRow("connect a folder") << false << QString("files");
+        QTest::newRow("cancel folder setup") << false << QString("cancel_setup");
         QTest::newRow("remember exclusions") << true << QString("library");
     }
 
     void discovery_selection_survives_restart() {
         QFETCH(bool, remember_unchecked);
         QFETCH(QString, startup);
-        QTemporaryDir discovery_home;
+        // The folder picker requires a persistent volume. The system temporary directory can be a tmpfs.
+        QTemporaryDir discovery_home(QDir::current().filePath("startup-XXXXXX"));
         QVERIFY(discovery_home.isValid());
         const auto previous_home = qgetenv("HOME");
         const auto previous_data_home = qgetenv("XDG_DATA_HOME");
@@ -969,7 +993,43 @@ private slots:
         desktop.service->settings.sync();
         desktop.service->complete_first_run();
         desktop.reopen();
-        if (startup != "library") {
+        if (startup == "files" || startup == "cancel_setup") {
+            desktop.service->setup_file_search(desktop.window.get());
+            auto *setup = desktop.window->findChild<QDialog *>("file_search_setup");
+            QVERIFY(setup);
+            QTRY_VERIFY(desktop.service->is_reviewing());
+            QVERIFY(!review());
+            QCOMPARE(QApplication::activeModalWidget(), setup);
+            if (startup == "files") {
+                const auto folder = discovery_home.filePath("shots");
+                QVERIFY(QDir().mkpath(folder));
+                QVERIFY(!FileManager::content_volume(folder).isEmpty());
+                auto *path = setup->findChild<QLineEdit *>("setup_folder");
+                auto *apply = setup->findChild<QPushButton *>("setup_connect");
+                QVERIFY(path && apply);
+                path->setText(folder);
+                QVERIFY(apply->isEnabled());
+                apply->click();
+                QTRY_VERIFY(desktop.service->file_search_active());
+                QTRY_VERIFY(!QApplication::activeModalWidget());
+                desktop.service->filter.set_query("LNK2019");
+                desktop.window->show_overlay();
+                const auto quick_search_visible = [] {
+                    return std::ranges::any_of(QApplication::topLevelWidgets(), [](const auto *widget) {
+                        return widget->objectName() == "search_overlay" && widget->isVisible();
+                    });
+                };
+                QTRY_VERIFY(quick_search_visible());
+                desktop.window->show_library();
+                QTRY_VERIFY(!quick_search_visible());
+                QCoreApplication::processEvents();
+                QVERIFY(!review());
+                QCOMPARE(desktop.service->filter.text(), QString("LNK2019"));
+                desktop.service->set_searching_files(false);
+            } else {
+                setup->reject();
+            }
+        } else if (startup != "library") {
             if (startup == "tray")
                 desktop.window->hide();
             else
@@ -1310,6 +1370,7 @@ private slots:
         QTest::addColumn<bool>("cancel");
         QTest::newRow("write before check is queued") << QString("before") << false;
         QTest::newRow("write while check result is delivered") << QString("result") << false;
+        QTest::newRow("launch failure after write") << QString("failure") << false;
         QTest::newRow("stop during write") << QString("result") << true;
         QTest::newRow("step due during write") << QString("step") << false;
         QTest::newRow("stop while step waits for write") << QString("step") << true;
@@ -1319,6 +1380,7 @@ private slots:
         QFETCH(QString, phase);
         QFETCH(bool, cancel);
         TestDesktop desktop;
+        desktop.reject_launch = phase == "failure";
         auto &service = *desktop.service;
         QTRY_VERIFY(service.is_ready());
         const auto local_file = desktop.file("notes.txt", "test file");
@@ -1346,15 +1408,16 @@ private slots:
             if (cancel && phase != "step")
                 service.cancel_scenario();
         };
+        QObject observer;
         if (phase == "before")
-            connect(&service, &DesktopService::scenario_changed, this, write_file);
+            connect(&service, &DesktopService::scenario_changed, &observer, write_file);
         else if (phase == "step")
-            connect(&service, &DesktopService::scenario_steps_changed, this, [&] {
+            connect(&service, &DesktopService::scenario_steps_changed, &observer, [&] {
                 if (service.scenario_step_status(0) == "Launching")
                     write_file();
             });
         else
-            connect(&service, &DesktopService::scenario_check_changed, this, [&](const qint64 checked) {
+            connect(&service, &DesktopService::scenario_check_changed, &observer, [&](const qint64 checked) {
                 if (checked == scenario_id)
                     write_file();
             });
@@ -1363,18 +1426,23 @@ private slots:
         QTRY_VERIFY(started_write && !service.profile_busy());
         QTRY_VERIFY_WITH_TIMEOUT(!service.is_scenario_active(), 1500);
         QVERIFY(service.files->persisted_saved_paths().contains(FileManager::saved_path_identity(local_file)));
+        QCOMPARE(desktop.launch_requests.load(), cancel ? 0 : 1);
+        QCOMPARE(desktop.last_launch.load(), cancel ? 0 : app_id);
         if (cancel) {
             QCOMPARE(service.model.find(app_id)->launch_count, 0);
             if (phase == "step")
                 QCOMPARE(service.scenario_step_status(0), QString("Skipped"));
             else
                 QVERIFY(service.scenario_run_steps().isEmpty());
+        } else if (phase == "failure") {
+            QVERIFY(service.scenario_step_status(0).startsWith("Error"));
+            QCOMPARE(service.model.find(app_id)->launch_count, 0);
         } else {
             QTRY_COMPARE_WITH_TIMEOUT(service.model.find(app_id)->launch_count, 1, 1500);
         }
     }
 
-    void scenario_lists_fit_a_full_row_at_large_text_sizes() {
+    void existing_sequence_can_still_be_stopped_from_workspaces() {
         TestDesktop desktop;
         auto &service = *desktop.service;
         QTRY_VERIFY(service.is_ready());
@@ -1385,140 +1453,19 @@ private slots:
         QVERIFY(service.save_application(program));
         QTRY_COMPARE(service.catalog().applications.size(), 1);
         const auto id = service.catalog().applications.front().id;
-        QVERIFY(service.save_scenario({0, "Notes", {{id, 250, true, {}}}}));
+        QVERIFY(service.save_scenario({0, "Original", {{id, 30000, true, {}}}}));
         QTRY_COMPARE(service.catalog().scenarios.size(), 1);
         QTRY_VERIFY(!service.saving_catalog());
         service.navigate("scenarios");
-        auto *page = desktop.window->findChild<QWidget *>("scenarios");
-        QVERIFY(page);
-        auto *list = page->findChild<QListWidget *>();
-        QVERIFY(list && list->currentItem());
-        auto *steps = page->findChild<QTreeWidget *>();
-        QVERIFY(steps && steps->topLevelItemCount() == 1);
-        const auto initial_height = list->visualItemRect(list->currentItem()).height();
-        service.settings.setValue("appearance/text_scale", 200);
-        emit service.appearance_changed();
-        QTRY_VERIFY(list->visualItemRect(list->currentItem()).height() > initial_height);
-        for (const auto size : {QSize(960, 640), QSize(1366, 768)}) {
-            desktop.window->resize(size);
-            QCoreApplication::processEvents();
-            const auto row = list->visualItemRect(list->currentItem());
-            QVERIFY(row.height() > 0);
-            QVERIFY(list->viewport()->height() >= row.height());
-            const auto step = steps->visualItemRect(steps->topLevelItem(0));
-            QVERIFY(step.height() > 0);
-            QVERIFY(steps->viewport()->height() >= step.height());
-            for (auto *action : page->findChildren<QPushButton *>())
-                if (action->isVisible())
-                    QVERIFY(action->width() >= action->minimumSizeHint().width());
-        }
-    }
-
-    void scenario_icons_follow_the_library_after_loading() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        service.navigate("scenarios");
-        QVector<scenario_step> steps;
-        const QList<QColor> colors{QColor("#1867d0"), QColor("#d14d72"), QColor("#20aa5b")};
-        for (const auto &color : colors) {
-            app_record app;
-            app.name = "Study " + QString::number(steps.size());
-            app.path = desktop.application_file(app.name);
-            app.icon_path = desktop.file(app.name + ".png", {});
-            QImage image(32, 32, QImage::Format_ARGB32);
-            image.fill(color);
-            QVERIFY(!app.path.isEmpty() && image.save(app.icon_path));
-            QVERIFY(service.save_application(app));
-            QTRY_COMPARE(service.catalog().applications.size(), steps.size() + 1);
-            QTRY_VERIFY(!service.saving_catalog());
-            const auto &records = service.catalog().applications;
-            const auto found = std::ranges::find(records, app.name, &app_record::name);
-            QVERIFY(found != records.end());
-            steps.append({found->id, 0, true, {}});
-        }
-        QVERIFY(service.save_scenario({0, "Notes", steps}));
-        QTRY_COMPARE(service.catalog().scenarios.size(), 1);
-        auto *page = desktop.window->findChild<QWidget *>("scenarios");
-        QVERIFY(page);
-        auto *list = page->findChild<QListWidget *>();
-        auto *rows = page->findChild<QTreeWidget *>();
-        QVERIFY(list && rows);
-        QTRY_COMPARE(list->count(), 1);
-        QTRY_COMPARE(rows->topLevelItemCount(), 3);
-        const auto color_at = [](const QIcon &icon, int index, int count) {
-            const auto image = icon.pixmap(20 * count, 20).toImage();
-            return image.isNull() ? QColor{}
-                                  : image.pixelColor((2 * index + 1) * image.width() / (2 * count), image.height() / 2);
-        };
-        for (int i = 0; i < 3; ++i) {
-            QTRY_COMPARE(color_at(rows->topLevelItem(i)->icon(0), 0, 1), colors[i]);
-            QTRY_COMPARE(color_at(list->item(0)->icon(), i, 3), colors[i]);
-        }
-    }
-
-    void scenario_removal_keeps_its_target_data() {
-        QTest::addColumn<bool>("refresh");
-        QTest::newRow("removal pending") << false;
-        QTest::newRow("target removed during confirmation") << true;
-    }
-
-    void scenario_removal_keeps_its_target() {
-        QFETCH(bool, refresh);
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        app_record program;
-        program.name = "Scenario test";
-        program.path = desktop.application_file("scenario-removal");
-        QVERIFY(!program.path.isEmpty());
-        QVERIFY(service.save_application(program));
-        QTRY_COMPARE(service.catalog().applications.size(), 1);
-        const auto app_id = service.catalog().applications.front().id;
-        QVERIFY(service.save_scenario({0, "Alpha", {{app_id, 0, true, {}}}}));
-        QVERIFY(service.save_scenario({0, "Beta", {{app_id, 0, true, {}}}}));
-        QTRY_COMPARE(service.catalog().scenarios.size(), 2);
-        QTRY_VERIFY(!service.saving_catalog());
-        const auto alpha = service.catalog().scenarios.front().id;
-        service.navigate("scenarios");
-        const auto buttons = desktop.window->findChildren<QPushButton *>();
-        const auto remove = std::ranges::find_if(
-            buttons, [](const auto *button) { return button->isVisible() && button->text() == "Remove"; });
-        QVERIFY(remove != buttons.end());
-        auto *page = desktop.window->findChild<QWidget *>("scenarios");
-        QVERIFY(page);
-        auto *list = page->findChild<QListWidget *>();
-        auto *steps = page->findChild<QTreeWidget *>();
-        QVERIFY(list && steps && list->currentItem());
-        const auto first = list->visualItemRect(list->currentItem()).center();
-        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::ControlModifier, first);
-        QVERIFY(list->selectedItems().isEmpty());
-        QVERIFY(!(*remove)->isEnabled());
-        QCOMPARE(steps->topLevelItemCount(), 0);
-        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, first);
-        QVERIFY((*remove)->isEnabled());
-        QCOMPARE(steps->topLevelItemCount(), 1);
-        QSignalSpy writes(&service, &DesktopService::catalog_write_finished);
-        QString prompt;
-        QTimer::singleShot(0, *remove, [&] {
-            auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-            QVERIFY(dialog);
-            prompt = dialog->text();
-            const auto answer = qScopeGuard([dialog] { dialog->button(QMessageBox::Yes)->click(); });
-            if (refresh) {
-                service.remove_scenario(alpha);
-                QTRY_VERIFY(!service.saving_catalog());
-            }
-        });
-        (*remove)->click();
-        if (!refresh)
-            QVERIFY(!(*remove)->isEnabled());
-        QTRY_VERIFY(!service.saving_catalog());
-        QCOMPARE(service.catalog().scenarios.size(), 1);
-        QCOMPARE(service.catalog().scenarios.front().name, QString("Beta"));
-        QCOMPARE(writes.count(), 1);
-        QVERIFY((*remove)->isEnabled());
-        QVERIFY(prompt.contains("Alpha"));
+        QCOMPARE(service.section(), "workspaces");
+        auto *stop = desktop.window->findChild<QPushButton *>("cancel_sequence");
+        QVERIFY(stop && !stop->isVisible());
+        service.run_scenario(service.catalog().scenarios.front().id);
+        QTRY_VERIFY(stop->isVisible() && service.is_scenario_active());
+        stop->click();
+        QTRY_VERIFY(!service.is_scenario_active() && !stop->isVisible());
+        QCOMPARE(service.model.find(id)->launch_count, 0);
+        QCOMPARE(desktop.launch_requests.load(), 0);
     }
 
     void favorites_first_restores_the_prior_sort_data() {
@@ -1627,225 +1574,6 @@ private slots:
         QVERIFY(!remained_open);
     }
 
-    void editing_scenario_preserves_subsecond_delay() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        app_record record;
-        record.name = "Program";
-        record.path = desktop.application_file("delay-test");
-        QVERIFY(!record.path.isEmpty());
-        QVERIFY(service.save_application(record));
-        QTRY_COMPARE(service.catalog().applications.size(), 1);
-        const auto app_id = service.catalog().applications.front().id;
-        QVERIFY(service.save_scenario({0, "Original", {{app_id, 1250, true, {}}}}));
-        QTRY_COMPARE(service.catalog().scenarios.size(), 1);
-        service.navigate("scenarios");
-        const auto buttons = desktop.window->findChildren<QPushButton *>();
-        const auto edit = std::ranges::find_if(
-            buttons, [](const auto *button) { return button->isVisible() && button->text() == "Edit"; });
-        QVERIFY(edit != buttons.end());
-        (*edit)->click();
-        auto *dialog = desktop.window->findChild<QDialog *>("scenario_editor");
-        QVERIFY(dialog);
-        auto *name = dialog->findChild<QLineEdit *>();
-        QVERIFY(name);
-        name->setText("Renamed");
-        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
-        QTRY_COMPARE(service.catalog().scenarios.front().name, QString("Renamed"));
-        QCOMPARE(service.catalog().scenarios.front().steps.front().delay_ms, 1250);
-    }
-
-    void scenarios_recheck_after_removing_a_saved_file() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        app_record program;
-        program.name = "Scenario test";
-        program.path = desktop.application_file("scenario-navigation");
-        QVERIFY(!program.path.isEmpty());
-        QVERIFY(service.save_application(program));
-        QTRY_COMPARE(service.catalog().applications.size(), 1);
-        const auto app_id = service.catalog().applications.front().id;
-        QVERIFY(service.save_scenario({0, "Test scenario", {{app_id, 0, true, {}}}}));
-        QTRY_COMPARE(service.catalog().scenarios.size(), 1);
-        const auto id = service.catalog().scenarios.front().id;
-        const auto path = desktop.file("notes.txt", "test file");
-        QVERIFY(!path.isEmpty());
-        service.files->set_saved(path, true);
-        QTRY_VERIFY(!service.profile_busy());
-        service.navigate("files");
-        auto *files = desktop.window->findChild<QTreeWidget *>("my_files_list");
-        QVERIFY(files);
-        QTRY_COMPARE(files->topLevelItemCount(), 1);
-        files->setCurrentItem(files->topLevelItem(0));
-        const auto buttons = desktop.window->findChildren<QPushButton *>();
-        const auto remove = std::ranges::find(buttons, QString("Remove from My files"), &QPushButton::text);
-        const auto scenarios = std::ranges::find_if(buttons, [](const auto *button) {
-            return button->property("navigation_section").toString() == "scenarios";
-        });
-        const auto run = std::ranges::find(buttons, QString("Run scenario"), &QPushButton::text);
-        QVERIFY(remove != buttons.end() && scenarios != buttons.end() && run != buttons.end());
-
-        (*remove)->click();
-        QVERIFY(service.profile_busy());
-        (*scenarios)->click();
-        QCOMPARE(service.section(), QString("scenarios"));
-        QTRY_VERIFY(!service.profile_busy());
-        QTRY_VERIFY_WITH_TIMEOUT(service.scenario_checked(id), 1500);
-        QVERIFY((*run)->isEnabled());
-
-        service.files->set_saved(path, true);
-        QVERIFY(service.profile_busy());
-        QVERIFY(!(*run)->isEnabled());
-        QTRY_VERIFY(!service.profile_busy());
-        QTRY_VERIFY((*run)->isEnabled());
-        QCOMPARE(service.model.find(app_id)->launch_count, 0);
-    }
-
-    void scenario_steps_ignore_a_deselected_row() {
-        TestDesktop desktop;
-        QTRY_VERIFY(desktop.service->is_ready());
-        app_record program;
-        program.name = "Editor";
-        program.path = desktop.application_file("editor");
-        QVERIFY(!program.path.isEmpty());
-        QVERIFY(desktop.service->save_application(program));
-        QTRY_COMPARE(desktop.service->model.rowCount(), 1);
-        desktop.trigger("add_scenario");
-        auto *dialog = desktop.window->findChild<QDialog *>("scenario_editor");
-        QVERIFY(dialog);
-        auto *table = dialog->findChild<QTableWidget *>();
-        QVERIFY(table);
-        const auto control = [dialog](const char *text) -> QPushButton * {
-            for (auto *button : dialog->findChildren<QPushButton *>())
-                if (button->text() == QCoreApplication::translate("Fora.Deck", text))
-                    return button;
-            return nullptr;
-        };
-        auto *add = control("+ Add application");
-        auto *remove = control("Remove step");
-        auto *up = control("Move up");
-        auto *down = control("Move down");
-        QVERIFY(add && remove && up && down);
-        for (int step = 0; step < 3; ++step)
-            add->click();
-        QCOMPARE(table->rowCount(), 3);
-        auto *second = table->item(1, 0);
-        table->selectRow(1);
-        table->scrollToItem(second);
-        QTRY_VERIFY(second->isSelected() && remove->isEnabled() && up->isEnabled() && down->isEnabled());
-        QTest::mouseClick(table->viewport(), Qt::LeftButton, Qt::ControlModifier,
-                          table->visualItemRect(second).center());
-        QVERIFY(table->selectedItems().isEmpty());
-        QCOMPARE(table->currentRow(), 1);
-        remove->click();
-        QCOMPARE(table->rowCount(), 3);
-        QVERIFY(!remove->isEnabled() && !up->isEnabled() && !down->isEnabled());
-
-        table->selectRow(1);
-        up->click();
-        QCOMPARE(table->currentRow(), 0);
-        QVERIFY(!up->isEnabled() && down->isEnabled());
-        down->click();
-        QCOMPARE(table->currentRow(), 1);
-        const auto second_application = table->cellWidget(1, 1)->accessibleName();
-        const auto second_delay = table->cellWidget(1, 2)->accessibleName();
-        remove->click();
-        QCOMPARE(table->rowCount(), 2);
-        QCOMPARE(table->cellWidget(1, 1)->accessibleName(), second_application);
-        QCOMPARE(table->cellWidget(1, 2)->accessibleName(), second_delay);
-        add->click();
-        QCOMPARE(table->rowCount(), 3);
-        QVERIFY(table->cellWidget(2, 1)->accessibleName() != second_application);
-        QVERIFY(table->cellWidget(2, 2)->accessibleName() != second_delay);
-    }
-
-    void moving_a_scenario_step_keeps_the_other_editors() {
-        TestDesktop desktop;
-        QTRY_VERIFY(desktop.service->is_ready());
-        for (int i = 0; i < 2; ++i) {
-            app_record program;
-            program.name = "Editor";
-            program.path = desktop.application_file("editor" + QString::number(i));
-            QVERIFY(!program.path.isEmpty());
-            QVERIFY(desktop.service->save_application(program));
-            QTRY_COMPARE(desktop.service->model.rowCount(), i + 1);
-            QTRY_VERIFY(!desktop.service->profile_busy());
-        }
-        desktop.trigger("add_scenario");
-        auto *dialog = desktop.window->findChild<QDialog *>("scenario_editor");
-        QVERIFY(dialog);
-        auto *table = dialog->findChild<QTableWidget *>();
-        QVERIFY(table);
-        const auto controls = dialog->findChildren<QPushButton *>();
-        const auto add = std::ranges::find(controls, QString("+ Add application"), &QPushButton::text);
-        const auto up = std::ranges::find(controls, QString("Move up"), &QPushButton::text);
-        QVERIFY(add != controls.end() && up != controls.end());
-        (*add)->click();
-        (*add)->click();
-        const auto choice = [table](int row) { return qobject_cast<QComboBox *>(table->cellWidget(row, 1)); };
-        QVERIFY(choice(0) && choice(1));
-        QCOMPARE(choice(0)->count(), 2);
-        QVERIFY(choice(0)->itemText(0) != choice(0)->itemText(1));
-        for (int i = 0; i < choice(0)->count(); ++i) {
-            const auto *program = desktop.service->model.find(choice(0)->itemData(i).toLongLong());
-            QVERIFY(program);
-            QVERIFY(choice(0)->itemText(i).contains(QFileInfo(program->path).fileName()));
-            QVERIFY(choice(0)->itemData(i, Qt::ToolTipRole).toString().contains(program->name));
-        }
-        auto *unchanged = choice(0);
-        const auto second_name = choice(1)->accessibleName();
-        const auto first = choice(0)->currentData();
-        choice(1)->setCurrentIndex(1);
-        const auto second = choice(1)->currentData();
-        QVERIFY(first != second);
-        QVERIFY(!choice(0)->toolTip().isEmpty());
-        QCOMPARE(choice(1)->toolTip(), choice(1)->currentData(Qt::ToolTipRole).toString());
-        QVERIFY(choice(0)->toolTip() != choice(1)->toolTip());
-        QCOMPARE(choice(0)->currentData(), first);
-        (*up)->click();
-        QCOMPARE(choice(0)->currentData(), second);
-        QCOMPARE(choice(1)->currentData(), first);
-        QCOMPARE(choice(1), unchanged);
-        QCOMPARE(choice(1)->accessibleName(), second_name);
-    }
-
-    void scenario_launch_profile_fits_heading_and_selection() {
-        QTranslator translator;
-        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
-            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
-            qApp->installTranslator(&translator);
-        }
-        TestDesktop desktop;
-        QTRY_VERIFY(desktop.service->is_ready());
-        app_record record;
-        record.name = "Editor";
-        record.path = desktop.application_file("editor");
-        QVERIFY(!record.path.isEmpty());
-        desktop.service->save_application(record);
-        QTRY_COMPARE(desktop.service->model.rowCount(), 1);
-        desktop.trigger("add_scenario");
-        auto *dialog = desktop.window->findChild<QDialog *>("scenario_editor");
-        QVERIFY(dialog);
-        auto *table = dialog->findChild<QTableWidget *>();
-        QVERIFY(table);
-        for (auto *button : dialog->findChildren<QPushButton *>())
-            if (button->text() == QCoreApplication::translate("Fora.Deck", "+ Add application"))
-                button->click();
-        QCOMPARE(table->rowCount(), 1);
-        auto *profiles = qobject_cast<QComboBox *>(table->cellWidget(0, 3));
-        QVERIFY(profiles);
-        for (const auto size : {dialog->size(), dialog->minimumSize()}) {
-            dialog->resize(size);
-            QCoreApplication::processEvents();
-            capture_widget(dialog, "scenario-" + QString::number(size.width()) + ".png");
-            QVERIFY(table->columnWidth(3) >= table->horizontalHeader()->sectionSizeHint(3));
-            QVERIFY(profiles->width() >= profiles->sizeHint().width());
-            QCOMPARE(profiles->toolTip(), profiles->currentText());
-        }
-    }
-
     void favorite_and_default_profile_changes_do_not_overwrite_each_other() {
         TestDesktop desktop;
         auto &service = *desktop.service;
@@ -1874,6 +1602,12 @@ private slots:
         QVERIFY(make_default != buttons.end());
         (*profiles)->setCurrentIndex((*profiles)->findData("private"));
         QVERIFY((*make_default)->isEnabled());
+        QSignalSpy removed((*profiles)->model(), &QAbstractItemModel::rowsRemoved);
+        const auto row = service.model.index(service.model.row_for_id(id), 0);
+        emit service.model.dataChanged(row, row, {Qt::DecorationRole});
+        emit service.model.icon_ready();
+        QCOMPARE(removed.size(), 0);
+        QCOMPARE((*profiles)->currentData().toString(), "private");
 
         favorite->click();
         (*make_default)->click();
@@ -1888,6 +1622,180 @@ private slots:
         QTRY_VERIFY(!service.saving_catalog());
         QCOMPARE(service.model.find(id)->default_launch_profile, QString("normal"));
         QVERIFY(!service.model.find(id)->favorite);
+    }
+
+    void workspace_icon_survives_rename_and_restart() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        workspace_item item;
+        item.kind = workspace_item_kind::url;
+        item.target = "https://example.org/";
+        QVERIFY(desktop.service->save_workspace({0, "Study", {item}}));
+        QTRY_COMPARE(desktop.service->catalog().workspaces.size(), 1);
+        const auto id = desktop.service->catalog().workspaces.front().id;
+        const auto key = "appearance/workspaces/" + QString::number(id);
+        desktop.service->navigate("workspaces");
+        auto *list = desktop.window->findChild<QTreeWidget *>("workspace_projects");
+        QVERIFY(list && list->topLevelItemCount() == 1);
+        const auto initial = list->topLevelItem(0)->icon(0).pixmap(22).toImage();
+        const auto choose = [&](const QVariant &value) {
+            choose_icon_action(list, value);
+            emit list->customContextMenuRequested(list->visualItemRect(list->topLevelItem(0)).center());
+        };
+        choose(QStringLiteral("favorite"));
+        const auto star = list->topLevelItem(0)->icon(0).pixmap(22).toImage();
+        QVERIFY(initial != star);
+        choose(265);
+        const auto colored = list->topLevelItem(0)->icon(0).pixmap(22).toImage();
+        QVERIFY(star != colored);
+        auto workspace = desktop.service->catalog().workspaces.front();
+        workspace.name = "Research";
+        QVERIFY(desktop.service->save_workspace(workspace));
+        QTRY_VERIFY(!desktop.service->saving_catalog());
+        desktop.reopen();
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.service->navigate("workspaces");
+        list = desktop.window->findChild<QTreeWidget *>("workspace_projects");
+        QVERIFY(list && list->topLevelItemCount() == 1);
+        QCOMPARE(list->topLevelItem(0)->text(0), workspace.name);
+        QCOMPARE(list->topLevelItem(0)->icon(0).pixmap(22).toImage(), colored);
+        capture_widget(desktop.window.get(), "workspace-icon.png");
+        auto *page = desktop.window->findChild<QWidget *>("workspaces_page");
+        QVERIFY(page);
+        auto *edit = page->findChild<QPushButton *>("workspace_edit");
+        QVERIFY(edit && edit->isEnabled());
+        QTimer::singleShot(0, edit, [&] {
+            auto *editor = desktop.window->findChild<QDialog *>("workspace_editor");
+            QVERIFY(editor);
+            const auto close = qScopeGuard([&] { editor->reject(); });
+            auto *icon = editor->findChild<QPushButton *>("workspace_icon");
+            QVERIFY(icon);
+            QCOMPARE(icon->icon().pixmap(22).toImage(), colored);
+            choose_icon_action(icon, QStringLiteral("keyboard"));
+            icon->click();
+            QVERIFY(icon->icon().pixmap(22).toImage() != colored);
+            capture_widget(editor, "workspace-icon-editor.png");
+        });
+        edit->click();
+        QCOMPARE(desktop.service->settings.value(key).toMap().value("icon").toString(), "favorite");
+        QVERIFY(desktop.service->remove_workspace(id));
+        QTRY_VERIFY(desktop.service->catalog().workspaces.isEmpty());
+        QVERIFY(!desktop.service->settings.contains(key));
+    }
+
+    void workspace_editor_preserves_draft_after_external_rename() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        workspace_item item;
+        item.kind = workspace_item_kind::url;
+        item.target = "https://example.org/";
+        QVERIFY(service.save_workspace({0, "Study", {item}}));
+        QTRY_COMPARE(service.catalog().workspaces.size(), 1);
+        auto current = service.catalog().workspaces.front();
+        service.navigate("workspaces");
+        auto *edit = desktop.window->findChild<QPushButton *>("workspace_edit");
+        QVERIFY(edit && edit->isEnabled());
+        QObject scope;
+        bool conflict = false;
+        QTimer::singleShot(0, &scope, [&] {
+            auto *editor = desktop.window->findChild<QDialog *>("workspace_editor");
+            QVERIFY(editor);
+            const auto close = qScopeGuard([&] { editor->reject(); });
+            auto *name = editor->findChild<QLineEdit *>();
+            auto *buttons = editor->findChild<QDialogButtonBox *>();
+            auto *error = editor->findChild<QLabel *>("workspace_editor_error");
+            QVERIFY(name && buttons && error);
+            auto *presentation = service.findChild<PluginPresentation *>();
+            QVERIFY(presentation);
+            auto *layout = editor->layout();
+            const auto original = layout->indexOf(buttons);
+            QVERIFY(original > 0);
+            const QJsonObject order{{"order", QJsonArray{"actions", "body"}}};
+            QVERIFY(
+                presentation->publish("fixture", "ui.regions.publishLayout", {{"region", "editors"}, {"layout", order}})
+                    .contains("result"));
+            presentation->choose_region("editors", "fixture");
+            QCOMPARE(layout->indexOf(buttons), 0);
+            presentation->remove("fixture");
+            QCOMPARE(layout->indexOf(buttons), original);
+            name->setText("Local draft");
+            current.name = "External rename";
+            QVERIFY(service.save_workspace(current));
+            QTRY_COMPARE(service.catalog().workspaces.front().name, current.name);
+            emit buttons->accepted();
+            QVERIFY(editor->isVisible() && error->isVisible());
+            QVERIFY(error->text().contains(current.name));
+            QCOMPARE(name->text(), QString("Local draft"));
+            conflict = true;
+        });
+        edit->click();
+        QVERIFY(conflict);
+        QCOMPARE(service.catalog().workspaces.front(), current);
+    }
+
+    void workspace_progress_separates_launches_waits_and_failures() {
+        int launches = 0;
+        auto coordinator = std::make_unique<WorkspaceCoordinator>(
+            std::make_unique<FakeBackend>(workspace_desktop{}), [&](const auto &...) { return ++launches; },
+            [](const auto &) { return true; });
+        TestDesktop desktop(std::move(coordinator));
+        auto &service = *desktop.service;
+        auto &runs = service.workspace_runs();
+        QTRY_VERIFY(service.is_ready());
+        app_record program;
+        program.name = "Editor";
+        program.path = desktop.application_file("editor");
+        QVERIFY(!program.path.isEmpty());
+        QVERIFY(service.save_application(program));
+        QTRY_COMPARE(service.catalog().applications.size(), 1);
+        workspace_item editor;
+        editor.application_id = service.catalog().applications.front().id;
+        workspace_item missing;
+        missing.kind = workspace_item_kind::file;
+        missing.target = program.path + ".missing";
+        workspace_item link;
+        link.kind = workspace_item_kind::url;
+        link.target = "https://example.org/";
+        auto disabled = link;
+        disabled.enabled = false;
+        QVERIFY(service.save_workspace({0, "Research", {link, editor, link, missing, disabled}}));
+        QTRY_COMPARE(service.catalog().workspaces.size(), 1);
+        QTRY_VERIFY(!service.saving_catalog());
+        service.navigate("workspaces");
+        auto *bar = desktop.window->findChild<QProgressBar *>("workspace_progress");
+        auto *percent = desktop.window->findChild<QLabel *>("workspace_progress_percent");
+        auto *count = desktop.window->findChild<QLabel *>("workspace_progress_count");
+        QVERIFY(bar && percent && count);
+        QTimer prompt;
+        connect(&prompt, &QTimer::timeout, &prompt, [&] {
+            if (auto *dialog = desktop.window->findChild<QDialog *>("workspace_preflight")) {
+                dialog->reject();
+                QFAIL("A missing file must not block other resources.");
+            }
+        });
+        prompt.start(25);
+        QVERIFY(service.prepare_workspace(service.catalog().workspaces.front().id));
+        QTRY_COMPARE(launches, 1);
+        QCOMPARE(bar->maximum(), 4);
+        QCOMPARE(bar->value(), 1);
+        QCOMPARE(count->text(), "1 of 4 launched");
+        QCOMPARE(percent->text(), "25%");
+        QCOMPARE(bar->accessibleDescription(), "Launched 1, Waiting 1, Queued 1, Launch failed 1");
+        capture_widget(bar->parentWidget(), "workspace-progress-mixed.png");
+        runs.launch_finished({1, "workspace_launch", operation_state::completed, {}}, 0);
+        QTRY_COMPARE(runs.outcome(), workspace_outcome::partial);
+        QCOMPARE(runs.report()[3].state, workspace_step_state::skipped);
+        QVERIFY(runs.report()[3].detail.contains("missing"));
+        QCOMPARE(percent->text(), "75%");
+        QCOMPARE(bar->accessibleDescription(), "Launched 3, Waiting 0, Queued 0, Launch failed 1");
+
+        QVERIFY(service.prepare_workspace(service.catalog().workspaces.front().id));
+        QTRY_COMPARE(launches, 2);
+        runs.cancel();
+        QCOMPARE(percent->text(), "25%");
+        QVERIFY(bar->accessibleDescription().contains("Cancelled 2"));
+        QVERIFY(bar->accessibleDescription().contains("Launch failed 1"));
     }
 
     void workspace_lists_fit_a_full_row_at_large_text_sizes() {
@@ -2060,7 +1968,8 @@ private slots:
 
         auto &runs = service.workspace_runs();
         bool started_write = false;
-        connect(&runs, &WorkspaceCoordinator::changed, this, [&] {
+        QObject observer;
+        connect(&runs, &WorkspaceCoordinator::changed, &observer, [&] {
             if (started_write || runs.report().isEmpty() ||
                 runs.report().front().state != workspace_step_state::launching)
                 return;
@@ -2073,7 +1982,334 @@ private slots:
         QVERIFY(service.files->persisted_saved_paths().contains(FileManager::saved_path_identity(local_file)));
         QCOMPARE(runs.report().size(), 1);
         QVERIFY2(runs.report().front().opened, qPrintable(runs.report().front().detail));
+        QCOMPARE(desktop.launch_requests.load(), 1);
+        QCOMPARE(desktop.last_launch.load(), item.application_id);
         QTRY_COMPARE(service.model.find(item.application_id)->launch_count, 1);
+    }
+
+    void empty_workspace_search_opens_editor() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        QVERIFY(desktop.service->catalog().applications.isEmpty());
+        QVERIFY(desktop.service->catalog().workspaces.isEmpty());
+        desktop.window->show_overlay();
+        QWidget *overlay = nullptr;
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (widget->objectName() == "search_overlay" && widget->isVisible())
+                overlay = widget;
+        QVERIFY(overlay);
+        auto *input = overlay->findChild<QLineEdit *>("overlay_search_input");
+        auto *results = overlay->findChild<SearchResults *>();
+        QVERIFY(input && results);
+        input->setText("@");
+        QCOMPARE(results->result_count(), 1);
+        QCOMPARE(results->currentIndex().data().toString(), "New workspace");
+        bool opened = false;
+        QTimer::singleShot(0, desktop.window.get(), [&] {
+            if (auto *editor = desktop.window->findChild<QDialog *>("workspace_editor")) {
+                opened = true;
+                editor->reject();
+            }
+        });
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(opened);
+        QCOMPARE(desktop.service->section(), "workspaces");
+        QVERIFY(!desktop.service->workspace_runs().active());
+        QVERIFY(desktop.service->catalog().workspaces.isEmpty());
+    }
+
+    void window_layout_presets_keep_numbers_optional() {
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        workspace_desktop screens{
+            true,
+            true,
+            {},
+            {{"native-screen-a", {0, 0, 1200, 900}, true}, {"native-screen-b", {-1600, 0, 1600, 900}, false}},
+            {}};
+        auto coordinator = std::make_unique<WorkspaceCoordinator>(
+            std::make_unique<FakeBackend>(screens), [](const auto &...) { return 0; },
+            [](const auto &) { return false; });
+        TestDesktop desktop(std::move(coordinator));
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        service.navigate("workspaces");
+        service.workspace_runs().check_capabilities();
+        QTRY_VERIFY(service.workspace_runs().desktop().can_place);
+        bool reviewed = false;
+        QObject review;
+        QTimer::singleShot(0, &review, [&] {
+            auto *workspace = desktop.window->findChild<QDialog *>("workspace_editor");
+            QVERIFY(workspace);
+            const auto cleanup = qScopeGuard([&] { workspace->reject(); });
+            auto *add = workspace->findChild<QPushButton *>("add_browser_set");
+            QVERIFY(add);
+            QTimer::singleShot(0, workspace, [&] {
+                auto *editor = desktop.window->findChild<QDialog *>("browser_set_editor");
+                QVERIFY(editor);
+                const auto dismiss = qScopeGuard([&] { editor->reject(); });
+                auto *placement = editor->findChild<QGroupBox *>("workspace_placement");
+                auto *preset = editor->findChild<QComboBox *>("workspace_layout_choice");
+                QVERIFY(placement && preset);
+                QVERIFY(!placement->isChecked() && !preset->isVisible());
+                placement->setChecked(true);
+                QVERIFY(preset->isVisible());
+                const auto values = placement->findChildren<QDoubleSpinBox *>();
+                QCOMPARE(values.size(), 4);
+                for (auto *spin : values)
+                    QVERIFY(!spin->isVisible());
+                auto *screen = placement->findChild<QComboBox *>();
+                QVERIFY(screen && screen != preset);
+                screen->setCurrentIndex(2);
+                QVERIFY(!screen->currentText().contains("native-screen"));
+                QCOMPARE(screen->currentText(), QCoreApplication::translate("Workspaces", "Left screen"));
+                preset->setCurrentIndex(1);
+                QCOMPARE(preset->currentData().toRectF(), QRectF(0, 0, 0.5, 1));
+                QCoreApplication::processEvents();
+                editor->findChild<QScrollArea *>()->ensureWidgetVisible(placement);
+                capture_widget(editor, "simple-placement.png");
+                preset->setCurrentIndex(preset->count() - 1);
+                for (auto *spin : values)
+                    QVERIFY(spin->isVisible());
+                preset->setCurrentIndex(3);
+                QVERIFY(preset->currentData(Qt::UserRole + 1).toBool());
+                for (auto *spin : values)
+                    QVERIFY(!spin->isVisible());
+                reviewed = true;
+            });
+            add->click();
+        });
+        emit service.workspace_creation_requested();
+        QVERIFY(reviewed);
+    }
+
+    void workspace_browser_report_data() {
+        QTest::addColumn<bool>("quick");
+        QTest::addColumn<bool>("warm");
+        QTest::newRow("main-cold") << false << false;
+        QTest::newRow("quick-cold") << true << false;
+        QTest::newRow("main-warm") << false << true;
+        QTest::newRow("quick-warm") << true << true;
+        QTest::newRow("quick-warm-locked") << true << true;
+    }
+
+    void workspace_browser_report() {
+        QFETCH(bool, quick);
+        QFETCH(bool, warm);
+        const auto locked = QByteArray(QTest::currentDataTag()) == "quick-warm-locked";
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        QTemporaryDir profiles;
+        QVERIFY(profiles.isValid());
+#ifdef Q_OS_WIN
+        constexpr auto variable = "LOCALAPPDATA";
+        const QString root = profiles.filePath("Google/Chrome/User Data");
+#else
+        constexpr auto variable = "XDG_CONFIG_HOME";
+        const QString root = profiles.filePath("google-chrome");
+#endif
+        const auto previous = qgetenv(variable);
+        QVERIFY(qputenv(variable, QFile::encodeName(profiles.path())));
+        const auto restore =
+            qScopeGuard([&] { previous.isNull() ? qunsetenv(variable) : qputenv(variable, previous); });
+        const auto write = [&](const QString &file, const QByteArray &data) {
+            QFile out(root + '/' + file);
+            return out.open(QIODevice::WriteOnly) && out.write(data) == data.size();
+        };
+        QVERIFY(QDir().mkpath(root + "/Default/Sessions"));
+        QVERIFY(write("Local State", R"({"profile":{"info_cache":{"Default":{}}}})"));
+        const auto old_window = chromium_window_fixture(1, 10, {"https://example.org/a"});
+        if (!locked)
+            QVERIFY(write("Default/Sessions/Session_100", old_window));
+        auto backend = std::make_unique<FakeBackend>(workspace_desktop{
+            true, true, {}, {{"main", {0, 0, 1200, 900}, true}, {"side", {-1920, 30, 1920, 1000}, false}}, {}});
+        auto *controlled = backend.get();
+        int launches = 0;
+        auto coordinator = std::make_unique<WorkspaceCoordinator>(
+            std::move(backend),
+            [&](const auto &, const auto &, bool, quint64, const auto &, const auto &) { return ++launches; },
+            [](const auto &) { return false; });
+        TestDesktop desktop(std::move(coordinator));
+        QTRY_VERIFY(desktop.service->is_ready());
+        // The second shortcut targets a regular session. The first-run tour is modal.
+        desktop.service->complete_first_run();
+        desktop.service->complete_onboarding();
+        QTRY_VERIFY(!desktop.service->saving_catalog());
+        app_record browser;
+#ifdef Q_OS_WIN
+        browser.path = desktop.file("chrome.exe", "browser fixture");
+#else
+        browser.path = desktop.application_file("google-chrome");
+#endif
+        browser.name = "Chrome";
+        QVERIFY(!browser.path.isEmpty());
+        desktop.service->save_application(browser);
+        QTRY_COMPARE(desktop.service->catalog().applications.size(), 1);
+        workspace_item item;
+        item.application_id = desktop.service->catalog().applications.front().id;
+        item.reuse_existing = false;
+        item.browser_set =
+            workspace_browser_set{false, {"https://example.org/a", "https://example.org/b", "https://example.org/c"}};
+        item.placement = workspace_placement{"side", {0, 0, 0.5, 1}};
+        desktop.service->save_workspace({0, "Study", {item}});
+        QTRY_COMPARE(desktop.service->catalog().workspaces.size(), 1);
+        workspace_window old{1, 42, 44, browser.path, "Study", {80, 90, 800, 600}};
+        auto added = old;
+        added.handle = 2;
+        if (locked)
+            added.title = "New tutorial page";
+        if (warm)
+            controlled->windows({old});
+        auto &runs = desktop.service->workspace_runs();
+        auto *presentation = desktop.service->findChild<PluginPresentation *>();
+        if (quick && warm) {
+            QVERIFY(presentation);
+            const QJsonObject palette{{"background", "#1c1526"},
+                                      {"surface", "#2d223a"},
+                                      {"text", "#f3ecfa"},
+                                      {"accent", "#bc94eb"},
+                                      {"accentText", "#251535"}};
+            const QJsonObject surfaces{{"main", QJsonObject{{"palette", palette}}}};
+            QVERIFY(
+                presentation->publish("custom", "ui.themes.publish", {{"theme", QJsonObject{{"surfaces", surfaces}}}})
+                    .contains("result"));
+            desktop.service->settings.setValue("appearance/plugin_theme", "custom");
+            emit desktop.service->appearance_changed();
+        }
+        QTimer prompt;
+        connect(&prompt, &QTimer::timeout, &prompt, [&] {
+            if (auto *dialog = desktop.window->findChild<QDialog *>("workspace_preflight")) {
+                dialog->reject();
+                QFAIL("A running browser must not require a separate launch confirmation.");
+            }
+        });
+        prompt.start(25);
+        if (quick) {
+            desktop.window->show_overlay();
+            QWidget *overlay = nullptr;
+            for (auto *widget : QApplication::topLevelWidgets())
+                if (widget->objectName() == "search_overlay" && widget->isVisible())
+                    overlay = widget;
+            QVERIFY(overlay);
+            auto *input = overlay->findChild<QLineEdit *>("overlay_search_input");
+            QVERIFY(input);
+            input->setText("@study");
+            QTest::keyClick(input, Qt::Key_Return);
+        } else {
+            desktop.service->navigate("workspaces");
+            auto *run = desktop.window->findChild<QPushButton *>("workspace_run");
+            QVERIFY(run && run->isEnabled());
+            run->click();
+        }
+        QTRY_COMPARE(launches, 1);
+        auto *bar = desktop.window->findChild<QProgressBar *>("workspace_progress");
+        auto *percent = desktop.window->findChild<QLabel *>("workspace_progress_percent");
+        QVERIFY(bar && percent);
+        if (quick && warm) {
+            QTRY_COMPARE(PluginPresentation::widget_palette(*bar).value("accent").toString(), "#bc94eb");
+            capture_widget(bar->parentWidget(), "workspace-progress-themed.png");
+            presentation->remove("custom");
+            QTRY_VERIFY(PluginPresentation::widget_palette(*bar).isEmpty());
+        }
+        QCOMPARE(runs.workspace_id(), desktop.service->catalog().workspaces.front().id);
+        controlled->windows(warm ? QVector<workspace_window>{added, old} : QVector<workspace_window>{added});
+        runs.launch_finished({1, "workspace_launch", operation_state::completed, {}}, warm ? 43 : added.pid);
+        if (locked) {
+            QTRY_COMPARE(runs.outcome(), workspace_outcome::partial);
+            QCOMPARE(percent->text(), "0%");
+            QVERIFY(bar->accessibleDescription().contains(QCoreApplication::translate("Workspaces", "Not verified") +
+                                                          " 1"));
+            auto *place = desktop.window->findChild<QPushButton *>("workspace_review_placement");
+            QVERIFY(place && place->isVisible() && place->isEnabled());
+            bool previewed = false;
+            QTimer approve;
+            connect(&approve, &QTimer::timeout, &approve, [&] {
+                auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                if (!box)
+                    return;
+                approve.stop();
+                previewed = box->text().contains(added.title) &&
+                            box->text().contains(QCoreApplication::translate("Workspaces", "Left screen")) &&
+                            !box->text().contains("PID") && !box->text().contains("-1920") &&
+                            box->defaultButton() == box->button(QMessageBox::Cancel);
+                capture_widget(box, "workspace-review-placement.png");
+                box->button(QMessageBox::Yes)->click();
+            });
+            approve.start(20);
+            QTest::keyClick(place, Qt::Key_Space);
+            QTRY_VERIFY(runs.report().front().placement_verified);
+            QVERIFY(previewed);
+            QCOMPARE(launches, 1);
+            QCOMPARE(runs.outcome(), workspace_outcome::partial);
+            QVERIFY(runs.report().front().browser_tabs_unconfirmed);
+            QCOMPARE(controlled->snapshot().windows.front().frame, QRect(-1920, 30, 960, 1000));
+            QCOMPARE(controlled->snapshot().windows.back().frame, old.frame);
+            QVERIFY(!place->isVisible());
+            return;
+        }
+        QTRY_VERIFY(runs.report().front().checking_tabs);
+        QVERIFY(runs.report().front().opened);
+        QCOMPARE(runs.report().front().placement_verified, !warm);
+        QCOMPARE(runs.outcome(), workspace_outcome::none);
+        QCOMPARE(percent->text(), "0%");
+        QVERIFY(bar->accessibleDescription().contains(QCoreApplication::translate("Workspaces", "Waiting") + " 1"));
+        auto *status = desktop.window->findChild<QLabel *>("workspace_progress_status");
+        auto *tabs = desktop.window->findChild<QTabWidget *>("workspaces_tabs");
+        QVERIFY(bar && status && tabs && tabs->currentWidget());
+        auto *report = tabs->currentWidget()->findChild<QTreeWidget *>();
+        QVERIFY(report && report->isVisible());
+        QCOMPARE(bar->value(), 0);
+        QCOMPARE(status->text(), QCoreApplication::translate("Workspaces", "Checking tabs"));
+        const auto save = [&](const QByteArray &last) {
+            const auto links = chromium_window_fixture(2, 20, {"https://example.org/a", "https://example.org/b", last});
+            return write(warm ? "Default/Sessions/Session_100" : "Default/Sessions/Session_200",
+                         warm ? old_window + links.mid(8) : links);
+        };
+        QVERIFY(save("https://example.org/redirect"));
+        QTRY_COMPARE(runs.report().front().confirmed_tabs, 2);
+        QVERIFY(report->topLevelItem(0)->text(1).contains("2/3"));
+        QCOMPARE(bar->value(), 0);
+        QCOMPARE(runs.report().front().placement_verified, !warm);
+        auto *cancel = desktop.window->findChild<QPushButton *>("workspace_cancel");
+        auto *details = desktop.window->findChild<QLabel *>("workspace_step_details");
+        QVERIFY(cancel && cancel->isVisible() && cancel->isEnabled() && details);
+        if (quick) {
+            const auto generation = runs.run_id();
+            desktop.window->show_overlay();
+            QWidget *overlay = nullptr;
+            for (auto *widget : QApplication::topLevelWidgets())
+                if (widget->objectName() == "search_overlay" && widget->isVisible())
+                    overlay = widget;
+            QVERIFY(overlay);
+            auto *input = overlay->findChild<QLineEdit *>("overlay_search_input");
+            QVERIFY(input);
+            input->setText("@study");
+            QTest::keyClick(input, Qt::Key_Return);
+            QVERIFY(!overlay->isVisible());
+            QCOMPARE(runs.run_id(), generation);
+            QCOMPARE(launches, 1);
+        }
+        capture_widget(desktop.window.get(), warm ? "workspace-warm-pending.png" : "workspace-cold-pending.png");
+        QVERIFY(save("https://example.org/c"));
+        QTRY_COMPARE(runs.outcome(), workspace_outcome::completed);
+        QCOMPARE(launches, 1);
+        QCOMPARE(runs.report().front().confirmed_tabs, 3);
+        QVERIFY(runs.report().front().placement_verified);
+        QVERIFY(report->topLevelItem(0)->text(1).contains("3/3"));
+        QCOMPARE(bar->value(), 1);
+        QCOMPARE(percent->text(), "100%");
+        QCOMPARE(status->text(), QCoreApplication::translate("Workspaces", "Workspace run finished"));
+        QVERIFY(!cancel->isVisible());
+        QCOMPARE(controlled->snapshot().windows.first().frame, QRect(-1920, 30, 960, 1000));
+        if (warm)
+            QCOMPARE(controlled->snapshot().windows.back().frame, old.frame);
+        capture_widget(desktop.window.get(), warm ? "workspace-warm-ready.png" : "workspace-cold-ready.png");
     }
 
     void quick_search_runs_selected_workspace() {
@@ -2117,13 +2353,12 @@ private slots:
         auto *status = desktop.window->findChild<QLabel *>("workspace_progress_status");
         QVERIFY(bar && count && status);
         QTRY_VERIFY(bar->isVisible());
-        QCOMPARE(bar->height(), 8);
+        QCOMPARE(bar->height(), appearance::scaled(desktop.service->settings, 12));
         QVERIFY(!bar->isTextVisible());
-        QTRY_COMPARE(bar->value(), 1);
-        QCOMPARE(bar->maximum(), 1);
-        QCOMPARE(count->text(), QString("1 / 1 steps processed"));
-        QTRY_COMPARE(status->text(), QString("Workspace failed"));
-        QCOMPARE(bar->accessibleDescription(), status->text());
+        QTRY_COMPARE(bar->value(), 0);
+        QVERIFY(!count->isVisible());
+        QTRY_COMPARE(status->text(), QString("All resources are disabled"));
+        QCOMPARE(bar->accessibleDescription(), "Launched 0, Waiting 0, Queued 0, Launch failed 0");
         capture_widget(desktop.window.get(), "workspace-launch-report.png");
 
         auto *tabs = desktop.window->findChild<QTabWidget *>("workspaces_tabs");
@@ -2192,12 +2427,13 @@ private slots:
         const auto create = std::ranges::find(buttons, QString("New workspace"), &QPushButton::text);
         QVERIFY(create != buttons.end());
         std::optional<bool> enabled;
-        QTimer::singleShot(0, this, [&] {
+        QObject review;
+        QTimer::singleShot(0, &review, [&] {
             auto *workspace = desktop.window->findChild<QDialog *>("workspace_editor");
             QVERIFY(workspace);
             auto *add_set = workspace->findChild<QPushButton *>("add_browser_set");
             QVERIFY(add_set);
-            QTimer::singleShot(0, this, [&] {
+            QTimer::singleShot(0, workspace, [&, workspace = QPointer<QDialog>(workspace)] {
                 auto *editor = workspace->findChild<QDialog *>("browser_set_editor");
                 QVERIFY(editor);
                 const auto cleanup = qScopeGuard([editor] { editor->reject(); });
@@ -2220,6 +2456,8 @@ private slots:
 
 #ifdef FORADECK_ENABLE_BROWSER_EXTENSION
     void capture_tree_saves_checked_browser_tabs() {
+        if (!browser_integration_enabled())
+            QSKIP("Covered by the browser host integration test.");
         QTemporaryDir profiles;
         QVERIFY(profiles.isValid());
 #ifdef Q_OS_WIN
@@ -2262,7 +2500,8 @@ private slots:
             host.write(reinterpret_cast<const char *>(&size), sizeof(size));
             host.write(bytes);
         };
-        connect(&host, &QProcess::readyReadStandardOutput, this, [&] {
+        QObject replies;
+        connect(&host, &QProcess::readyReadStandardOutput, &replies, [&] {
             frames += host.readAllStandardOutput();
             quint32 size = 0;
             if (frames.size() < static_cast<qsizetype>(sizeof(size)))
@@ -2317,14 +2556,14 @@ private slots:
         });
         QTimer timeout;
         timeout.setSingleShot(true);
-        connect(&timeout, &QTimer::timeout, this, [&] {
+        connect(&timeout, &QTimer::timeout, &timeout, [&] {
             if (auto *editor = desktop.window->findChild<QDialog *>("workspace_editor"))
                 editor->reject();
             if (auto *capture = desktop.window->findChild<QDialog *>("workspace_capture_preview"))
                 capture->reject();
         });
         timeout.start(10000);
-        QTimer::singleShot(0, this, [&] {
+        QTimer::singleShot(0, &timeout, [&] {
             auto *capture = desktop.window->findChild<QDialog *>("workspace_capture_preview");
             QVERIFY(capture);
             auto *tree = capture->findChild<QTreeWidget *>("workspace_capture_tree");
@@ -2346,20 +2585,20 @@ private slots:
             QVERIFY(source->itemText(1).contains("Unknown profile"));
             QVERIFY(source->itemText(1).contains("Browser window 12"));
             source->setCurrentIndex(1);
-            QCOMPARE(root->child(0)->data(0, Qt::UserRole).toString(), QString("https://example.org/first"));
+            QCOMPARE(root->child(1)->data(0, Qt::UserRole).toString(), QString("https://example.org/first"));
             QCOMPARE(root->childCount(), 3);
-            QCOMPARE(root->child(0)->text(0), QString("First"));
-            QCOMPARE(root->child(1)->text(0), QString("Second"));
-            QTRY_COMPARE(root->child(0)->icon(0).pixmap(16, 16).toImage().pixelColor(8, 8), QColor("#0ca67f"));
-            QVERIFY(!root->child(1)->icon(0).isNull());
+            QCOMPARE(root->child(1)->text(0), QString("First"));
+            QCOMPARE(root->child(2)->text(0), QString("Second"));
+            QTRY_COMPARE(root->child(1)->icon(0).pixmap(16, 16).toImage().pixelColor(8, 8), QColor("#0ca67f"));
+            QVERIFY(!root->child(2)->icon(0).isNull());
             QVERIFY(root->isExpanded());
-            root->child(0)->setCheckState(0, Qt::Unchecked);
+            root->child(1)->setCheckState(0, Qt::Unchecked);
             QCOMPARE(summary->text(), QString("Windows: 1 · Tabs: 1"));
             root->setCheckState(0, Qt::Unchecked);
-            QVERIFY(root->child(1)->isDisabled());
+            QVERIFY(root->child(2)->isDisabled());
             root->setCheckState(0, Qt::Checked);
-            QCOMPARE(root->child(0)->checkState(0), Qt::Unchecked);
-            QCOMPARE(root->child(1)->checkState(0), Qt::Checked);
+            QCOMPARE(root->child(1)->checkState(0), Qt::Unchecked);
+            QCOMPARE(root->child(2)->checkState(0), Qt::Checked);
             const auto chosen = source->currentData();
             QLocalSocket late;
             late.connectToServer(browser_import::capture_server_name());
@@ -2381,11 +2620,11 @@ private slots:
                          late_windows }});
             QTRY_COMPARE(source->count(), 4);
             QCOMPARE(source->currentData(), chosen);
-            QCOMPARE(root->child(0)->checkState(0), Qt::Unchecked);
-            QCOMPARE(root->child(1)->checkState(0), Qt::Checked);
-            QCOMPARE(root->child(1)->text(0), QString("Second"));
+            QCOMPARE(root->child(1)->checkState(0), Qt::Unchecked);
+            QCOMPARE(root->child(2)->checkState(0), Qt::Checked);
+            QCOMPARE(root->child(2)->text(0), QString("Second"));
             capture_widget(capture, "workspace-capture-tree.png");
-            QTimer::singleShot(0, this, [&] {
+            QTimer::singleShot(0, capture, [&] {
                 auto *editor = desktop.window->findChild<QDialog *>("workspace_editor");
                 QVERIFY(editor);
                 auto *name = editor->findChild<QLineEdit *>();
@@ -2410,7 +2649,7 @@ private slots:
         QCOMPARE(saved.browser_set->urls, QStringList{"https://example.org/second"});
         QCOMPARE(saved.placement, item.placement);
         QVERIFY(saved.launch_profile.isEmpty());
-        QTimer::singleShot(0, this, [&] {
+        QTimer::singleShot(0, &timeout, [&] {
             auto *capture = desktop.window->findChild<QDialog *>("workspace_capture_preview");
             QVERIFY(capture);
             capture->reject();
@@ -2421,6 +2660,8 @@ private slots:
     }
 #ifdef Q_OS_LINUX
     void appimage_hides_browser_extension_actions() {
+        if (!browser_integration_enabled())
+            QSKIP("Covered by the browser host integration test.");
         QTemporaryDir app_dir;
         QVERIFY(app_dir.isValid());
         const auto bin = app_dir.filePath("usr/bin");
@@ -2528,7 +2769,8 @@ private slots:
             for (const int index : {1, 3})
                 QTRY_COMPARE(row(index)->icon(0).pixmap(16, 16).toImage().pixelColor(8, 8), favicon_color);
         };
-        QTimer::singleShot(0, this, [&] {
+        QObject review;
+        QTimer::singleShot(0, &review, [&] {
             auto *dialog = desktop.window->findChild<QDialog *>("browser_import_dialog");
             QVERIFY(dialog);
             const auto close = qScopeGuard([dialog] {
@@ -2560,7 +2802,7 @@ private slots:
         candidate.item.emplace();
         candidate.item->application_id = desktop.service->catalog().applications.front().id;
         favicon_connections.clear();
-        QTimer::singleShot(0, this, [&] {
+        QTimer::singleShot(0, &review, [&] {
             auto *dialog = desktop.window->findChild<QDialog *>("workspace_capture_preview");
             QVERIFY(dialog);
             const auto close = qScopeGuard([dialog] { dialog->reject(); });
@@ -2568,13 +2810,23 @@ private slots:
             auto *source = dialog->findChild<QComboBox *>("workspace_capture_browser_window");
             auto *summary = dialog->findChild<QLabel *>("workspace_capture_summary");
             QVERIFY(tree && source && summary && tree->topLevelItem(0));
-            QTRY_COMPARE(source->count(), 2);
-            source->setCurrentIndex(1);
+            auto *without_tabs = dialog->findChild<QCheckBox *>("workspace_capture_without_tabs");
+            QVERIFY(without_tabs);
+            QTRY_VERIFY(without_tabs->isVisible());
+            QVERIFY(!source->isVisible() && !without_tabs->isChecked());
+            QCOMPARE(summary->text(), QString("Windows: 1 · Tabs: 6"));
             auto *root_row = tree->topLevelItem(0);
             QCOMPARE(root_row->childCount(), tabs.size() + 1);
-            check_icons([root_row](const int index) { return root_row->child(index); });
-            root_row->child(0)->setCheckState(0, Qt::Unchecked);
+            check_icons([root_row](const int index) { return root_row->child(index + 1); });
+            root_row->child(1)->setCheckState(0, Qt::Unchecked);
             QCOMPARE(summary->text(), QString("Windows: 1 · Tabs: 5"));
+            capture_widget(dialog, "workspace-capture-single.png");
+            without_tabs->click();
+            QCOMPARE(summary->text(), QString("Windows: 1 · Tabs: 0"));
+            QCOMPARE(root_row->childCount(), 1);
+            without_tabs->click();
+            QCOMPARE(summary->text(), QString("Windows: 1 · Tabs: 5"));
+            QCOMPARE(root_row->child(1)->checkState(0), Qt::Unchecked);
         });
         show_workspace_capture(*desktop.service, context, desktop.window.get(), {candidate});
     }
@@ -2631,9 +2883,35 @@ private slots:
         desktop.service->save_application(browser);
         QTRY_COMPARE(desktop.service->catalog().applications.size(), 1);
 
+        // A replacement browser can use the same named profile. An in-flight lookup cannot disprove it.
+        desktop.service->select(desktop.service->catalog().applications.front().id);
+        desktop.trigger("edit_application");
+        QPointer<QDialog> editor = desktop.window->findChild<QDialog *>("application_editor");
+        QVERIFY(editor);
+        auto *choice = editor->findChild<QComboBox *>("application_launch_profile");
+        auto *target = editor->findChild<QLineEdit *>("application_path");
+        auto *buttons = editor->findChild<QDialogButtonBox *>();
+        QVERIFY(choice && target && buttons);
+        const auto selected = QStringLiteral("profile:Profile 2");
+        QTRY_VERIFY(choice->findData(selected) >= 0);
+        choice->setCurrentIndex(choice->findData(selected));
+        app_record new_browser = browser;
+        new_browser.path = profiles.filePath(QFileInfo(browser.path).fileName());
+        target->setText(new_browser.path);
+        emit target->editingFinished();
+        QVERIFY(desktop.service->launch_profiles_pending(new_browser));
+        QVERIFY(!buttons->button(QDialogButtonBox::Save)->isEnabled());
+        emit buttons->accepted();
+        QCOMPARE(choice->currentData().toString(), selected);
+        QTRY_VERIFY(!desktop.service->launch_profiles_pending(new_browser));
+        QTRY_VERIFY(buttons->button(QDialogButtonBox::Save)->isEnabled());
+        QCOMPARE(choice->currentData().toString(), selected);
+        editor->reject();
+        QTRY_VERIFY(!editor);
+
         QTimer timeout;
         timeout.setSingleShot(true);
-        connect(&timeout, &QTimer::timeout, this, [&] {
+        connect(&timeout, &QTimer::timeout, &timeout, [&] {
             for (auto *dialog : desktop.window->findChildren<QDialog *>())
                 if (dialog->isModal() && dialog->isVisible())
                     dialog->reject();
@@ -2654,7 +2932,7 @@ private slots:
 #else
         constexpr bool offer_extension = false;
 #endif
-        QTimer::singleShot(0, this, [&] {
+        QTimer::singleShot(0, &timeout, [&] {
             auto *dialog = desktop.window->findChild<QDialog *>("browser_import_dialog");
             QVERIFY(dialog);
             QCOMPARE(dialog->findChild<QLineEdit *>("browser_import_code") != nullptr, offer_extension);
@@ -2691,7 +2969,7 @@ private slots:
             candidates.append(std::move(another));
         }
         candidates.append(candidate);
-        QTimer::singleShot(0, this, [&] {
+        QTimer::singleShot(0, &timeout, [&] {
             auto *capture = desktop.window->findChild<QDialog *>("workspace_capture_preview");
             QVERIFY(capture);
             auto *tree = capture->findChild<QTreeWidget *>("workspace_capture_tree");
@@ -2724,20 +3002,42 @@ private slots:
                 QVERIFY(tree->columnWidth(0) >= title_width + tree->indentation() + tree->iconSize().width());
             QTRY_VERIFY(tree->verticalScrollBar()->maximum() == 0 || capture->height() >= available.height() - 64);
             capture_widget(capture, "workspace-capture-fit.png");
-            QCOMPARE(root->child(0)->data(0, Qt::UserRole).toString(), "https://example.org/first");
-            QCOMPARE(root->child(1)->data(0, Qt::UserRole).toString(), "https://example.org/second");
-            QCOMPARE(root->child(1)->icon(0).pixmap(16, 16).toImage().pixelColor(8, 8), QColor("#0ca67f"));
-            root->child(0)->setCheckState(0, Qt::Unchecked);
-            QTimer::singleShot(0, this, [&] {
+            QCOMPARE(root->child(1)->data(0, Qt::UserRole).toString(), "https://example.org/first");
+            QCOMPARE(root->child(2)->data(0, Qt::UserRole).toString(), "https://example.org/second");
+            QCOMPARE(root->child(2)->icon(0).pixmap(16, 16).toImage().pixelColor(8, 8), QColor("#0ca67f"));
+            root->child(1)->setCheckState(0, Qt::Unchecked);
+            sources[0]->setCurrentIndex(0);
+            sources[0]->setCurrentIndex(recent_profile);
+            QCOMPARE(root->child(1)->checkState(0), Qt::Unchecked);
+            auto *next = capture->findChild<QPushButton *>("workspace_capture_continue");
+            QVERIFY(next);
+            auto *other = tree->topLevelItem(tree->topLevelItemCount() - 1);
+            other->setCheckState(0, Qt::Checked);
+            sources[1]->setCurrentIndex(recent_profile);
+            QVERIFY(!next->isEnabled());
+            sources[1]->setCurrentIndex(recent_profile == 1 ? 2 : 1);
+            QVERIFY(next->isEnabled());
+            other->setCheckState(0, Qt::Unchecked);
+            QTimer::singleShot(0, capture, [&] {
                 auto *editor = desktop.window->findChild<QDialog *>("workspace_editor");
                 QVERIFY(editor);
                 auto *name = editor->findChild<QLineEdit *>();
                 QVERIFY(name);
                 name->setText("Saved session");
+                editor->reject();
+            });
+            next->click();
+            QVERIFY(capture->isVisible());
+            QCOMPARE(root->child(1)->checkState(0), Qt::Unchecked);
+            QCOMPARE(root->child(2)->checkState(0), Qt::Checked);
+            QTimer::singleShot(0, capture, [&] {
+                auto *editor = desktop.window->findChild<QDialog *>("workspace_editor");
+                QVERIFY(editor);
+                auto *name = editor->findChild<QLineEdit *>();
+                QVERIFY(name);
+                QCOMPARE(name->text(), "Saved session");
                 confirm(editor);
             });
-            auto *next = capture->findChild<QPushButton *>("workspace_capture_continue");
-            QVERIFY(next);
             next->click();
         });
         timeout.start(10000);
@@ -2768,12 +3068,13 @@ private slots:
         QVERIFY(!replacement.path.isEmpty());
         replacement.name = "Edge";
         bool confirmed_import = false;
-        QTimer::singleShot(0, this, [&] {
+        QObject import_review;
+        QTimer::singleShot(0, &import_review, [&] {
             auto *workspace = desktop.window->findChild<QDialog *>("workspace_editor");
             QVERIFY(workspace);
             auto *add_set = workspace->findChild<QPushButton *>("add_browser_set");
             QVERIFY(add_set);
-            QTimer::singleShot(0, this, [&] {
+            QTimer::singleShot(0, workspace, [&, workspace = QPointer<QDialog>(workspace)] {
                 auto *editor = workspace->findChild<QDialog *>("browser_set_editor");
                 QVERIFY(editor);
                 auto *urls = editor->findChild<QPlainTextEdit *>("browser_set_urls");
@@ -2781,7 +3082,7 @@ private slots:
                 const auto from_browser =
                     std::ranges::find(editor_buttons, QString("From browser…"), &QPushButton::text);
                 QVERIFY(urls && from_browser != editor_buttons.end());
-                QTimer::singleShot(0, this, [&] {
+                QTimer::singleShot(0, editor, [&, editor = QPointer<QDialog>(editor)] {
                     auto *import = editor->findChild<QDialog *>("browser_import_dialog");
                     QVERIFY(import);
                     auto *read = import->findChild<QPushButton *>("read_saved_browser_tabs");
@@ -2810,7 +3111,25 @@ private slots:
     }
 
 #ifdef FORADECK_ENABLE_BROWSER_EXTENSION
+    void browser_import_response_checks_the_entire_frame() {
+        const QByteArray expected = R"({"status":"unavailable"})";
+        const auto frame = [&](quint32 size) {
+            return QByteArray(reinterpret_cast<const char *>(&size), sizeof(size)) + expected;
+        };
+        const auto size = static_cast<quint32>(expected.size());
+        const auto valid = frame(size);
+        QVERIFY(!matches_browser_frame({}, expected));
+        QVERIFY(!matches_browser_frame(valid.left(3), expected));
+        QVERIFY(!matches_browser_frame(valid.chopped(1), expected));
+        QVERIFY(!matches_browser_frame(frame(size + 1), expected));
+        QVERIFY(!matches_browser_frame(frame(size - 1), expected));
+        QVERIFY(!matches_browser_frame(valid + 'x', expected));
+        QVERIFY(matches_browser_frame(valid, expected));
+    }
+
     void browser_import_response_has_one_deadline() {
+        if (!browser_integration_enabled())
+            QSKIP("Covered by the browser host integration test.");
         const auto code = QUuid::createUuid().toString(QUuid::Id128).left(16);
         QLocalServer server;
         server.setSocketOptions(QLocalServer::UserAccessOption);
@@ -2836,7 +3155,7 @@ private slots:
         QTRY_COMPARE(host.state(), QProcess::NotRunning);
         QCOMPARE(host.exitCode(), 0);
         const auto expected = QByteArray(R"({"status":"unavailable"})");
-        QCOMPARE(host.readAllStandardOutput().sliced(sizeof(size)), expected);
+        QVERIFY(matches_browser_frame(host.readAllStandardOutput(), expected));
     }
 
     void browser_import_requires_review_data() {
@@ -2847,21 +3166,31 @@ private slots:
     }
 
     void browser_import_requires_review() {
+        if (!browser_integration_enabled())
+            QSKIP("Covered by the browser host integration test.");
         QFETCH(QString, family);
         QFETCH(QString, source);
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());
         ui_context context;
         context.settings = &desktop.service->settings;
+        app_record browser;
+        browser.name = family;
+#ifdef Q_OS_WIN
+        browser.path = desktop.file(family + ".exe", "browser fixture");
+#else
+        browser.path = desktop.application_file(family);
+#endif
+        QVERIFY(!browser.path.isEmpty());
         QProcess host;
         QTimer timeout;
         timeout.setSingleShot(true);
-        connect(&timeout, &QTimer::timeout, this, [&] {
+        connect(&timeout, &QTimer::timeout, &timeout, [&] {
             if (auto *dialog = desktop.window->findChild<QDialog *>("browser_import_dialog"))
                 dialog->reject();
         });
         timeout.start(6000);
-        QTimer::singleShot(0, this, [&] {
+        QTimer::singleShot(0, &timeout, [&] {
             auto *dialog = desktop.window->findChild<QDialog *>("browser_import_dialog");
             QVERIFY(dialog);
             auto *code = dialog->findChild<QLineEdit *>("browser_import_code");
@@ -2903,18 +3232,10 @@ private slots:
             QVERIFY((*accept)->isEnabled());
             (*accept)->click();
         });
-        app_record browser;
-        browser.name = family;
-#ifdef Q_OS_WIN
-        browser.path = desktop.file(family + ".exe", "browser fixture");
-#else
-        browser.path = desktop.application_file(family);
-#endif
-        QVERIFY(!browser.path.isEmpty());
         const auto selected = import_browser_links(context, desktop.window.get(), browser, 64);
         QCOMPARE(selected, QStringList{"https://example.org/second"});
         QTRY_COMPARE(host.state(), QProcess::NotRunning);
-        QVERIFY(host.readAllStandardOutput().contains(R"({"status":"ok"})"));
+        QVERIFY(matches_browser_frame(host.readAllStandardOutput(), R"({"status":"ok"})"));
         desktop.service->save_application(browser);
         QTRY_COMPARE(desktop.service->catalog().applications.size(), 1);
         workspace_item item;
@@ -2937,21 +3258,23 @@ private slots:
         auto *input = desktop.window->findChild<QLineEdit *>("search_input");
         QVERIFY(input);
         input->setText("draft");
-        for (const auto *section : {"plugins", "workspaces", "files", "scenarios", "favorites", "running"}) {
+        for (const auto *section : {"plugins", "workspaces", "files", "scenarios", "favorites"}) {
             service.navigate(section);
             desktop.trigger("focus_search");
-            const bool filtered = QString(section) == "favorites" || QString(section) == "running";
+            const bool filtered = QString(section) == "favorites";
             QCOMPARE(service.section(), filtered ? QString(section) : QStringLiteral("library"));
             QVERIFY(input->isVisible());
             QCOMPARE(input->selectedText(), QString("draft"));
         }
-        for (const auto *section : {"scenarios", "files"}) {
-            service.navigate(section);
-            input->selectAll();
-            QTest::keyClicks(input, "notes");
-            QCOMPARE(service.section(), QString("library"));
-            QTRY_COMPARE(service.filter.text(), QString("notes"));
-        }
+        service.navigate("running");
+        desktop.trigger("focus_search");
+        QCOMPARE(service.section(), "system_monitor");
+        auto *filter = desktop.window->findChild<QLineEdit *>("monitor_filter");
+        QVERIFY(filter && filter->isVisible());
+        QTRY_VERIFY(filter->hasFocus());
+        QTest::keyClicks(filter, "notes");
+        QCOMPARE(filter->text(), "notes");
+        QCOMPARE(input->text(), "draft");
         desktop.enable_file_search();
         desktop.trigger("focus_search");
         QVERIFY(service.file_search_active());
@@ -2980,11 +3303,7 @@ private slots:
     void mode_switch_keeps_toolbar_buttons_in_place() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());
-        auto exclusions = FileManager::volume_roots();
-        for (const auto location :
-             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
-            exclusions.append(QStandardPaths::writableLocation(location));
-        desktop.service->files->configure(file_search_mode::basic, {}, exclusions);
+        desktop.index_fixture(desktop.file_root);
         auto *group = desktop.window->findChild<QWidget *>("file_search_switch");
         auto *add = desktop.window->findChild<QPushButton *>("contextual_add");
         QVERIFY(group);
@@ -3024,11 +3343,7 @@ private slots:
     void mode_pill_reverses_from_the_current_frame() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());
-        auto exclusions = FileManager::volume_roots();
-        for (const auto location :
-             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
-            exclusions.append(QStandardPaths::writableLocation(location));
-        desktop.service->files->configure(file_search_mode::basic, {}, exclusions);
+        desktop.index_fixture(desktop.file_root);
         auto *group = desktop.window->findChild<QWidget *>("file_search_switch");
         QVERIFY(group);
         auto *files = group->findChild<QPushButton *>("search_files");
@@ -3126,799 +3441,6 @@ private slots:
         QVERIFY(enabled("launch") && enabled("remove_application"));
     }
 
-    void file_tags_never_leave_invisible_filters_data() {
-        QTest::addColumn<QString>("action");
-        for (const auto *name : {"applications", "disable", "untag", "rename"})
-            QTest::newRow(name) << QString(name);
-    }
-
-    void file_tags_never_leave_invisible_filters() {
-        QFETCH(QString, action);
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        app_record record;
-        record.name = "Notes";
-        record.path = desktop.application_file("notes");
-        record.tags = {"Work"};
-        QVERIFY(service.save_application(record));
-        QTRY_COMPARE(service.catalog().applications.size(), 1);
-        desktop.enable_file_search();
-        const auto path = desktop.file("note.txt", "notes");
-        QVERIFY(!path.isEmpty());
-        service.files->update_metadata(path, {"Work", "Paper"}, false);
-        service.navigate_tags("library", {"Work", "Paper"});
-        auto *tags = desktop.window->findChild<QListWidget *>("tag_list");
-        QVERIFY(tags);
-        QCOMPARE(tags->selectedItems().size(), 2);
-        if (action == "applications") {
-            auto *applications = desktop.window->findChild<QPushButton *>("search_applications");
-            QVERIFY(applications);
-            applications->click();
-        } else if (action == "disable") {
-            service.files->configure(file_search_mode::off, {}, {});
-        } else if (action == "untag") {
-            service.files->update_metadata(path, {"Work"}, false);
-        } else {
-            QVERIFY(service.save_tag("Paper", "Book"));
-            QTRY_COMPARE(service.files->tag_names(), QStringList({"Book", "Work"}));
-            QCOMPARE(service.tags(), QStringList({"Work", "Book"}));
-            return;
-        }
-        QCOMPARE(tags->count(), 1);
-        QCOMPARE(service.tags(), QStringList{"Work"});
-        QCOMPARE(service.filter.rowCount(), 1);
-    }
-
-    void file_search_hints_use_file_tags() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        desktop.enable_file_search();
-        const auto path = desktop.file("tagged.txt", "notes");
-        QVERIFY(!path.isEmpty());
-        service.files->update_metadata(path, {"homework"}, false);
-        QVERIFY(!service.catalog().tags.contains("homework"));
-        for (const bool compact : {false, true}) {
-            QLineEdit input;
-            SearchResults view(service, input, compact, nullptr, !compact);
-            const auto hint = [&] { return view.model()->index(0, 0).data().toString(); };
-            input.setText("missing-note #unknown");
-            QTRY_COMPARE(hint(), QString("Unknown tags: unknown"));
-            input.setText("missing-note #homework");
-            QTRY_COMPARE(hint(), QString("No results"));
-            input.setText("missing-note -#homework #unknown");
-            QTRY_COMPARE(hint(), QString("Unknown tags: unknown"));
-        }
-    }
-
-    void file_search_tracks_usage_history() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        desktop.enable_file_search();
-        const auto first = desktop.file("report-a.txt", "first");
-        const auto second = desktop.file("report-b.txt", "second");
-        QVERIFY(!first.isEmpty() && !second.isEmpty());
-        service.files->save_files({first, second}, &service,
-                                  [](const auto &result) { QCOMPARE(result.added.size(), 2); });
-        QTRY_VERIFY(!service.profile_busy());
-        for (const bool compact : {false, true}) {
-            QLineEdit input;
-            SearchResults view(service, input, compact, nullptr, !compact);
-            view.set_sort_mode(2);
-            input.setText("report-?.txt");
-            const auto top = [&] { return view.model()->index(0, 0).data().toString(); };
-            QTRY_COMPARE(view.result_count(), 2);
-            QCOMPARE(top(), QString("report-a.txt"));
-            service.record_file_use(second);
-            QTRY_COMPARE(top(), QString("report-b.txt"));
-            service.clear_history();
-            QTRY_COMPARE(top(), QString("report-a.txt"));
-        }
-    }
-
-    void quick_search_distinguishes_files_by_folder() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        desktop.enable_file_search();
-        const auto folder = QFileInfo(service.settings.fileName()).dir();
-        QVERIFY(folder.mkdir("first") && folder.mkdir("second"));
-        const auto first = desktop.file("first/report.txt", "first");
-        const auto second = desktop.file("second/report.txt", "second");
-        QVERIFY(!first.isEmpty() && !second.isEmpty());
-        service.files->save_files({first, second}, &service,
-                                  [](const auto &result) { QCOMPARE(result.added.size(), 2); });
-        QTRY_VERIFY(!service.profile_busy());
-        QLineEdit input;
-        SearchResults view(service, input, true, nullptr);
-        input.setText("report.txt");
-        QTRY_COMPARE(view.result_count(), 2);
-        QSet<QString> folders;
-        for (int row = 0; row < 2; ++row) {
-            const auto item = view.model()->index(row, 0);
-            QCOMPARE(item.data().toString(), QString("report.txt"));
-            folders.insert(FileManager::saved_path_identity(item.data(Qt::AccessibleDescriptionRole).toString()));
-        }
-        QCOMPARE(folders, (QSet<QString>{FileManager::saved_path_identity(folder.filePath("first")),
-                                         FileManager::saved_path_identity(folder.filePath("second"))}));
-    }
-
-    void hidden_quick_search_does_not_repeat_the_library_file_query() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        desktop.enable_file_search();
-        service.set_searching_files(false);
-        const auto path = desktop.file("visible-report.txt", "notes");
-        QVERIFY(!path.isEmpty());
-        service.files->save_files({path}, &service, [](const auto &result) { QCOMPARE(result.added.size(), 1); });
-        QTRY_VERIFY(!service.profile_busy());
-        QCoreApplication::processEvents();
-
-        QWidget *overlay = nullptr;
-        for (auto *widget : QApplication::topLevelWidgets())
-            if (widget->objectName() == "search_overlay")
-                overlay = widget;
-        QVERIFY(overlay && !overlay->isVisible());
-        auto *quick = overlay->findChild<SearchResults *>();
-        auto *library = desktop.window->findChild<SearchResults *>("file_list");
-        auto *files = desktop.window->findChild<QPushButton *>("search_files");
-        auto *applications = desktop.window->findChild<QPushButton *>("search_applications");
-        QVERIFY(quick && library && files && applications);
-        // Keep the saved fixture ahead of indexed files even after a scan fills the 30-row overlay.
-        quick->set_sort_mode(3);
-        library->set_sort_mode(3);
-        const auto has_report = [](const SearchResults *results) {
-            const auto *model = results->model();
-            return !model
-                        ->match(model->index(0, 0), Qt::DisplayRole, QString("visible-report.txt"), 1, Qt::MatchExactly)
-                        .isEmpty();
-        };
-        for (int pass = 0; pass < 2; ++pass) {
-            // A cancelled query from the visible overlay deletes its watcher only after the worker finishes.
-            QTRY_VERIFY(quick->findChildren<QFutureWatcherBase *>().isEmpty());
-            files->click();
-            QVERIFY(quick->findChildren<QFutureWatcherBase *>().isEmpty());
-            QTRY_VERIFY(has_report(library));
-            desktop.window->show_overlay();
-            QTRY_VERIFY(has_report(quick));
-            overlay->hide();
-            applications->click();
-        }
-    }
-
-    void refreshing_the_index_updates_visible_results_without_another_search() {
-        // The default temporary folder may be a tmpfs, intentionally excluded from indexing.
-        QTemporaryDir source(QDir::current().absoluteFilePath("file-source-XXXXXX"));
-        QVERIFY(source.isValid());
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        QVERIFY(QFile(source.filePath("scan-live-first.txt")).open(QIODevice::WriteOnly));
-        QStringList exclusions;
-        for (const auto location :
-             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
-            exclusions.append(QStandardPaths::writableLocation(location));
-        service.files->configure(file_search_mode::basic, {source.path()}, exclusions);
-        QTRY_VERIFY(!service.files->sources().isEmpty());
-        auto *search = desktop.window->findChild<QLineEdit *>("search_input");
-        auto *view = desktop.window->findChild<SearchResults *>("file_list");
-        QVERIFY(search && view);
-        search->setText("scan-live-*.txt");
-        service.set_searching_files(true);
-        QTRY_COMPARE(view->result_count(), 1);
-        const auto selected = service.selected_file();
-        QVERIFY(selected.endsWith("scan-live-first.txt"));
-
-        QVERIFY(QFile(source.filePath("scan-live-second.txt")).open(QIODevice::WriteOnly));
-        QSignalSpy resets(view->model(), &QAbstractItemModel::modelReset);
-        service.files->rescan();
-        QCOMPARE(view->result_count(), 1);
-        QTRY_COMPARE(view->result_count(), 2);
-        QCOMPARE(resets.size(), 1);
-        QCOMPARE(service.selected_file(), selected);
-        QCOMPARE(search->text(), QString("scan-live-*.txt"));
-    }
-
-    void file_actions_shortcut_works_from_the_results_data() {
-        QTest::addColumn<bool>("cards");
-        QTest::newRow("list") << false;
-        QTest::newRow("cards") << true;
-    }
-
-    void file_actions_shortcut_works_from_the_results() {
-        QFETCH(bool, cards);
-        TestDesktop desktop;
-        QTRY_VERIFY(desktop.service->is_ready());
-        desktop.service->settings.setValue("files/view", cards ? 1 : 0);
-        desktop.reopen();
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        desktop.enable_file_search();
-        const auto first = desktop.file("invoice-a.txt", "notes");
-        const auto second = desktop.file("invoice-b.txt", "notes");
-        service.files->save_files({first, second}, &service,
-                                  [](const auto &result) { QCOMPARE(result.added.size(), 2); });
-        QTRY_VERIFY(!service.profile_busy());
-        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
-        auto *view = desktop.window->findChild<QAbstractItemView *>(cards ? "file_cards" : "file_list");
-        QVERIFY(input && view);
-        input->setText("invoice-*.txt");
-        QTRY_VERIFY(view->isVisible() && view->model()->rowCount() == 2);
-        desktop.window->activateWindow();
-        view->setFocus();
-        QTRY_VERIFY(view->hasFocus());
-        view->setCurrentIndex(view->model()->index(1, 0));
-        const auto path = service.selected_file();
-        QVERIFY(!path.isEmpty());
-        QTest::keyClick(view, Qt::Key_F10, Qt::ShiftModifier);
-        QTRY_VERIFY_WITH_TIMEOUT(qobject_cast<QMenu *>(QApplication::activePopupWidget()), 1000);
-        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-        QTest::keyClick(menu, Qt::Key_Escape);
-        QTRY_VERIFY(!QApplication::activePopupWidget());
-        QCOMPARE(service.selected_file(), path);
-    }
-
-    void moving_a_favorite_keeps_the_file_in_view() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        desktop.enable_file_search();
-        QStringList paths;
-        for (int i = 0; i < 40; ++i)
-            paths.append(desktop.file(QString("invoice-%1.txt").arg(i, 2, 10, QChar('0')), "a"));
-        service.files->save_files(paths, &service, [](const auto &result) { QCOMPARE(result.added.size(), 40); });
-        QTRY_VERIFY(!service.profile_busy());
-        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
-        auto *view = desktop.window->findChild<SearchResults *>("file_list");
-        QVERIFY(input && view);
-        view->set_sort_mode(3);
-        input->setText("invoice-*.txt");
-        QTRY_COMPARE(view->result_count(), 40);
-        const auto visible = [view] {
-            return view->viewport()->rect().intersects(view->visualRect(view->currentIndex()));
-        };
-        view->setCurrentIndex(view->model()->index(36, 0));
-        view->scrollTo(view->currentIndex(), QAbstractItemView::PositionAtCenter);
-        QTRY_VERIFY(visible());
-        const auto selected = service.selected_file();
-        view->toggle_favorite();
-        QTRY_COMPARE(view->currentIndex().row(), 0);
-        QCOMPARE(service.selected_file(), selected);
-        QVERIFY(visible());
-        view->toggle_favorite();
-        QTRY_COMPARE(view->currentIndex().row(), 36);
-        QCOMPARE(service.selected_file(), selected);
-        QVERIFY(visible());
-    }
-
-    void empty_favorites_clear_the_file_inspector() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        desktop.enable_file_search();
-        const auto path = desktop.file("invoice.txt", "a");
-        service.files->save_files({path}, &service, [](const auto &result) { QCOMPARE(result.added.size(), 1); });
-        QTRY_VERIFY(!service.profile_busy());
-        service.files->update_metadata(path, {}, true);
-        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
-        auto *view = desktop.window->findChild<SearchResults *>("file_list");
-        QVERIFY(input && view);
-        input->setText("invoice*.txt");
-        service.navigate("favorites");
-        QTRY_COMPARE(view->result_count(), 1);
-        const auto selected = service.selected_file();
-        QVERIFY(selected.endsWith("invoice.txt"));
-        view->toggle_favorite();
-        QTRY_COMPARE(view->result_count(), 0);
-        QVERIFY(!view->currentIndex().isValid());
-        QVERIFY(service.selected_file().isEmpty());
-        service.navigate("library");
-        QTRY_COMPARE(view->result_count(), 1);
-        QCOMPARE(service.selected_file(), selected);
-    }
-
-    void removing_a_favorite_selects_a_neighboring_file() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        desktop.enable_file_search();
-        const QStringList paths{desktop.file("invoice-a.txt", "a"), desktop.file("invoice-b.txt", "b"),
-                                desktop.file("invoice-c.txt", "c")};
-        service.files->save_files(paths, &service, [](const auto &result) { QCOMPARE(result.added.size(), 3); });
-        QTRY_VERIFY(!service.profile_busy());
-        for (const auto &path : paths)
-            service.files->update_metadata(path, {}, true);
-        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
-        auto *view = desktop.window->findChild<SearchResults *>("file_list");
-        QVERIFY(input && view);
-        view->set_sort_mode(1);
-        input->setText("invoice-*.txt");
-        service.navigate("favorites");
-        QTRY_COMPARE(view->result_count(), 3);
-        view->setCurrentIndex(view->model()->index(1, 0));
-        view->scrollTo(view->currentIndex());
-        QTRY_VERIFY(view->viewport()->rect().intersects(view->visualRect(view->currentIndex())));
-        QVERIFY(service.selected_file().endsWith("invoice-b.txt"));
-        view->toggle_favorite();
-        QTRY_COMPARE(view->result_count(), 2);
-        QCOMPARE(view->currentIndex().row(), 1);
-        QVERIFY(service.selected_file().endsWith("invoice-c.txt"));
-        view->toggle_favorite();
-        QTRY_COMPARE(view->result_count(), 1);
-        QCOMPARE(view->currentIndex().row(), 0);
-        QVERIFY(service.selected_file().endsWith("invoice-a.txt"));
-    }
-
-    void file_sorting_keeps_the_selected_document() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        desktop.enable_file_search();
-        const auto first = desktop.file("invoice-a.txt", "a");
-        const auto second = desktop.file("invoice-b.md", "b");
-        service.files->save_files({first, second}, &service,
-                                  [](const auto &result) { QCOMPARE(result.added.size(), 2); });
-        QTRY_VERIFY(!service.profile_busy());
-        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
-        auto *view = desktop.window->findChild<SearchResults *>("file_list");
-        QVERIFY(input && view);
-        view->set_sort_mode(1);
-        input->setText("invoice-*");
-        QTRY_COMPARE(view->result_count(), 2);
-        auto *model = view->model();
-        QTRY_COMPARE(model->index(0, 0).data().toString(), QString("invoice-a.txt"));
-        view->setCurrentIndex(model->index(0, 0));
-        const auto selected = service.selected_file();
-        QVERIFY(selected.endsWith("invoice-a.txt"));
-        QSignalSpy resets(model, &QAbstractItemModel::modelReset);
-        view->set_sort_mode(5);
-        QTRY_COMPARE(model->index(0, 0).data().toString(), QString("invoice-b.md"));
-        QCOMPARE(service.selected_file(), selected);
-        QCOMPARE(view->currentIndex().row(), 1);
-        QCOMPARE(resets.size(), 1);
-        view->set_sort_mode(1);
-        QTRY_COMPARE(view->currentIndex().row(), 0);
-        QCOMPARE(service.selected_file(), selected);
-        QCOMPARE(resets.size(), 2);
-    }
-
-    void folder_browsing_keeps_the_file_selected_after_edits_and_sorting() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        desktop.enable_file_search();
-        const auto first = desktop.file("invoice-a.txt", "a");
-        const auto second = desktop.file("invoice-b.txt", "b");
-        QVERIFY(!first.isEmpty() && !second.isEmpty());
-        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
-        auto *view = desktop.window->findChild<SearchResults *>("file_list");
-        QVERIFY(input && view);
-        view->set_sort_mode(1);
-        input->setText(QFileInfo(first).absoluteDir().filePath("invoice-"));
-        QTRY_COMPARE(view->result_count(), 2);
-        auto *model = view->model();
-        view->setCurrentIndex(model->index(1, 0));
-        QCOMPARE(service.selected_file(), second);
-        QSignalSpy resets(model, &QAbstractItemModel::modelReset);
-        view->toggle_favorite();
-        QTRY_VERIFY(model->index(1, 0).data(LibraryModel::favorite_role).toBool());
-        QCOMPARE(service.selected_file(), second);
-        QCOMPARE(resets.size(), 1);
-        view->set_sort_mode(0);
-        QTRY_COMPARE(view->currentIndex().row(), 0);
-        QTRY_COMPARE(view->currentIndex().data().toString(), QString("invoice-b.txt"));
-        QCOMPARE(service.selected_file(), second);
-        QCOMPARE(resets.size(), 2);
-        input->setText(first);
-        QTRY_COMPARE(service.selected_file(), first);
-        QCOMPARE(view->result_count(), 1);
-    }
-
-    void file_metadata_edits_keep_the_selected_result() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        desktop.enable_file_search();
-        const auto first = desktop.file("invoice-a.txt", "a");
-        const auto second = desktop.file("invoice-b.txt", "b");
-        service.files->save_files({first, second}, &service,
-                                  [](const auto &result) { QCOMPARE(result.added.size(), 2); });
-        QTRY_VERIFY(!service.profile_busy());
-        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
-        auto *view = desktop.window->findChild<SearchResults *>("file_list");
-        QVERIFY(input && view);
-        view->set_sort_mode(1);
-        input->setText("invoice-*");
-        QTRY_COMPARE(view->result_count(), 2);
-        // Act on the immediate preview before the debounced search returns.
-        input->setText("invoice-*.txt");
-        QCOMPARE(view->result_count(), 2);
-        auto *model = view->model();
-        view->setCurrentIndex(model->index(1, 0));
-        const auto path = service.selected_file();
-        QVERIFY(path.endsWith("invoice-b.txt"));
-        QSignalSpy resets(model, &QAbstractItemModel::modelReset);
-        view->toggle_favorite();
-        QTRY_VERIFY(model->index(1, 0).data(LibraryModel::favorite_role).toBool());
-        QCOMPARE(service.selected_file(), path);
-        QCOMPARE(resets.size(), 1);
-        service.files->update_metadata(path, {"Work"}, true);
-        QTRY_COMPARE(model->index(1, 0).data(LibraryModel::tags_role).toStringList(), QStringList{"Work"});
-        QCOMPARE(service.selected_file(), path);
-        QCOMPARE(resets.size(), 2);
-        service.files->configure(file_search_mode::basic, {}, {path});
-        QTRY_COMPARE(view->result_count(), 1);
-        QVERIFY(service.selected_file().endsWith("invoice-a.txt"));
-    }
-
-    void refining_a_file_query_keeps_unchanged_results_actionable() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        desktop.enable_file_search();
-        service.set_searching_files(false);
-        const auto first = desktop.file("invoice-a.txt", "first");
-        const auto second = desktop.file("invoice-b.txt", "second");
-        QVERIFY(!first.isEmpty() && !second.isEmpty());
-        service.files->save_files({first, second}, &service,
-                                  [](const auto &result) { QCOMPARE(result.added.size(), 2); });
-        QTRY_VERIFY(!service.profile_busy());
-        auto *search = desktop.window->findChild<QLineEdit *>("search_input");
-        auto *view = desktop.window->findChild<SearchResults *>("file_list");
-        QVERIFY(search && view);
-        search->setText("inv");
-        service.set_searching_files(true);
-        QTRY_COMPARE(view->result_count(), 2);
-        view->setCurrentIndex(view->model()->index(1, 0));
-        QCOMPARE(QFileInfo(service.selected_file()), QFileInfo(second));
-        QSignalSpy resets(view->model(), &QAbstractItemModel::modelReset);
-        QTest::keyClick(search, Qt::Key_O);
-        QCOMPARE(search->text(), QString("invo"));
-        QCOMPARE(view->currentIndex().row(), 0);
-        QCOMPARE(QFileInfo(service.selected_file()), QFileInfo(first));
-        view->setCurrentIndex(view->model()->index(1, 0));
-        QTest::keyClick(search, Qt::Key_Backspace);
-        QCOMPARE(view->currentIndex().row(), 0);
-        QCOMPARE(QFileInfo(service.selected_file()), QFileInfo(first));
-        QCOMPARE(resets.size(), 0);
-    }
-
-    void file_results_survive_application_edits_and_recheck_availability() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        desktop.enable_file_search();
-        service.set_searching_files(false);
-        const auto first = desktop.file("snapshot-first.txt", "first");
-        const auto second = desktop.file("snapshot-second.txt", "second");
-        QVERIFY(!first.isEmpty() && !second.isEmpty());
-        service.files->save_files({first, second}, &service,
-                                  [](const auto &result) { QCOMPARE(result.added.size(), 2); });
-        QTRY_VERIFY(!service.profile_busy());
-        auto *search = desktop.window->findChild<QLineEdit *>("search_input");
-        auto *view = desktop.window->findChild<SearchResults *>("file_list");
-        QVERIFY(search && view);
-        search->setText("snapshot-*.txt");
-        service.set_searching_files(true);
-        QTRY_COMPARE(view->result_count(), 2);
-        view->setCurrentIndex(view->model()->index(1, 0));
-        const auto selected = service.selected_file();
-        const QPersistentModelIndex row(view->currentIndex());
-        QCOMPARE(QFileInfo(selected), QFileInfo(second));
-
-        service.set_searching_files(false);
-        app_record record;
-        record.name = "Editor";
-        record.path = desktop.application_file("editor");
-        QVERIFY(service.save_application(record));
-        QTRY_COMPARE(service.catalog().applications.size(), 1);
-        QVERIFY(row.isValid());
-        QVERIFY(QFile::remove(second));
-        service.set_searching_files(true);
-        QCOMPARE(view->result_count(), 2);
-        QCOMPARE(service.selected_file(), selected);
-        QCOMPARE(view->currentIndex(), QModelIndex(row));
-        QTRY_VERIFY(!view->currentIndex().data(LibraryModel::available_role).toBool());
-        QCOMPARE(service.selected_file(), selected);
-    }
-
-    void file_inspector_loads_the_latest_type_without_blocking_selection() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        service.navigate("files");
-        const auto text = desktop.file("note.txt", "hello");
-        const auto table = desktop.file("sheet.csv", "a,b");
-        QVERIFY(!text.isEmpty() && !table.isEmpty());
-        auto *panel = desktop.window->findChild<QWidget *>("file_details");
-        QVERIFY(panel);
-        QLabel *type = nullptr;
-        for (auto *label : panel->findChildren<QLabel *>())
-            if (label->accessibleName() == QCoreApplication::translate("Fora.Deck", "File type"))
-                type = label;
-        QVERIFY(type);
-
-        QPushButton *open = nullptr;
-        for (auto *button : panel->findChildren<QPushButton *>())
-            if (button->property("primary").toBool())
-                open = button;
-        QVERIFY(open);
-        service.select_file(text);
-        QVERIFY(type->text().isEmpty());
-        service.select_file(table);
-        service.select_file({});
-        service.select_file(table);
-        const auto mime = QMimeDatabase{}.mimeTypeForFile(table, QMimeDatabase::MatchExtension);
-        QTRY_COMPARE(type->text(), mime.comment().isEmpty() ? mime.name() : mime.comment());
-        QCOMPARE(service.selected_file(), table);
-        QVERIFY(open->isEnabled());
-        QVERIFY(QFile::remove(table));
-        QVERIFY(!service.selected_file_available());
-        service.select_file({});
-        service.select_file(table);
-        QTRY_VERIFY(!type->text().isEmpty());
-        QVERIFY(!open->isEnabled());
-    }
-
-    void saved_files_distinguish_same_names_in_sibling_folders() {
-        TestDesktop desktop;
-        QTRY_VERIFY(desktop.service->is_ready());
-        desktop.service->navigate("files");
-        auto *list = desktop.window->findChild<QTreeWidget *>("my_files_list");
-        QVERIFY(list);
-        QStandardItemModel model(1, 2);
-        model.setData(model.index(0, 0), "project-report-for-december.pdf");
-        const auto path = model.index(0, 1);
-        const auto render = [&](const QString &folder) {
-            const QString full =
-                QString("/Shared/Documents").repeated(5) + "/" + folder + "/project-report-for-december.pdf";
-            model.setData(path, QDir::toNativeSeparators(full));
-            QStyleOptionViewItem option;
-            option.initFrom(list);
-            option.widget = list;
-            option.textElideMode = list->textElideMode();
-            option.rect = QRect(0, 0, 180, list->fontMetrics().height() + 16);
-            QImage image(option.rect.size(), QImage::Format_ARGB32_Premultiplied);
-            image.fill(Qt::transparent);
-            QPainter painter(&image);
-            list->itemDelegateForIndex(path)->paint(&painter, option, path);
-            painter.end();
-            return image;
-        };
-        QVERIFY(render("Spring") != render("Autumn"));
-    }
-
-    void saved_file_actions_ignore_a_deselected_row() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        const auto path = desktop.file("invoice.txt", "notes");
-        QVERIFY(!path.isEmpty());
-        service.files->save_files({path}, &service, [](const auto &result) { QCOMPARE(result.added.size(), 1); });
-        QTRY_VERIFY(!service.profile_busy());
-        service.navigate("files");
-        auto *list = desktop.window->findChild<QTreeWidget *>("my_files_list");
-        QVERIFY(list);
-        QTRY_COMPARE(list->topLevelItemCount(), 1);
-        const auto buttons = list->parentWidget()->findChildren<QPushButton *>();
-        const auto remove = std::ranges::find_if(buttons, [](const auto *button) {
-            return button->text() == QCoreApplication::translate("Fora.Deck", "Remove from My files");
-        });
-        QVERIFY(remove != buttons.end());
-        const auto position = list->visualItemRect(list->topLevelItem(0)).center();
-        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, position);
-        QVERIFY((*remove)->isEnabled());
-        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::ControlModifier, position);
-        QVERIFY(list->selectedItems().isEmpty());
-        (*remove)->click();
-        QVERIFY(!service.profile_busy());
-        QVERIFY(!(*remove)->isEnabled());
-        QVERIFY(service.selected_file().isEmpty());
-        QCOMPARE(list->topLevelItemCount(), 1);
-
-        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, position);
-        QCOMPARE(service.selected_file(), FileManager::saved_path_identity(path));
-        (*remove)->click();
-        QTRY_COMPARE(list->topLevelItemCount(), 0);
-        QVERIFY(!(*remove)->isEnabled());
-        QVERIFY(QFileInfo::exists(path));
-    }
-
-    void my_files_can_jump_to_the_end_without_measuring_the_whole_list() {
-        struct MeasureRows final : QStyledItemDelegate {
-            mutable QSet<int> measured;
-            QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
-                measured.insert(index.row());
-                return QStyledItemDelegate::sizeHint(option, index);
-            }
-        };
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        QStringList paths;
-        for (int i = 0; i < 128; ++i)
-            paths.append(desktop.file(QString("note-%1.txt").arg(i, 3, 10, QChar('0')), "a"));
-        service.files->save_files(paths, &service, [](const auto &result) { QCOMPARE(result.added.size(), 128); });
-        QTRY_VERIFY(!service.profile_busy());
-        auto *list = desktop.window->findChild<QTreeWidget *>("my_files_list");
-        QVERIFY(list);
-        auto *probe = new MeasureRows;
-        probe->setParent(list);
-        list->setItemDelegate(probe);
-        service.navigate("files");
-        QTRY_COMPARE(list->topLevelItemCount(), paths.size());
-        list->setFocus();
-        QTest::keyClick(list, Qt::Key_End);
-        QVERIFY(list->currentItem());
-        QCOMPARE(list->currentItem()->text(0), QString("note-127.txt"));
-        QVERIFY(list->viewport()->rect().intersects(list->visualItemRect(list->currentItem())));
-        QVERIFY(probe->measured.size() < paths.size());
-    }
-
-    void saved_file_availability_follows_an_index_refresh() {
-        QTemporaryDir source(QDir::current().absoluteFilePath("saved-source-XXXXXX"));
-        QVERIFY(source.isValid());
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        const auto path = source.filePath("report.txt");
-        const auto moved = source.filePath("moved-report.txt");
-        QVERIFY(QFile(path).open(QIODevice::WriteOnly));
-        QStringList exclusions;
-        for (const auto location :
-             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
-            exclusions.append(QStandardPaths::writableLocation(location));
-        QSignalSpy scans(service.files, &FileManager::index_refreshed);
-        service.files->configure(file_search_mode::basic, {source.path()}, exclusions);
-        QTRY_VERIFY(!scans.isEmpty());
-        service.files->set_saved(path, true);
-        QTRY_VERIFY(!service.profile_busy());
-        service.navigate("files");
-        auto *list = desktop.window->findChild<QTreeWidget *>("my_files_list");
-        QVERIFY(list);
-        QTRY_COMPARE(list->topLevelItemCount(), 1);
-        list->setCurrentItem(list->topLevelItem(0));
-        const auto selected = FileManager::saved_path_identity(path);
-        QCOMPARE(service.selected_file(), selected);
-        const auto available = [list] {
-            return list->model()->index(0, 0).data(LibraryModel::available_role).toBool();
-        };
-        QVERIFY(available());
-        const QPersistentModelIndex current(list->currentIndex());
-        QVERIFY(QFile::rename(path, moved));
-        service.files->rescan();
-        QTRY_VERIFY(!available());
-        QCOMPARE(list->topLevelItemCount(), 1);
-        QVERIFY(list->topLevelItem(0)->text(0).contains(QCoreApplication::translate("Fora.Deck", "Unavailable")));
-        QCOMPARE(service.selected_file(), selected);
-        QVERIFY(QFile::rename(moved, path));
-        service.files->rescan();
-        QTRY_VERIFY(available());
-        QCOMPARE(list->topLevelItem(0)->text(0), QString("report.txt"));
-        QCOMPARE(service.selected_file(), selected);
-        QVERIFY(current.isValid());
-        QCOMPARE(current, list->currentIndex());
-    }
-
-    void saved_files_publish_one_batch_and_keep_unchanged_rows() {
-        TestDesktop desktop;
-        auto &service = *desktop.service;
-        QTRY_VERIFY(service.is_ready());
-        const auto first = desktop.file("archive-a.txt", "a");
-        const auto second = desktop.file("archive-b.txt", "b");
-        const auto third = desktop.file("archive-c.txt", "c");
-        QVERIFY(!first.isEmpty() && !second.isEmpty() && !third.isEmpty());
-        service.files->save_files({first, second, third}, &service,
-                                  [](const auto &result) { QCOMPARE(result.added.size(), 3); });
-        QTRY_VERIFY(!service.profile_busy());
-        service.record_file_use(third);
-        QTRY_VERIFY(service.catalog().file_usage.contains(normalized_path(third)));
-        auto *list = desktop.window->findChild<QTreeWidget *>("my_files_list");
-        QVERIFY(list);
-        QSignalSpy inserts(list->model(), &QAbstractItemModel::rowsInserted);
-        service.navigate("files");
-        QTRY_COMPARE(list->topLevelItemCount(), 3);
-        QCOMPARE(inserts.size(), 1);
-        QCOMPARE(list->topLevelItem(0)->text(0), QString("archive-c.txt"));
-        list->setCurrentItem(list->topLevelItem(1));
-        const auto selected = service.selected_file();
-        QCOMPARE(selected, FileManager::saved_path_identity(first));
-        const QPersistentModelIndex row(list->currentIndex());
-
-        service.navigate("library");
-        service.navigate("files");
-        bool refreshed = false;
-        QObject receiver;
-        service.files->saved_files(&receiver, [&](const auto &) { refreshed = true; });
-        QTRY_VERIFY(refreshed);
-        QVERIFY(row.isValid());
-        QCOMPARE(inserts.size(), 1);
-        QCOMPARE(service.selected_file(), selected);
-
-        service.navigate("library");
-        QVERIFY(QFile::remove(second));
-        service.navigate("files");
-        QTRY_VERIFY(list->topLevelItem(2)->text(0).contains(QCoreApplication::translate("Fora.Deck", "Unavailable")));
-        service.clear_history();
-        QTRY_COMPARE(list->topLevelItem(0)->text(0), QString("archive-a.txt"));
-    }
-
-    void file_limit_applies_on_save_and_results_survive_a_tab_switch() {
-        TestDesktop desktop;
-        QTRY_VERIFY(desktop.service->is_ready());
-        QStringList paths;
-        for (int index = 0; index < 4; ++index) {
-            const auto path = desktop.file(QString("limit-fixture-%1.txt").arg(index), "notes");
-            QVERIFY(!path.isEmpty());
-            paths.append(path);
-        }
-        QStringList exclusions;
-        for (const auto location :
-             {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
-            exclusions.append(QStandardPaths::writableLocation(location));
-        desktop.service->settings.setValue("files/mode", "basic");
-        desktop.service->settings.setValue("files/roots", QStringList{});
-        desktop.service->settings.setValue("files/exclusions", exclusions);
-        desktop.service->files->configure(file_search_mode::basic, {}, exclusions);
-        bool saved = false;
-        QObject receiver;
-        desktop.service->files->save_files(
-            paths, &receiver, [&](const file_save_result &result) { saved = result.added.size() == paths.size(); });
-        QTRY_VERIFY(saved);
-
-        auto *search = desktop.window->findChild<QLineEdit *>("search_input");
-        auto *group = desktop.window->findChild<QWidget *>("file_search_switch");
-        auto *view = desktop.window->findChild<SearchResults *>("file_list");
-        QVERIFY(search && group && view);
-        auto *files = group->findChild<QPushButton *>("search_files");
-        auto *applications = group->findChild<QPushButton *>("search_applications");
-        QVERIFY(files && applications);
-        search->setText("limit-fixture-*.txt");
-        files->click();
-        QTRY_COMPARE(view->result_count(), 4);
-        applications->click();
-        files->click();
-        QCOMPARE(view->result_count(), 4);
-        QVERIFY(view->currentIndex().isValid());
-
-        for (const auto action : {QDialogButtonBox::Cancel, QDialogButtonBox::Save}) {
-            desktop.trigger("settings");
-            auto *dialog = desktop.window->findChild<QDialog *>("settings");
-            QVERIFY(dialog);
-            auto *section = dialog->findChild<QAbstractButton *>("settings_files_category");
-            QVERIFY(section);
-            section->click();
-            auto *preset = dialog->findChild<QComboBox *>("file_result_limit_preset");
-            auto *manual = dialog->findChild<QSpinBox *>("file_result_limit");
-            QVERIFY(preset && manual);
-            QCOMPARE(preset->currentData().toInt(), 200);
-            preset->setCurrentIndex(preset->findData(500));
-            QCOMPARE(manual->value(), 500);
-            QVERIFY(manual->isHidden());
-            preset->setCurrentIndex(preset->findData(0));
-            QVERIFY(manual->isVisible());
-            manual->setValue(2);
-            dialog->findChild<QDialogButtonBox *>()->button(action)->click();
-            QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
-            QTRY_COMPARE(view->result_count(), action == QDialogButtonBox::Save ? 2 : 4);
-        }
-        desktop.trigger("settings");
-        auto *dialog = desktop.window->findChild<QDialog *>("settings");
-        QVERIFY(dialog);
-        auto *files_category = dialog->findChild<QAbstractButton *>("settings_files_category");
-        QVERIFY(files_category);
-        files_category->click();
-        auto *preset = dialog->findChild<QComboBox *>("file_result_limit_preset");
-        auto *manual = dialog->findChild<QSpinBox *>("file_result_limit");
-        QVERIFY(preset && manual);
-        QCOMPARE(preset->currentData().toInt(), 0);
-        QCOMPARE(manual->value(), 2);
-        dialog->reject();
-    }
-
     void quit_waits_for_profile_restore() {
         const auto old_version = QCoreApplication::applicationVersion();
         const auto restore_version = qScopeGuard([&] { QCoreApplication::setApplicationVersion(old_version); });
@@ -3931,6 +3453,7 @@ private slots:
         service.files->set_saved(saved, true);
         QTRY_VERIFY(!service.profile_busy());
         QTemporaryDir directory;
+        QVERIFY(directory.isValid());
         const auto path = directory.filePath("backup.foradeckprofile");
         QVERIFY(service.backup_profile(path));
         QTRY_VERIFY(!service.profile_busy() && QFile::exists(path));
@@ -3970,6 +3493,100 @@ private slots:
         QVERIFY(!(*reset)->isEnabled());
         QTRY_VERIFY(!service.profile_busy());
         QVERIFY((*reset)->isEnabled());
+    }
+
+    void changing_one_shortcut_leaves_the_other_registration_alone() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
+        settings.setValue("shortcuts/global", "Ctrl+Alt+G");
+        settings.setValue("shortcuts/overlay", "Ctrl+Alt+O");
+        int global_requests = 0;
+        QList<QKeySequence> overlay;
+        const settings_view::platform platform{[&](const QKeySequence &, QString &) {
+                                                   ++global_requests;
+                                                   return false;
+                                               },
+                                               [&](const QKeySequence &sequence, QString &) {
+                                                   overlay.append(sequence);
+                                                   return true;
+                                               },
+                                               [](bool, QString &) { return false; }};
+        const auto result = settings_view::save_changes(settings, {{"shortcuts/overlay", "Ctrl+Alt+P"}}, platform);
+        QCOMPARE(result.reason, settings_view::failure::none);
+        QCOMPARE(global_requests, 0);
+        QCOMPARE(overlay, QList<QKeySequence>({QKeySequence{}, QKeySequence("Ctrl+Alt+P")}));
+    }
+
+    void failed_settings_save_reports_platform_rollback() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        // A directory in place of the INI file forces the write to fail.
+        QSettings settings(directory.path(), QSettings::IniFormat);
+        settings.setValue("shortcuts/global", "Ctrl+Alt+G");
+        settings.setValue("shortcuts/overlay", "Ctrl+Alt+O");
+        const settings_view::platform platform{[](const QKeySequence &sequence, QString &error) {
+                                                   error = "global failure";
+                                                   return sequence != QKeySequence("Ctrl+Alt+G");
+                                               },
+                                               [](const QKeySequence &sequence, QString &error) {
+                                                   error = "overlay failure";
+                                                   return sequence != QKeySequence("Ctrl+Alt+O");
+                                               },
+                                               [](bool enabled, QString &error) {
+                                                   error = "autostart failure";
+                                                   return enabled;
+                                               }};
+        const auto result = settings_view::save_changes(
+            settings,
+            {{"shortcuts/global", "Ctrl+Alt+B"}, {"shortcuts/overlay", "Ctrl+Alt+P"}, {"behavior/autostart", true}},
+            platform);
+        QCOMPARE(result.reason, settings_view::failure::write);
+        QVERIFY(result.message.contains("global failure"));
+        QVERIFY(result.message.contains("overlay failure"));
+        QVERIFY(result.message.contains("autostart failure"));
+        QVERIFY(!settings.contains("behavior/autostart"));
+    }
+
+    void failed_first_save_preserves_removal_confirmation() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        const auto key = QStringLiteral("sources/confirm_removal");
+        QVERIFY(!service.settings.contains(key));
+        desktop.trigger("settings");
+        QPointer<QDialog> dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        auto *category = dialog->findChild<QPushButton *>("settings_library_category");
+        QVERIFY(category);
+        category->click();
+        const auto boxes = dialog->findChildren<QCheckBox *>();
+        const auto confirm =
+            std::ranges::find_if(boxes, [&](auto *box) { return box->property("setting_key").toString() == key; });
+        QVERIFY(confirm != boxes.end() && (*confirm)->isChecked());
+        (*confirm)->setChecked(false);
+        auto *buttons = dialog->findChild<QDialogButtonBox *>("settings_buttons");
+        auto *error = dialog->findChild<QLabel *>("settings_error");
+        QVERIFY(buttons && error);
+        service.settings.sync();
+        QCOMPARE(service.settings.status(), QSettings::NoError);
+        const auto path = service.settings.fileName();
+        const auto backup = path + ".fixture";
+        QVERIFY(QFile::rename(path, backup));
+        QVERIFY(QDir().mkdir(path));
+        buttons->button(QDialogButtonBox::Save)->click();
+        QVERIFY(dialog && dialog->isVisible());
+        QVERIFY(error->isVisible() && error->text().contains("Could not save the settings file."));
+        QVERIFY(!service.settings.contains(key));
+        QVERIFY(service.settings.value(key, true).toBool());
+        QVERIFY(QDir().rmdir(path));
+        QVERIFY(QFile::rename(backup, path));
+        dialog->reject();
+        QTRY_VERIFY(!dialog);
+        desktop.reopen();
+        QTRY_VERIFY(desktop.service->is_ready());
+        QVERIFY(!desktop.service->settings.contains(key));
+        QVERIFY(desktop.service->settings.value(key, true).toBool());
     }
 
     void reset_discovery_exclusions_reports_save_failure() {
@@ -4031,12 +3648,6 @@ private slots:
         }
     }
 
-    void editors_report_record_saved_when_shortcut_fails_data() {
-        QTest::addColumn<bool>("scenario");
-        QTest::newRow("application") << false;
-        QTest::newRow("scenario") << true;
-    }
-
     void editors_report_record_saved_when_shortcut_fails() {
 #if !defined(Q_OS_LINUX)
         QSKIP("The fixture depends on Linux rejecting X11 hotkeys without a display.");
@@ -4045,7 +3656,6 @@ private slots:
             qEnvironmentVariableIsSet("WAYLAND_DISPLAY") || qEnvironmentVariableIsSet("WAYLAND_SOCKET") ||
             qEnvironmentVariable("XDG_SESSION_TYPE") == "wayland")
             QSKIP("This fixture must not register shortcuts on a desktop session.");
-        QFETCH(bool, scenario);
         TestDesktop desktop;
         auto &service = *desktop.service;
         QTRY_VERIFY(service.is_ready());
@@ -4057,19 +3667,13 @@ private slots:
         QTRY_COMPARE(service.catalog().applications.size(), 1);
         const auto id = service.catalog().applications.front().id;
         service.select(id);
-        desktop.trigger(scenario ? "add_scenario" : "edit_application");
-        auto *dialog = desktop.window->findChild<QDialog *>(scenario ? "scenario_editor" : "application_editor");
+        desktop.trigger("edit_application");
+        auto *dialog = desktop.window->findChild<QDialog *>("application_editor");
         QVERIFY(dialog);
-        if (scenario) {
-            const auto buttons = dialog->findChildren<QPushButton *>();
-            const auto add = std::ranges::find(buttons, QString("+ Add application"), &QPushButton::text);
-            QVERIFY(add != buttons.end());
-            (*add)->click();
-        }
-        auto *name = scenario ? dialog->findChild<QLineEdit *>() : dialog->findChild<QLineEdit *>("application_name");
+        auto *name = dialog->findChild<QLineEdit *>("application_name");
         QVERIFY(name);
         name->setText("Saved despite shortcut failure");
-        auto *shortcut = dialog->findChild<QKeySequenceEdit *>(scenario ? "scenario_hotkey" : "application_hotkey");
+        auto *shortcut = dialog->findChild<QKeySequenceEdit *>("application_hotkey");
         QVERIFY(shortcut);
         shortcut->setKeySequence(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_F7));
         auto *save = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
@@ -4077,12 +3681,7 @@ private slots:
         save->click();
         QTRY_VERIFY(save->isEnabled());
         QVERIFY(dialog->isVisible());
-        if (scenario) {
-            QCOMPARE(service.catalog().scenarios.size(), 1);
-            QCOMPARE(service.catalog().scenarios.front().name, QString("Saved despite shortcut failure"));
-        } else {
-            QCOMPARE(service.model.find(id)->name, QString("Saved despite shortcut failure"));
-        }
+        QCOMPARE(service.model.find(id)->name, QString("Saved despite shortcut failure"));
         QVERIFY(service.catalog().target_shortcuts.isEmpty());
         const auto labels = dialog->findChildren<QLabel *>();
         const auto error = std::ranges::find_if(labels, [](const auto *label) {
@@ -4091,7 +3690,7 @@ private slots:
                     label->text().contains("The global shortcut requires an X11-enabled build."));
         });
         QVERIFY(error != labels.end());
-        QVERIFY((*error)->text().contains(scenario ? "Scenario saved." : "Application saved."));
+        QVERIFY((*error)->text().contains("Application saved."));
 #endif
     }
 
@@ -4116,6 +3715,10 @@ private slots:
         menu->setFocus(Qt::TabFocusReason);
         QTRY_VERIFY(menu->hasFocus());
         QVERIFY(menu->visibleRegion().contains(menu->rect().center()));
+        auto *ai = desktop.window->findChild<QPushButton *>("library_ai");
+        QVERIFY(ai);
+        ai->setFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(ai->hasFocus() && ai->visibleRegion().contains(ai->rect().center()));
 
         const auto first = desktop.file("layout-1.txt", "one");
         const auto second = desktop.file("layout-2.txt", "two");
@@ -4176,6 +3779,34 @@ private slots:
         QVERIFY(render("Spring") != render("Autumn"));
     }
 
+    void library_cards_fill_the_row_with_and_without_scrolling() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        for (const auto &name : {QString("Alpha"), QString("Beta"), QString("Gamma")}) {
+            app_record record;
+            record.name = name;
+            record.path = desktop.application_file(name);
+            QVERIFY(!record.path.isEmpty());
+            QVERIFY(service.save_application(record));
+        }
+        QTRY_COMPARE(service.filter.rowCount(), 3);
+        auto *cards = desktop.window->findChild<QListView *>("application_cards");
+        QVERIFY(cards);
+        desktop.trigger("library_cards");
+        QTRY_VERIFY(cards->isVisible());
+        const auto card = [&](int row) { return cards->visualRect(cards->model()->index(row, 0)); };
+        const auto scale = [&](int value) { return appearance::scaled(service.settings, value); };
+        for (const int height : {400, 220, 400}) {
+            cards->setFixedSize(scale(550), scale(height));
+            QTRY_COMPARE(cards->verticalScrollBar()->isVisible(), height == 220);
+            QTRY_VERIFY(!card(0).isEmpty() && card(1).top() == card(0).top());
+            QVERIFY(card(2).top() > card(0).top());
+            QVERIFY(card(1).right() < cards->viewport()->width());
+            QVERIFY(cards->viewport()->width() - card(1).right() <= cards->verticalScrollBar()->sizeHint().width() + 4);
+        }
+    }
+
     void library_cards_fit_the_viewport_after_resizing() {
         TestDesktop desktop;
         QTRY_VERIFY(desktop.service->is_ready());
@@ -4233,6 +3864,155 @@ private slots:
         check("tag_list", QCoreApplication::translate("Fora.Deck", "My tags"));
     }
 
+    void grouped_navigation_keeps_selection_and_deep_links() {
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            QVERIFY(qApp->installTranslator(&translator));
+        }
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        auto *window = desktop.window.get();
+        auto *files = window->findChild<QTabBar *>("my_files_tabs");
+        auto *projects = window->findChild<QWidget *>("workspaces");
+        QVERIFY(!window->findChild<QWidget *>("scenarios"));
+        QVERIFY(!window->findChild<QAction *>("add_scenario"));
+        QVERIFY(!window->findChild<QTabBar *>("workspace_sections_tabs"));
+        auto *search = window->findChild<QWidget *>("search_bar");
+        auto *saved = window->findChild<QPushButton *>("saved_files_add");
+        QVERIFY(files && projects && search && saved);
+        QCOMPARE(files->count(), 4);
+        for (int i = 0; i < files->count(); ++i) {
+            QVERIFY(!files->tabIcon(i).isNull());
+            QVERIFY(!files->tabText(i).isEmpty());
+            const auto full_name = files->tabData(i) == "archive"
+                                       ? QCoreApplication::translate("Fora.Deck", "Backup and restore")
+                                       : files->tabText(i);
+            QCOMPARE(files->tabToolTip(i), full_name);
+        }
+        QVERIFY(!files->isVisible() && !projects->isVisible() && search->isVisible());
+        QVERIFY(!window->findChild<QWidget *>("tool_page_storage"));
+        workspace_item item;
+        item.kind = workspace_item_kind::file;
+        item.target = desktop.file("research.txt", "notes");
+        QVERIFY(service.save_workspace({0, "Research", {item}}));
+        QTRY_COMPARE(service.catalog().workspaces.size(), 1);
+        QTRY_VERIFY(!service.saving_catalog());
+        const auto active = [window](const QString &id) {
+            for (auto *button : window->findChildren<QPushButton *>())
+                if (button->property("navigation_section").toString() == id)
+                    return button->isChecked();
+            return false;
+        };
+        for (const int width : {1920, 960}) {
+            window->resize(width, width == 960 ? 640 : 900);
+            service.navigate("files");
+            QVERIFY(files->isVisible() && active("files") && saved->isVisible());
+            QVERIFY(!projects->isVisible() && !search->isVisible());
+            const auto capture = [=](const QString &name) {
+                QCoreApplication::processEvents();
+                capture_widget(window, name + "-" + QString::number(width) + ".png");
+            };
+            capture("saved");
+            QCOMPARE(files->tabText(3),
+                     width == 1920 ? files->tabToolTip(3) : QCoreApplication::translate("Fora.Deck", "Backups"));
+            capture_widget(saved->parentWidget(), "files-page-" + QString::number(width) + ".png");
+            const auto tab_center = files->mapTo(window, files->tabRect(0).center());
+            const auto add_rect = QRect(saved->mapTo(window, QPoint{}), saved->size());
+            QVERIFY(tab_center.y() >= add_rect.top() && tab_center.y() <= add_rect.bottom());
+            QVERIFY(files->mapTo(window, files->rect().topRight()).x() < add_rect.left());
+            QVERIFY(files->rect().contains(files->tabRect(0).center()));
+            const auto bar_size = files->size();
+            if (files->font().pixelSize() == 14 && saved->parentWidget()->width() >= 636)
+                QVERIFY(files->rect().contains(files->tabRect(files->count() - 1)));
+            auto *empty = window->findChild<QWidget *>("saved_files_empty");
+            QVERIFY(empty && empty->isVisible());
+            const auto gap = [window](QWidget *above, QWidget *below) {
+                return below->mapTo(window, QPoint{}).y() - above->mapTo(window, QPoint(0, above->height())).y();
+            };
+            if (width == 1920) {
+                auto *presentation = service.findChild<PluginPresentation *>();
+                QVERIFY(presentation);
+                const QJsonObject layout{{"order", QJsonArray{"entries", "toolbar"}}};
+                QVERIFY(
+                    presentation
+                        ->publish("custom", "ui.regions.publishLayout", {{"region", "my_files"}, {"layout", layout}})
+                        .contains("result"));
+                presentation->choose_region("my_files", "custom");
+                saved->parentWidget()->layout()->activate();
+                QVERIFY(gap(empty, saved) >= 0);
+                presentation->remove("custom");
+                saved->parentWidget()->layout()->activate();
+                QVERIFY(gap(saved, empty) >= 0);
+            }
+            QTRY_VERIFY(gap(saved, empty) <= saved->fontMetrics().height());
+            for (const auto *route : {"organizer", "storage", "archive"}) {
+                QTest::keyClick(files, Qt::Key_Right);
+                QCOMPARE(service.section(), route);
+                QCOMPARE(files->tabData(files->currentIndex()).toString(), route);
+                auto *page = window->findChild<QWidget *>("tool_page_" + QString(route));
+                QVERIFY(page && page->isVisible() && active("files"));
+                QVERIFY(!saved->isVisible());
+                capture(route);
+                QCOMPARE(files->size(), bar_size);
+                if (width == 1920) {
+                    QVERIFY(files->rect().contains(files->tabRect(0)));
+                    QVERIFY(files->rect().contains(files->tabRect(files->count() - 1)));
+                }
+                QVERIFY(!files->tabIcon(files->currentIndex()).isNull());
+            }
+            auto *compare = window->findChild<QPushButton *>("archive_task_compare");
+            auto *back = window->findChild<QPushButton *>("archive_back");
+            auto *source = window->findChild<QComboBox *>("archive_source");
+            auto *target = window->findChild<QLineEdit *>("archive_target");
+            QVERIFY(compare && back && source && target);
+            QVERIFY(compare->isVisible() && !source->isVisible());
+            compare->click();
+            QVERIFY(back->isVisible() && source->isVisible() && target->isVisible());
+            capture("archive-compare");
+            if (width == 1920)
+                QTRY_VERIFY(gap(source, target) >= 0 && gap(source, target) <= source->fontMetrics().height() * 2);
+            source->setEditText("example-folder");
+            service.navigate("workspaces");
+            QVERIFY(active("workspaces") && projects->isVisible() && !files->isVisible());
+            QCOMPARE(service.section(), "workspaces");
+            auto *list = window->findChild<QTreeWidget *>("workspace_projects");
+            QVERIFY(list && list->isVisible());
+            QVERIFY(list->height() <= list->header()->sizeHint().height() + list->sizeHintForRow(0) + 10);
+            capture("workspaces");
+            service.navigate("archive");
+            QCOMPARE(files->currentIndex(), 3);
+            QVERIFY(source->isVisible() && active("files"));
+            QCOMPARE(source->currentText(), "example-folder");
+            back->click();
+            QVERIFY(compare->isVisible() && !source->isVisible());
+        }
+        service.navigate("library");
+        auto *favorite = window->findChild<QAction *>("library_favorites_only");
+        QVERIFY(favorite && search->isVisible());
+        favorite->trigger();
+        QCOMPARE(service.section(), "favorites");
+        QVERIFY(active("library") && favorite->isChecked());
+        favorite->trigger();
+        QCOMPARE(service.section(), "library");
+        saved_filter running;
+        running.section = "running";
+        running.query = "editor";
+        service.apply_filter(running);
+        QCOMPARE(service.section(), "running");
+        QCOMPARE(service.filter.text(), running.query);
+        QVERIFY(active("library") && search->isVisible());
+        desktop.enable_file_search();
+        auto *file_star = window->findChild<QPushButton *>("file_favorites_only");
+        QVERIFY(file_star && file_star->isVisible());
+        file_star->click();
+        QVERIFY(service.file_search_active() && file_star->isChecked());
+        QCOMPARE(service.section(), "favorites");
+        file_star->click();
+        QCOMPARE(service.section(), "library");
+    }
+
     void default_navigation_fits_localized_labels() {
         class RussianNavigation final : public QTranslator {
         public:
@@ -4261,6 +4041,12 @@ private slots:
         QVERIFY(splitter);
         auto *navigation = qobject_cast<QScrollArea *>(splitter->widget(0));
         QVERIFY(navigation);
+        auto *toggle = desktop.window->findChild<QPushButton *>("navigation_toggle");
+        QVERIFY(toggle);
+        const auto open_navigation = [=] {
+            if (toggle->isVisible() && !toggle->isChecked())
+                toggle->click();
+        };
         const auto buttons = navigation->widget()->findChildren<QPushButton *>();
         const auto workspaces = std::ranges::find_if(buttons, [](const auto *button) {
             return button->property("navigation_section").toString() == "workspaces";
@@ -4282,6 +4068,8 @@ private slots:
             emit desktop.service->appearance_changed();
             desktop.window->resize(960, 640);
             desktop.service->navigate("files");
+            open_navigation();
+            QTRY_VERIFY(navigation->isVisible());
             QTRY_COMPARE_WITH_TIMEOUT(navigation->horizontalScrollBar()->maximum(), 0, 1000);
             for (auto *button : {*workspaces, *tutorial})
                 QVERIFY(button->width() >= button->sizeHint().width());
@@ -4308,6 +4096,8 @@ private slots:
             QTRY_COMPARE(navigation->width(), appearance::scaled(desktop.service->settings, 270));
             desktop.window->resize(1010, 690);
             for (auto *button : {*workspaces, *library}) {
+                open_navigation();
+                QTRY_VERIFY(button->isVisible());
                 QCOMPARE(button->toolTip(), button->text());
                 button->setFocus(Qt::TabFocusReason);
                 QTest::keyClick(button, Qt::Key_Space);
@@ -4338,7 +4128,7 @@ private slots:
         category->click();
         auto *tabs = dialog->findChild<QTabBar *>("shortcut_tabs");
         auto *pages = dialog->findChild<QStackedWidget *>("shortcut_pages");
-        QVERIFY(tabs && pages && pages->count() == 5);
+        QVERIFY(tabs && pages && pages->count() == 4);
         auto *targets = pages->widget(3)->findChild<QTreeWidget *>();
         QVERIFY(targets);
         QCOMPARE(targets->topLevelItemCount(), 0);
@@ -4349,7 +4139,7 @@ private slots:
         targets->setCurrentItem(targets->topLevelItem(1));
         QPersistentModelIndex current(targets->currentIndex());
         const auto id = current.data(Qt::UserRole).toLongLong();
-        tabs->setCurrentIndex(4);
+        tabs->setCurrentIndex(2);
         tabs->setCurrentIndex(3);
         QVERIFY(current.isValid());
         QCOMPARE(targets->currentIndex(), QModelIndex(current));
@@ -4366,6 +4156,463 @@ private slots:
         QCOMPARE(targets->currentIndex().data().toString(), renamed.name);
     }
 
+    void activity_page_and_running_application_charts() {
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        app_record record;
+        record.name = "Studio Example";
+        record.path = QCoreApplication::applicationFilePath();
+        QVERIFY(service.save_application(record));
+        QTRY_COMPARE(service.model.rowCount(), 1);
+        QTRY_VERIFY(service.model.at(0).running);
+        const auto wide = appearance::scaled(service.settings, 1440);
+        desktop.window->resize(wide, 900);
+        service.select(service.model.at(0).id);
+        auto *details = desktop.window->findChild<QScrollArea *>("details");
+        QVERIFY(details);
+        auto *cpu = details->findChild<QAbstractButton *>("application_cpu_chart");
+        auto *memory = details->findChild<QAbstractButton *>("application_memory_chart");
+        QVERIFY(cpu && memory);
+        QTRY_VERIFY(cpu->isVisible() && memory->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!cpu->accessibleName().contains(QStringLiteral("—")), 8000);
+        QVERIFY(!memory->accessibleName().contains(QStringLiteral("—")));
+        QVERIFY(cpu->geometry().bottom() < memory->geometry().top());
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_CAPTURES")) {
+            QSignalSpy ticks(&service, &DesktopService::processes_sampled);
+            QTRY_VERIFY_WITH_TIMEOUT(ticks.size() >= 3, 11000);
+        }
+        capture_widget(details, "application-usage.png");
+        cpu->setFocus();
+        QTest::keyClick(cpu, Qt::Key_Return);
+        QVERIFY(cpu->isChecked() && !memory->isVisible());
+        QTRY_COMPARE(cpu->height(), cpu->sizeHint().height());
+        QTRY_VERIFY(cpu->parentWidget()->rect().contains(cpu->geometry()));
+        capture_widget(details, "application-cpu-expanded.png");
+        QTest::keyClick(cpu, Qt::Key_Space);
+        QVERIFY(!cpu->isChecked() && memory->isVisible());
+        auto *nav = desktop.window->findChild<QScrollArea *>("navigation");
+        QVERIFY(nav);
+        QStringList sections;
+        QPushButton *activity = nullptr;
+        for (auto *button : nav->widget()->findChildren<QPushButton *>(QString{}, Qt::FindDirectChildrenOnly)) {
+            const auto section = button->property("navigation_section").toString();
+            if (!section.isEmpty())
+                sections.append(section);
+            if (section == "system_monitor")
+                activity = button;
+        }
+        QVERIFY(activity);
+        QCOMPARE(sections, QStringList({"overview", "library", "system_monitor", "files", "workspaces", "plugins"}));
+        QTest::keyClick(activity, Qt::Key_Space);
+        auto *page = desktop.window->findChild<QWidget *>("system_monitor");
+        QVERIFY(page && !page->isWindow() && page->window() == desktop.window.get());
+        QTRY_VERIFY(page->isVisible() && activity->isChecked() && details->isVisible());
+        auto *running = page->findChild<QTreeWidget *>("monitor_applications");
+        auto *processes = page->findChild<QPushButton *>("monitor_processes");
+        QVERIFY(running && processes);
+        QTRY_VERIFY(running->isVisible() && running->currentItem());
+        QCOMPARE(running->currentItem()->text(0), record.name);
+        QCOMPARE(running->columnCount(), 4);
+        QCOMPARE(service.selection(), service.model.at(0).id);
+        desktop.window->resize(wide, appearance::scaled(service.settings, 1600));
+        QCoreApplication::processEvents();
+        capture_widget(details, "running-details-tall.png");
+        for (const auto *id : {"inspector_open_folder", "inspector_copy_path", "inspector_new_instance"}) {
+            auto *control = details->findChild<QPushButton *>(id);
+            QVERIFY(control && control->isVisible());
+            auto *row = control->parentWidget();
+            QCOMPARE(row->height(), row->heightForWidth(row->width()));
+        }
+        desktop.window->resize(wide, 900);
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_CAPTURES")) {
+            auto *system_cpu = page->findChild<QAbstractButton *>("monitor_cpu_chart");
+            QVERIFY(system_cpu);
+            QTRY_VERIFY_WITH_TIMEOUT(system_cpu->accessibleName().contains('%'), 8000);
+            capture_widget(desktop.window.get(), "running-apps.png");
+        }
+        processes->click();
+        QTRY_VERIFY(!running->isVisible() && !details->isVisible());
+        QVERIFY(!desktop.window->findChild<QLineEdit *>("search_input")->isVisible());
+        auto *filter = page->findChild<QLineEdit *>("monitor_filter");
+        auto *tree = page->findChild<QTreeWidget *>("monitor_table");
+        auto *usage = page->findChild<QAbstractButton *>("monitor_cpu_chart");
+        auto *ram = page->findChild<QAbstractButton *>("monitor_memory_chart");
+        auto *history = page->findChild<QComboBox *>("monitor_history");
+        auto *timeline = page->findChild<QSlider *>();
+        QVERIFY(filter && tree && usage && ram && history && timeline);
+        const auto five = history->findData(5);
+        QVERIFY(five >= 0);
+        emit history->activated(five);
+        desktop.trigger("focus_search");
+        QTRY_VERIFY(filter->hasFocus());
+        const auto executable = QFileInfo(record.path).fileName();
+        filter->setText(executable);
+        QTRY_COMPARE(tree->findItems(record.name, Qt::MatchExactly).size(), 1);
+        const auto *studio = tree->findItems(record.name, Qt::MatchExactly).first();
+        QVERIFY(!studio->icon(0).isNull());
+        QVERIFY(studio->toolTip(0).contains(executable, Qt::CaseInsensitive));
+        filter->setText(record.name);
+        QTRY_VERIFY_WITH_TIMEOUT(usage->accessibleName().contains('%'), 8000);
+        QCOMPARE(tree->topLevelItemCount(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(timeline->maximum() >= 2, 8000);
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_CAPTURES"))
+            QTRY_VERIFY_WITH_TIMEOUT(timeline->maximum() >= 6, 15000);
+        QVERIFY(usage->isVisible() && ram->isVisible());
+        QVERIFY(!usage->geometry().intersects(ram->geometry()));
+        capture_widget(desktop.window.get(), "system-activity.png");
+        timeline->setValue(0);
+        QCOMPARE(tree->topLevelItemCount(), 1);
+        QVERIFY(tree->topLevelItem(0)->text(0).contains(record.name));
+        QCOMPARE(tree->topLevelItem(0)->childCount(), 0);
+        timeline->setValue(timeline->maximum());
+        desktop.window->resize(960, 640);
+        QCoreApplication::processEvents();
+        QVERIFY(!usage->geometry().intersects(ram->geometry()));
+        capture_widget(desktop.window.get(), "system-activity-narrow.png");
+        QTest::mouseClick(ram, Qt::LeftButton);
+        QTRY_VERIFY(ram->isChecked() && !usage->isVisible());
+        QTRY_COMPARE(ram->width(), ram->parentWidget()->width());
+        QTRY_COMPARE(ram->height(), ram->sizeHint().height());
+        QTRY_VERIFY(ram->parentWidget()->rect().contains(ram->geometry()));
+        capture_widget(desktop.window.get(), "system-memory-expanded.png");
+        QTest::keyClick(ram, Qt::Key_Space);
+        QTRY_VERIFY(!ram->isChecked() && usage->isVisible());
+        auto *observations = page->findChild<QPushButton *>("monitor_observations");
+        auto *observed = page->findChild<QLineEdit *>("observation_filter");
+        QVERIFY(observations && observed);
+        QTest::keyClick(observations, Qt::Key_Space);
+        QTRY_VERIFY(observed->isVisible() && !filter->isVisible());
+        observed->setText("example");
+        observations->setFocus();
+        desktop.trigger("focus_search");
+        QTRY_VERIFY(observed->hasFocus());
+        QCOMPARE(observed->selectedText(), QString("example"));
+        QTest::keyClick(observed, Qt::Key_Escape);
+        QTRY_VERIFY(observed->text().isEmpty());
+        QCOMPARE(filter->text(), record.name);
+        QTest::keyClick(observations, Qt::Key_Space);
+        QTRY_VERIFY(filter->hasFocus());
+        service.navigate("library");
+        QTRY_VERIFY(!page->isVisible());
+        desktop.window->hide();
+        desktop.trigger("system_monitor");
+        QTRY_VERIFY(desktop.window->isVisible() && page->isVisible());
+        QVERIFY(!desktop.window->findChild<QDialog *>("system_monitor"));
+        desktop.window->resize(wide, 900);
+        service.navigate("library");
+        service.select(service.model.at(0).id);
+        service.settings.setValue("monitoring/cpu", false);
+        emit service.appearance_changed();
+        QTRY_VERIFY(!cpu->isVisible() && memory->isVisible());
+        service.settings.setValue("monitoring/memory", false);
+        emit service.appearance_changed();
+        QTRY_VERIFY(!memory->isVisible());
+    }
+
+    void protected_ai_preferences_and_activity_button() {
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        service.complete_first_run();
+        service.complete_onboarding();
+        QTRY_VERIFY(!service.saving_catalog());
+        service.navigate("library");
+        auto *ai = desktop.window->findChild<QPushButton *>("library_ai");
+        QVERIFY(ai && ai->isVisible() && !ai->icon().isNull() && !ai->accessibleName().isEmpty());
+        capture_widget(desktop.window.get(), "library-ai.png");
+        QTest::keyClick(ai, Qt::Key_Space);
+        auto *dialog = desktop.window->findChild<QDialog *>("ai_dialog");
+        QVERIFY(dialog);
+        QVERIFY(!desktop.window->findChild<QDialog *>("settings"));
+        auto *page = dialog->findChild<QWidget *>("ai_controls");
+        QVERIFY(page && page->isVisible());
+        QVERIFY(page->property("foradeckPluginProtected").toBool());
+        auto *master = page->findChild<QCheckBox *>("ai_enabled");
+        auto *cloud = page->findChild<QCheckBox *>("ai_cloud");
+        auto *external = page->findChild<QCheckBox *>("ai_mcp");
+        auto *tabs = page->findChild<QTabBar *>("application_options_tabs");
+        auto *model = page->findChild<QLineEdit *>("ai_model");
+        auto *models = page->findChild<QComboBox *>("ai_models");
+        auto *presets = page->findChild<QComboBox *>("ai_cloud_access");
+        auto *advanced = page->findChild<QPushButton *>("ai_advanced");
+        auto *secret = page->findChild<QLineEdit *>("ai_key");
+        auto *grants = page->findChild<QTreeWidget *>("ai_permissions");
+        auto *apply = page->findChild<QPushButton *>("ai_apply");
+        QVERIFY(master && cloud && external && tabs && model && secret && grants && apply && models && presets &&
+                advanced);
+        QVERIFY(!master->isChecked() && !cloud->isChecked());
+        QVERIFY(!tabs->isVisible());
+        auto *intro = page->findChild<QLabel *>("ai_intro");
+        QVERIFY(intro && intro->isVisible());
+        QCoreApplication::processEvents();
+        capture_widget(dialog, "ai-off.png");
+        QVERIFY(dialog->height() < appearance::scaled(service.settings, 300));
+        const auto gap = master->geometry().top() - intro->geometry().bottom();
+        QVERIFY2(gap > 0 && gap < 3 * master->fontMetrics().height(), qPrintable(QString::number(gap)));
+        QCOMPARE(tabs->count(), 6);
+        QTest::keyClick(master, Qt::Key_Space);
+        QTest::keyClick(cloud, Qt::Key_Space);
+        QVERIFY(master->isChecked() && cloud->isChecked());
+        QVERIFY(tabs->isVisible() && !tabs->isTabVisible(1));
+        QVERIFY(!grants->isVisible() && presets->isVisible());
+        presets->setCurrentIndex(1);
+        QSet<QString> selected;
+        for (auto i = 0; i < grants->topLevelItemCount(); ++i)
+            if (const auto *item = grants->topLevelItem(i); item->checkState(2) == Qt::Checked)
+                selected.insert(item->data(0, Qt::UserRole).toString());
+        QCOMPARE(selected, QSet<QString>({"reports", "usage"}));
+        presets->setCurrentIndex(0);
+        QTest::keyClick(advanced, Qt::Key_Space);
+        QVERIFY(grants->isVisible());
+        QVERIFY(grants->isColumnHidden(1) && !grants->isColumnHidden(2));
+        for (int i = 0; i < grants->topLevelItemCount(); ++i) {
+            auto *item = grants->topLevelItem(i);
+            QCOMPARE(item->isHidden(), !item->data(2, Qt::CheckStateRole).isValid());
+        }
+        auto *filter = page->findChild<QLineEdit *>("ai_permission_filter");
+        QVERIFY(filter && filter->isVisible());
+        QTRY_VERIFY(filter->geometry().top() > advanced->geometry().bottom());
+        QTRY_VERIFY(external->geometry().top() > presets->geometry().bottom());
+        for (auto *area : dialog->findChildren<QScrollArea *>())
+            if (area->isAncestorOf(grants))
+                area->ensureWidgetVisible(grants);
+        const auto *first = grants->topLevelItem(0);
+        const auto bounds =
+            grants->fontMetrics().boundingRect(0, 0, grants->columnWidth(0) - 16, 0, Qt::TextWordWrap, first->text(0));
+        QTRY_VERIFY(grants->visualItemRect(first).height() >= bounds.height());
+        capture_widget(dialog, "ai-permissions.png");
+        QTest::keyClick(external, Qt::Key_Space);
+        QVERIFY(!grants->isColumnHidden(1) && tabs->isTabVisible(1));
+        tabs->setCurrentIndex(1);
+        auto *endpoint = page->findChild<QLineEdit *>("ai_endpoint");
+        QVERIFY(endpoint && !endpoint->isVisible());
+        QCoreApplication::processEvents();
+        QVERIFY(tabs->visibleRegion().contains(tabs->rect().center()));
+        capture_widget(dialog, "ai-connection.png");
+        tabs->setCurrentIndex(0);
+        grants->setCurrentItem(grants->topLevelItem(0), 1);
+        QTest::keyClick(grants, Qt::Key_Right);
+        QCOMPARE(grants->currentColumn(), 2);
+        QTest::keyClick(grants, Qt::Key_Space);
+        QCOMPARE(grants->topLevelItem(0)->checkState(2), Qt::Checked);
+        QCOMPARE(grants->topLevelItem(0)->checkState(1), Qt::Unchecked);
+        QCOMPARE(presets->currentIndex(), 4);
+        QCOMPARE(presets->currentText(), QCoreApplication::translate("AiService", "Custom access"));
+        QTest::keyClick(external, Qt::Key_Space);
+        QVERIFY(grants->isColumnHidden(1) && !tabs->isTabVisible(1));
+        QTest::keyClick(advanced, Qt::Key_Space);
+        QVERIFY(!grants->isVisible());
+        for (const int index : {0, 2, 3, 4, 5}) {
+            tabs->setCurrentIndex(index);
+            if (index == 2) {
+                QVERIFY(secret->isVisible());
+                QCOMPARE(secret->echoMode(), QLineEdit::Password);
+                models->setCurrentIndex(1);
+                QVERIFY(!model->isVisible());
+                QCOMPARE(model->text(), models->currentData().toString());
+                models->setCurrentIndex(models->count() - 1);
+                QVERIFY(model->isVisible());
+                model->setText("test-model");
+                models->setCurrentIndex(1);
+            }
+            if (index == 5)
+                QVERIFY(!page->findChild<QPlainTextEdit *>("ai_payload")->isVisible());
+            QCoreApplication::processEvents();
+            capture_widget(dialog, QString("ai-settings-%1.png").arg(index));
+        }
+        QVERIFY(apply->isEnabled());
+        apply->click();
+        dialog->reject();
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("ai_dialog"));
+        QVERIFY(service.settings.value("ai/enabled").toBool());
+        QCOMPARE(service.settings.value("ai/cloud_grants").toStringList(), QStringList{"apps.read"});
+        QVERIFY(service.settings.value("ai/mcp_grants").toStringList().isEmpty());
+        desktop.trigger("ai_settings");
+        dialog = desktop.window->findChild<QDialog *>("ai_dialog");
+        QVERIFY(dialog);
+        auto *enable = dialog->findChild<QCheckBox *>("ai_enabled");
+        QVERIFY(enable && enable->isChecked());
+        enable->click();
+        dialog->reject();
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("ai_dialog"));
+        QVERIFY(!service.settings.value("ai/enabled").toBool());
+        desktop.window->show_overlay();
+        QToolButton *monitor = nullptr;
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (widget->objectName() == "search_overlay" && widget->isVisible())
+                monitor = widget->findChild<QToolButton *>("overlay_monitor");
+        QVERIFY(monitor);
+        QTest::keyClick(monitor, Qt::Key_Space);
+        QTRY_COMPARE(service.section(), "system_monitor");
+        auto *page_content = desktop.window->findChild<QWidget *>("system_monitor");
+        QVERIFY(page_content && !page_content->isWindow() && page_content->isVisible());
+    }
+
+    void ai_feedback_and_large_selections_stay_in_the_dialog() {
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        service.complete_first_run();
+        service.complete_onboarding();
+        QTRY_VERIFY(!service.saving_catalog());
+        auto *ai = desktop.window->findChild<AiService *>();
+        QVERIFY(ai);
+        service.settings.setValue("ai/binding", foradeck::ai::profile_identity(service.settings));
+        service.settings.setValue("ai/enabled", true);
+        service.settings.setValue("ai/cloud", true);
+        service.settings.setValue("ai/provider", "openai");
+        service.settings.setValue("ai/model", "test-model");
+        service.settings.setValue("ai/cloud_grants", QStringList{"apps.read", "tags.edit"});
+        // Stop at preflight even for the provider check. This fixture must never read a key or send data.
+        service.settings.setValue("ai/day", QDate::currentDate().toString(Qt::ISODate));
+        service.settings.setValue("ai/count", 20);
+        ai->reload();
+        QVector<qint64> ids;
+        QVector<app_record> apps;
+        for (int i = 1; i <= 201; ++i) {
+            app_record record;
+            record.id = i;
+            record.name = QString("Editor %1").arg(i);
+            ids.append(i);
+            apps.append(record);
+        }
+        service.model.replace(apps);
+        service.select_applications(ids);
+        desktop.trigger("ai_settings");
+        auto *dialog = desktop.window->findChild<QDialog *>("ai_dialog");
+        QVERIFY(dialog);
+        auto *task = dialog->findChild<QComboBox *>("ai_task");
+        auto *selection = dialog->findChild<QLabel *>("ai_selection");
+        auto *send = dialog->findChild<QPushButton *>("ai_send");
+        auto *review = dialog->findChild<QPushButton *>("ai_review_selection");
+        auto *names = dialog->findChild<QPlainTextEdit *>("ai_selected_names");
+        auto *output = dialog->findChild<QTextEdit *>("ai_result");
+        auto *tabs = dialog->findChild<QTabBar *>("application_options_tabs");
+        auto *test = dialog->findChild<QPushButton *>("ai_test");
+        auto *status = dialog->findChild<QLabel *>("ai_provider_status");
+        auto *banner = dialog->findChild<NotificationBanner *>("ai_banner");
+        QVERIFY(task && selection && send && review && names && output && tabs && test && status && banner);
+        QVERIFY(output->isReadOnly() && output->textInteractionFlags().testFlag(Qt::TextSelectableByKeyboard));
+        QVERIFY(!output->textInteractionFlags().testFlag(Qt::LinksAccessibleByMouse));
+        QVERIFY(task->isVisible() && !review->isVisible());
+        task->setCurrentIndex(task->findData("tags"));
+        QVERIFY(send->isEnabled() && review->isVisible() && !names->isVisible());
+        QVERIFY(selection->text().contains("201"));
+        QTRY_VERIFY(send->visibleRegion().contains(send->rect().center()));
+        capture_widget(dialog, "ai-selection.png");
+        review->click();
+        QVERIFY(names->isVisible());
+        QCOMPARE(names->blockCount(), 201);
+        QCOMPARE(names->toPlainText().section('\n', 0, 0), "Editor 1");
+        QCOMPARE(names->toPlainText().section('\n', -1), "Editor 201");
+        task->setCurrentIndex(task->findData("task"));
+        QCOMPARE(names->blockCount(), 201);
+        QCOMPARE(service.selections(), ids);
+        QVERIFY(send->isEnabled());
+        review->click();
+        QSignalSpy behind(&service, &DesktopService::message);
+        tabs->setCurrentIndex(2);
+        QVERIFY(test->isVisible() && test->isEnabled());
+        test->click();
+        QVERIFY(ai->cloud().last_payload().isEmpty());
+        QTRY_VERIFY(banner->isVisible() && banner->height() > 0);
+        QCOMPARE(behind.count(), 0);
+        QVERIFY(status->text().contains(AiCloud::tr("Daily request limit reached.")));
+        QVERIFY(output->toPlainText().isEmpty());
+        capture_widget(dialog, "ai-check.png");
+        auto *dismiss = banner->findChild<QToolButton *>("notification_dismiss");
+        QVERIFY(dismiss);
+        dismiss->click();
+        QTRY_VERIFY(!banner->isVisible());
+        QVERIFY(status->isVisible());
+        QCOMPARE(status->text(), ai->cloud().summary());
+        tabs->setCurrentIndex(4);
+        send->click();
+        QTRY_VERIFY(banner->isVisible());
+        QCOMPARE(output->toPlainText(), ai->cloud().status());
+        QVERIFY(!output->toPlainText().isEmpty());
+        QCOMPARE(behind.count(), 0);
+        auto *presentation = service.findChild<PluginPresentation *>();
+        QVERIFY(presentation);
+        const QJsonObject palette{{"background", "#1c1526"},
+                                  {"surface", "#2d223a"},
+                                  {"text", "#f3ecfa"},
+                                  {"accent", "#bc94eb"},
+                                  {"accentText", "#251535"}};
+        const QJsonObject surfaces{{"popups", QJsonObject{{"palette", palette}}}};
+        QVERIFY(presentation->publish("custom", "ui.themes.publish", {{"theme", QJsonObject{{"surfaces", surfaces}}}})
+                    .contains("result"));
+        presentation->choose_theme("custom");
+        QTRY_COMPARE(dialog->property("foradeckPluginCaptionColor").value<QColor>(), QColor("#1c1526"));
+        QVERIFY(!test->property("foradeckPluginThemeScope").isValid());
+        capture_widget(dialog, "ai-themed.png");
+        presentation->remove("custom");
+        QTRY_VERIFY(!dialog->property("foradeckPluginCaptionColor").isValid());
+        dialog->resize(480, 430);
+        QCoreApplication::processEvents();
+        QVERIFY(banner->visibleRegion().contains(banner->rect().center()));
+        for (auto *area : dialog->findChildren<QScrollArea *>())
+            if (area->isAncestorOf(task))
+                QTRY_COMPARE(area->horizontalScrollBar()->maximum(), 0);
+        capture_widget(dialog, "ai-narrow.png");
+        service.select_applications(ids.mid(1));
+        QVERIFY(selection->text().contains("200") && send->isEnabled());
+        review->click();
+        QCOMPARE(names->blockCount(), 200);
+        QCOMPARE(names->toPlainText().section('\n', 0, 0), "Editor 2");
+        task->setCurrentIndex(task->findData("question"));
+        QVERIFY(!review->isVisible() && !names->isVisible());
+        dialog->reject();
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("ai_dialog"));
+        ai->cloud().ask("test");
+        QCOMPARE(behind.count(), 1);
+        QCOMPARE(behind.first().first().toString(), ai->cloud().summary());
+    }
+
+    void settings_keep_external_edits_and_report_same_field_conflicts() {
+        TestDesktop desktop;
+        auto &service = *desktop.service;
+        QTRY_VERIFY(service.is_ready());
+        desktop.trigger("settings");
+        QPointer<QDialog> dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        auto *appearance = dialog->findChild<QAbstractButton *>("settings_appearance_category");
+        QVERIFY(appearance);
+        appearance->click();
+        auto *slider = dialog->findChild<QSlider *>("overlay_rows");
+        auto *buttons = dialog->findChild<QDialogButtonBox *>("settings_buttons");
+        auto *error = dialog->findChild<QLabel *>("settings_error");
+        QVERIFY(slider && buttons && error);
+        slider->setValue(8);
+        service.settings.setValue("monitoring/cpu", false);
+        service.settings.setValue("search/overlay_rows", 9);
+        emit service.appearance_changed();
+        buttons->button(QDialogButtonBox::Save)->click();
+        QVERIFY(dialog && error->isVisible() && error->text().contains("search/overlay_rows"));
+        QCOMPARE(service.settings.value("search/overlay_rows").toInt(), 9);
+        QCOMPARE(slider->value(), 8);
+        buttons->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY(!dialog);
+        QCOMPARE(service.settings.value("search/overlay_rows").toInt(), 8);
+        QVERIFY(!service.settings.value("monitoring/cpu", true).toBool());
+    }
+
     void settings_build_each_page_on_demand_and_preserve_unvisited_values() {
         TestDesktop desktop;
         auto &service = *desktop.service;
@@ -4376,6 +4623,7 @@ private slots:
         auto *dialog = desktop.window->findChild<QDialog *>("settings");
         QVERIFY(dialog);
         QVERIFY(dialog->findChild<QWidget *>("settings_general"));
+        QVERIFY(!dialog->findChild<QAbstractButton *>("settings_ai_category"));
         QVERIFY(!dialog->findChild<QWidget *>("settings_hotkeys"));
         QVERIFY(!dialog->findChild<QWidget *>("settings_files"));
         auto *appearance = dialog->findChild<QAbstractButton *>("settings_appearance_category");
@@ -4403,83 +4651,139 @@ private slots:
         dialog->reject();
     }
 
-    void file_search_folders_only_remove_selected_entries() {
+    void smart_search_uses_both_windows() {
+        const auto root = qEnvironmentVariable("FORADECK_SIGLIP_FIXTURES");
+        if (root.isEmpty())
+            QSKIP("Local model and reference photographs required.");
+        QTranslator translator;
+        if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
+            QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
+            qApp->installTranslator(&translator);
+        }
         TestDesktop desktop;
         auto &service = *desktop.service;
         QTRY_VERIFY(service.is_ready());
-        const QStringList roots{QDir::tempPath()};
-        const QStringList exclusions{desktop.file("notes.txt", "notes")};
-        QVERIFY(!exclusions.first().isEmpty());
-        service.settings.setValue("files/roots", roots);
-        service.settings.setValue("files/exclusions", exclusions);
+        QVERIFY(install_test_model(root, service.files->models()->directory()));
+        const auto photos = root + "/photos";
+        QTemporaryDir other(root + "/contents-XXXXXX");
+        QVERIFY(other.isValid());
+        const auto example = qEnvironmentVariable("FORADECK_TEST_PLANE");
+        const auto plane = other.filePath("777-2.bmp");
+        const auto copy = other.filePath("0458.png");
+        QVERIFY(QImage(photos + "/0332.jpg").scaledToWidth(240, Qt::SmoothTransformation).save(copy));
+        if (!example.isEmpty())
+            QVERIFY(QFile::copy(example, plane));
+        QFile note(other.filePath("1928.txt"));
+        QVERIFY(note.open(QIODevice::WriteOnly));
+        QVERIFY(note.write(QStringLiteral("Обсуждение проекта перенесли на пятницу").toUtf8()) > 0);
+        note.close();
+        const auto clip = other.filePath("0481.mp4");
+        const bool video = QFileInfo::exists(root + "/video/0481.mp4");
+        if (video)
+            QVERIFY(QFile::copy(root + "/video/0481.mp4", clip));
+        service.settings.setValue("files/mode", "selected");
+        service.settings.setValue("files/roots", QStringList{photos, other.path()});
         desktop.trigger("settings");
         auto *dialog = desktop.window->findChild<QDialog *>("settings");
         QVERIFY(dialog);
-        auto *section = dialog->findChild<QAbstractButton *>("settings_files_category");
-        QVERIFY(section);
-        section->click();
-        auto *page = dialog->findChild<QWidget *>("settings_files");
-        QVERIFY(page);
-        QList<QPushButton *> buttons;
-        for (auto *button : page->findChildren<QPushButton *>())
-            if (button->text() == QCoreApplication::translate("Fora.Deck", "Remove selected"))
-                buttons.append(button);
-        QCOMPARE(buttons.size(), 2);
-        for (int i = 0; i < buttons.size(); ++i) {
-            auto *list = page->findChild<QListWidget *>(i == 0 ? "file_search_roots" : "file_search_exclusions");
-            QVERIFY(list);
-            QCOMPARE(list->count(), 1);
-            auto *remove = buttons.at(i);
-            list->setCurrentRow(0);
-            QVERIFY(remove->isEnabled());
-            QTest::keyClick(list, Qt::Key_Space, Qt::ControlModifier);
-            QVERIFY(list->selectedItems().isEmpty());
-            remove->click();
-            QCOMPARE(list->count(), 1);
-            QVERIFY(!remove->isEnabled());
-            list->item(0)->setSelected(true);
-            QVERIFY(remove->isEnabled());
-            remove->click();
-            QCOMPARE(list->count(), 0);
-            QVERIFY(!remove->isEnabled());
+        auto *category = dialog->findChild<QPushButton *>("settings_smart_search_category");
+        QVERIFY(category);
+        category->click();
+        auto *enabled = dialog->findChild<QCheckBox *>("smart_search_enabled");
+        QVERIFY(enabled && !enabled->isChecked());
+        enabled->click();
+        auto *folders = dialog->findChild<QListWidget *>("smart_search_roots");
+        QVERIFY(folders);
+        QCOMPARE(folders->count(), 0);
+        capture_widget(dialog, "smart-search-settings.png");
+        QVERIFY(service.files->analysis_scope().roots.isEmpty());
+        dialog->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
+        QTRY_VERIFY_WITH_TIMEOUT(service.files->content_available(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(service.files->analysis_progress().ready >= (video ? 7 : 6) + !example.isEmpty(),
+                                 60000);
+        QVERIFY(!service.settings.value("content/binding").toString().isEmpty());
+        service.set_searching_files(true);
+        auto *input = desktop.window->findChild<QLineEdit *>("search_input");
+        auto *library = desktop.window->findChild<SearchResults *>("file_list");
+        auto *mode = desktop.window->findChild<QComboBox *>("file_search_target");
+        QVERIFY(input && library && mode && mode->isVisible());
+        if (!example.isEmpty()) {
+            for (const auto &query : QStringList{QStringLiteral("самолет фото"), QStringLiteral("самолёт"),
+                                                 QStringLiteral("фото самолета"), QStringLiteral("airplane photo")}) {
+                input->setText(query);
+                QTRY_COMPARE_WITH_TIMEOUT(service.selected_file(), FileManager::saved_path_identity(plane), 30000);
+                QVERIFY(library->model()->index(0, 0).data().toString().contains("777-2.bmp"));
+            }
+            input->setText(QStringLiteral("самолет фото"));
+            QTRY_VERIFY(!service.file_match_detail().isEmpty());
+            capture_widget(desktop.window.get(), "smart-search-airplane.png");
         }
-        dialog->reject();
-        QCOMPARE(service.settings.value("files/roots").toStringList(), roots);
-        QCOMPARE(service.settings.value("files/exclusions").toStringList(), exclusions);
-    }
-
-    void file_index_details_are_visible_with_keyboard_navigation() {
-        TestDesktop desktop;
-        QTRY_VERIFY(desktop.service->is_ready());
-        desktop.trigger("settings");
-        auto *dialog = desktop.window->findChild<QDialog *>("settings");
-        QVERIFY(dialog);
-        dialog->resize(dialog->minimumSize());
-        auto *section = dialog->findChild<QAbstractButton *>("settings_files_category");
-        QVERIFY(section);
-        section->click();
-        auto *details = dialog->findChild<QPlainTextEdit *>("file_index_diagnostics");
-        auto *surface = dialog->findChild<QFrame *>("settings_surface");
-        QVERIFY(details && surface);
-        auto *pages = surface->findChild<QStackedWidget *>();
-        QVERIFY(pages);
-        auto *page = qobject_cast<QScrollArea *>(pages->currentWidget());
-        QVERIFY(page);
-        QTRY_VERIFY(details->isVisible());
-        section->setFocus(Qt::TabFocusReason);
-        QTRY_VERIFY_WITH_TIMEOUT(section->hasFocus(), 2000);
-        for (int i = 0; i < 20 && !details->hasFocus(); ++i) {
-            QVERIFY(dialog->focusWidget());
-            QTest::keyClick(dialog->focusWidget(), Qt::Key_Tab);
-            QCoreApplication::processEvents();
+        const auto photo = FileManager::saved_path_identity(photos + "/0332.jpg");
+        input->setText(QStringLiteral("собака с воздушным шариком .jpg"));
+        QTRY_COMPARE_WITH_TIMEOUT(service.selected_file(), photo, 30000);
+        QVERIFY(library->model()->index(0, 0).data().toString().contains("0332.jpg"));
+        capture_widget(desktop.window.get(), "smart-search-library.png");
+        library->find_similar(photo);
+        QTRY_COMPARE_WITH_TIMEOUT(service.selected_file(), FileManager::saved_path_identity(copy), 30000);
+        QVERIFY(!library->model()->index(0, 0).data().toString().contains("0332.jpg"));
+        auto *sample = input->findChild<QAction *>("search_by_image");
+        QVERIFY(sample);
+        sample->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(service.selected_file(), photo, 30000);
+        QCOMPARE(input->text(), QStringLiteral("собака с воздушным шариком .jpg"));
+        input->setText(QStringLiteral("перенесли на пятницу .txt"));
+        QTRY_COMPARE(service.selected_file(), FileManager::saved_path_identity(note.fileName()));
+        QVERIFY(service.file_match_detail().contains(QStringLiteral("перенесли")));
+        capture_widget(desktop.window.get(), "smart-search-document.png");
+        if (video) {
+            input->setText(QStringLiteral("собака с воздушным шариком .mp4"));
+            QTRY_COMPARE(service.selected_file(), FileManager::saved_path_identity(clip));
+            QVERIFY(service.file_match_detail().contains("00:00:05"));
+            capture_widget(desktop.window.get(), "smart-search-video.png");
         }
-        QVERIFY(details->hasFocus());
-        auto *viewport = page->viewport();
-        const auto visible_height = [=] {
-            const QRect rect(details->mapTo(viewport, QPoint{}), details->size());
-            return viewport->rect().intersected(rect).height();
-        };
-        QTRY_COMPARE_WITH_TIMEOUT(visible_height(), qMin(details->height(), viewport->height()), 1000);
+        input->setText("no_such_image_493857.pdf");
+        QVERIFY(service.selected_file() != photo);
+        mode->setCurrentIndex(mode->findData("names"));
+        input->setText("dog with a balloon .jpg");
+        QTest::qWait(250);
+        QVERIFY(service.selected_file() != photo);
+        mode->setCurrentIndex(mode->findData("content"));
+        QTRY_COMPARE(service.selected_file(), photo);
+        desktop.window->show_overlay();
+        QWidget *overlay = nullptr;
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (widget->objectName() == "search_overlay" && widget->isVisible())
+                overlay = widget;
+        QVERIFY(overlay);
+        auto *quick = overlay->findChild<SearchResults *>();
+        auto *quick_input = overlay->findChild<QLineEdit *>("overlay_search_input");
+        auto *quick_mode = overlay->findChild<QComboBox *>("file_search_target");
+        QVERIFY(quick && quick_input && quick_mode);
+        QCOMPARE(quick_mode->currentData().toString(), "content");
+        if (!example.isEmpty()) {
+            quick_input->setText(QStringLiteral("самолет фото"));
+            QTRY_VERIFY_WITH_TIMEOUT(quick->model()->index(0, 0).data().toString().contains("777-2.bmp"), 15000);
+            capture_widget(overlay, "smart-search-airplane-quick.png");
+        }
+        quick_input->setText("snowy mountains");
+        QTest::qWait(110);
+        quick_input->setText(QStringLiteral("собака с шариком .jpg"));
+        QTRY_VERIFY(quick->model()->index(0, 0).data().toString().contains("0332.jpg"));
+        capture_widget(overlay, "smart-search-quick.png");
+        quick_input->setText(QStringLiteral("перенесли на пятницу"));
+        QTRY_VERIFY(quick->model()->index(0, 0).data().toString().contains("1928.txt"));
+        if (video) {
+            quick_input->setText("dog with a balloon .mp4");
+            QTRY_VERIFY(quick->model()->index(0, 0).data().toString().contains("00:00:05"));
+            capture_widget(overlay, "smart-search-video-quick.png");
+        }
+        service.files->configure(file_search_mode::selected, {photos, other.path()}, {},
+                                 {false, {photos, other.path()}});
+        QTRY_VERIFY(!quick->model()->index(0, 0).data().toString().contains("0332.jpg"));
+        QTRY_VERIFY(service.selected_file() != photo);
+        QTRY_VERIFY(service.file_match_detail().isEmpty());
+        QVERIFY(!quick->model()->index(0, 0).data().toString().contains("00:00:05"));
     }
 
     void settings_hints_and_links() {

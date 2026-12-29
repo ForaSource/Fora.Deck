@@ -1,12 +1,61 @@
 #include <algorithm>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
 #include <QSet>
 
 #include "Application.h"
+#include "workspace_action.h"
 #include "WorkspaceCapture.h"
+
+bool workspace_capture_review::merge(const QVector<workspace_item> &selected, const QVector<int> &rows) {
+    if (selected.size() != rows.size() || draft.items.size() != origins.size())
+        return false;
+    const auto has_rule = std::ranges::any_of(draft.items, [](const auto &item) { return item.condition.has_value(); });
+    // A changed capture selection must not silently replace the client that established the dependency.
+    for (qsizetype i = 0; i < origins.size(); ++i) {
+        if (origins[i] < 0 || !draft.items[i].condition)
+            continue;
+        const auto row = rows.indexOf(origins[i]);
+        if (row < 0 || selected[row] != previous.value(origins[i]))
+            return false;
+    }
+    // Manual additions have no native row and survive changes to the capture selection.
+    for (auto i = origins.size(); i-- > 0;)
+        if (origins[i] >= 0 && !rows.contains(origins[i])) {
+            draft.items.removeAt(i);
+            origins.removeAt(i);
+        }
+    QHash<int, workspace_item> current;
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        const auto source = rows[i];
+        const auto index = origins.indexOf(source);
+        const auto &item = selected[i];
+        if (index < 0) {
+            auto next = item;
+            next.requires_ready = has_rule;
+            draft.items.append(next);
+            origins.append(source);
+        } else if (previous.value(source) != item) {
+            auto &edited = draft.items[index];
+            if (edited.application_id != item.application_id) {
+                auto next = item;
+                next.enabled = edited.enabled;
+                next.requires_ready = edited.requires_ready;
+                edited = std::move(next);
+            } else {
+                edited.browser_set = item.browser_set;
+                edited.launch_profile = item.launch_profile;
+                edited.reuse_existing = item.reuse_existing;
+            }
+        }
+        current.insert(source, item);
+    }
+    previous = std::move(current);
+    return true;
+}
 
 namespace {
 QString executable_key(QString canonical) {
@@ -55,6 +104,13 @@ bool browser_title_matches(const QString &caption, const browser_capture_window 
                                                       : QStringLiteral("google chrome");
     return caption == active || caption == active + " - " + suffix || caption == active + " — " + suffix;
 }
+}
+
+QString workspace_application_key(const QString &executable) {
+    if (executable.isEmpty())
+        return {};
+    const auto path = QDir::fromNativeSeparators(executable).toCaseFolded();
+    return QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex());
 }
 
 bool same_workspace_window(const workspace_window &left, const workspace_window &right) {
@@ -108,9 +164,21 @@ QVector<workspace_capture_candidate> workspace_capture(const workspace_desktop &
     if (!desktop.can_capture)
         return {};
     QHash<QString, QVector<const app_record *>> by_executable;
-    for (const auto &app : applications)
-        if (const auto executable = workspace_executable(app); !executable.isEmpty())
-            by_executable[executable].append(&app);
+    for (const auto &app : applications) {
+        const auto executable = workspace_executable(app);
+        if (executable.isEmpty())
+            continue;
+#ifdef Q_OS_LINUX
+        // A window identifies the interpreter, not the script in the current desktop entry.
+        if (Application::target_kind(app) == "desktop") {
+            auto resolved = app;
+            resolved.executable_path = executable;
+            if (Application::observation_path(resolved) != executable)
+                continue;
+        }
+#endif
+        by_executable[executable].append(&app);
+    }
     QVector<workspace_capture_candidate> candidates;
     for (const auto &window : desktop.windows) {
         workspace_capture_candidate row;
@@ -202,6 +270,27 @@ const workspace_monitor *workspace_find_monitor(const QString &id, const QVector
         if (monitor.work_area.isValid())
             return &monitor;
     return nullptr;
+}
+
+QString workspace_monitor_label(const QString &id, const QVector<workspace_monitor> &monitors) {
+    const auto found = std::ranges::find(monitors, id, &workspace_monitor::id);
+    if (found == monitors.cend())
+        return QCoreApplication::translate("Workspaces", "Disconnected screen");
+    if (found->primary)
+        return QCoreApplication::translate("Workspaces", "Main screen");
+    if (monitors.size() == 2) {
+        const auto *main = workspace_find_monitor({}, monitors);
+        if (main && main->primary) {
+            const auto delta = found->work_area.center() - main->work_area.center();
+            if (qAbs(delta.x()) > qAbs(delta.y()))
+                return delta.x() < 0 ? QCoreApplication::translate("Workspaces", "Left screen")
+                                     : QCoreApplication::translate("Workspaces", "Right screen");
+            if (delta.y())
+                return delta.y() < 0 ? QCoreApplication::translate("Workspaces", "Upper screen")
+                                     : QCoreApplication::translate("Workspaces", "Lower screen");
+        }
+    }
+    return QCoreApplication::translate("Workspaces", "Screen %1").arg(found - monitors.cbegin() + 1);
 }
 
 QRect workspace_restore_frame(const workspace_placement &placement, const QRect &area) {

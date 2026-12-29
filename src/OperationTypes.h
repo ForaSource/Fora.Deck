@@ -2,6 +2,7 @@
 #define FORADECK_OPERATION_TYPES_H
 
 #include <exception>
+#include <memory>
 #include <QCoreApplication>
 #include <QMetaType>
 #include <QString>
@@ -41,6 +42,12 @@ struct operation_error {
 };
 
 enum class launch_origin { manual, scenario, workspace };
+
+struct one_shot_launch {
+    app_record expected;
+    std::optional<QStringList> arguments;
+    std::shared_ptr<std::atomic_bool> allowed;
+};
 
 struct launch_context {
     launch_origin origin = launch_origin::manual;

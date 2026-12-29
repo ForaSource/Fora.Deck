@@ -13,6 +13,7 @@
 struct discovery_changes {
     QVector<app_record> discovered;
     QVector<qint64> removals;
+    QVector<path_relocation> updates{};
 };
 
 struct catalog_write_check {
@@ -29,15 +30,21 @@ private:
     };
     removal_snapshot last_removal;
     removal_snapshot delete_applications(const QVector<qint64> &ids);
-    void write_metadata(qint64 id, const app_record &record);
+    struct tag_dictionary;
+    void write_metadata(qint64 id, const app_record &record, tag_dictionary *tags = nullptr);
     void write_launch_location(qint64 configuration_id, const QString &directory, const QString &icon,
                                const QString &executable);
+    void merge_launch_location(qint64 configuration_id, const app_record &record);
     void update_filter_tags(const QString &old_name, const QString &new_name);
     void write_source(qint64 configuration_id, const app_record &record);
     void write_discovery_locations(const QVector<app_record> &records, const discovery_control *control);
-    bool merge_duplicate_application(app_record &survivor, const app_record &duplicate, QSet<qint64> &shortcuts);
+    void write_relocations(const QVector<path_relocation> &changes,
+                           const std::function<bool(const path_relocation &)> &transferred);
+    bool merge_duplicate_application(app_record &survivor, const app_record &duplicate, QSet<qint64> &shortcuts,
+                                     tag_dictionary *tags = nullptr);
     void consolidate_duplicate_applications(catalog_snapshot snapshot);
-    void consolidate_discovered_application(qint64 configuration_id, const app_record &record);
+    void consolidate_discovered_application(qint64 configuration_id, const app_record &record,
+                                            tag_dictionary *tags = nullptr);
 
     std::filesystem::path file_path;
     std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)> connection{nullptr, &sqlite3_close_v2};
@@ -59,8 +66,12 @@ public:
     bool is_first_run() const;
     void complete_first_run();
     void backup_database(const QString &destination) const;
-    QVector<path_relocation> preview_relocation(const QString &old_root, const QString &new_root) const;
-    void apply_relocation(const QVector<path_relocation> &changes);
+    static void preview_relocation_merge(const catalog_snapshot &catalog, path_relocation &change);
+    QVector<path_relocation>
+    preview_relocation(const QString &old_root, const QString &new_root,
+                       const std::function<bool(const path_relocation &)> &transferred = {}) const;
+    void apply_relocation(const QVector<path_relocation> &changes,
+                          const std::function<bool(const path_relocation &)> &transferred = {});
     static void validate_application(const app_record &record);
     static QString restore_backup(const QString &source, const QString &destination);
     catalog_snapshot read(bool check_availability = true) const;
@@ -69,9 +80,9 @@ public:
     void remove_application(qint64 id);
     void remove_applications(const QVector<qint64> &ids, const catalog_write_check &check = {});
     bool can_undo_removal() const { return !last_removal.catalog.applications.isEmpty(); }
-    void undo_removal();
+    void undo_removal(const catalog_write_check &check = {});
     void update_metadata(const QVector<qint64> &ids, const QStringList &add_tags, const QStringList &remove_tags,
-                         int favorite);
+                         int favorite, const catalog_write_check &check = {});
     void save_tag(const QString &old_name, const QString &new_name, const catalog_write_check &check = {});
     void save_filter(const saved_filter &record, const catalog_write_check &check = {});
     void remove_filter(qint64 id, const catalog_write_check &check = {});

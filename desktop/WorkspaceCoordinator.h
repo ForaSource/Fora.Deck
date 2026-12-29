@@ -3,12 +3,14 @@
 #include <functional>
 #include <QDeadlineTimer>
 #include <QElapsedTimer>
+#include <QJsonObject>
 #include <QObject>
 #include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
 
 #include "OperationTypes.h"
+#include "workspace_action.h"
 #include "WorkspaceCapture.h"
 
 enum class workspace_step_state {
@@ -31,18 +33,44 @@ enum class workspace_step_state {
 enum class workspace_outcome { none, completed, partial, failed, cancelled };
 
 struct workspace_step_report {
+    qint64 item_id = 0;
     QString label;
     workspace_step_state state = workspace_step_state::pending;
     QString detail;
     bool reused = false;
+    bool requested = false;
     bool opened = false;
+    bool activation_failed = false;
     bool placement_requested = false;
     bool placement_attempted = false;
     bool placement_verified = false;
+    bool checking_placement = false;
+    bool placement_approved = false;
     bool checking_tabs = false;
     bool browser_tabs_unconfirmed = false;
+    bool tabs_observed = false;
+    bool requires_ready = false;
+    bool condition_source = false;
+    bool condition_confirmed = false;
+    bool condition_invoked = false;
+    bool condition_manual = false;
+    qint64 condition_ms = -1;
+    qsizetype requested_tabs = 0;
     qsizetype confirmed_tabs = 0;
+    qint64 started_ms = -1;
+    qint64 requested_ms = -1;
+    qint64 accepted_ms = -1;
+    qint64 window_ms = -1;
+    qint64 placement_ms = -1;
+    qint64 tabs_ms = -1;
     qint64 duration_ms = 0;
+};
+
+struct workspace_window_choice {
+    qsizetype step;
+    QStringList windows;
+    bool allow_fresh;
+    bool browser;
 };
 
 class WorkspaceCoordinator : public QObject {
@@ -54,13 +82,33 @@ public:
     using resource_launcher = std::function<bool(const QUrl &)>;
 
     WorkspaceCoordinator(std::unique_ptr<WorkspaceWindowBackend> backend, app_launcher launch_app,
-                         resource_launcher open_resource, int timeout_ms = 12000, QObject *parent = nullptr);
+                         resource_launcher open_resource, int timeout_ms = 12000, QObject *parent = nullptr,
+                         int tab_timeout_ms = 30000);
     ~WorkspaceCoordinator() override;
 
     void check_capabilities();
+    static QJsonObject check_resources(const workspace_record &workspace, const QVector<app_record> &applications,
+                                       const workspace_desktop &desktop);
     quint64 capture(QVector<app_record> applications);
-    quint64 prepare(workspace_record workspace, QVector<app_record> applications);
+    quint64 prepare(workspace_record workspace, QVector<app_record> applications, qint64 retry_item_id = 0);
     bool start(quint64 id);
+    void set_condition_probe(workspace_probe probe);
+    bool awaiting_readiness() const;
+    void confirm_readiness(quint64 id, bool ready);
+    std::function<bool()> readiness_guard() const;
+    QVector<workspace_window_choice> window_choices() const;
+    bool choose_windows_automatically(quint64 id);
+    bool choose_window(quint64 id, qsizetype step, qsizetype choice);
+    bool can_retry(const workspace_record &workspace, qint64 item_id) const;
+    bool matches_catalog(const catalog_snapshot &catalog) const;
+#ifdef Q_OS_LINUX
+    bool matches_desktop_digest(qint64 app_id, const QByteArray &digest) const;
+#endif
+    bool can_recheck_tabs() const { return !active() && !late_checks.isEmpty(); }
+    void recheck_tabs();
+    using placement_confirmation = std::function<bool(const workspace_window &, const QString &, const QRect &, bool)>;
+    bool can_review_placement(qsizetype step) const;
+    void review_placement(qsizetype step, placement_confirmation confirm);
     void cancel();
     void launch_finished(const operation_result &result, qint64 process_id = 0);
 
@@ -68,7 +116,10 @@ public:
     bool capturing() const { return capture_id != 0; }
     bool awaiting_confirmation() const { return phase == Phase::confirm; }
     quint64 run_id() const { return generation; }
-    const QString &name() const { return run_name; }
+    qint64 workspace_id() const { return source_workspace.id; }
+    const auto &automation_record() const { return automation; }
+    QJsonObject diagnostics() const;
+    const QString &name() const { return source_workspace.name; }
     const auto &report() const { return steps; }
     const auto &desktop() const { return capabilities; }
     workspace_outcome outcome() const { return final_outcome; }
@@ -77,11 +128,13 @@ public:
 signals:
     void capabilities_changed();
     void capture_ready(quint64 id, const QVector<workspace_capture_candidate> &candidates);
-    void preflight_ready(quint64 id, const QStringList &warnings);
+    void preflight_ready(quint64 id);
+    void readiness_requested(quint64 id, const QString &client, int timeout_seconds);
+    void started(quint64 id);
     void changed();
 
 private:
-    enum class Phase { idle, preflight, confirm, running };
+    enum class Phase { idle, preflight, confirm, running, verifying };
     struct Entry {
         workspace_item item;
         std::optional<app_record> app;
@@ -90,6 +143,15 @@ private:
         bool can_reuse = false;
         QString browser_family;
         bool ambiguous_configuration = false;
+        bool allow_fresh = false;
+        bool launch_fresh = false;
+        QVector<workspace_window> candidates;
+        std::optional<workspace_window> chosen;
+        std::optional<workspace_window> handoff;
+        bool needs_choice() const {
+            return !candidates.isEmpty() &&
+                   !(item.condition && !item.placement && candidates.size() == 1 && !ambiguous_configuration);
+        }
     };
 
     struct BrowserEvidence {
@@ -105,6 +167,7 @@ private:
         QString monitor;
         bool forwarded;
         QDeadlineTimer deadline{2000};
+        bool scale_checked = false;
     };
     struct BrowserBatch {
         browser_tab_check before;
@@ -118,20 +181,40 @@ private:
         std::shared_ptr<BrowserBatch> batch;
         qsizetype position;
         QString placement;
-        QDeadlineTimer deadline{30000};
+        QDeadlineTimer deadline;
         QString file{};
         qint64 modified = 0;
         qint64 size = -1;
         qsizetype checked_count = 0;
-        bool found = false;
+        QDeadlineTimer reread{0};
+        int reread_delay_ms = 500;
+        std::optional<qsizetype> matches{};
         bool attempted = false;
+        bool observe_only = false;
         std::optional<PlacementCheck> readback{};
     };
     std::optional<BrowserEvidence> browser_evidence;
     qint64 browser_launch_time = 0;
     QVector<std::shared_ptr<BrowserBatch>> browser_batches;
+    QVector<BrowserCheck> late_checks;
     std::shared_ptr<BrowserBatch> record_browser_launch(BrowserEvidence evidence);
     void check_browser_tabs(BrowserCheck check);
+    void verification_changed();
+
+    struct Readiness {
+        qsizetype source;
+        workspace_window window;
+        workspace_step_state original_state;
+        QString original_detail;
+        QDeadlineTimer deadline;
+        bool confirmed = false;
+    };
+    std::optional<Readiness> readiness;
+    std::optional<workspace_record> automation;
+    workspace_probe probe_condition;
+    void check_readiness();
+    void finish_readiness(bool ready, const QString &message);
+    void block_dependent();
 
     std::shared_ptr<WorkspaceWindowBackend> backend;
     app_launcher launch_app;
@@ -144,13 +227,14 @@ private:
     workspace_desktop capabilities;
     Phase phase = Phase::idle;
     workspace_outcome final_outcome = workspace_outcome::none;
-    QString run_name;
+    workspace_record source_workspace;
     quint64 generation = 0;
     quint64 capture_id = 0;
     quint64 next_capture = 0;
     quint64 launch_request = 0;
     qint64 launched_pid = 0;
     const int timeout_ms;
+    const int tab_timeout_ms;
     qsizetype index = 0;
     QVector<Entry> entries;
     QVector<workspace_step_report> steps;
@@ -182,3 +266,4 @@ private:
 QString workspace_step_text(workspace_step_state state);
 QString workspace_outcome_text(workspace_outcome outcome);
 QString workspace_item_label(const workspace_item &item, const QVector<app_record> &applications);
+QString workspace_launch_profile(const workspace_item &item, const app_record &app);

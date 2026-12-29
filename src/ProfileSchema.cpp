@@ -1,12 +1,18 @@
 #include <chrono>
 #include <QCoreApplication>
+#include <QDateTime>
+#include <QHash>
+#include <QSet>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include "Application.h"
+#include "FileCollection.h"
 #include "LaunchIdentity.h"
 #include "ProfileSchema.h"
 #include "SqliteHelpers.h"
+#include "WorkspaceTypes.h"
 
 namespace {
 using foradeck::sqlite_execute;
@@ -205,12 +211,27 @@ void validate_columns(sqlite3 *const connection, const int version) {
         require_reference(connection, "workspace_window", "item_id", "workspace_item", "CASCADE");
         if (version >= 11)
             require_reference(connection, "workspace_browser_set", "item_id", "workspace_item", "CASCADE");
-        foradeck::read_workspaces(connection, version >= 11);
+        if (version >= 13)
+            require_reference(connection, "workspace_condition", "item_id", "workspace_item", "CASCADE");
+        foradeck::read_workspaces(connection, version >= 11, version >= 13);
     }
     if (version >= 12) {
         SqliteStatement state(connection, "SELECT id=1 AND first_run IN (0,1) FROM profile_state;");
         if (!state.next() || !state.number(0) || state.next())
             throw std::runtime_error("Profile contains invalid first-run state");
+    }
+    if (version >= 14) {
+        require_reference(connection, "file_collection", "filter_id", "saved_filter", "CASCADE");
+        SqliteStatement rules(connection, "SELECT c.filter_id,c.options,f.section,f.query FROM file_collection c "
+                                          "JOIN saved_filter f ON c.filter_id=f.id ORDER BY c.filter_id;");
+        qint64 previous = 0;
+        while (rules.next()) {
+            if (rules.number(0) <= previous || rules.qtext(2) == "running" ||
+                !file_collection::valid_query(rules.qtext(3)))
+                throw std::runtime_error("Profile contains an invalid file collection");
+            previous = rules.number(0);
+            file_collection::parse(rules.qtext(1));
+        }
     }
     check_integrity(connection);
 }
@@ -312,6 +333,88 @@ void migrate_identity(sqlite3 *const connection) {
             WHEN NEW.configuration_id IS NULL BEGIN SELECT RAISE(ABORT,'A card requires a launch configuration'); END;
     )");
 }
+
+void migrate_scenarios(sqlite3 *const connection) {
+    // The schema transition is the one-time marker. Leave the sources intact for old shortcuts and API clients.
+    const auto prefix = [](QString name, qsizetype limit) {
+        name.truncate(limit);
+        if (!name.isEmpty() && name.back().isHighSurrogate())
+            name.chop(1);
+        return name;
+    };
+    QSet<QString> occupied;
+    SqliteStatement names(connection, "SELECT name_key FROM workspace;");
+    while (names.next())
+        occupied.insert(names.qtext(0));
+    QHash<QString, qint64> suffixes;
+    const auto now = QDateTime::currentSecsSinceEpoch();
+    SqliteStatement scenarios(connection, "SELECT id,name FROM desktop_scenario ORDER BY id;");
+    SqliteStatement steps(connection, R"(
+        SELECT a.id,a.name,s.launch_profile,s.enabled,s.delay_ms=0 AND s.enabled IN (0,1)
+        FROM desktop_scenario_step s LEFT JOIN applications a ON a.id=s.application_id
+        WHERE s.scenario_id=? ORDER BY s.position;
+    )");
+    SqliteStatement workspace(connection,
+                              "INSERT INTO workspace(name,name_key,created_at,updated_at) VALUES(?,?,?,?);");
+    SqliteStatement resource(connection, R"(
+        INSERT INTO workspace_item(workspace_id,position,kind,application_id,target,display_name,
+                                   launch_profile,enabled,reuse_existing)
+        VALUES(?,?,0,?,'',?,?,?,1);
+    )");
+    while (scenarios.next()) {
+        workspace_record candidate;
+        candidate.name = scenarios.qtext(1);
+        steps.bind(1, scenarios.number(0));
+        while (steps.next()) {
+            // Never drop or approximate individual steps, including delays on disabled entries.
+            if (candidate.items.size() >= foradeck::workspace_item_limit || steps.number(0) <= 0 || !steps.number(4)) {
+                candidate.items.clear();
+                break;
+            }
+            workspace_item item;
+            item.application_id = steps.number(0);
+            item.display_name = prefix(steps.qtext(1), 256);
+            item.display_name.removeIf([](QChar ch) { return ch.category() == QChar::Other_Control; });
+            item.launch_profile = steps.qtext(2);
+            item.enabled = steps.number(3) != 0;
+            candidate.items.append(std::move(item));
+        }
+        steps.reset();
+        if (!foradeck::workspace_record_issue(candidate).isEmpty())
+            continue;
+
+        const auto base = candidate.name.trimmed();
+        auto name = base;
+        auto key = foradeck::workspace_name_key(base);
+        if (occupied.contains(key)) {
+            auto &number = suffixes[key];
+            do {
+                const auto suffix = QStringLiteral(" (%1)").arg(++number + 1);
+                name = prefix(base, 128 - suffix.size()) + suffix;
+                key = foradeck::workspace_name_key(name);
+            } while (occupied.contains(key));
+        }
+        occupied.insert(key);
+        workspace.bind(1, name);
+        workspace.bind(2, key);
+        workspace.bind(3, now);
+        workspace.bind(4, now);
+        workspace.next();
+        workspace.reset();
+        const auto id = sqlite3_last_insert_rowid(connection);
+        for (qsizetype i = 0; i < candidate.items.size(); ++i) {
+            const auto &item = candidate.items.at(i);
+            resource.bind(1, id);
+            resource.bind(2, i);
+            resource.bind(3, item.application_id);
+            resource.bind(4, item.display_name);
+            resource.bind(5, item.launch_profile);
+            resource.bind(6, item.enabled);
+            resource.next();
+            resource.reset();
+        }
+    }
+}
 }
 
 int foradeck::read_schema_version(sqlite3 *const connection) {
@@ -326,6 +429,37 @@ void foradeck::validate_profile(sqlite3 *const connection) {
     if (version != profile_schema_version)
         throw std::runtime_error("Unsupported profile schema version " + std::to_string(version));
     validate_columns(connection, version);
+}
+
+void foradeck::prune_unused_launch_data(sqlite3 *const connection) {
+    // Opening a clean profile should not require a write lock.
+    {
+        SqliteStatement unused(connection, R"(
+            SELECT 1 FROM launch_configuration c
+                WHERE NOT EXISTS (SELECT 1 FROM applications WHERE configuration_id=c.id)
+            UNION ALL
+            SELECT 1 FROM launch_target t
+                WHERE NOT EXISTS (SELECT 1 FROM launch_configuration WHERE target_id=t.id)
+            LIMIT 1;
+        )");
+        if (!unused.next())
+            return;
+    }
+    // Recheck the references under the write lock. Sources cascade with the last unused configuration.
+    sqlite_execute(connection, "SAVEPOINT prune_launch_data;");
+    try {
+        sqlite_execute(connection, R"(
+            DELETE FROM launch_configuration
+                WHERE NOT EXISTS (SELECT 1 FROM applications WHERE configuration_id=launch_configuration.id);
+            DELETE FROM launch_target
+                WHERE NOT EXISTS (SELECT 1 FROM launch_configuration WHERE target_id=launch_target.id);
+            RELEASE prune_launch_data;
+        )");
+    } catch (...) {
+        sqlite3_exec(connection, "ROLLBACK TO prune_launch_data; RELEASE prune_launch_data;", nullptr, nullptr,
+                     nullptr);
+        throw;
+    }
 }
 
 void foradeck::backup_database(sqlite3 *const connection, const std::filesystem::path &destination) {
@@ -352,6 +486,11 @@ void foradeck::backup_database(sqlite3 *const connection, const std::filesystem:
             const auto finished = sqlite3_backup_finish(backup);
             if (copied != SQLITE_DONE || finished != SQLITE_OK)
                 throw std::runtime_error("Cannot finish profile backup");
+            // Pre-migration backups must retain the original schema and all of its rows.
+            if (read_schema_version(output.get()) == profile_schema_version) {
+                sqlite_execute(output.get(), "PRAGMA foreign_keys=ON;");
+                prune_unused_launch_data(output.get());
+            }
             check_integrity(output.get());
         }
         std::filesystem::rename(partial, destination);
@@ -499,6 +638,25 @@ void foradeck::migrate_profile(sqlite3 *const connection, const std::filesystem:
                     ) STRICT;
                     INSERT INTO profile_state(id) VALUES(1);
                 )");
+                break;
+            case 12:
+                sqlite_execute(connection, R"(
+                    CREATE TABLE workspace_condition(
+                        item_id INTEGER PRIMARY KEY REFERENCES workspace_item(id) ON DELETE CASCADE,
+                        rule TEXT NOT NULL CHECK(length(rule) BETWEEN 1 AND 32768)
+                    ) STRICT;
+                )");
+                break;
+            case 13:
+                sqlite_execute(connection, R"(
+                    CREATE TABLE file_collection(
+                        filter_id INTEGER PRIMARY KEY REFERENCES saved_filter(id) ON DELETE CASCADE,
+                        options TEXT NOT NULL CHECK(length(options) BETWEEN 1 AND 1048576)
+                    ) STRICT;
+                )");
+                break;
+            case 14:
+                migrate_scenarios(connection);
                 break;
             default:
                 throw std::runtime_error("Missing profile migration");

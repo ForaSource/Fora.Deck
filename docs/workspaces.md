@@ -1,14 +1,14 @@
 # Workspaces 2.0 design and verification
 
 Workspaces save up to 32 ordered resources in the active profile. Resources include
-catalog applications, files, folders, HTTP(S) URLs and browser sets. Scenarios retain their sequencing and launch
-behavior. Both use the application launch pipeline and only one automation run
-can be active at a time.
+catalog applications, files, folders, HTTP(S) URLs and browser sets. Application resources use
+the library's launch pipeline. Only one automation run can be active at a time.
+See the [profile upgrade rules](profile.md#upgrading-launch-scenarios) for existing launch scenarios.
 
 ## Persistence and ownership
 
-The catalog worker performs workspace CRUD. The workspace, item, placement and
-browser set tables use the existing migration, rollback and pre-migration
+The catalog worker performs workspace CRUD. The workspace, item, placement, browser set and
+[readiness rule](automation.md) tables use the existing migration, rollback and pre-migration
 backup. Complete profile backups include these tables. A deleted application clears its link and leaves the item and display
 name available for repair. A display name never becomes an executable target.
 Updates preserve assigned item IDs and replace the ordered contents atomically.
@@ -18,7 +18,9 @@ Updates preserve assigned item IDs and replace the ordered contents atomically.
 The desktop can import the last saved regular HTTP(S) tabs from detected Chrome, Edge, Firefox, Brave, Opera and Opera GX
 profiles without an extension. Opera and Opera GX use separate data directories. Firefox writes session recovery
 snapshots. Chromium-based browsers write a session command log,
-which Fora.Deck reads when its cleartext version is available. In window capture, choose a browser snapshot under
+which Fora.Deck reads when its cleartext version is available. Capture selects a snapshot automatically
+when there is one desktop window and one snapshot for the browser. **Without tabs** excludes the links
+and preserves the tab selection for the current dialog. Otherwise, choose a browser snapshot under
 the corresponding desktop window before selecting tabs. The list shows the snapshot source, browser window
 identifier when available, and profile. Titles help order the choices. Saved sessions can contain a window that
 is already closed, and different profiles can show the same title. New snapshots add choices without replacing
@@ -76,6 +78,12 @@ launch from verified window readiness. See [setup and usage](usage.md#browser-se
 
 ## Browser launch verification
 
+For browsers added as ordinary applications, a launch without placement or a readiness check finishes
+when the system accepts the request. The browser may have used a tab in an existing window.
+When placement is requested and the same browser windows are still present after one second,
+Fora.Deck stops waiting for a new window. It reports placement separately and leaves existing windows
+in place. A browser set can still verify addresses in the background.
+
 For a regular Firefox, Chrome, Edge, Brave, Opera or Opera GX browser set, Fora.Deck checks for a new native
 window and a fresh local session snapshot of the selected or unambiguous default profile. It looks for all
 requested addresses in one new window, including duplicate counts, queries and fragments. Firefox recovery data
@@ -88,20 +96,38 @@ unambiguously. Fora.Deck only positions forwarded windows if it observed each on
 its launch step. It never uses the order of the saved windows to assign desktop positions.
 
 The check runs in the background without holding up subsequent resources and updates **Last run** as soon as the
-browser writes usable evidence, at most 30 seconds after the launch step. Starting a new run supersedes it.
+browser writes usable evidence, at most 30 seconds after the launch step. The run stays active and cancellable
+until checks end, including any placement read-back. A second run cannot start during this interval.
+The report can count a partial set when the fresh snapshot and desktop each identify one new window.
+Repeated addresses require separate matching tabs. Several simultaneous sets still require a unique complete
+match for every set. An unreadable snapshot has no confirmed count. If the count of existing desktop windows and the initial
+session disagree, the run cannot attribute newly saved tabs to this request.
 If the file is absent, delayed, encrypted, locked, the profile is ambiguous, or the browser redirects an address
 before saving it, the links remain unconfirmed. This does not mean they failed to open. Fora.Deck does not start
 remote debugging, use the import extension in the background, decrypt sessions, or write browser files.
 Finding URLs in a snapshot does not prove that the websites finished loading.
+After a timeout, **Verify tabs again** can check the same baseline against a late snapshot. It issues no
+launch or move request. Starting another run discards the previous evidence.
 
-Fora.Deck checks all regular windows, irrespective of focus or order. It polls for session changes every
-100 ms while waiting, but the browser controls when its session is saved. If the browser forwards the request
+When a running browser accepts a forwarded launch but its session cannot be read, select the resource
+in **Last run** and choose **Review window placement…** if available. Check the title and destination
+before choosing **Move window**. This option requires exactly one new, distinguishable window
+of a previously verified browser process and the original windows still present. A changed window or destination
+stops the move. Placement is read back independently. This action never reopens links or confirms addresses.
+
+Fora.Deck checks all regular windows, irrespective of focus or order. Both the initial check and
+**Verify tabs again** poll session file metadata at 50 ms intervals. Fora.Deck limits repeated reads of
+unchanged files. The browser controls when its session is saved. If the browser forwards the request
 to an existing process, placement waits for both the requested tabs and a unique new desktop window. The
 initial session and desktop window counts must agree. All old windows must remain identifiable. The new
 window must belong to a previously observed browser process with the expected executable, process ID and
 creation time. Fora.Deck checks the window identity and geometry again before moving it and verifies the
 result with the window manager. If the user moved the window, the evidence is ambiguous or placement fails,
 the report can confirm the tabs without claiming the saved position. A cold start uses the usual window timeout.
+
+On Windows a per-monitor-aware browser may [resize itself on a DPI change](https://learn.microsoft.com/en-us/windows/win32/hidpi/wm-dpichanged).
+If both dimensions match the DPI ratio and the window reached the requested origin, Fora.Deck can make one
+immediate size correction. It rechecks the target, geometry and display first. A different position prevents the correction.
 
 ## Capture and execution
 
@@ -111,19 +137,29 @@ several library entries match the same executable, the preview requires an
 explicit choice. An unmatched window can open the application editor with
 its verified executable path or offer an existing library entry through the
 manual picker. Saving the detected file to the library selects it in the
-preview. A different manual target has no captured placement. Saving the
-workspace requires confirmation.
+preview. A different manual target has no captured placement. Switching between snapshots preserves
+individual tab choices. Saving two sets for the same browser requires distinct snapshots. Returning from
+review retains the draft and applies subsequent changes to the corresponding capture rows.
 
-Preflight prepares a report before the run starts. Invalid items can be skipped
-after reviewing the report. The coordinator runs one item at a time. It records
-launch acceptance separately from verified window readiness and reports a
-timeout as unverified. Multiple equally suitable windows cause a skip when
-reuse is enabled. Opting out of reuse requests a fresh launch and permits
+After preflight, the coordinator starts ordinary runs automatically and dispatches one item at a time.
+Invalid resources and ambiguous window matches are skipped with a reason in the report.
+[Recorded actions](automation.md) keep their separate consent and readiness checks.
+The report distinguishes launch acceptance, window readiness and placement.
+Before reusing a unique window, the coordinator rechecks its handle, process,
+executable, title, geometry and maximized state. Opting out of reuse requests a fresh launch and permits
 placement only on a newly identified window. Profiles and custom arguments
 restrict reuse where window identity cannot prove the selected configuration.
 Cancellation invalidates pending work using its run ID and leaves opened
 applications running. Each restart begins a fresh run session. New window placement requires the executable
 identity and the launched process ID, except for [verified browser handoffs](#browser-launch-verification).
+
+**Retry resource** limits the new run to one unchanged, enabled resource that was skipped, refused or cancelled
+before acceptance. Pending launches with an uncertain result and workspaces with readiness dependencies are
+excluded. **Edit resource** opens the original workspace at the selected resource and leaves launching to the user.
+The diagnostic export uses the coordinator's structured report. Per-step timings such as `accepted_ms`,
+`window_ms`, `placement_ms` and `tabs_ms` record elapsed milliseconds from preflight when the fact was observed.
+An absent field means the corresponding evidence was unavailable. The export omits names, paths, URLs,
+window titles and launch parameters.
 
 ## Platform capabilities
 
@@ -150,14 +186,14 @@ matrix and pilot are required for release readiness.
 ### Release acceptance
 
 Use the candidate SHA and the packages built from that SHA. Compare package hashes with `SHA256SUMS.txt`
-and source metadata with `build-info.json`. Check the candidate ref, PR head and hosted workflow runs
+and verify the source SHA in the packaging workflow run. Check the candidate ref, PR head and hosted workflow runs
 before accepting their results. Record the source or artifact and its hash, OS and desktop session,
 compiler and Qt version, fixture, scenario, expected result and actual result for each check.
 Report build, CTest, startup, installation and interactive checks separately. Mark unavailable checks as pending.
 
 | Source or artifact | Environment | Checks |
 | --- | --- | --- |
-| Candidate source and CMake install tree | [Windows Build](../.github/workflows/windows-build.yml), [Linux Build](../.github/workflows/linux-build.yml) | Build and CTest. Verify browser host and extension contents for `ON` and `OFF`. With `ON`, run both import paths through the installed host. |
+| Candidate source and CMake install tree | [Windows and Linux CI](../.github/workflows/ci.yml) | Build and CTest. Verify browser host and extension contents for `ON` and `OFF`. With `ON`, run both import paths through the installed host. |
 | Windows MinGW ZIP | Clean Windows, Unicode path with spaces | Verify package metadata, dependencies and startup. Open portable normally, save data, move the entire folder, then restart and verify persistence. |
 | Windows MinGW setup EXE | [Windows Release Packages](../.github/workflows/windows-release-packages.yml) and clean interactive Windows | Check XLibrary and Fora.Deck upgrades with profile fixtures, startup after migration, restart, shortcuts and uninstall. Verify the input profile remains available. |
 | Linux DEB | [Debian 13 runtime job](../.github/workflows/deb-runtime.yml), without Qt SDK or build packages | Install, check startup offscreen, in Xvfb and in headless Weston, then remove the package. |
@@ -177,12 +213,15 @@ Run the interactive checks below on the candidate packages. Xvfb and headless We
 | KDE on Wayland | Launch an application, file, folder and URL. Test the configured shortcut through the desktop portal. Confirm the UI explains that capture and placement are unavailable. |
 
 On each session, check EN and RU, light and dark palettes, keyboard ordering and selection, large text and narrow
-windows. Use a disposable profile from before workspace support with an app and scenario. Check the pre-migration
-snapshot and restart with the migrated profile. Create a workspace linked to the app, export a complete backup,
-delete the app from the catalog and restore the backup. The workspace
-should show its missing application after deletion and regain the link and layout after restore.
+windows. Use a disposable profile from before workspace support with an app and a launch scenario that
+has no delays. Check the pre-migration snapshot and verify that the workspace appears once after the
+[upgrade](profile.md#upgrading-launch-scenarios) and a restart. Add a layout to the workspace and export a
+complete backup. Delete the app from the catalog and verify that the workspace shows the missing application.
+Restore the backup and check that the workspace regains its application link and layout.
 
 ### Five-person opt-in pilot
+
+Use the [weekly pilot and recording sheets](pilot.md) to compare the original routine with repeat runs.
 
 Use packages from the candidate commit and assign one tester to each interactive matrix row.
 Record the package, commit, OS/session, display count and scale for each participant, plus any unrepresented environment.

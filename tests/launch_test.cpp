@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <QFuture>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -13,6 +15,11 @@
 #include "BrowserSession.h"
 #include "LaunchArguments.h"
 #include "Manager.h"
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 class LaunchTest : public QObject {
     Q_OBJECT
@@ -414,6 +421,18 @@ private slots:
         QCOMPARE(windows.front().links.front().url, "https://example.org/first");
         QCOMPARE(windows.front().links.back().url, "https://example.org/second");
         QCOMPARE(windows.front().links.back().favicon, QUrl("data:image/png;base64,YQ=="));
+
+        auto mixed = json;
+        mixed.replace("\"selected\":2", "\"selected\":3");
+        mixed.replace("\"about:config\"", "\"about:config\",\"title\":\"Excluded\"");
+        const auto mixed_bytes = firefox_session_fixture(mixed);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(mixed_bytes), mixed_bytes.size());
+        file.close();
+        const auto filtered = foradeck::read_browser_session(profile.path(), "firefox");
+        QCOMPARE(filtered.size(), 1);
+        QCOMPARE(filtered.front().links.size(), 2);
+        QVERIFY(filtered.front().active_title.isEmpty());
     }
 
     void reads_chromium_session_tabs() {
@@ -437,6 +456,240 @@ private slots:
             QCOMPARE(windows.front().links.front().url, "https://example.org/first");
             QCOMPARE(windows.front().links.back().url, "https://example.org/second");
             QCOMPARE(windows.front().links.back().favicon_data, QByteArray("image"));
+        }
+    }
+
+    void incomplete_chromium_update_marks_the_preview() {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        QVERIFY(QDir().mkpath(profile.filePath("Sessions")));
+        QFile file(profile.filePath("Sessions/Session_100"));
+        for (const auto &suffix : {QByteArray::fromHex("0c"), QByteArray::fromHex("05000714000000"),
+                                   QByteArray::fromHex("0d0006080000001400000000000000")}) {
+            const auto bytes = chromium_session_fixture() + suffix;
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(bytes), bytes.size());
+            file.close();
+            const auto preview = foradeck::read_browser_session(profile.path(), "chrome");
+            QCOMPARE(preview.size(), 1);
+            QVERIFY(preview.front().truncated);
+            QVERIFY(!foradeck::begin_browser_tab_check(profile.path(), "chrome", false));
+        }
+    }
+
+    void latest_browser_window_is_chosen_before_icon_loading() {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QVector<std::pair<QString, QString>> directories;
+        for (int i = 0; i < 2; ++i) {
+            const auto id = QString::number(i);
+            const auto profile = root.filePath(id);
+            directories.append({"profile:" + id, profile});
+            QVERIFY(QDir().mkpath(profile + "/Sessions"));
+            const auto bytes =
+                chromium_session_fixture("https://example.org/first", 11644473600000000LL + (i + 1) * 1000);
+            QFile file(profile + "/Sessions/Session_100");
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(bytes), bytes.size());
+            file.close();
+            QVERIFY(write_chromium_favicon_fixture(profile + "/Favicons", id.toUtf8()));
+        }
+        std::stop_source stop;
+        const auto windows = foradeck::read_browser_profiles(directories, "chrome", stop.get_token(), true);
+        QCOMPARE(windows.size(), 1);
+        QCOMPARE(windows.front().profile_id, "profile:1");
+        QCOMPARE(windows.front().links.back().favicon_data, "1");
+        stop.request_stop();
+        QVERIFY(foradeck::read_browser_profiles(directories, "chrome", stop.get_token(), false).isEmpty());
+    }
+
+    void browser_icons_share_data_and_obey_the_snapshot_budget() {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        const QByteArray png(256 * 1024, 'x');
+        QVERIFY(write_chromium_favicon_fixture(profile.filePath("Favicons"), png, 33));
+        QVector<browser_capture_window> windows(2);
+        for (int group = 0; group < 2; ++group)
+            for (int i = 0; i < 33; ++i)
+                windows[group].links.append({{}, QString("https://example.org/%1#%2").arg(i).arg(group), {}});
+        QCOMPARE(foradeck::load_browser_favicons(profile.path(), "chrome", windows), 0);
+        for (int i = 0; i < 32; ++i) {
+            QCOMPARE(windows[0].links[i].favicon_data, png);
+            QVERIFY(windows[0].links[i].favicon_data.constData() == windows[1].links[i].favicon_data.constData());
+        }
+        QVERIFY(windows[0].links.back().favicon_data.isEmpty());
+        QVERIFY(windows[1].links.back().favicon_data.isEmpty());
+
+        QVector<browser_capture_window> live(1);
+        const QString prefix = "data:image/png;base64,";
+        const auto icon = QUrl(prefix + QString(256 * 1024 - prefix.size(), 'a'));
+        for (int i = 0; i < 33; ++i)
+            live.front().links.append({{}, QString("https://example.org/%1").arg(i), icon});
+        QCOMPARE(foradeck::load_browser_favicons({}, "chrome", live), 0);
+        QVERIFY(!live.front().links.at(31).favicon.isEmpty());
+        QVERIFY(live.front().links.last().favicon.isEmpty());
+    }
+
+    void devtools_prioritizes_verified_discovery_before_both_limits() {
+        const QString url = "https://example.org/repeated";
+        for (const int count : {64, 65, 257}) {
+            QJsonArray targets, discovery;
+            const auto append = [&](const QString &id, const QString &context) {
+                targets.append(QJsonObject{{"targetId", id},
+                                           {"browserContextId", context},
+                                           {"type", "page"},
+                                           {"url", url},
+                                           {"title", "Title " + id}});
+                discovery.prepend(QJsonObject{{"id", id}, {"type", "page"}, {"url", url}});
+            };
+            for (int i = 0; i < count; ++i)
+                append(QString::number(i), "default");
+            append("duplicate", "default");
+            append("private", "other");
+            QStringList calls;
+            const auto lookup = [&](const QString &id) {
+                calls.append(id);
+                return id == "duplicate" ? 1 : count - id.toInt();
+            };
+            const auto result =
+                browser_session_detail::devtools_windows(targets, discovery, "default", "chrome", lookup);
+            QCOMPARE(result.windows.size(), 64);
+            QCOMPARE(calls.size(), qMin(256, count + 1));
+            QVERIFY(!calls.contains("private"));
+            const auto &active = result.windows.front();
+            QVERIFY(active.was_active);
+            QCOMPARE(active.truncated, count > 64);
+            QCOMPARE(active.window_id, 1);
+            QCOMPARE(active.title, "Title duplicate");
+            QCOMPARE(active.links.size(), 2);
+            QCOMPARE(active.links.front().url, active.links.back().url);
+            QCOMPARE(result.target_ids.front(), QStringList({QString::number(count - 1), "duplicate"}));
+            QCOMPARE(active.links.front().title, "Title " + QString::number(count - 1));
+            QCOMPARE(active.links.back().title, "Title duplicate");
+            for (const auto &family : {QString("edge"), QString("chrome")}) {
+                const auto fallback = browser_session_detail::devtools_windows(
+                    targets, family == "edge" ? discovery : QJsonArray{}, "default", family, lookup);
+                QVERIFY(!fallback.windows.isEmpty());
+                QVERIFY(std::ranges::all_of(fallback.windows,
+                                            [](const auto &window) { return !window.was_active && window.truncated; }));
+            }
+            std::stop_source stop;
+            stop.request_stop();
+            calls.clear();
+            QVERIFY(browser_session_detail::devtools_windows(targets, discovery, "default", "chrome", lookup,
+                                                             stop.get_token())
+                        .windows.isEmpty());
+            QVERIFY(calls.isEmpty());
+        }
+    }
+
+    void chromium_limits_preserve_recent_windows_and_valid_tabs() {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        QVERIFY(QDir().mkpath(profile.filePath("Sessions")));
+        QFile file(profile.filePath("Sessions/Session_100"));
+        for (const int count : {64, 65}) {
+            const auto bytes = chromium_many_windows_fixture(count);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(bytes), bytes.size());
+            file.close();
+            const auto windows = foradeck::read_browser_session(profile.path(), "chrome");
+            QCOMPARE(windows.size(), 64);
+            const auto active = std::ranges::find(windows, true, &browser_capture_window::was_active);
+            QVERIFY(active != windows.cend());
+            QCOMPARE(active->window_id, count);
+            QCOMPARE(active->truncated, count == 65);
+            QCOMPARE(active->links.size(), 2);
+            QCOMPARE(active->links[0].url, "https://example.org/second");
+            QCOMPARE(active->links[1].url, "https://example.org/first");
+            QVERIFY(active->active_title.isEmpty());
+        }
+    }
+
+    void browser_modes_require_dispatch_even_with_an_open_window() {
+        Manager manager;
+        app_record browser;
+        browser.id = 1;
+        browser.running = true;
+        for (const auto *argument : {"--guest", "-private", "--private", "--inprivate", "--incognito", "--app=x"}) {
+            browser.path = QString(argument).contains("private") ? "firefox.exe" : "chrome.exe";
+            browser.arguments = argument;
+            manager.catalog.applications = {browser};
+            auto requested = Application::launch_mode::activate;
+            const auto dispatch = [&](const app_record &, const Application::launch_mode mode) -> qint64 {
+                requested = mode;
+                throw DiscoveryCancelled();
+            };
+            QVERIFY_THROWS_EXCEPTION(
+                DiscoveryCancelled,
+                manager.launch_record(browser.id, Application::launch_mode::activate, {}, {}, dispatch));
+            QCOMPARE(requested, Application::launch_mode::launch);
+            QVERIFY_THROWS_EXCEPTION(std::invalid_argument, Application::validate_workspace_browser_arguments(browser));
+        }
+    }
+
+    void one_shot_launch_keeps_configuration() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        Manager manager(directory.filePath("launch.db"), std::make_shared<std::atomic<quint64>>(0));
+        manager.initialize(1);
+        QVERIFY(manager.store);
+        app_record record;
+        record.path = QCoreApplication::applicationFilePath();
+        record.name = "Fixture";
+        record.arguments = "--saved";
+        const auto id = manager.store->save_application(record);
+        manager.refresh();
+        const auto expected = manager.catalog.applications.front();
+        const QStringList input{"", "folder with spaces", "Игра", "quote\"here", "end\\", "a\\\\\"b", "$x", "'"};
+        const auto allowed = std::make_shared<std::atomic_bool>(true);
+        int dispatches = 0;
+        app_record seen;
+        auto actual_mode = Application::launch_mode::activate;
+        const auto run = [&](one_shot_launch options) {
+            manager.launch_record(
+                id, Application::launch_mode::activate, {}, {},
+                [&](const app_record &value, Application::launch_mode mode) {
+                    seen = value;
+                    actual_mode = mode;
+                    ++dispatches;
+                    return 42;
+                },
+                {}, {}, options);
+        };
+        one_shot_launch options{expected, input, allowed};
+        run(options);
+        QCOMPARE(dispatches, 1);
+        QCOMPARE(actual_mode, Application::launch_mode::launch);
+        QCOMPARE(manager.store->read().applications.front().arguments, "--saved");
+        QCOMPARE(manager.catalog.applications.front().configuration_id, expected.configuration_id);
+        QStringList decoded;
+#ifdef Q_OS_WIN
+        int count = 0;
+        const auto argv = CommandLineToArgvW(("fixture " + seen.arguments).toStdWString().c_str(), &count);
+        QVERIFY(argv);
+        for (int i = 1; i < count; ++i)
+            decoded.append(QString::fromWCharArray(argv[i]));
+        LocalFree(argv);
+#else
+        for (const auto &arg : foradeck::split_launch_arguments(seen.arguments.toStdString()))
+            decoded.append(QString::fromStdString(arg));
+#endif
+        QCOMPARE(decoded, input);
+        options.arguments = QStringList{QString(32768, 'z')};
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, run(options));
+        options.arguments = QStringList{QString(QChar::Null)};
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, run(options));
+        options.arguments.reset();
+        options.expected.path += ".changed";
+        QVERIFY_THROWS_EXCEPTION(std::invalid_argument, run(options));
+        options.expected = expected;
+        allowed->store(false);
+        QVERIFY_THROWS_EXCEPTION(DiscoveryCancelled, run(options));
+        QCOMPARE(dispatches, 1);
+        for (const auto *kind : {"steam", "system_uri", "aumid"}) {
+            record.target_kind = kind;
+            QVERIFY_THROWS_EXCEPTION(std::invalid_argument, Application::with_arguments(record, input));
         }
     }
 
@@ -525,8 +778,9 @@ private slots:
             file.close();
             return written == body.size();
         };
-        QVERIFY(write_entry(header));
+        QVERIFY(write_entry(header + "Path=" + QFile::encodeName(directory.path()) + "\n"));
         auto app = Application::resolve_application(file.fileName());
+        QVERIFY(app.working_directory.isEmpty());
         app.id = 1;
         scenario_record scenario;
         scenario.steps = {{ app.id, 0, true, {} }};

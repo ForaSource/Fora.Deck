@@ -52,6 +52,7 @@ option(FORADECK_NATIVE_CPU
 
 option(FORADECK_ENABLE_CLANG_TIDY "Analyze the project's C++ sources with clang-tidy" OFF)
 option(FORADECK_ENABLE_BROWSER_EXTENSION "Build and bundle the optional browser extension" OFF)
+option(FORADECK_ENABLE_SMART_SEARCH "Include the local CPU image search runtime on x86-64" ON)
 
 # ------------------------------------------------------------
 # Dependencies
@@ -96,6 +97,7 @@ FetchContent_MakeAvailable(sqlite3)
 add_library(sqlite3 STATIC
         "${sqlite3_SOURCE_DIR}/sqlite3.c"
 )
+target_compile_definitions(sqlite3 PRIVATE SQLITE_ENABLE_FTS5)
 
 target_include_directories(sqlite3 SYSTEM PUBLIC
         "${sqlite3_SOURCE_DIR}"
@@ -114,8 +116,11 @@ add_library(foradeck_core STATIC
         src/BrowserSession.h src/BrowserSession.cpp
         src/BrowserDevTools.cpp
         src/WorkspaceTypes.h src/WorkspaceTypes.cpp
-        src/CatalogTypes.h
+        src/CatalogTypes.h src/FileCollection.h src/FileCollection.cpp
         src/OperationTypes.h
+        src/PluginApi.h src/PluginApi.cpp
+        src/PluginMcp.h src/PluginMcp.cpp
+        src/AssistantTools.h src/AssistantTools.cpp src/CloudModels.cpp
         src/PluginPackage.h src/PluginPackage.cpp
         src/PluginMarket.h src/PluginMarket.cpp
         src/PathHelpers.h
@@ -135,11 +140,26 @@ add_library(foradeck_core STATIC
         src/Application.cpp
         src/Application.h
 
-        src/FileManager.h src/FileManager.cpp
+        src/Archive.h src/Archive.cpp src/ArchiveStorage.h src/ArchiveStorage.cpp
+        src/ArchiveDrives.cpp src/ArchiveHistory.cpp src/ArchiveBackup.cpp
+        src/PhotoAlbums.h src/PhotoAlbums.cpp
+        src/FileManager.h src/FileManager.cpp src/FileWatch.h src/FileWatch.cpp
+        src/ContentModels.h src/ContentModels.cpp
+        src/ContentIndex.h src/ContentIndex.cpp
+        src/DocumentReview.h src/DocumentReview.cpp
+        src/StorageSurvey.h src/StorageSurvey.cpp
+        src/StorageCleanup.h src/StorageCleanup.cpp
+        src/AttachmentExport.h src/AttachmentExport.cpp
+        src/ContentDocuments.h src/ContentDocuments.cpp
+        src/ContentOcr.h src/ContentOcr.cpp
+        src/ContentSpeech.h src/ContentSpeech.cpp
+        src/ContentVideo.h src/ContentVideo.cpp
+        src/ContentWorker.h src/ContentWorker.cpp
         src/Manager.cpp
         src/Manager.h
 
-        src/Heartbeat.h
+        src/Heartbeat.h src/Heartbeat.cpp
+        src/ActivityHistory.h src/ActivityHistory.cpp
 
         src/Database.cpp
         src/Database.h
@@ -163,7 +183,7 @@ if(WIN32)
             NOMINMAX WIN32_LEAN_AND_MEAN
             WINVER=0x0A00 _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000000
     )
-    target_link_libraries(foradeck_core PUBLIC version shell32 advapi32 ole32 uuid)
+    target_link_libraries(foradeck_core PUBLIC version shell32 advapi32 ole32 uuid PRIVATE cfgmgr32 runtimeobject)
 else()
     target_sources(foradeck_core PRIVATE
             src/Linux/Application.cpp
@@ -173,6 +193,10 @@ else()
 endif()
 target_include_directories(foradeck_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set_target_properties(foradeck_core PROPERTIES AUTOMOC ON)
+include(cmake/smart_search.cmake)
+if(TARGET foradeck_miniz)
+    set_property(SOURCE src/AttachmentExport.cpp APPEND PROPERTY COMPILE_DEFINITIONS FORADECK_ENABLE_ZIP)
+endif()
 qt_add_resources(foradeck_core plugin_registry
         PREFIX "/"
         FILES assets/plugin_market.json
@@ -187,10 +211,15 @@ target_link_libraries(foradeck_core PUBLIC
 target_compile_definitions(foradeck_core PRIVATE FORADECK_PLUGIN_ABI="${foradeck_plugin_abi}")
 
 add_library(foradeck_desktop STATIC
+        desktop/ai_service.h desktop/ai_service.cpp desktop/ai_actions.cpp
+        desktop/ai_review.h desktop/ai_review.cpp
+        desktop/ai_cloud.h desktop/ai_cloud.cpp desktop/ai_settings.cpp
         desktop/PluginCatalog.h desktop/PluginCatalog.cpp
         desktop/PluginManager.h desktop/PluginManager.cpp
         desktop/NativePluginImage.h desktop/NativePluginImage.cpp
         desktop/PluginPresentation.h desktop/PluginPresentation.cpp
+        desktop/plugin_page.h desktop/plugin_page.cpp
+        desktop/plugin_background.h desktop/plugin_background.cpp
         desktop/PluginRunner.h desktop/PluginRunner.cpp
         sdk/foradeck/plugin_v1.h
         desktop/CatalogReview.h desktop/CatalogReview.cpp
@@ -198,11 +227,29 @@ add_library(foradeck_desktop STATIC
         desktop/PlatformIntegration.h
         desktop/localization.h desktop/localization.cpp
         desktop/LibraryModel.h desktop/LibraryModel.cpp
+        desktop/system_monitor.h desktop/system_monitor.cpp
+        desktop/installation_manager.h desktop/installation_manager.cpp
+        desktop/storage_view.h desktop/storage_view.cpp
+        desktop/storage_cleanup.h desktop/storage_cleanup.cpp
+        desktop/usage_charts.h desktop/usage_charts.cpp
         desktop/SearchTools.h desktop/SearchTools.cpp
         desktop/SearchResults.h desktop/SearchResults.cpp
+        desktop/search_preview.h desktop/search_preview.cpp
         desktop/SearchOverlay.h desktop/SearchOverlay.cpp
         desktop/DesktopService.h desktop/DesktopService.cpp
+        desktop/file_search_setup.cpp desktop/file_search_setup.h desktop/collection_editor.cpp
+        desktop/overview.h desktop/overview.cpp
+        desktop/organizer_view.h desktop/organizer_view.cpp
+        desktop/document_checklist.h desktop/document_checklist.cpp
+        desktop/document_review.h desktop/document_review.cpp
+        desktop/attachments.h desktop/attachments.cpp
+        desktop/attachment_export_dialog.h desktop/attachment_export_dialog.cpp
+        desktop/archive_view.h desktop/archive_view.cpp
+        desktop/photo_albums.h desktop/photo_albums.cpp
         desktop/WorkspaceWindowBackend.h
+        desktop/workspace_action.h desktop/workspace_action.cpp
+        desktop/workspace_automation.h desktop/workspace_automation.cpp
+        desktop/workspace_recorder.cpp
         desktop/WorkspaceCapture.h desktop/WorkspaceCapture.cpp
         desktop/WorkspaceCoordinator.h desktop/WorkspaceCoordinator.cpp
         desktop/WorkspacesView.h desktop/WorkspacesView.cpp
@@ -221,11 +268,24 @@ add_library(foradeck_desktop STATIC
 )
 set_target_properties(foradeck_desktop PROPERTIES AUTOMOC ON)
 qt_add_executable(foradeck WIN32 main.cpp)
+set(plugin_manual_name AI-PLUGIN-GENERATION-MANUAL.md)
+qt_add_resources(foradeck_desktop plugin_authoring
+        PREFIX "/authoring"
+        FILES docs/plugin-authoring.md sdk/foradeck/plugin_v1.h
+)
 qt_add_executable(foradeck-plugin-host WIN32 src/PluginScriptHost.cpp src/PluginProtocol.h)
 set_target_properties(foradeck-plugin-host PROPERTIES AUTOMOC ON)
 target_link_libraries(foradeck-plugin-host PRIVATE Qt6::Core Qt6::Qml)
 add_dependencies(foradeck foradeck-plugin-host)
 if(WIN32)
+    # Restore a missing or outdated guide even when the executable does not need relinking.
+    add_custom_target(foradeck_plugin_manual
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:foradeck>"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/docs/plugin-authoring.md"
+                    "$<TARGET_FILE_DIR:foradeck>/${plugin_manual_name}"
+            VERBATIM)
+    add_dependencies(foradeck foradeck_plugin_manual)
+
     target_link_libraries(foradeck-plugin-host PRIVATE advapi32)
     target_link_libraries(foradeck_desktop PRIVATE userenv)
 endif()
@@ -284,7 +344,8 @@ qt_add_resources(foradeck application_translations
         FILES ${foradeck_qm_files}
 )
 if(WIN32)
-    target_sources(foradeck_desktop PRIVATE desktop/WindowsIntegration.cpp desktop/WindowsWorkspaceBackend.cpp)
+    target_sources(foradeck_desktop PRIVATE desktop/WindowsIntegration.cpp desktop/WindowsWorkspaceBackend.cpp
+            desktop/native_dpi_scope.h)
     target_sources(foradeck PRIVATE assets/application_icon.rc)
     target_include_directories(foradeck PRIVATE "$<$<COMPILE_LANGUAGE:RC>:${CMAKE_CURRENT_SOURCE_DIR}>")
     set_source_files_properties(assets/application_icon.rc PROPERTIES
@@ -328,7 +389,7 @@ target_link_libraries(foradeck_desktop PUBLIC foradeck_core Qt6::Widgets Qt6::Ne
 target_link_libraries(foradeck PRIVATE foradeck_desktop)
 
 if(WIN32)
-    target_link_libraries(foradeck_desktop PRIVATE ole32 uuid dwmapi shlwapi)
+    target_link_libraries(foradeck_desktop PRIVATE ole32 oleaut32 uuid dwmapi shlwapi)
     configure_file(packaging/windows_version.rc.in windows_version.rc @ONLY)
     target_sources(foradeck PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/windows_version.rc")
     if(MINGW)
@@ -340,7 +401,7 @@ if(WIN32)
     configure_file(packaging/build_config.json.in packaging-config.json @ONLY)
 endif()
 
-set(foradeck_targets foradeck foradeck_desktop foradeck_core)
+set(foradeck_targets foradeck foradeck_desktop foradeck_core foradeck-plugin-host)
 if(FORADECK_ENABLE_BROWSER_EXTENSION)
     list(APPEND foradeck_targets foradeck-browser-host)
 endif()
@@ -365,8 +426,8 @@ if(FORADECK_ENABLE_CLANG_TIDY)
         # clang-tidy's tooling driver drops the exception mode from MSVC commands.
         list(APPEND foradeck_tidy_command "--extra-arg-before=--driver-mode=cl" "--extra-arg=/EHsc")
     endif()
-    # Анализируем только собственные цели; Qt помечает RCC-файлы свойством SKIP_LINTING.
-    foreach(foradeck_target IN ITEMS foradeck foradeck_desktop foradeck_core)
+    # Qt marks RCC sources with SKIP_LINTING. Exclude generated MOC units for each target too.
+    foreach(foradeck_target IN LISTS foradeck_targets)
         set_property(TARGET ${foradeck_target} PROPERTY CXX_CLANG_TIDY "${foradeck_tidy_command}")
         get_target_property(foradeck_sources ${foradeck_target} SOURCES)
         foreach(foradeck_source IN LISTS foradeck_sources)
@@ -374,13 +435,15 @@ if(FORADECK_ENABLE_CLANG_TIDY)
                 set_property(SOURCE "${foradeck_source}" PROPERTY SKIP_LINTING ON)
             endif()
         endforeach()
-    endforeach()
-    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/foradeck_desktop_autogen/mocs_compilation.cpp"
-            PROPERTIES SKIP_LINTING ON)
-    foreach(foradeck_configuration IN LISTS CMAKE_CONFIGURATION_TYPES)
-        set_source_files_properties(
-                "${CMAKE_CURRENT_BINARY_DIR}/foradeck_desktop_autogen/mocs_compilation_${foradeck_configuration}.cpp"
-                PROPERTIES SKIP_LINTING ON)
+        get_target_property(foradeck_automoc ${foradeck_target} AUTOMOC)
+        if(foradeck_automoc)
+            set(foradeck_moc_base "${CMAKE_CURRENT_BINARY_DIR}/${foradeck_target}_autogen/mocs_compilation")
+            set_source_files_properties("${foradeck_moc_base}.cpp" PROPERTIES SKIP_LINTING ON)
+            foreach(foradeck_configuration IN LISTS CMAKE_CONFIGURATION_TYPES)
+                set_source_files_properties("${foradeck_moc_base}_${foradeck_configuration}.cpp"
+                        PROPERTIES SKIP_LINTING ON)
+            endforeach()
+        endif()
     endforeach()
 endif()
 
@@ -406,8 +469,10 @@ if(WIN32)
             NO_TRANSLATIONS NO_COMPILER_RUNTIME)
     install(SCRIPT "${foradeck_deploy_script}")
     install(FILES LICENSE DESTINATION .)
-    install(FILES docs/plugin-authoring.md DESTINATION . RENAME AI-PLUGIN-GENERATION-MANUAL.md)
+    install(FILES docs/plugin-authoring.md DESTINATION . RENAME ${plugin_manual_name})
 else()
+    install(FILES docs/plugin-authoring.md DESTINATION ${CMAKE_INSTALL_DATADIR}/foradeck
+            RENAME ${plugin_manual_name})
     install(FILES packaging/io.github.ForaSource.ForaDeck.desktop
             DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
     install(FILES assets/github_avatar_256.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps

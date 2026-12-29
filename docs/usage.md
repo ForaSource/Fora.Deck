@@ -6,7 +6,9 @@
 
 The quick tour opens the first time you open the library, including for existing profiles that have no tour record yet.
 If you start in the tray or quick search, the tour waits until you open the library.
-Close the window, press **Esc** at any step, or choose **Finish** to dismiss it for this profile.
+Choose **Skip tour**, close the window, press **Esc** at any step or choose **Finish** to dismiss it for this profile.
+Choose **Find a file** to [search a folder of screenshots](attachments.md#find-and-attach-a-screenshot).
+You can do this with an empty application library.
 You can take the tour again from **Settings → Quick help**.
 Both **Quick help** and **About** link to the [ForaSource website](https://forasource.github.io/) and
 the [documentation index](README.md). To report a problem, open **About → Support**.
@@ -17,14 +19,40 @@ from **Settings → General**.
 Choose the interface language in **Settings → General**, then restart. The system language is used by default when supported,
 with English as the fallback. Appearance settings control the theme, text size, and interface animations.
 
+## Overview
+
+The library opens first. Choose **Overview** for a chart of used and free space on each local drive.
+Select a chart to open **My files → Drives** with that drive selected. Confirm **Measure drive…** to
+[explore folder sizes](storage.md#read-the-breakdown).
+
+Up to five recent files appear with thumbnails or file icons. Select a file to preview it or add it
+to [Attachments](attachments.md). Overview also shows changes from saved measurements and the last
+checks of [important folders](archives.md#important-folders-and-removable-drives) when available.
+Historical counts describe the last comparison. Reconnect the original drives and check again to confirm a copy.
+
+Use **My files** to manage files and storage. Choose the tab that matches your task.
+
+| Tab | What you can do |
+| --- | --- |
+| [Saved](#file-search-and-my-files) | Keep links to individual files without moving them. |
+| [Smart folders](organizer.md) | Save a search that updates automatically, collect attachments or check a document list. |
+| [Drives](storage.md) | Measure a drive or folder and explore which subfolders take up space. |
+| [Backup and restore](archives.md) | Compare folders, find duplicates, back up files or restore a copy. |
+
+Use [Workspaces](#workspaces) to open a project's apps, files and browser tabs in the order you choose.
+Settings and help are at the bottom of the navigation pane.
+When the window is too narrow for the current text size, choose the **Navigation** button in the upper left.
+Choose a section or press **Esc** to return to the current search. A wider window restores the sidebar.
+
 ## Application search
 
 Choose **List** or **Cards** from **Library actions** (…) to change the view.
 Click the star beside the sort menu for **Favorites first**. Click it again to return to the previous order.
-The star changes the order of the full list. **Favorites** in the sidebar shows only starred applications.
+Choose **Library actions → Favorites only** to show just starred apps. Clear it to see the full library.
 Switching views keeps the selected applications. Use Ctrl/Shift for multiple selection;
 the footer then offers tag assignment, removal and clearing the selection.
 Right-click an application or use its actions menu for launch options and editing.
+Supported browsers offer normal and private windows and can list detected local profiles.
 **Library actions** contains availability refresh, discovery, the last scan report and undo removal.
 Use **Add** or press **Ctrl+N** to choose or drop local files. Fora.Deck opens an application editor, a batch import,
 or a **My files** draft based on the selection. You can also drop files onto the main window.
@@ -33,10 +61,11 @@ Review the suggested name and target in the editor, then click **Add**.
 Open **More options** for **Launch settings**, including launch arguments and a shortcut key, or choose a target such as a Steam game.
 Use **In the library** to set tags, favorites, or search aliases.
 Choose **Library actions** (…) → **Find installed applications** to start discovery.
-Settings and quick help are at the bottom of navigation.
 Right-click a sidebar tag to choose its **Icon** or **Color**. These choices are saved in the current profile.
-The details pane shows launches recorded by Fora.Deck, the last launch time in the local time zone,
-the configured global hotkey and any search aliases.
+The details pane shows **Opens via Fora.Deck**, the last opening in local time, the global hotkey and aliases.
+Switching to an existing window can also count as an opening. [Process observations](monitoring.md) have a
+separate opt-in history. Where supported, the card can open the system's installation manager.
+Removing an entry from the library leaves the installed application in place.
 **Quick actions** shows the current keyboard shortcuts for opening the folder, copying the launch target
 and requesting a new instance. Applications may reuse an existing window.
 On narrower windows the inspector is hidden. **Details** opens the selected application's dialog.
@@ -67,12 +96,20 @@ an unknown exclusion hides nothing. If an app is missing from results, clear the
 
 ## Running applications
 
-The **Running applications** section lists monitored catalog entries. Running entries show current CPU and RAM
-usage in cards, details and tooltips. Values refresh about every 2.5 seconds. CPU is a percentage of total logical
+Open [**Running**](monitoring.md) for system charts above your running library apps.
+The list shows tags, CPU and memory. Switch to **All processes** to inspect programs outside the
+library and their windows. This view also works with an empty library.
+
+Running entries also show CPU and RAM usage in library cards, details and tooltips.
+Values refresh about every 2.5 seconds. CPU is a percentage of total logical
 processor capacity measured between samples; the first reading needs two samples. RAM is the sum of resident
 memory (Windows working sets or Linux RSS) of matching processes; shared pages can be counted more than once.
 An em dash means a measurement is unavailable. Monitoring covers processes matched by the existing application
 identity, rather than every descendant or helper executable.
+
+Select a running app to see its CPU and memory charts below **Terminate** in **Details**. Each chart
+shows up to a minute of readings for the selected app. Click it or press Space or Enter to expand or
+collapse it. Switching apps starts a new trace. On a narrow window, use the **Details** action.
 
 **Settings → General → Running applications** has independent **Show memory usage** and **Show CPU usage**
 switches, both enabled by default. Save settings to apply them without restarting; disabling a metric also stops
@@ -102,7 +139,9 @@ Escape or the global shortcut dismisses quick search. The button on the right op
 | Ctrl+Alt+Space | Open quick search. |
 | Ctrl+Alt+Shift+Space | Open the full library. |
 | Ctrl+K | Focus search inside the library. |
-| Enter | Launch the selected app or switch to it, according to its launch settings. |
+| Enter | Open the selected file, launch the selected app or switch to its window. |
+| F3 | Open or close a [file preview](search-results.md#check-the-result). |
+| Ctrl+C | Copy selected query text, or copy the selected file when no text is selected. |
 | Ctrl+Enter | Launch a new instance. |
 | Alt+Enter | Open the selected application's folder. |
 | Ctrl+Shift+C | Copy the selected application's path. |
@@ -112,36 +151,41 @@ Change or clear bindings in **Settings → Keyboard shortcuts**. Both Enter keys
 inside text fields. Escape clears library search and cannot be reassigned. Duplicate bindings are rejected when saving.
 Built-in global shortcuts require Fora.Deck to be running; Wayland starts with unassigned global bindings.
 
-Application and scenario editors also accept a global hotkey. Their assignments appear in the corresponding keyboard settings tabs.
-For a system shortcut, copy the persistent-ID command `foradeck --launch-id ID` from **Edit application → More options →
-Launch settings** or use `foradeck --scenario-id ID` from the scenario editor.
-Deleting an application or scenario removes its assignment. Complete profile backups retain assignments.
+Assign a global hotkey in the application editor. Review assignments in **Settings → Keyboard shortcuts → Applications**.
+For a system shortcut, copy the persistent-ID command `foradeck --launch-id ID` from
+**Edit application → More options → Launch settings**.
+Removing the application from the library removes its assignment. Complete profile backups retain assignments.
 
 ## File search and My files
 
-File search is **Off** by default. Enable it in **Settings → File search** to reveal the **Applications / Files** choice
-in the main window and quick search. Select **Applications** or **Files**;
-the two result types are never mixed. Both windows share the selection, starting with applications.
-Selecting files opens the main **Files** workspace instead of the application list.
+File search starts **Off**. Choose **Find a file** or **Connect a folder** to search one folder
+and its subfolders. Choose whether to read document text and recognize text in images. Both start off
+in this dialog. Changing folders clears the choices. Replacing a previous scope requires confirmation.
+For several folders use **Settings → File search**.
+
+The main **Applications / Files** switch changes the workspace. In quick search, **All** can show up to
+two matching applications above the files. **Applications** and **Files** are available as separate
+filters. See [Results and previews](search-results.md) for combined search and file actions.
 Selecting a file in the list, cards or **My files** shows its type, size, modification date, tags and path in the details pane.
 **Opens with** identifies the system's default application, with its icon when available; an unresolved association is shown explicitly.
 Use **Open**, **Open folder** or **Copy path** in the pane. On narrower windows, **Details** opens the same information in a dialog.
-The pane keeps its width when switching between applications and files and prompts for a selection when empty.
-Favorites and sidebar tags filter the selected result type. Running applications, scenarios and My files return
-search to applications. Disabling file search hides this choice and shows applications.
-An empty file query shows indexed files. The main workspace shows a count, sorting, list/cards views and file actions.
+The inspector collapses when there is no selection. When the sidebar has no tags, its tag search stays hidden.
+In file search, the **Favorites only** star filters starred files. Sidebar tags filter the selected
+result type. Opening Running, Workspaces or My files returns library search to applications. Disabling file search hides the switch.
+The main Files workspace shows indexed files for an empty query. Empty quick search can show
+[recent files](file-search.md#open-recent-files). Use **Save search** to create a [smart folder](organizer.md).
 In **Settings → File search**, choose how many indexed results to show in the **Files** tab. The default is 200.
 Choose 50, 100, 200, 500 or 1000, or enter a custom limit from 1 to 5000.
 Switching between applications and files uses a brief fade and slide, respecting disabled interface/system animations.
-The file list, cards and quick search load icons in the background. Images show small previews when their format
+Overview, the file list, cards and quick search load icons in the background. Images show small previews when their format
 is supported by Qt or the Windows thumbnail provider. Other files use their associated application's icon on Windows
 (or its Shell file icon for packaged applications), and the system file-type icon on Linux. Unavailable icons/previews
 use the generic file symbol.
 
-The default **Recommended** file order groups extensions alphabetically (ignoring case), with the newest additions
-first inside each group. This also applies to quick search and to the presentation of matching search results.
-Choose **By extension** or **By date added** in the sort menu, or click the corresponding list header;
-name, recent opens, favorites and tag sorting remain available. An explicit saved sort choice is retained.
+For filename searches, the default **Recommended** order groups extensions alphabetically (ignoring case), with the newest additions
+first inside each group. Empty quick search uses recency.
+Choose **By extension** or **By date added** in the sort menu. The extension stays in the filename.
+Name, recent opens, favorites and tag sorting remain available. An explicit saved sort choice is retained.
 The added date records first discovery in the index, or the first save to My files. Refreshing the index preserves it.
 For an older index, the last recorded scan date is used because its original discovery date was not stored.
 Unindexed files have no added date; rebuilding the index starts these dates again.
@@ -150,6 +194,12 @@ Click a file's star or use its context menu to change its favorite status. **Edi
 `#tag` includes a tag and `-#tag` excludes it, including alongside filename masks and extension filters.
 File favorites and tags are saved in the profile and included in complete profile backups.
 **Save to My files** remains a separate action; removing a favorite does not remove a saved file.
+
+If a saved link has no recorded drive, Fora.Deck asks before opening it. Confirm only when the file and
+drive match the original. A different drive at a known location cannot replace the saved one automatically.
+On Linux, if the drive has only a session identifier, the confirmation lasts until Fora.Deck closes.
+If the drive cannot be identified at all, confirmation applies once. Open an unverified link locally before
+requesting it through the assistant.
 
 Search supports filenames, layout correction, typo suggestions, and extension filters such as `.pdf` or `report.pdf`.
 Filename masks use `*` for any number of characters and `?` for one: `*.pdf`, `report-??.txt`.
@@ -160,16 +210,20 @@ and opening history break ties in the default order; their dedicated sort modes 
 In **Settings → File search**, select a mode and choose **Save**:
 
 - **Off** stops indexing and automatic refreshes.
+- **Selected folders only** checks folders you add here and under Smart search, including subfolders.
+  This mode starts with filename search unless you authorize reading contents.
 - **Basic** indexes Desktop, Documents and Downloads recursively. Other accessible local drives are checked at their root
   and one directory level below it (`max-depth=1`).
 - **Full (not recommended)** checks all accessible local drives recursively, including system, hidden and build folders.
   This can take a long time.
-- **Additional recursive folders** extend the recursive scope in either enabled mode.
+- **Folders to search recursively** lets you add folders to any enabled mode.
 - **Excluded folders and files** are checked after selecting the scope. Exclusions always win, including inside additional folders;
   excluding a folder prunes its whole subtree. They also hide matching saved paths from indexed search without deleting saved entries.
 
-The index stores paths and metadata locally and survives restart. A completed index refreshes automatically no sooner than
-six hours later; restarting the application does not reset that age. Changing scope builds the newly selected index.
+The index stores paths and metadata locally and survives restart. At startup Fora.Deck checks existing links
+in the background and reuses unchanged content. Missing files are removed only when their original directory
+can be checked on the same volume. Offline drives retain their cached records. A [folder watcher](file-search.md#how-updates-work) checks new
+and changed files in selected folders between full scans. A scheduled scan runs roughly every six hours. Changing scope builds the newly selected index.
 **Refresh file index** bypasses the interval manually. Apply settings before using it.
 The diagnostics below the status show each source's last attempt, last complete scan and unavailable folders
 (up to 200 paths displayed per source). These records survive restart. A partial or interrupted scan does not
@@ -177,7 +231,7 @@ advance the last complete scan time; a refresh warning means an empty result is 
 While file search is enabled, a background check runs about every 30 seconds when no scan is active.
 When an unavailable source returns on the recorded local volume, only that source is scanned; newly mounted
 local drives are scanned to the depth selected by Basic/Full mode. Other sources and their timestamps are retained.
-This recovery can run before the regular six-hour refresh. It does not monitor every file change.
+This recovery runs independently of the folder watcher. Whole drives use scheduled and manual scans.
 An unrelated volume at the same mount path remains unavailable until a manual refresh explicitly indexes it.
 On Linux, source identity uses the filesystem UUID and subvolume where exposed by the system.
 Without an exposed UUID, cached deletions are kept conservatively and source identity is limited to the current boot;
@@ -188,13 +242,13 @@ You do not need to type the query again.
 
 Supported formats include documents, spreadsheets, images, design files, and media. Unsupported, hidden, temporary and executable
 files remain excluded. Directory traversal does not follow symbolic links or Windows reparse points; unavailable locations and
-virtual/network filesystems are skipped. Search is by filename; document contents are not indexed or uploaded.
+virtual/network filesystems are skipped. Only [smart search](#smart-search) reads document text for its local index.
 
 Right-click a result, or use Shift+F10, to open it, open its folder, copy its path, or **Save to My files**.
 Use **Add** to choose or drop documents. Review the list in the **My files** draft, remove unwanted selections
 and confirm with **Add**. The form reports duplicates and unavailable or excluded files.
 The collection stores links to the original files, including files outside the indexed folders.
-The **My files** section retains saved paths after restart, independently of the index's folder scope.
+The **My files → Saved** tab retains saved paths after restart, independently of the index's folder scope.
 Removing a saved entry keeps the file on disk. Unavailable saved files are marked accordingly.
 Indexed matches from unavailable sources are also retained and marked **Source or file unavailable**;
 they cannot be opened until a subsequent query finds them available again. A scan only removes missing
@@ -202,6 +256,65 @@ cached files after completely reading their parent directory on the recorded loc
 or disconnected locations retain their cached matches. Changing indexing scope still removes ordinary
 cached entries outside that scope; saved paths are retained.
 Use **Settings → Library → Clear usage history** to clear application and file usage counts and recent launch history.
+
+### Smart search
+
+Search for words in a document or describe a photo or video scene in English or Russian.
+Use **Settings → Smart search** to check recognition languages, current sources and indexing progress.
+
+1. Choose **Search file contents**. Basic and Full modes follow the active file search scope by default.
+   Full can include indexed files across all local drives. To limit analysis, choose **Limit to selected folders**,
+   add folders and save. On a clean profile saving your first authorized folder turns on **Selected folders only**.
+   If a previous profile has inactive file search paths, review them first. File search exclusions still apply.
+   Saving a link in **My files** alone does not grant content access.
+   If a second window changes folder permissions, review the updated settings before saving again.
+   After [moving a portable profile](profile.md), review its content permissions in the new location.
+2. Documents are indexed immediately after the filename scan. For photos and videos, choose **Download model**
+   on the same settings page. This downloads [SigLIP 2 Base 224](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX)
+   from Hugging Face into the current profile (1.43 GiB). You can cancel and retry. Completed files
+   are verified and reused. For video, install [FFmpeg](https://ffmpeg.org/download.html) on the system
+   PATH and restart Fora.Deck. The model and FFmpeg are optional for text searches.
+3. Check **Content index** for progress. To request a full scan, use **Settings → File search → Refresh file index**.
+   Select **Files** in the library or quick search. Try `lemon orchard .pdf`,
+   `dog with a balloon .mp4`, `самолет фото` or `собака с воздушным шариком .jpg #party`.
+   Put `photo`, `фото`, `video` or `видео` before or after a description to narrow the visual matches.
+   Enclose document text in double quotes to search for consecutive words in order.
+4. **Everywhere** combines names and contents. **By content** restricts descriptions and text to indexed content.
+   **By name** uses filename search. Both windows also have filters for photos, video scenes, documents,
+   recognized text and speech. Enable the corresponding source in **Smart search** before filtering by it.
+   With an explicit content source, masks and date filters use indexed items from that source.
+   Absolute paths keep their separate folder-browsing behavior.
+
+| Source | What you can find |
+| --- | --- |
+| Documents | Words and word prefixes in TXT, Markdown, CSV, TSV, SRT, VTT, basic RTF, DOCX, PPTX, XLSX, ODT, ODP, ODS, ODG, EPUB and PDFs with a text layer. The excerpt identifies the first matching page, paragraph or extracted line. Use **Copy excerpt** from the result menu. |
+| Photos | Visual descriptions in JPEG, PNG, GIF, BMP, WebP, TIFF, HEIC, HEIF and AVIF when the relevant Qt image decoder is available. Animated images use the first frame. Use **Find similar** on an indexed photo, or choose a sample from the search field. The latter processes one local file without adding its folder. Click the sample again to return to the previous query. |
+| Videos | Scenes in MP4, MKV, MOV, M4V, AVI, WebM, WMV, MPG, MPEG, M2TS, FLV, OGV and 3GP when the installed FFmpeg supports the codecs. The library lists up to three moments per video. Quick search shows the strongest one. Use the preview to inspect matching frames. **Copy time** copies the timestamp. FFplay enables **Play from**. **Open** still uses your default player. |
+| Text in images | Turn on **Text in images (OCR)** to read screenshots locally. This works independently of photo descriptions, using Windows OCR or a system installation of Tesseract with English or Russian language data. |
+| Speech | Turn on **Speech in audio and video** and choose a local multilingual Whisper model for whisper-cli. Requires FFmpeg and whisper-cli on PATH. The engine processes the preferred audio track in videos and in MP3, WAV, FLAC, OGG, OPUS, M4A and AAC files. Speech playback starts up to one second before the match. |
+
+OCR and speech are optional and off by default. Recognized text is stored in the profile.
+The video decoder samples about every five seconds and at scene changes, skips similar consecutive frames
+and limits each pass to 1,440 sampled frames. Pausing saves completed frame vectors for the current video.
+FFprobe improves seeking in files with nonzero start times. Short scenes may be missed and
+similar scenes can produce false matches. The first visual query loads the text encoder and may take a few seconds.
+Scanned pages without text, protected files and older binary Office
+formats are skipped. The content index uses an allowlist that excludes source files, executables, libraries and
+unknown binaries. Plain text must be UTF-8 or Unicode with a byte-order mark. Large files may be skipped
+(8 MiB for plain text and RTF, 64 MiB for other documents or images, 40 megapixels per image,
+512 PDF pages and about two million characters per document).
+
+Files and queries stay on the computer. **Pause indexing** keeps existing results available.
+Background indexing is the default. Choose **Manually** and resume for one pass, or on Windows
+choose **After 5 minutes of inactivity**. You can pause while selected catalog applications are running.
+A manual pause remains in effect when the last application closes.
+The default index budget is 4 GiB. The limit is checked between files, so the final file and database
+journals can temporarily exceed it. The model is accounted for separately.
+Turning off a source hides its matches. Document text and visual vectors can remain on disk for reuse.
+**Clear content index** deletes the derived text and vectors and pauses indexing until you resume.
+Uncheck **Search file contents** and save to stop analysis and hide content matches. The selected folders
+are still available for filename searches. **Remove model** frees space separately. These actions leave
+original files, tags and favorites intact. See [profile storage](profile.md#storage-modes).
 
 ## Calculator and folder browsing
 
@@ -215,25 +328,26 @@ a partial final filename filters that folder. Enter on a folder browses it; Ente
 Folder results include working files and folders; applications remain in application search.
 Directory reads run in the background, but slow disks or network shares can delay results.
 
-## Launch scenarios and browser profiles
-
-Create a scenario in **Scenarios**, add applications in launch order, and set optional delays or launch profiles.
-Supported browsers offer normal, private, and detected local profiles in their launch options and scenario steps.
-
-Review missing targets and invalid options before running. Each scenario step shows waiting, delay, launching, success, error, or skipped.
-Success means the launch command was accepted; it does not mean the application's window is ready.
-Stopping skips remaining steps and leaves already opened applications running.
-
 ## Workspaces
 
-Open **Workspaces** next to **Scenarios**. Choose **New workspace**, enter a name and use the resource buttons
+Open **Workspaces** and choose **New workspace**. Enter a name and use the resource buttons
 to add up to 32 resources, including library applications, files, folders, HTTP(S) links and browser sets.
+Use **Icon** beside the name to choose a symbol and color. The editor previews your choice until you save.
+Right-click a saved workspace to change its icon or color immediately, or choose **Reset** to restore the
+default. Your choice follows the workspace when you rename it and appears in quick search.
 Use **Application** to search the library.
 Drag items or use **Move up** and **Move down** to set launch order. Clear an item's checkbox to skip it during
 runs. Use **Launch and window options** to choose a supported browser profile or set a window position.
 
+Fora.Deck sends launch requests in order without a fixed pause between them. To open selected resources
+only once a client connects, [record a connection check](automation.md).
+An optional [AI connection](assistant.md) can explain a completed report or propose a change.
+If you used launch scenarios in an earlier version, see [what moves to Workspaces](profile.md#upgrading-launch-scenarios).
+
 In quick search, enter `@` to list workspaces or type a name after it, for example `@fora`. Select a result
-and press **Enter** to open Workspaces and run the same preflight and launch as **Run workspace**.
+and press **Enter** to run it and see its progress in Workspaces.
+With no saved workspaces, press **Enter** on **New workspace** to open the editor. An empty library still
+supports files, folders and links. **Add file to library** in the application picker lets you add an executable.
 
 On Windows or a compatible local X11 session, choose **Capture open windows**. Fora.Deck preselects one window per
 unambiguously matched library application. If several launch entries share that executable, choose the one to use.
@@ -243,10 +357,18 @@ without copying the position of the detected window. The preview fits the visibl
 monitor's available area. Scroll the list when it exceeds that area.
 
 Select **Review workspace** to name the workspace and add other resources before saving. **Back to windows** keeps
-your selection. If no windows are selected, **Create manually** opens an empty editor. Window placement is saved
-relative to the monitor's usable area. When a saved monitor is disconnected, Fora.Deck tries the primary monitor.
+your draft, including the name, edits, resource order and manual additions. The draft lasts until you save or close
+the capture dialog. **Create manually** works without selecting any windows. For several windows of one browser,
+choose a separate tab snapshot for each. Additional windows without tab sets request a new instance. Check which
+project each entry will open. An application can redirect a launch to an existing instance.
 
-In window capture, choose the browser snapshot under the desktop window and check the tabs to reopen.
+Use **Restore window placement** to choose a screen and preview a centered, left, right or maximized
+window. Choose **Custom size and position** for fine adjustments. Placement uses fractions of the monitor's
+usable area. When a saved monitor is disconnected, Fora.Deck tries the primary monitor.
+
+When capture finds one window and one tab snapshot for a browser, it selects that snapshot automatically.
+Check **Without tabs** to keep just the application. Clear it to restore your tab selection.
+With several windows or snapshots, choose the snapshot under each window and check the tabs to reopen.
 The choices show the source and profile when known. Fora.Deck can read the last saved session without an extension
 when Firefox, Chrome, Edge, Brave, Opera or Opera GX keeps a readable session file in a detected profile.
 Recently opened, changed or closed tabs may differ from that snapshot. On Windows, Chromium-based browsers
@@ -263,21 +385,41 @@ Tabs with only a web address for the favicon, or with an unusable image, show th
 Check the window and the tabs you want to reopen. Clearing a window keeps its tab choices available if you check it again.
 The workspace saves selected HTTP(S) links in the preview order, along with any captured window placement.
 
-Select a saved workspace and choose **Run workspace**. Review any preflight warnings and confirm.
-**Last run across workspaces** shows the name of the workspace that ran and each resource's outcome, including a missing
-target, an accepted open request, a reused window or verified positioning. The report stays visible when you select a
-different workspace. Progress counts the steps that Fora.Deck has processed. When the system accepts an open request
-for a file, folder or link, the actual opening remains unconfirmed. Check the per-resource status for failures and
-for any windows that Fora.Deck could verify.
+Select a saved workspace and choose **Run workspace**. Fora.Deck checks the resources and starts automatically.
+If a resource is missing or several windows qualify for reuse, Fora.Deck skips that resource and explains
+why in the report. [Recorded actions](automation.md) still require your approval.
+
+To request a fresh launch, edit the application resource, open **Launch and window options** and clear
+**Reuse existing window when identity is verified**. A browser set always requests a fresh launch, even
+when the browser is running. Disable the set before running if you want to avoid reopening its tabs.
+
+**Last run across workspaces** shows the percentage of enabled resources launched. Each browser set
+counts as one resource. With two of four resources launched, the bar shows 50% even if the run has ended.
+
+- **Launched** counts successful launch requests and reused windows. Reviewing the position of an
+  already launched window leaves this count unchanged. A regular browser set counts as launched
+  once all its requested addresses are verified.
+- **Waiting** includes resources currently opening or awaiting verification. **Queued** resources
+  have yet to start.
+- **Launch failed** includes resources that could not launch or had to be skipped. **Not verified** and
+  **Cancelled** appear separately when applicable.
+
+The report stays visible when you select a different workspace.
+**Cancel run** stops pending work, including late tab checks, and leaves opened applications running.
+
+**Open request accepted** means the system accepted the request. Opening a file, folder or link can
+still fail. A browser added as an **Application** can open a link in an existing window. Use a
+**Browser set** to check the requested addresses separately.
 Drag the right edge of **Resource**, **Status** or **Details** to resize that column in the report.
 For a regular browser set, **Checking tabs** waits in the background for a fresh local session snapshot.
-**Tabs: 2/2** means both requested addresses were found in one new window. **Position not verified** concerns the
-saved window position only, not the tabs. If a browser does not produce a readable snapshot before the deadline,
-the accepted launch remains unconfirmed. Private tabs are not checked.
+**Addresses: 2/3** means two of three requested addresses were verified in one new window. A redirect can change
+the third address before the snapshot is written. **Tabs not verified** means there was insufficient evidence.
+**Position not verified** concerns the saved window position. Private tabs are not checked.
 
-When multiple windows match the same launch configuration, Fora.Deck skips the item while reuse is enabled.
-Clear the reuse option to request a fresh launch. Browsers and some application launchers can still forward the
-request to a running process. **Cancel run** stops pending work and leaves opened applications running.
+Select a row in **Last run across workspaces** to **Edit resource** in its original workspace. **Retry resource**
+runs just that step when it is safe to do so. The step must be unchanged, skipped, refused or cancelled without
+an outstanding launch. Workspaces with readiness conditions require a full run. If a session snapshot timed out,
+**Verify tabs again** checks the same launch without opening or moving windows.
 
 Wayland supports manual workspaces and launching resources. Windows and X11 support capture, reuse and placement
 when the window owner and geometry can be verified. Browser URLs and profiles are explicit launch inputs.
@@ -298,7 +440,7 @@ The preview opens the newest available browser window from that source. Select t
 and save the workspace. **Run workspace** opens those links through
 the browser's normal launch command without an extension. This workflow also works on Wayland.
 
-For a regular browser set, **Last run** can change from **Checking tabs** to **Tabs: 2/2** after the browser
+For a regular browser set, **Last run** can change from **Checking tabs** to **Addresses: 2/2** after the browser
 saves a fresh snapshot with both requested links in one new window. If two windows were already open, the
 new one need not be active or last in the list. Other resources do not wait for the snapshot. When a running
 browser opens the new window, Fora.Deck may apply the saved position after it verifies the tabs and window.

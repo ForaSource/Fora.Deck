@@ -2,6 +2,8 @@
 #define FORADECK_CATALOG_TYPES_H
 
 #include <atomic>
+#include <optional>
+#include <QByteArray>
 #include <QHash>
 #include <QMetaType>
 #include <QSet>
@@ -9,6 +11,7 @@
 #include <QVector>
 #include <stdexcept>
 
+#include "FileCollection.h"
 #include "WorkspaceTypes.h"
 
 namespace catalog_limits {
@@ -68,6 +71,8 @@ struct app_record {
     qint64 launch_count = 0;
     // Transient inventory evidence; never persisted as application metadata.
     QString removal_reason;
+    // Valid only for the approved launch, never part of the stored card.
+    QByteArray approved_desktop_digest{};
 };
 
 struct usage_record {
@@ -98,26 +103,41 @@ struct discovery_inventory {
     QSet<discovery_source_kind> incomplete_sources;
 };
 
-struct inventory_choices {
-    QVector<app_record> records;
-    QVector<app_record> confirmed_removals;
-    QVector<app_record> cleanup_candidates;
-};
-
 struct catalog_import_result {
     qsizetype added = 0;
     qsizetype duplicates = 0;
     qsizetype updated = 0;
     qsizetype removed = 0;
+    QVector<qint64> added_ids{};
 };
 
 enum class import_conflict_policy { skip, replace_metadata };
+
+struct import_match {
+    qint64 first_id = 0;
+    qsizetype count = 0;
+    QHash<QString, qint64> by_profile;
+
+    void add(qint64 id, const QString &profile) {
+        if (count == 0)
+            first_id = id;
+        ++count;
+        auto it = by_profile.find(profile);
+        if (it == by_profile.end())
+            by_profile.insert(profile, id);
+        else
+            it.value() = 0;
+    }
+
+    qint64 replacement_id(const QString &profile) const { return count == 1 ? first_id : by_profile.value(profile); }
+};
 
 enum class discovery_phase { running, cancelling, committing };
 
 struct discovery_control {
     std::atomic_bool requested = false;
     std::atomic<discovery_phase> phase = discovery_phase::running;
+    bool additions_only = false;
 };
 
 class DiscoveryCancelled : public std::runtime_error {
@@ -130,6 +150,7 @@ struct scenario_step {
     int delay_ms = 0;
     bool enabled = true;
     QString launch_profile;
+    bool operator==(const scenario_step &) const = default;
 };
 
 struct launch_profile {
@@ -153,6 +174,7 @@ struct saved_filter {
     QString tag;
     int sort_mode = 0;
     Qt::SortOrder sort_order = Qt::AscendingOrder;
+    std::optional<file_collection> collection{};
 };
 
 struct target_shortcut {
@@ -180,6 +202,20 @@ struct path_relocation {
     QString new_directory;
     QString issue;
     bool uses_existing_configuration = false;
+    // An automatic update must still refer to the launch configuration seen during discovery.
+    qint64 expected_configuration_id = 0;
+    QString old_root{};
+    QString new_root{};
+    QStringList new_sources{};
+    qint64 existing_application_id = 0;
+    qint64 merged_application_id = 0;
+};
+
+struct inventory_choices {
+    QVector<app_record> records;
+    QVector<app_record> confirmed_removals;
+    QVector<app_record> cleanup_candidates;
+    QVector<path_relocation> updates{};
 };
 
 Q_DECLARE_METATYPE(app_record)

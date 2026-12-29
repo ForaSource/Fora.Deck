@@ -1,9 +1,11 @@
 #ifndef FORADECK_REGISTRY_SCAN_H
 #define FORADECK_REGISTRY_SCAN_H
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -34,10 +36,30 @@ struct scan_issue {
     bool missing_target = false;
 };
 
+namespace detail {
+class RegistryTargets {
+    struct OrdinalLess {
+        bool operator()(const std::wstring &left, const std::wstring &right) const;
+    };
+    std::set<std::wstring, OrdinalLess> seen;
+    const std::atomic_bool &stop;
+
+public:
+    explicit RegistryTargets(const std::atomic_bool &stop) : stop(stop) {}
+    bool cancelled() const { return stop.load(); }
+    bool accept(const std::wstring &path) { return !cancelled() && seen.insert(path).second; }
+};
+
+bool is_uninstaller(const app_record &record);
+} // namespace detail
+
 // Count unique existing EXEs; returning false from the callback cancels metadata reads.
 using registry_progress = std::function<bool(std::size_t, std::size_t)>;
 std::vector<::Application> scan_registry_applications(std::vector<scan_issue> *issues = nullptr,
                                                       const registry_progress &progress = {});
+std::vector<::Application> scan_registry_applications(std::vector<scan_issue> *issues,
+                                                      const registry_progress &progress,
+                                                      const std::atomic_bool &cancelled);
 
 } // namespace foradeck
 
