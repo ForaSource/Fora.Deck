@@ -15,6 +15,7 @@
 #include "ContentWorker.h"
 #include "DesktopService.h"
 #include "file_search_setup.h"
+#include "FileQuery.h"
 #include "NotificationBanner.h"
 #include "PathHelpers.h"
 #include "ProfileSettings.h"
@@ -141,6 +142,17 @@ QString DesktopService::empty_search_hint(const file_search_target target, const
         }))
         return QCoreApplication::translate("Fora.Deck",
                                            "No matches in the accessible folders. Some folders could not be checked.");
+    if (const auto expression = search_query::parse_file_expression(query); !expression.filters.isEmpty()) {
+        if (expression.uses(search_query::file_field::duplicate))
+            return QCoreApplication::translate("FileFilters",
+                                               "No verified duplicates here. Check a connected folder again.");
+        if (expression.uses(search_query::file_field::created))
+            return QCoreApplication::translate("FileFilters",
+                                               "No matching creation dates. Some files have no creation date.");
+        if (target == names || target == everywhere)
+            return QCoreApplication::translate(
+                "FileFilters", "No matches for this combination. Remove a filter or reset the filters.");
+    }
     if ((target == content || target == everywhere) && !features.ocr)
         return QCoreApplication::translate("Fora.Deck", "No matches. Text recognition in images is off.");
     return QCoreApplication::translate("Fora.Deck", "No matches in the connected folders.");

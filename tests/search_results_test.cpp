@@ -39,6 +39,7 @@
 #include "ContentVideo.h"
 #include "desktop_fixture.h"
 #include "DesktopService.h"
+#include "FileQuery.h"
 #include "MainWindow.h"
 #include "NotificationBanner.h"
 #include "PlatformIntegration.h"
@@ -147,6 +148,21 @@ private slots:
             search_entry application{search_entry::kind::application, "Editor", "/app/editor"};
             QVERIFY(!application.is_file_result() && !application.reveal_only());
         }
+    }
+
+    void completing_a_filter_changes_only_the_current_token() {
+        const QString query = "trip  (vid OR audio:) #work";
+        const auto hint = search_query::suggest_file_filter(query, query.indexOf("vid") + 3);
+        QCOMPARE(hint.value, QString("video:"));
+        QVERIFY(!hint.description.isEmpty());
+        auto edited = query;
+        edited.replace(hint.span.start, hint.span.length, hint.value);
+        QCOMPARE(edited, QString("trip  (video: OR audio:) #work"));
+        for (const auto &text : QStringList{"#vid", "-#vid", "\"vid\"", "name:vid", "@vid"})
+            QVERIFY(search_query::suggest_file_filter(text, text.size()).value.isEmpty());
+        const auto size = search_query::suggest_file_filter("size:", 5);
+        QVERIFY(size.value.startsWith("size:"));
+        QVERIFY(size.description.contains("GiB"));
     }
 
     void initTestCase() {

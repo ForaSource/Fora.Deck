@@ -127,6 +127,7 @@ add_library(foradeck_core STATIC
         src/ApplicationPaths.h
         src/SearchQuery.h
         src/SearchQuery.cpp
+        src/FileQuery.h src/FileQuery.cpp
         src/ProfileBackup.h
         src/ProfileBackup.cpp
         src/ProfileSettings.h
@@ -243,6 +244,7 @@ add_library(foradeck_desktop STATIC
         desktop/storage_cleanup.h desktop/storage_cleanup.cpp
         desktop/usage_charts.h desktop/usage_charts.cpp
         desktop/SearchTools.h desktop/SearchTools.cpp
+        desktop/file_filters.cpp
         desktop/SearchResults.h desktop/SearchResults.cpp
         desktop/search_preview.h desktop/search_preview.cpp
         desktop/SearchOverlay.h desktop/SearchOverlay.cpp

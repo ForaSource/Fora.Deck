@@ -1213,8 +1213,10 @@ QWidget *search_bar(const ui_context &context, QWidget *const parent) {
     auto *root = new QVBoxLayout(widget);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(4);
+    auto *toolbar = new QVBoxLayout;
+    root->addLayout(toolbar);
     auto *layout = new AdaptiveToolbar;
-    root->addLayout(layout);
+    toolbar->addLayout(layout);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
     auto *search = new SearchInput;
@@ -1283,7 +1285,9 @@ QWidget *search_bar(const ui_context &context, QWidget *const parent) {
     auto *add = action_button(context.actions.value("add_items"));
     add->setObjectName("contextual_add");
     layout->addWidget(add);
-    layout->addWidget(file_search_switch(*service, widget));
+    auto *sources = file_search_switch(*service, widget);
+    layout->addWidget(sources);
+    toolbar->addWidget(file_filter_controls(*service, *search, sources, widget));
     auto *results = new SearchResults(*service, *search, false, widget);
     root->addWidget(results);
     auto *tools = search_tools(*service, *search, widget);
@@ -1303,7 +1307,7 @@ QWidget *search_bar(const ui_context &context, QWidget *const parent) {
     QObject::connect(service, &DesktopService::navigation_changed, widget, update_mode);
     update_mode();
     apply_plugin_region(service, "search_bar", widget,
-                        {{"toolbar", layout},
+                        {{"toolbar", toolbar},
                          {"results", root->itemAt(root->indexOf(results))},
                          {"tools", root->itemAt(root->indexOf(tools))}});
     return widget;

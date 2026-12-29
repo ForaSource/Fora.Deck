@@ -2205,6 +2205,372 @@
     </message>
 </context>
 <context>
+    <name>FileFilters</name>
+    <message>
+        <source>Videos</source>
+        <translation>Видео</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>Изображения</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <translation>Аудио</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>Документы</translation>
+    </message>
+    <message>
+        <source>Archives</source>
+        <translation>Архивы</translation>
+    </message>
+    <message>
+        <source>Empty</source>
+        <translation>Пустые</translation>
+    </message>
+    <message>
+        <source>Duplicates</source>
+        <translation>Дубликаты</translation>
+    </message>
+    <message>
+        <source>In %1</source>
+        <translation>В папке %1</translation>
+    </message>
+    <message>
+        <source>Size %1</source>
+        <translation>Размер %1</translation>
+    </message>
+    <message>
+        <source>today</source>
+        <translation>сегодня</translation>
+    </message>
+    <message>
+        <source>yesterday</source>
+        <translation>вчера</translation>
+    </message>
+    <message>
+        <source>Created %1</source>
+        <translation>Создано %1</translation>
+    </message>
+    <message>
+        <source>Modified %1</source>
+        <translation>Изменено %1</translation>
+    </message>
+    <message>
+        <source>Exclude %1</source>
+        <translation>Исключить %1</translation>
+    </message>
+    <message>
+        <source>Remove %1</source>
+        <translation>Снять фильтр «%1»</translation>
+    </message>
+    <message>
+        <source>These filters do not overlap. Remove a condition or reset the filters.</source>
+        <translation>Эти условия несовместимы. Снимите одно из них или сбросьте фильтры.</translation>
+    </message>
+    <message>
+        <source>Empty files and folders</source>
+        <translation>Пустые файлы и папки</translation>
+    </message>
+    <message>
+        <source>Verified duplicates</source>
+        <translation>Подтверждённые дубликаты</translation>
+    </message>
+    <message>
+        <source>Files without a creation date are skipped.</source>
+        <translation>Файлы без даты создания не попадут в результаты.</translation>
+    </message>
+    <message>
+        <source>Apply filters</source>
+        <translation>Применить фильтры</translation>
+    </message>
+    <message>
+        <source>Check the value of the filter.</source>
+        <translation>Проверьте значение фильтра.</translation>
+    </message>
+    <message>
+        <source>Shorten the query before adding a filter.</source>
+        <translation>Сократите запрос перед добавлением фильтра.</translation>
+    </message>
+    <message>
+        <source>Choose a folder to search</source>
+        <translation>Выберите папку для поиска</translation>
+    </message>
+    <message>
+        <source>File filters</source>
+        <translation>Фильтры файлов</translation>
+    </message>
+    <message>
+        <source>Narrow your search</source>
+        <translation>Уточните поиск</translation>
+    </message>
+    <message>
+        <source>Extensions</source>
+        <translation>Расширения</translation>
+    </message>
+    <message>
+        <source>Extensions, e.g. PDF, DOCX</source>
+        <translation>Расширения, например PDF, DOCX</translation>
+    </message>
+    <message>
+        <source>File size</source>
+        <translation>Размер файла</translation>
+    </message>
+    <message>
+        <source>Size comparison</source>
+        <translation>Сравнение размера</translation>
+    </message>
+    <message>
+        <source>Larger than</source>
+        <translation>Больше</translation>
+    </message>
+    <message>
+        <source>Smaller than</source>
+        <translation>Меньше</translation>
+    </message>
+    <message>
+        <source>Between</source>
+        <translation>В диапазоне</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Размер</translation>
+    </message>
+    <message>
+        <source>Any size</source>
+        <translation>Любой размер</translation>
+    </message>
+    <message>
+        <source>Maximum size</source>
+        <translation>Максимальный размер</translation>
+    </message>
+    <message>
+        <source>Up to</source>
+        <translation>До</translation>
+    </message>
+    <message>
+        <source>Size unit</source>
+        <translation>Единица размера</translation>
+    </message>
+    <message>
+        <source>1 GB = 1,000 MB. 1 GiB = 1,024 MiB. A range includes both ends.</source>
+        <translation>1 GB = 1 000 MB. 1 GiB = 1 024 MiB. Обе границы входят в диапазон.</translation>
+    </message>
+    <message>
+        <source>Date</source>
+        <translation>Дата</translation>
+    </message>
+    <message>
+        <source>Date field</source>
+        <translation>Какую дату учитывать</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>Изменение</translation>
+    </message>
+    <message>
+        <source>Created</source>
+        <translation>Создание</translation>
+    </message>
+    <message>
+        <source>Any date</source>
+        <translation>Любая дата</translation>
+    </message>
+    <message>
+        <source>Today</source>
+        <translation>Сегодня</translation>
+    </message>
+    <message>
+        <source>Yesterday</source>
+        <translation>Вчера</translation>
+    </message>
+    <message>
+        <source>Specific date</source>
+        <translation>Указать дату</translation>
+    </message>
+    <message>
+        <source>Folder</source>
+        <translation>Папка</translation>
+    </message>
+    <message>
+        <source>All connected folders</source>
+        <translation>Все подключённые папки</translation>
+    </message>
+    <message>
+        <source>Choose…</source>
+        <translation>Выбрать…</translation>
+    </message>
+    <message>
+        <source>Includes subfolders within your search locations.</source>
+        <translation>Поиск охватывает вложенные папки в подключённых расположениях.</translation>
+    </message>
+    <message>
+        <source>Find duplicates…</source>
+        <translation>Найти дубликаты…</translation>
+    </message>
+    <message>
+        <source>Uses the last duplicate check. Searching never starts a comparison.</source>
+        <translation>Поиск использует результаты последней проверки дубликатов. Новое сравнение запускаете вы.</translation>
+    </message>
+    <message>
+        <source>Search with these filters</source>
+        <translation>Запрос с фильтрами</translation>
+    </message>
+    <message>
+        <source>All matching files</source>
+        <translation>Все подходящие файлы</translation>
+    </message>
+    <message>
+        <source>Reset filters</source>
+        <translation>Сбросить фильтры</translation>
+    </message>
+    <message>
+        <source>Filters</source>
+        <translation>Фильтры</translation>
+    </message>
+    <message>
+        <source>%1  ·  Ctrl+Space</source>
+        <translation>%1  ·  Ctrl+Пробел</translation>
+    </message>
+    <message>
+        <source>Filter by type, size, date or folder</source>
+        <translation>Отбор по типу, размеру, дате или папке</translation>
+    </message>
+    <message>
+        <source>Show all filters</source>
+        <translation>Показать все фильтры</translation>
+    </message>
+    <message>
+        <source>Check a connected folder for duplicates first.</source>
+        <translation>Сначала проверьте подключённую папку на дубликаты.</translation>
+    </message>
+    <message>
+        <source>No verified duplicates here. Check a connected folder again.</source>
+        <translation>Подтверждённых дубликатов здесь нет. Повторите проверку подключённой папки.</translation>
+    </message>
+    <message>
+        <source>No matching creation dates. Some files have no creation date.</source>
+        <translation>Совпадений по дате создания нет. У некоторых файлов эта дата неизвестна.</translation>
+    </message>
+    <message>
+        <source>No matches for this combination. Remove a filter or reset the filters.</source>
+        <translation>По этим условиям совпадений нет. Снимите один фильтр или сбросьте все.</translation>
+    </message>
+</context>
+<context>
+    <name>FileQuery</name>
+    <message>
+        <source>Enter extensions separated by a semicolon, for example ext:pdf;docx.</source>
+        <translation>Разделите расширения точкой с запятой, например ext:pdf;docx.</translation>
+    </message>
+    <message>
+        <source>Use a size such as size:&gt;5GB or size:100MB..1GiB. 1 GB = 1,000 MB. 1 GiB = 1,024 MiB.</source>
+        <translation>Укажите размер, например size:&gt;5GB или size:100MB..1GiB. 1 GB = 1 000 MB. 1 GiB = 1 024 MiB.</translation>
+    </message>
+    <message>
+        <source>Enter a folder path. Use quotes around spaces.</source>
+        <translation>Укажите путь к папке. Если в нём есть пробелы, заключите путь в кавычки.</translation>
+    </message>
+    <message>
+        <source>Use the full path to a connected folder.</source>
+        <translation>Укажите полный путь к подключённой папке.</translation>
+    </message>
+    <message>
+        <source>Use today, yesterday or a date in YYYY-MM-DD format.</source>
+        <translation>Введите today, yesterday или дату в формате ГГГГ-ММ-ДД.</translation>
+    </message>
+    <message>
+        <source>This query is too complex. Use fewer conditions or groups.</source>
+        <translation>Слишком сложный запрос. Сократите число условий или групп.</translation>
+    </message>
+    <message>
+        <source>Close the double quote.</source>
+        <translation>Закройте двойную кавычку.</translation>
+    </message>
+    <message>
+        <source>Enter a condition or phrase here.</source>
+        <translation>Укажите условие или фразу.</translation>
+    </message>
+    <message>
+        <source>Add a condition inside the parentheses.</source>
+        <translation>Добавьте условие внутри скобок.</translation>
+    </message>
+    <message>
+        <source>Close the parenthesis.</source>
+        <translation>Закройте скобку.</translation>
+    </message>
+    <message>
+        <source>Remove the extra closing parenthesis.</source>
+        <translation>Уберите лишнюю закрывающую скобку.</translation>
+    </message>
+    <message>
+        <source>At character %1 · %2</source>
+        <translation>Символ %1 · %2</translation>
+    </message>
+    <message>
+        <source>Extensions, separated by a semicolon</source>
+        <translation>Расширения через точку с запятой</translation>
+    </message>
+    <message>
+        <source>File size · 1 GB = 1000 MB, 1 GiB = 1024 MiB</source>
+        <translation>Размер файла · 1 GB = 1 000 MB, 1 GiB = 1 024 MiB</translation>
+    </message>
+    <message>
+        <source>Size range, including both ends</source>
+        <translation>Размер от и до, включая обе границы</translation>
+    </message>
+    <message>
+        <source>Modified today</source>
+        <translation>Изменено сегодня</translation>
+    </message>
+    <message>
+        <source>Modified yesterday</source>
+        <translation>Изменено вчера</translation>
+    </message>
+    <message>
+        <source>Created yesterday, when known</source>
+        <translation>Создано вчера, если дата известна</translation>
+    </message>
+    <message>
+        <source>Created today, when known</source>
+        <translation>Создано сегодня, если дата известна</translation>
+    </message>
+    <message>
+        <source>Folder and subfolders · enter the full path</source>
+        <translation>Папка и подпапки · укажите полный путь</translation>
+    </message>
+    <message>
+        <source>Videos</source>
+        <translation>Видео</translation>
+    </message>
+    <message>
+        <source>Audio files</source>
+        <translation>Аудиофайлы</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>Изображения</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>Документы</translation>
+    </message>
+    <message>
+        <source>Archives</source>
+        <translation>Архивы</translation>
+    </message>
+    <message>
+        <source>Empty files and verified empty folders</source>
+        <translation>Пустые файлы и папки, в которых точно нет содержимого</translation>
+    </message>
+    <message>
+        <source>Verified copies from the last duplicate check</source>
+        <translation>Подтверждённые копии по итогам последней проверки</translation>
+    </message>
+</context>
+<context>
     <name>FileManager</name>
     <message>
         <source>Manual mode. Resume indexing for one pass.</source>

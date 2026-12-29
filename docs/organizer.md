@@ -8,7 +8,10 @@ In **Files**, try `452`, select a source and choose **Save search**. Name the fo
 The editor keeps the source, sidebar tags and **Favorites only** selection. You can also start
 with **My files → Smart folders → New smart folder**.
 
-1. Combine words, [dates](file-search.md#combine-a-date-and-a-file-type), tags and file extensions.
+1. Combine words, [dates](file-search.md#combine-a-date-and-a-file-type), tags and
+   [file filters](file-search.md#combine-file-filters). New rules preserve grouped expressions
+   and evaluate relative dates when opened. Older rules retain their original syntax until
+   you edit the query.
    Enter extensions such as `pdf, docx` in the formats field. Choose a search location or a subfolder
    inside it. A rule can narrow an existing search, but cannot grant access to a folder.
    Use the location selector for paths. Filename patterns such as `2026*` work in the query field.

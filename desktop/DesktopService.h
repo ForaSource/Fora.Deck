@@ -374,6 +374,7 @@ public:
 
 signals:
     void smart_search_settings_requested();
+    void duplicate_check_requested();
     void file_target_changed();
     void collection_changed();
     void processes_sampled(qint64 timestamp_ms);

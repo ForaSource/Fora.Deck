@@ -5,6 +5,7 @@
 
 #include "ContentWorker.h"
 #include "FileCollection.h"
+#include "FileQuery.h"
 #include "PathHelpers.h"
 #include "SearchQuery.h"
 
@@ -70,6 +71,10 @@ bool file_collection::valid_query(const QString &query) {
     return !calculation.recognized || (!calculation.value && search_query::file_pattern(terms).has_value());
 }
 
+bool file_collection::accepts_query(const QString &query) const {
+    return valid_query(query) && (!expressions || search_query::parse_file_expression(query).valid());
+}
+
 bool file_collection::accepts(const QString &path) const {
     if (paused)
         return false;
@@ -89,13 +94,15 @@ bool file_collection::accepts(const QString &path) const {
 
 QString file_collection::serialize() const {
     validate(*this);
-    const QJsonObject data{{"target", targets.at(static_cast<int>(target))},
-                           {"folder", folder},
-                           {"extensions", sorted(extensions)},
-                           {"excluded", sorted(excluded)},
-                           {"sort", sort_mode},
-                           {"paused", paused},
-                           {"pictures", pictures}};
+    QJsonObject data{{"target", targets.at(static_cast<int>(target))},
+                     {"folder", folder},
+                     {"extensions", sorted(extensions)},
+                     {"excluded", sorted(excluded)},
+                     {"sort", sort_mode},
+                     {"paused", paused},
+                     {"pictures", pictures}};
+    if (expressions)
+        data.insert("syntax", 2);
     const auto text = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact));
     if (text.size() > max_length)
         invalid();
@@ -106,13 +113,15 @@ file_collection file_collection::parse(const QString &text) {
     if (text.isEmpty() || text.size() > max_length)
         invalid();
     const auto object = QJsonDocument::fromJson(text.toUtf8()).object();
-    if (object.size() != 7 || !object.value("folder").isString() || !object.value("paused").isBool() ||
-        !object.value("pictures").isBool())
+    const bool expressions = object.contains("syntax");
+    if ((expressions && object.value("syntax").toInt() != 2) || object.size() != (expressions ? 8 : 7) ||
+        !object.value("folder").isString() || !object.value("paused").isBool() || !object.value("pictures").isBool())
         invalid();
     const auto target = targets.indexOf(object.value("target").toString());
     if (target < 0)
         invalid();
     file_collection result;
+    result.expressions = expressions;
     result.target = static_cast<file_search_target>(target);
     result.folder = object.value("folder").toString();
     result.extensions = strings(object.value("extensions"), 64);

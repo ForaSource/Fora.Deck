@@ -33,13 +33,22 @@ QString visible_syntax(QString text) {
         return text;
     bool quoted = false;
     bool tag = false;
+    bool path_filter = false;
     for (qsizetype i = 0; i < text.size(); ++i) {
         auto &character = text[i];
         // A quote in an existing tag name is part of that tag, even after a rename.
-        if (!quoted && (!i || text.at(i - 1).isSpace()))
+        if (!quoted && (!i || text.at(i - 1).isSpace())) {
             tag = character == '#' || (character == '-' && i + 1 < text.size() && text.at(i + 1) == '#');
+            path_filter = QStringView(text).sliced(i).startsWith(u"path:", Qt::CaseInsensitive);
+        }
         if (tag)
             continue;
+        if (!path_filter && character == '\\' && i + 1 < text.size() && text.at(i + 1) == '"') {
+            if (quoted)
+                character = '_';
+            text[++i] = '_';
+            continue;
+        }
         if (character == '"')
             quoted = !quoted;
         if (quoted || character == '"')
@@ -81,6 +90,22 @@ int named_month(const QString &name) {
     }();
     return names.value(name);
 }
+}
+
+bool search_query::file_period::set_calendar_range(QDate start, QDate end, const QDateTime &now) {
+    // Calendar boundaries use the local zone, including 23/25-hour days.
+    // A dateline change can skip a whole date. Its boundary is the next valid midnight.
+    const auto boundary = [&](QDate date) {
+        const auto time = date.startOfDay(now.timeRepresentation());
+        return time.isValid() ? time : date.addDays(1).startOfDay(now.timeRepresentation());
+    };
+    const auto from = boundary(start);
+    const auto until = boundary(end);
+    if (!from.isValid() || !until.isValid())
+        return false;
+    from_ms = from.toMSecsSinceEpoch();
+    until_ms = until.toMSecsSinceEpoch();
+    return true;
 }
 
 bool search_query::file_period::contains(qint64 modified_ms, qint64 added_ms, qint64 opened_s) const {
@@ -152,20 +177,8 @@ search_query::file_period search_query::parse_file_period(const QString &text, c
                 continue;
             end = start.addMonths(1);
         }
-        if (start.isValid()) {
-            // Calendar boundaries use the local zone, including 23/25-hour days.
-            // A dateline change can skip a whole date. Its boundary is the next valid midnight.
-            const auto boundary = [&](QDate date) {
-                const auto time = date.startOfDay(now.timeRepresentation());
-                return time.isValid() ? time : date.addDays(1).startOfDay(now.timeRepresentation());
-            };
-            const auto from = boundary(start);
-            const auto until = boundary(end);
-            if (!from.isValid() || !until.isValid())
-                continue;
-            result.from_ms = from.toMSecsSinceEpoch();
-            result.until_ms = until.toMSecsSinceEpoch();
-        }
+        if (start.isValid() && !result.set_calendar_range(start, end, now))
+            continue;
         auto first = match.capturedStart();
         auto last = match.capturedEnd();
         const auto field = [&](const QString &word) {
@@ -189,6 +202,8 @@ search_query::file_period search_query::parse_file_period(const QString &text, c
             first -= before.size() + 1;
         else if (!after.isEmpty() && field(after.toCaseFolded()))
             last += after.size() + 1;
+        result.start = first;
+        result.length = last - first;
         result.terms.remove(first, last - first);
         result.terms = result.terms.simplified();
         break;

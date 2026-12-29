@@ -25,6 +25,7 @@
 #include "ContentWorker.h"
 #include "DesktopService.h"
 #include "editors.h"
+#include "FileQuery.h"
 #include "LibraryViews.h"
 #include "PathHelpers.h"
 #include "PlatformIntegration.h"
@@ -900,7 +901,7 @@ QWidget *SearchResults::action_bar(QWidget *parent) {
         const auto *details = file_workspace ? window()->findChild<QWidget *>("details") : nullptr;
         const auto entry = selected_file_entry();
         const bool selected = !entry.path.isEmpty() && entry.available && (!details || !details->isVisible());
-        const bool empty = files_enabled && !special && rendered_file_query == current_file_query() &&
+        const bool empty = files_enabled && !special && !filter_issue && rendered_file_query == current_file_query() &&
                            (!input.text().trimmed().isEmpty() || offer_model()) && result_count() == 0;
         const bool recent = showing_recent() && result_count() > 0;
         const bool name_only = compact && reveals_selection();
@@ -934,17 +935,38 @@ QWidget *SearchResults::action_bar(QWidget *parent) {
 }
 
 void SearchResults::replace_entries(QVector<search_entry> entries) {
+    filter_issue = false;
     if (entries.isEmpty() && (special || files_enabled || (compact && !input.text().trimmed().isEmpty()))) {
         QString hint;
-        if (!special && input.text().contains('#'))
-            hint =
-                SearchQuery(input.text()).tag_hint(files_enabled ? service.files->tag_names() : service.catalog().tags);
+        auto tag_query = input.text();
+        if (!special && files_enabled && (compact || service.collection_options().expressions)) {
+            const auto expression = search_query::parse_file_expression(input.text());
+            const bool duplicate = expression.uses(search_query::file_field::duplicate);
+            // The filter bar already explains the invalid token next to the input. Avoid repeating
+            // it in the results or suggesting a new folder for an impossible intersection.
+            if (!expression.valid() || expression.conflicting())
+                hint = QCoreApplication::translate("Fora.Deck", "No results");
+            else if (duplicate && !service.files->has_duplicate_check())
+                hint = QCoreApplication::translate("FileFilters", "Check a connected folder for duplicates first.");
+            else if (!search_query::suggest_file_filter(input.text(), input.cursorPosition()).value.isEmpty())
+                hint = QCoreApplication::translate("Fora.Deck", "No results");
+            filter_issue = duplicate || !hint.isEmpty();
+            if (tag_query.contains('#')) {
+                QStringList tags;
+                for (const auto &condition : expression.filters)
+                    if (condition.field == search_query::file_field::tag)
+                        tags.append('#' + condition.value);
+                tag_query = tags.join(' ');
+            }
+        }
+        if (hint.isEmpty() && !special && tag_query.contains('#'))
+            hint = SearchQuery(tag_query).tag_hint(files_enabled ? service.files->tag_names() : service.catalog().tags);
         if (hint.isEmpty() && !special && files_enabled) {
             const auto target = current_file_query().target;
             const bool specific_source =
                 target != file_search_target::everywhere && target != file_search_target::names;
-            if (!input.text().contains('#') || specific_source)
-                hint = service.empty_search_hint(target, search_query::without_tags(input.text()));
+            if (!tag_query.contains('#') || specific_source)
+                hint = service.empty_search_hint(target, input.text());
         }
         entries.append({search_entry::kind::message,
                         hint.isEmpty() ? QCoreApplication::translate("Fora.Deck", "No results") : hint,

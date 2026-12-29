@@ -23,6 +23,7 @@
 #include "desktop_fixture.h"
 #include "DesktopService.h"
 #include "DocumentReview.h"
+#include "FileQuery.h"
 #include "MainWindow.h"
 #include "PathHelpers.h"
 #include "PluginCatalog.h"
@@ -83,6 +84,25 @@ class OrganizerTest final : public QObject {
     Q_OBJECT
     QTranslator translator;
 private slots:
+    void saved_rules_choose_their_own_query_syntax() {
+        const auto old = file_collection::parse(
+            R"({"target":"names","folder":"","extensions":[],"excluded":[],"sort":0,"paused":false,"pictures":false})");
+        QVERIFY(!old.expressions);
+        QCOMPARE(file_collection::parse(old.serialize()), old);
+        QVERIFY(old.accepts_query("invoice OR"));
+        const auto current = file_collection::parse(file_collection{}.serialize());
+        QVERIFY(current.expressions);
+        QVERIFY(!current.accepts_query("invoice OR"));
+        QVERIFY(current.accepts_query("(video: OR audio:) size:>50MB"));
+        QVERIFY(!current.accepts_query("#work ~/"));
+        const QString query = "video: OR report";
+        const auto previous = search_query::parse_file_expression(query, {}, old.expressions);
+        QCOMPARE(previous.branches.first().text, query);
+        const auto modern = search_query::parse_file_expression(query, {}, current.expressions);
+        QCOMPARE(modern.branches.size(), 2);
+        QCOMPARE(modern.with_filter("#work"), QString("(video: OR report) AND #work"));
+    }
+
     void initTestCase() {
         if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
             QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));

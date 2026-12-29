@@ -302,6 +302,13 @@ QIcon appearance::icon(const QString &name, const QColor &requested_color, const
     } else if (name == "tag") {
         painter.drawPolygon(QPolygonF{QPointF(3, 3), QPointF(11, 3), QPointF(21, 13), QPointF(13, 21), QPointF(3, 11)});
         painter.drawEllipse(QPointF(7, 7), 1, 1);
+    } else if (name == "filter") {
+        painter.drawLine(QPointF(3, 7), QPointF(7, 7));
+        painter.drawEllipse(QPointF(9, 7), 2, 2);
+        painter.drawLine(QPointF(11, 7), QPointF(21, 7));
+        painter.drawLine(QPointF(3, 17), QPointF(13, 17));
+        painter.drawEllipse(QPointF(15, 17), 2, 2);
+        painter.drawLine(QPointF(17, 17), QPointF(21, 17));
     } else if (name == "sort") {
         painter.drawLine(QPointF(4, 6), QPointF(20, 6));
         painter.drawLine(QPointF(4, 12), QPointF(15, 12));

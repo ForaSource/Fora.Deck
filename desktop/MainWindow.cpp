@@ -675,6 +675,16 @@ void MainWindow::create_actions() {
             overlay->hide();
         open_settings_section("settings_smart_search");
     });
+    connect(&service, &DesktopService::duplicate_check_requested, this, [this] {
+        if (overlay)
+            overlay->hide();
+        if (!isVisible() || isMinimized())
+            show_library();
+        service.navigate("archive");
+        // Never interrupt an existing comparison or start reading a folder on the user's behalf.
+        if (auto *choice = findChild<QPushButton *>("archive_task_duplicates"); choice && choice->isVisible())
+            choice->click();
+    });
     add("add_application", QCoreApplication::translate("Fora.Deck", "Add application"), "add",
         [this] { open_dialog("application_editor", context); });
     add("add_items", QCoreApplication::translate("Fora.Deck", "Add"), "add", [this] { open_add_items(); });

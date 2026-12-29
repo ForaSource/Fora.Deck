@@ -276,6 +276,7 @@ private:
     QString pending_path;
     quint64 active_generation = 0;
     bool special = false;
+    bool filter_issue = false;
     bool files_enabled = false;
     std::optional<bool> mixed_override;
     struct quick_choice {

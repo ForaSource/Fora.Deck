@@ -53,8 +53,11 @@ struct file_period {
     qint64 from_ms = 0;
     qint64 until_ms = 0;
     source field = source::modified;
+    qsizetype start = 0;
+    qsizetype length = 0;
     // A skipped calendar day has equal, nonzero boundaries and must match no files.
     bool active() const { return until_ms > from_ms || (from_ms && until_ms == from_ms); }
+    bool set_calendar_range(QDate start, QDate end, const QDateTime &now);
     bool contains(qint64 modified_ms, qint64 added_ms, qint64 opened_s) const;
 };
 file_period parse_file_period(const QString &text, const QDateTime &now = QDateTime::currentDateTime());

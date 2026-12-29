@@ -1291,6 +1291,8 @@ void ArchiveView::completed() {
     adjust->setChecked(false);
     results.replace(worker.result());
     const auto &report = results.result;
+    if (report.operation == task::duplicates)
+        service.files->remember_duplicates(report);
     filter->clear();
     filter->addItem(QCoreApplication::translate("Fora.Deck", "All results (%1)").arg(results.rowCount()), -1);
     for (const auto state : {status::missing, status::similar, status::edition, status::exact, status::hard_link,

@@ -26,11 +26,13 @@
 #include <QStorageInfo>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include "ArchiveStorage.h"
 #include "ContentModels.h"
 #include "ContentQueue.h"
 #include "ContentVideo.h"
 #include "ContentWorker.h"
 #include "FileManager.h"
+#include "FileQuery.h"
 #include "FileWatch.h"
 #include "IndexStorage.h"
 #include "MetadataService.h"
@@ -179,13 +181,7 @@ QStringList normalized_exclusions(const QStringList &paths) {
     return result;
 }
 
-const QSet<QString> &document_extensions() {
-    // Filename filters work independently of the installed text decoders.
-    static const QSet<QString> types = {"pdf",  "doc",  "docx", "odt",   "rtf",     "txt", "md",  "markdown", "tex",
-                                        "epub", "mobi", "xls",  "xlsx",  "xlsb",    "ods", "csv", "tsv",      "ppt",
-                                        "pptx", "odp",  "odg",  "pages", "numbers", "key", "srt", "vtt"};
-    return types;
-}
+using search_query::document_extensions;
 
 const QSet<QString> &extensions() {
     static const QSet<QString> allowed = [] {
@@ -359,11 +355,15 @@ struct file_terms {
     QString extension;
     std::optional<QRegularExpression> pattern;
     media_kind media = media_kind::any;
+    search_query::file_clause clause;
+    SearchQuery query;
+    QString literal;
 
-    explicit file_terms(const search_query::file_period &period) {
-        auto parts = split_file_query(period.terms);
+    explicit file_terms(const search_query::file_clause &branch) : clause(branch) {
+        auto parts = split_file_query(clause.text);
         pattern = search_query::file_pattern(parts.first);
-        if (period.active() && !pattern) {
+        if ((clause.uses(search_query::file_field::period) || clause.uses(search_query::file_field::created)) &&
+            !pattern) {
             media = take_media_hint(parts.first, true);
             // Both "PDF вчера invoice" and "invoice PDF вчера" restrict the
             // same query. Never split an extension off a literal or a mask.
@@ -378,29 +378,159 @@ struct file_terms {
             }
         }
         text = pattern ? parts.second : file_query_text(parts.first + ' ' + parts.second, extension);
+        if (!clause.original_syntax && text.size() >= 2 && text.startsWith('"') && text.endsWith('"'))
+            literal = text.mid(1, text.size() - 2).replace("\\\"", "\"");
+        query = SearchQuery(text);
     }
     bool accepts(const QString &suffix) const {
         return (extension.isEmpty() || extension == suffix) && matches_media(media, suffix);
     }
-    bool accepts_directories(const file_collection &collection) const {
-        return (pattern || !text.isEmpty()) && extension.isEmpty() && media == media_kind::any &&
-               !collection.pictures && collection.extensions.isEmpty();
+    bool accepts_directories() const {
+        return (pattern || !text.isEmpty() || clause.uses(search_query::file_field::empty) ||
+                clause.uses(search_query::file_field::path)) &&
+               extension.isEmpty() && media == media_kind::any;
     }
     struct content_query {
         QString phrase;
-        QString tags;
+        SearchQuery tags;
         media_kind hint = media_kind::any;
+        search_query::file_clause clause;
+        QString extension;
+        std::optional<QRegularExpression> pattern;
     };
     content_query for_content(bool similar = false) const {
         auto [phrase, tags] = split_file_query(text);
         const auto hint = similar ? media_kind::photo : media != media_kind::any ? media : take_media_hint(phrase);
-        return {std::move(phrase), std::move(tags), hint};
+        return {std::move(phrase), SearchQuery(tags), hint, clause, extension, pattern};
     }
 };
+
+using name_cache = QCache<QString, SearchQuery::SearchableData>;
+
+int name_rank(const QVector<file_terms> &branches, const file_match &match, bool suggestions,
+              name_cache *cache = nullptr, std::optional<bool> duplicate = {}) {
+    int best = -1;
+    SearchQuery::SearchableData *prepared = nullptr;
+    std::optional<SearchQuery::SearchableData> uncached;
+    for (const auto &terms : branches) {
+        if ((match.directory && !terms.accepts_directories()) || !terms.accepts(match.extension) ||
+            !terms.clause.accepts(match, duplicate))
+            continue;
+        if (terms.pattern && !terms.pattern->match(match.name.normalized(QString::NormalizationForm_C)).hasMatch())
+            continue;
+        if (terms.text.isEmpty())
+            return 0;
+        if (!terms.literal.isEmpty()) {
+            if (match.name.contains(terms.literal, Qt::CaseInsensitive))
+                return 0;
+            continue;
+        }
+        if (!prepared) {
+            if (cache && match.tags.isEmpty())
+                prepared = cache->object(match.name);
+            if (!prepared) {
+                auto data = SearchQuery::prepare(match.name, {}, match.tags);
+                // Keep the warm prefix rather than thrashing on indexes larger than the cache.
+                if (cache && match.tags.isEmpty() && cache->totalCost() < cache->maxCost()) {
+                    prepared = new SearchQuery::SearchableData(std::move(data));
+                    cache->insert(match.name, prepared);
+                } else {
+                    uncached = std::move(data);
+                    prepared = &*uncached;
+                }
+            }
+        }
+        const auto rank = terms.query.rank(*prepared, suggestions);
+        if (rank >= 0 && (best < 0 || rank < best))
+            best = rank;
+    }
+    return best;
+}
+
+QVector<file_terms> name_branches(const search_query::file_expression &expression) {
+    QVector<file_terms> branches;
+    for (const auto &clause : expression.branches)
+        branches.emplaceBack(clause);
+    return branches;
+}
+
+// A duplicate check is a separate, explicit grant. Its evidence is valid only for
+// the same two independent files, both still present in the current search scope.
+QSet<QString> verified_duplicates(sqlite3 *db, const QString &scope, const QStringList &exclusions,
+                                  const file_collection &collection, const archive::report &report,
+                                  const std::function<bool()> &cancelled) {
+    QSet<QString> result;
+    if (!report.ready() || !archive::available(report.source))
+        return result;
+    foradeck::SqliteStatement row(db, "SELECT volume_root,volume_device FROM files WHERE scope=? AND path=?");
+    row.bind(1, scope);
+    const auto current = [&](const QString &key, const archive::revision &expected) {
+        if (!expected.valid() || !collection.accepts(key) || excluded_path(exclusions, key))
+            return false;
+        row.reset();
+        row.bind(2, key);
+        if (!row.next() || volume_identity(key) != QStringList{row.qtext(0), row.qtext(1)})
+            return false;
+        const QFileInfo file(key);
+        return file.isFile() && file.isReadable() && normalized_path(file.canonicalFilePath()) == key &&
+               archive::storage::inspect_file(key) == expected;
+    };
+    for (const auto &item : report.entries) {
+        if (cancelled())
+            return {};
+        if (item.state != archive::status::exact || item.original.identity == item.other.identity)
+            continue;
+        const auto path = normalized_path(item.path);
+        const auto peer = normalized_path(item.peer);
+        if (current(path, item.original) && (result.contains(peer) || current(peer, item.other))) {
+            result.insert(path);
+            result.insert(peer);
+        }
+    }
+    return result;
+}
+
+std::optional<bool> duplicate_state(const QSet<QString> &verified, const QString &path) {
+    return !verified.isEmpty() && verified.contains(path) ? std::optional<bool>{true} : std::nullopt;
+}
+
+// Scores from different phrases are local to each result list. Merge by position so
+// a full first branch cannot starve the next one, keeping at most one hit per path.
+void merge_branches(QVector<file_match> &current, QVector<file_match> next, QHash<QString, qsizetype> &positions,
+                    int limit) {
+    QVector<file_match> merged;
+    QHash<QString, qsizetype> ranks;
+    qsizetype i = 0, j = 0;
+    while (merged.size() < limit && (i < current.size() || j < next.size())) {
+        const bool old = i < current.size() && (j >= next.size() || positions.value(current.at(i).path) <= j);
+        auto &hit = old ? current[i++] : next[j++];
+        if (ranks.contains(hit.path))
+            continue;
+        ranks.insert(hit.path, old ? positions.value(hit.path) : j - 1);
+        merged.append(std::move(hit));
+    }
+    positions = std::move(ranks);
+    current = std::move(merged);
+}
+}
+
+void FileManager::remember_duplicates(const archive::report &report) {
+    if (report.operation != archive::task::duplicates || !is_enabled())
+        return;
+    ++*query_generation;
+    duplicate_check = report.ready() ? std::make_shared<const archive::report>(report) : nullptr;
+    emit changed();
 }
 
 QString FileManager::content_phrase(const QString &query) {
-    return file_terms(search_query::parse_file_period(query)).for_content().phrase;
+    const auto expression = search_query::parse_file_expression(query);
+    QStringList phrases;
+    for (const auto &branch : expression.branches) {
+        const auto text = file_terms(branch).for_content().phrase;
+        if (!text.isEmpty() && !phrases.contains(text))
+            phrases.append(text);
+    }
+    return phrases.join(' ');
 }
 
 bool file_index::contains_path(const QString &root, const QString &path) {
@@ -1127,6 +1257,7 @@ void FileManager::configure(const file_search_mode selected_mode, const QStringL
     const auto old_roots = content.roots;
     const auto old_scope = scope;
     const auto old_exclusions = excluded_paths;
+    duplicate_check.reset();
     content = std::move(analysis);
     manual_pending = content.manual;
     // Pausing or disabling analysis must not remove filename matches from an approved folder.
@@ -2534,26 +2665,33 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
                          image_sample sample, const file_collection &collection) {
     budget->prioritize_search();
     limit = qBound(1, limit, max_result_limit);
-    const auto period = search_query::parse_file_period(text);
-    const file_terms terms(period);
-    const auto extension = terms.extension;
+    const auto expression =
+        search_query::parse_file_expression(text, QDateTime::currentDateTime(), collection.expressions);
+    if (!expression.valid()) {
+        QTimer::singleShot(0, receiver, [request, completed = std::move(completed)] { completed(request, {}); });
+        return;
+    }
     const bool similar = !sample.path.isEmpty();
-    const auto [phrase, filter_tags, hint] = target == file_search_target::names || target == file_search_target::recent
-                                                 ? file_terms::content_query{}
-                                                 : terms.for_content(similar);
-    const bool description =
-        similar || (!phrase.isEmpty() && !phrase.startsWith('@') && !search_query::is_path(phrase) && !terms.pattern &&
-                    !search_query::calculate(text).recognized);
     const bool source_only = target != file_search_target::everywhere && target != file_search_target::names &&
                              target != file_search_target::recent;
-    // A date, tag, mask or blank smart-folder rule can still select a specific content source.
-    const bool browse = source_only && !similar && phrase.isEmpty();
-    if ((!description && !browse) || !content_available() || !content_index::exists(database_path)) {
+    QVector<file_terms::content_query> queries;
+    if (target != file_search_target::names && target != file_search_target::recent &&
+        !search_query::calculate(text).recognized) {
+        for (const auto &branch : expression.branches) {
+            auto query = file_terms(branch).for_content(similar);
+            // A date, tag, mask or blank smart-folder rule can still select a specific content source.
+            if (similar || (query.phrase.isEmpty() ? source_only
+                                                   : !query.phrase.startsWith('@') &&
+                                                         !search_query::is_path(query.phrase) && !query.pattern))
+                queries.append(std::move(query));
+        }
+    }
+    if (queries.isEmpty() || !content_available() || !content_index::exists(database_path)) {
         if (similar || source_only) {
             QTimer::singleShot(0, receiver, [request, completed = std::move(completed)] { completed(request, {}); });
             return;
         }
-        search_names(period, request, receiver, std::move(completed), std::move(field_generation), usage, tags,
+        search_names(expression, request, receiver, std::move(completed), std::move(field_generation), usage, tags,
                      favorites_only, limit, sort_mode, collection, target == file_search_target::recent);
         return;
     }
@@ -2610,7 +2748,7 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
     };
     if (!similar && target == file_search_target::everywhere)
         search_names(
-            period, request, receiver,
+            expression, request, receiver,
             [pending, deliver](quint64, QVector<file_match> names) {
                 pending->names = std::move(names);
                 deliver();
@@ -2630,10 +2768,13 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
         if (similar || target != file_search_target::speech)
             features.speech_model.clear();
     }
-    const bool visual =
-        !browse && (features.photos || features.video) && !phrase.startsWith('"') && ContentWorker::available() &&
-        model_files->installed() &&
-        (extension.isEmpty() || ContentWorker::supports_image(extension) || content_video::supported(extension));
+    const auto uses_visual = [similar](const file_terms::content_query &query) {
+        return similar || (!query.phrase.isEmpty() && !query.phrase.contains('"') &&
+                           (query.extension.isEmpty() || ContentWorker::supports_image(query.extension) ||
+                            content_video::supported(query.extension)));
+    };
+    const bool visual = (features.photos || features.video) && ContentWorker::available() && model_files->installed() &&
+                        std::ranges::any_of(queries, uses_visual);
     if (visual) {
         if (!language)
             language = std::make_shared<ContentWorker>(model_files->directory());
@@ -2663,78 +2804,109 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
             });
     watcher->setFuture(QtConcurrent::run(
         &text_pool,
-        [area, encoder = visual ? language : nullptr, phrase, hint, extension, sample, similar, required = filter_tags,
-         metadata = metadata, tags, usage, favorites_only, cancelled, limit, collection, period,
-         pattern = terms.pattern]() -> content_reply {
+        [area, encoder = visual ? language : nullptr, queries, uses_visual, sample, similar, metadata = metadata, tags,
+         usage, favorites_only, cancelled, limit, collection,
+         check = expression.uses(search_query::file_field::duplicate) ? duplicate_check : nullptr]() -> content_reply {
             content_reply result;
             try {
                 if (cancelled())
                     return result;
-                QVector<float> vector;
-                if (similar) {
-                    if (!area.features.photos)
-                        return result;
-                    const QFileInfo original(sample.path);
-                    if (!ContentWorker::supports_image(original.suffix().toLower()) || original.size() != sample.size ||
-                        original.lastModified().toMSecsSinceEpoch() != sample.modified)
-                        return result;
-                    if (sample.external) {
-                        if (!sample.revision || file_revision(sample.path) != sample.revision)
+                const auto verified = check ? verified_duplicates(open_index(area.database).get(), area.key,
+                                                                  area.exclusions, collection, *check, cancelled)
+                                            : QSet<QString>{};
+                QSet<QString> searched;
+                QHash<QString, qsizetype> positions;
+                for (const auto &query : queries) {
+                    if (cancelled())
+                        return {};
+                    const auto &phrase = query.phrase;
+                    if (searched.contains(phrase))
+                        continue;
+                    searched.insert(phrase);
+                    // Common phrases in alternative metadata branches share one model and index pass.
+                    QVector<const file_terms::content_query *> group;
+                    for (const auto &candidate : queries)
+                        if (candidate.phrase == phrase)
+                            group.append(&candidate);
+                    const auto visual =
+                        std::ranges::any_of(group, [&](const auto *part) { return uses_visual(*part); });
+                    QVector<float> vector;
+                    if (similar) {
+                        if (!area.features.photos)
                             return result;
-                        auto one = area;
-                        const auto parent = identity(original.absolutePath());
-                        one.roots = {parent};
-                        one.volumes = {{parent, content_volume(parent)}};
-                        one.depths = {{parent, 0}};
-                        if (!encoder || !one.allows(sample.path) || !accepts_file(sample.path))
+                        const QFileInfo original(sample.path);
+                        if (!ContentWorker::supports_image(original.suffix().toLower()) ||
+                            original.size() != sample.size ||
+                            original.lastModified().toMSecsSinceEpoch() != sample.modified)
                             return result;
-                        vector = encoder->image(sample.path);
-                        if (file_revision(sample.path) != sample.revision)
+                        if (sample.external) {
+                            if (!sample.revision || file_revision(sample.path) != sample.revision)
+                                return result;
+                            auto one = area;
+                            const auto parent = identity(original.absolutePath());
+                            one.roots = {parent};
+                            one.volumes = {{parent, content_volume(parent)}};
+                            one.depths = {{parent, 0}};
+                            if (!encoder || !one.allows(sample.path) || !accepts_file(sample.path))
+                                return result;
+                            vector = encoder->image(sample.path);
+                            if (file_revision(sample.path) != sample.revision)
+                                return result;
+                        } else
+                            vector = content_index::sample_vector(area, sample);
+                        if (vector.isEmpty())
                             return result;
-                    } else
-                        vector = content_index::sample_vector(area, sample);
-                    if (vector.isEmpty())
-                        return result;
-                } else if (encoder && content_index::has_visuals(area.database)) {
-                    try {
-                        vector = encoder->text(phrase);
-                    } catch (const std::exception &) {
-                        // A damaged visual model must not disable local document search.
-                        result.model_failed = true;
+                    } else if (encoder && visual && content_index::has_visuals(area.database)) {
+                        try {
+                            vector = encoder->text(phrase);
+                        } catch (const std::exception &) {
+                            // A damaged visual model must not disable local document search.
+                            result.model_failed = true;
+                        }
                     }
+                    if (cancelled())
+                        return result;
+                    const bool creation = std::ranges::any_of(
+                        group, [](const auto *part) { return part->clause.uses(search_query::file_field::created); });
+                    const auto accept = [&](file_match &match) {
+                        if (!collection.accepts(match.path) || (similar && match.path == identity(sample.path)))
+                            return false;
+                        const auto properties = metadata.value(match.path).toMap();
+                        match.tags = properties.value("tags").toStringList();
+                        match.favorite = properties.value("favorite").toBool();
+                        if ((favorites_only && !match.favorite) ||
+                            !std::ranges::all_of(tags, [&](const auto &tag) { return has_tag(match.tags, tag); }))
+                            return false;
+                        const auto history = usage.value(match.path);
+                        match.phrase = phrase;
+                        match.use_count = history.count;
+                        match.last_used = history.last_used;
+                        if (creation && !match.created && area.allows(match.path))
+                            match.created = QFileInfo(match.path).birthTime().toMSecsSinceEpoch();
+                        return std::ranges::any_of(group, [&](const auto *part) {
+                            return (part->extension.isEmpty() || match.extension == part->extension) &&
+                                   (!part->pattern ||
+                                    part->pattern->match(match.name.normalized(QString::NormalizationForm_C))
+                                        .hasMatch()) &&
+                                   matches_media(part->hint, match.extension) &&
+                                   part->tags.rank({}, {}, match.tags) >= 0 &&
+                                   part->clause.accepts(match, duplicate_state(verified, match.path));
+                        });
+                    };
+                    const auto cyrillic =
+                        std::ranges::any_of(phrase, [](QChar ch) { return ch.script() == QChar::Script_Cyrillic; });
+                    // Strict thresholds calibrated for the two FP32 encoders, not probabilities.
+                    auto hits = content_index::find(area, vector,
+                                                    similar    ? 0.60f
+                                                    : cyrillic ? 0.08103769f
+                                                               : 0.10962532f,
+                                                    limit, accept, cancelled, similar ? QString{} : phrase);
+                    if (group.size() == queries.size()) {
+                        result.hits = std::move(hits);
+                        break;
+                    }
+                    merge_branches(result.hits, std::move(hits), positions, limit);
                 }
-                if (cancelled())
-                    return result;
-                const SearchQuery conditions(required);
-                const auto accept = [&](file_match &match) {
-                    if (!collection.accepts(match.path) || (similar && match.path == identity(sample.path)))
-                        return false;
-                    if (!extension.isEmpty() && match.extension != extension)
-                        return false;
-                    if (pattern && !pattern->match(match.name.normalized(QString::NormalizationForm_C)).hasMatch())
-                        return false;
-                    if (!matches_media(hint, match.extension))
-                        return false;
-                    const auto properties = metadata.value(match.path).toMap();
-                    match.tags = properties.value("tags").toStringList();
-                    match.favorite = properties.value("favorite").toBool();
-                    if ((favorites_only && !match.favorite) || conditions.rank({}, {}, match.tags) < 0 ||
-                        !std::ranges::all_of(tags, [&](const auto &tag) { return has_tag(match.tags, tag); }))
-                        return false;
-                    const auto history = usage.value(match.path);
-                    match.phrase = phrase;
-                    match.use_count = history.count;
-                    match.last_used = history.last_used;
-                    return period.contains(match.modified, match.added, match.last_used);
-                };
-                const auto cyrillic =
-                    std::ranges::any_of(phrase, [](QChar ch) { return ch.script() == QChar::Script_Cyrillic; });
-                // Strict thresholds calibrated for the two FP32 encoders, not probabilities.
-                result.hits = content_index::find(area, vector,
-                                                  similar    ? 0.60f
-                                                  : cyrillic ? 0.08103769f
-                                                             : 0.10962532f,
-                                                  limit, accept, cancelled, similar ? QString{} : phrase);
             } catch (const std::exception &) {
                 result.index_failed = true;
             }
@@ -2747,12 +2919,12 @@ void FileManager::search_exact_name(const QString &name, quint64 request, QObjec
                                     std::shared_ptr<std::atomic<quint64>> field_generation,
                                     const QHash<QString, usage_record> &usage, int limit) {
     // A name in a document checklist may itself contain tags, dates and repeated spaces.
-    search_names({}, request, receiver, std::move(completed), std::move(field_generation), usage, {}, false, limit, 0,
-                 {}, false, name);
+    search_names(search_query::parse_file_expression({}), request, receiver, std::move(completed),
+                 std::move(field_generation), usage, {}, false, limit, 0, {}, false, name);
 }
 
-void FileManager::search_names(const search_query::file_period &period, const quint64 request, QObject *receiver,
-                               std::function<void(quint64, QVector<file_match>)> completed,
+void FileManager::search_names(const search_query::file_expression &expression, const quint64 request,
+                               QObject *receiver, std::function<void(quint64, QVector<file_match>)> completed,
                                std::shared_ptr<std::atomic<quint64>> field_generation,
                                const QHash<QString, usage_record> &usage, const QStringList &tags,
                                const bool favorites_only, const int limit, const int sort_mode,
@@ -2773,7 +2945,10 @@ void FileManager::search_names(const search_query::file_period &period, const qu
     // preserve query ordering until the profile's volume snapshot and the saved table agree.
     const bool independent = recent && !is_saving() && saved_synchronized.load();
     auto *pool = independent ? &recent_pool : &query_pool;
-    watcher->setFuture(QtConcurrent::run(pool, [this, path = database_path, scope = scope, period, usage, enabled,
+    watcher->setFuture(QtConcurrent::run(pool, [this, path = database_path, scope = scope, expression, usage, enabled,
+                                                verified_report = expression.uses(search_query::file_field::duplicate)
+                                                                      ? duplicate_check
+                                                                      : nullptr,
                                                 independent, snapshot = saved_volumes, inspect = inspect_index_path,
                                                 recent, hidden = hidden_recent, cutoff = recent_cutoff,
                                                 exclusions = excluded_paths, cache = search_cache,
@@ -2791,18 +2966,35 @@ void FileManager::search_names(const search_query::file_period &period, const qu
             if (!independent)
                 synchronize_saved(db.get());
             const auto &bindings = independent ? snapshot : query_volumes;
-            const file_terms terms(period);
-            const auto &pattern = terms.pattern;
-            const SearchQuery query(terms.text);
-            const bool has_query = !terms.text.isEmpty();
-            const file_index::name_lookup lookup(terms.text, pattern ? split_file_query(period.terms).first : QString{},
-                                                 exact_name);
-            const bool directories = !recent && !exact_name && terms.accepts_directories(collection);
+            if (expression.branches.isEmpty())
+                return matches;
             auto check = cancelled;
             sqlite3_progress_handler(
                 db.get(), 2048, [](void *context) { return (*static_cast<decltype(check) *>(context))() ? 1 : 0; },
                 &check);
             const auto reset_callback = qScopeGuard([&] { sqlite3_progress_handler(db.get(), 0, nullptr, nullptr); });
+            const auto branches = name_branches(expression);
+            const auto &terms = branches.front();
+            const bool has_query = std::ranges::any_of(branches, [](const auto &branch) {
+                return !branch.text.isEmpty() && !branch.pattern && branch.literal.isEmpty();
+            });
+            const bool creation = expression.uses(search_query::file_field::created);
+            const bool dated = expression.uses(search_query::file_field::period);
+            const bool needs_size =
+                expression.uses(search_query::file_field::size) || expression.uses(search_query::file_field::empty);
+            const bool recheck =
+                dated || creation || needs_size || expression.uses(search_query::file_field::duplicate);
+            const auto verified = verified_report ? verified_duplicates(db.get(), scope, exclusions, collection,
+                                                                        *verified_report, cancelled)
+                                                  : QSet<QString>{};
+
+            const bool simple = !expression.complex() && terms.literal.isEmpty();
+            const file_index::name_lookup lookup(
+                simple ? terms.text : QString{},
+                simple && terms.pattern ? split_file_query(terms.clause.text).first : QString{}, exact_name);
+            const bool directories = !recent && !exact_name && !collection.pictures &&
+                                     collection.extensions.isEmpty() &&
+                                     std::ranges::any_of(branches, &file_terms::accepts_directories);
             QStringList preferred{QStandardPaths::writableLocation(QStandardPaths::DesktopLocation),
                                   QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)};
             for (auto &root : preferred)
@@ -2819,7 +3011,7 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                 return ordered_file(a, b, sort_mode, rank_results);
             };
             const auto better = [&](const file_match &a, const file_match &b) { return ordered(a, b, true); };
-            const auto probe = [&](file_match &entry) {
+            const auto probe = [&](file_match &entry, bool suggestions) {
                 const QFileInfo info(entry.path);
                 entry.available =
                     (entry.volume_root.isEmpty() ||
@@ -2829,11 +3021,8 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                     return false;
                 if (recent && (!entry.available || (!entry.saved && hidden_ancestor(info, roots))))
                     return false;
-                if (entry.available)
-                    entry.modified = info.lastModified().toMSecsSinceEpoch();
-                if (!period.contains(entry.modified, entry.added, entry.last_used))
-                    return false;
                 if (entry.available) {
+                    entry.modified = info.lastModified().toMSecsSinceEpoch();
                     entry.size = entry.directory ? -1 : info.size();
                     entry.created = info.birthTime().toMSecsSinceEpoch();
                     entry.revision = entry.directory ? 0 : file_revision(entry.path);
@@ -2857,7 +3046,10 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                                    : (!file_index::eligible_file(info) || hidden_ancestor(info, roots)))
                         return false;
                 }
-                return true;
+                if (recheck)
+                    entry.rank =
+                        name_rank(branches, entry, suggestions, nullptr, duplicate_state(verified, entry.path));
+                return entry.rank >= 0;
             };
             QCache<QString, QStringList> mounted(256);
             QCache<QString, SearchQuery::SearchableData> recent_cache(2000);
@@ -2866,7 +3058,7 @@ void FileManager::search_names(const search_query::file_period &period, const qu
             // Only a query with no direct matches needs the abbreviation/typo pass.
             QSet<QString> inspected;
             for (const bool suggestions : {false, true}) {
-                if (suggestions && (!matches.isEmpty() || pattern || !has_query || exact_name))
+                if (suggestions && (!matches.isEmpty() || !has_query || exact_name))
                     break;
                 auto capacity = limit;
                 for (;;) {
@@ -2919,10 +3111,8 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                         const auto history = usage.value(file_path);
                         const auto added = rows.number(3);
                         auto modified = rows.number(6);
-                        if (!modified && (recent || period.active()))
+                        if (!modified && (recent || dated))
                             modified = QFileInfo(file_path).lastModified().toMSecsSinceEpoch();
-                        if (!period.contains(modified, added, history.last_used))
-                            continue;
                         qint64 observed = 0;
                         if (recent) {
                             observed = rows.number(7);
@@ -2945,37 +3135,10 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                             !std::all_of(tags.cbegin(), tags.cend(),
                                          [&](const auto &tag) { return has_tag(file_tags, tag); }))
                             continue;
-                        if ((!terms.extension.isEmpty() || terms.media != media_kind::any) &&
+                        if (branches.size() == 1 && (!terms.extension.isEmpty() || terms.media != media_kind::any) &&
                             !terms.accepts(QFileInfo(name).suffix().toCaseFolded()))
                             continue;
-                        int rank = 0;
-                        if (pattern) {
-                            if (!pattern->match(name.normalized(QString::NormalizationForm_C)).hasMatch())
-                                continue;
-                            rank = query.rank({}, {}, file_tags);
-                        } else if (has_query) {
-                            auto *prepared = prepared_names->object(name);
-                            std::optional<SearchQuery::SearchableData> uncached;
-                            if (!prepared) {
-                                auto data = SearchQuery::prepare(name, {}, {});
-                                // Retain the warm prefix instead of thrashing on indexes larger than the cache.
-                                if (prepared_names->totalCost() < prepared_names->maxCost()) {
-                                    prepared = new SearchQuery::SearchableData(std::move(data));
-                                    prepared_names->insert(name, prepared);
-                                } else {
-                                    uncached = std::move(data);
-                                    prepared = &*uncached;
-                                }
-                            }
-                            rank = file_tags.isEmpty()
-                                       ? query.rank(*prepared, suggestions)
-                                       : query.rank(SearchQuery::prepare(name, {}, file_tags), suggestions);
-                        }
-                        if (rank < 0)
-                            continue;
-                        file_match match{file_path, name, rank, saved, true, history.count, history.last_used};
-                        match.size = rows.number(8);
-                        match.revision = rows.number(9);
+                        file_match match{file_path, name, 0, saved, true, history.count, history.last_used};
                         match.created = rows.number(10);
                         match.directory = directory;
                         if (directory && rows.number(12) >= 0)
@@ -2985,6 +3148,19 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                         match.extension = directory ? QString{} : QFileInfo(name).suffix().toCaseFolded();
                         match.added = added;
                         match.modified = modified;
+                        match.size = rows.number(8);
+                        match.revision = rows.number(9);
+                        if (saved && !directory && ((creation && !match.created) || (needs_size && match.size < 0))) {
+                            const QFileInfo original(file_path);
+                            if (creation && !match.created)
+                                match.created = original.birthTime().toMSecsSinceEpoch();
+                            if (match.size < 0 && original.isFile())
+                                match.size = original.size();
+                        }
+                        match.rank = name_rank(branches, match, suggestions, prepared_names,
+                                               duplicate_state(verified, match.path));
+                        if (match.rank < 0)
+                            continue;
                         match.recent_ms = observed;
                         match.volume_root = root;
                         match.volume_device = device;
@@ -2998,8 +3174,8 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                             }
                         // Recent results must be available. Keep a bounded heap of verified entries so
                         // even a completely detached collection never requires a second pagination scan.
-                        if (recent &&
-                            ((candidates.size() == capacity && !better(match, candidates.front())) || !probe(match)))
+                        if (recent && ((candidates.size() == capacity && !better(match, candidates.front())) ||
+                                       !probe(match, suggestions)))
                             continue;
                         // Keep the worst candidate at the top for logarithmic replacement.
                         if (candidates.size() == capacity) {
@@ -3024,7 +3200,7 @@ void FileManager::search_names(const search_query::file_period &period, const qu
                         if (cancelled())
                             return QVector<file_match>{};
                         inspected.insert(entry.path);
-                        if (probe(entry))
+                        if (probe(entry, suggestions))
                             matches.append(std::move(entry));
                     }
                     // Refill after rejected candidates without reading every matching file's contents.
@@ -3149,31 +3325,29 @@ void FileManager::directory_dates(const QString &request, QObject *const receive
 QVector<file_match> FileManager::filter_matches(const QString &text, QVector<file_match> matches,
                                                 const file_collection &collection) {
     // A name-only preview cannot validate a previous description or its opening action.
-    const auto period = search_query::parse_file_period(text);
-    const file_terms terms(period);
-    const bool directories = terms.accepts_directories(collection);
+    const auto expression =
+        search_query::parse_file_expression(text, QDateTime::currentDateTime(), collection.expressions);
+    if (!expression.valid())
+        return {};
+    const auto branches = name_branches(expression);
     matches.removeIf([&](const auto &match) {
         return match.by_content() || (!match.available && (match.directory || !match.saved)) ||
-               (match.directory && !directories) || !collection.accepts(match.path);
+               (match.directory && (collection.pictures || !collection.extensions.isEmpty())) ||
+               !collection.accepts(match.path);
     });
-    if (text.trimmed().isEmpty())
-        return matches;
-    const auto &pattern = terms.pattern;
-    const SearchQuery query(terms.text);
-    matches.removeIf([&](const auto &match) {
-        return !terms.accepts(QFileInfo(match.name).suffix().toCaseFolded()) ||
-               !period.contains(match.modified, match.added, match.last_used) ||
-               (pattern && !pattern->match(match.name.normalized(QString::NormalizationForm_C)).hasMatch());
-    });
+    for (auto &match : matches)
+        match.extension =
+            match.directory
+                ? QString{}
+                : (match.extension.isEmpty() ? QFileInfo(match.name).suffix() : match.extension).toCaseFolded();
     // Abbreviations and typos are a second pass in search_names as well.
     for (const bool suggestions : {false, true}) {
         bool found = false;
         for (auto &match : matches) {
-            match.rank =
-                query.rank(SearchQuery::prepare(pattern ? QString{} : match.name, {}, match.tags), suggestions);
+            match.rank = name_rank(branches, match, suggestions);
             found |= match.rank >= 0;
         }
-        if (found || pattern || !query.has_text())
+        if (found)
             break;
     }
     matches.removeIf([](const auto &match) { return match.rank < 0; });

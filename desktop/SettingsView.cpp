@@ -50,6 +50,7 @@
 #include "PluginManager.h"
 #include "ProfileSettings.h"
 #include "ProfileView.h"
+#include "SearchTools.h"
 #include "SelectionButton.h"
 #include "service_settings.h"
 #include "SettingsView.h"
@@ -1562,15 +1563,6 @@ public:
     int content_width = 0;
 
 protected:
-    bool eventFilter(QObject *watched, QEvent *event) override {
-        // Scrolling past a setting must not change its value or expand file access.
-        if (event->type() == QEvent::Wheel) {
-            event->ignore();
-            return true;
-        }
-        return QWidget::eventFilter(watched, event);
-    }
-
     void resizeEvent(QResizeEvent *event) override {
         QWidget::resizeEvent(event);
         const bool compact = width() < expanded_width + content_width;
@@ -1650,10 +1642,7 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         const auto &id = sections.at(index).second;
         page->setWidget(context.registry->create(id, context, pages));
         if (search_page(id)) {
-            for (auto *control : page->widget()->findChildren<QWidget *>())
-                if (qobject_cast<QComboBox *>(control) || qobject_cast<QSpinBox *>(control) ||
-                    qobject_cast<QSlider *>(control))
-                    control->installEventFilter(body_widget);
+            scroll_search_form(page->widget());
             if (search_permissions->isEmpty())
                 *search_permissions = file_search_setup::permissions(service->settings);
             // Settings pages are created on demand, in either order. Reflect the pending selection.

@@ -21,6 +21,7 @@
 #include "ContentModels.h"
 #include "Database.h"
 #include "DesktopService.h"
+#include "FileQuery.h"
 #include "GithubTokenStore.h"
 #include "LaunchArguments.h"
 #include "localization.h"
@@ -415,7 +416,9 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
         }
         // A metadata refresh must not temporarily drop the folder and exclusion rules of an active search.
         auto renamed_tags = current_tags;
-        auto query = search_query::rewrite_tag(filter.text(), old_name, new_name);
+        auto query = searching_files() && collection_options().expressions
+                         ? search_query::rewrite_file_tag(filter.text(), old_name, new_name)
+                         : search_query::rewrite_tag(filter.text(), old_name, new_name);
         if (!search_query::is_path(filter.text()) && search_query::is_path(query))
             query.clear();
         if (active_folder) {
@@ -457,7 +460,7 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
         if (active_folder) {
             const auto item = std::ranges::find(value.filters, active_collection(), &saved_filter::id);
             if (item == value.filters.cend() || !item->collection || item->collection->paused ||
-                !file_collection::valid_query(item->query)) {
+                !item->collection->accepts_query(item->query)) {
                 // Removing or pausing a live rule must not run its old query over every connected folder.
                 active_folder.reset();
                 navigate("organizer");
@@ -927,9 +930,17 @@ void DesktopService::navigate_tags(const QString &section, const QStringList &ta
 QString DesktopService::saved_filter_query() const {
     auto query = filter.text();
     // Saved filters store one sidebar tag; preserve the others as exact query conditions.
-    for (qsizetype index = 1; index < current_tags.size(); ++index)
-        query +=
-            (query.isEmpty() || query.back().isSpace() ? QString{} : QStringLiteral(" ")) + '#' + current_tags[index];
+    for (qsizetype index = 1; index < current_tags.size(); ++index) {
+        const auto token = '#' + current_tags[index];
+        if (searching_files() && collection_options().expressions) {
+            const auto expression = search_query::parse_file_expression(query);
+            if (expression.valid() && expression.tree) {
+                query = expression.with_filter(token);
+                continue;
+            }
+        }
+        query += (query.isEmpty() || query.back().isSpace() ? QString{} : QStringLiteral(" ")) + token;
+    }
     return query;
 }
 
@@ -1089,7 +1100,7 @@ void DesktopService::set_collection_paused(qint64 id, bool paused) {
 
 void DesktopService::apply_filter(const saved_filter &record) {
     if (record.collection) {
-        if (!file_collection::valid_query(record.query)) {
+        if (!record.collection->accepts_query(record.query)) {
             notify(QCoreApplication::translate("Fora.Deck", "Invalid saved filter."));
             return;
         }

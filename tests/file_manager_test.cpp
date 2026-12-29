@@ -8,10 +8,12 @@
 #include <QSaveFile>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTimeZone>
 #include <QtTest>
 
 #include "file_manager_fixture.h"
 #include "FileManager.h"
+#include "FileQuery.h"
 #include "FileWatch.h"
 #include "IndexStorage.h"
 #include "PathHelpers.h"
@@ -302,6 +304,83 @@ private slots:
         rule.excluded.insert(normalized_path(file.path));
         QVERIFY(FileManager::filter_matches("notes", entries, rule).isEmpty());
     }
+
+    void expression_filters_precede_ranking_and_preserve_unknown_values() {
+        const auto file = [](const QString &path, qint64 bytes) {
+            file_match item;
+            item.path = path;
+            item.name = path.section('/', -1);
+            item.size = bytes;
+            return item;
+        };
+        auto movie = file("D:/Games/trip.MP4", 5000000001LL);
+        movie.tags = {"Work"};
+        const auto clip = file("D:/Games/trip.mkv", 5000000000LL);
+        const auto song = file("D:/Temp/theme.ogg", 100000000);
+        const auto cover = file("D:/GamesOld/cover.png", 1000000000);
+        const auto report = file("D:/My Games/report-10.txt", 0);
+        const auto cpp = file("D:/Games/src/test.CPP", 5000);
+        const auto header = file("D:/Games/src/test.h", 5000);
+        const QVector<file_match> files{movie, clip, song, cover, report, cpp, header};
+        const auto find = [&](const QString &query) { return FileManager::filter_matches(query, files); };
+        QCOMPARE(find("*.mp4").size(), 1);
+        QCOMPARE(find("report-??.txt").size(), 1);
+        QCOMPARE(find("size:>5gb").value(0).name, movie.name);
+        QCOMPARE(find("size:>5gb").size(), 1);
+        QCOMPARE(find("size:100mb..1gb").size(), 2);
+        QCOMPARE(find("size:>5GiB").size(), 0);
+        QCOMPARE(find("ext:cpp;h").size(), 2);
+        QCOMPARE(find("video:").size(), 2);
+        QCOMPARE(find("video: #work -#draft").size(), 1);
+        QCOMPARE(find("audio:").size(), 1);
+        QCOMPARE(find("picture:").size(), 1);
+        QCOMPARE(find("NOT NOT video:").size(), 2);
+        QCOMPARE(find(R"(path:D:\Games)").size(), 4);
+        QCOMPARE(find(R"(path:"D:\My Games")").size(), 1);
+        QCOMPARE(find(R"((ext:mp4;mkv OR audio:) AND NOT path:"D:\Temp")").size(), 2);
+        QCOMPARE(find("video: OR audio: AND size:>1gb").size(), 2);
+        QCOMPARE(find("NOT (video: OR audio:) AND NOT empty:").size(), 3);
+        QCOMPARE(find("empty:").value(0).name, report.name);
+        QCOMPARE(find("duplicate:").size(), 0);
+        QCOMPARE(find("NOT duplicate:").size(), 0);
+        QCOMPARE(find("NOT dc:yesterday").size(), 0);
+        QCOMPARE(find("size:>5bad").size(), 0);
+        QCOMPARE(FileManager::content_phrase("video: size:>500mb поездка на море"), QString("поездка на море"));
+        QCOMPARE(FileManager::content_phrase("video: вчера \"Order #452\" #work"), QString("\"Order #452\""));
+        auto group = file("D:/Games/empty", 0);
+        group.directory = true;
+        QVERIFY(FileManager::filter_matches("empty:", {group}).isEmpty());
+        QVERIFY(FileManager::filter_matches("NOT empty:", {group}).isEmpty());
+        group.empty_directory = true;
+        QCOMPARE(FileManager::filter_matches("empty:", {group}).size(), 1);
+        group.empty_directory = false;
+        QCOMPARE(FileManager::filter_matches("NOT empty:", {group}).size(), 1);
+        group.available = false;
+        QVERIFY(FileManager::filter_matches("NOT empty:", {group}).isEmpty());
+        const auto duplicate = search_query::parse_file_expression("duplicate:").branches.first();
+        QVERIFY(!duplicate.accepts(cpp));
+        QVERIFY(!duplicate.accepts(header, false));
+        QVERIFY(duplicate.accepts(cpp, true));
+    }
+
+    void file_creation_date_is_distinct_from_index_time() {
+        const QDateTime now(QDate(2024, 3, 1), QTime(12, 0), QTimeZone::utc());
+        const auto today = now.date().startOfDay(QTimeZone::utc()).toMSecsSinceEpoch();
+        const auto created = search_query::parse_file_expression("dc:yesterday", now).branches.first();
+        const auto modified = search_query::parse_file_expression("dm:today", now).branches.first();
+        file_match match;
+        match.modified = today;
+        match.added = today - 1;
+        QVERIFY(modified.accepts(match));
+        QVERIFY(!created.accepts(match));
+        match.created = today - 1;
+        QVERIFY(created.accepts(match));
+        match.created = today;
+        QVERIFY(!created.accepts(match));
+        match.modified = today + 86400000;
+        QVERIFY(!modified.accepts(match));
+    }
+
     void accepted_content_data() {
         QTest::addColumn<QString>("name");
         QTest::addColumn<QByteArray>("contents");

@@ -114,6 +114,43 @@ The opening filter uses the latest recorded opening, without tracking a complete
 openings from other apps. In quoted document text, date words and characters such as `#`, `*` and `?`
 are literal. A filename mask such as `PDF report-??.txt` keeps its full pattern when you add a date.
 
+## Combine file filters
+
+Choose **Files → Filters** in the library or quick search. In quick search the same control
+is available under **All**. Choose a type, extensions, size, date or folder and check the
+query at the bottom before applying it. Remove a condition with **×** or choose **Reset filters**
+to keep just the search text. The button next to the first conditions opens the rest.
+When a suggestion appears, click it or press **Ctrl+Space** to complete only the current word.
+**Tab** still opens result actions.
+
+| Try typing | Matches |
+| --- | --- |
+| `video: size:>5GB` | Videos larger than five billion bytes |
+| `size:100MB..1GiB` | 100,000,000 through 1,073,741,824 bytes, including both ends |
+| `ext:cpp;h` | Either extension, regardless of case |
+| `dm:today` or `dc:yesterday` | Modified today or created yesterday. A missing creation date never counts as the date added. |
+| `picture:`, `audio:`, `document:`, `archive:` | Files of the specified type |
+| `path:"D:\My Games"` | The folder and its descendants within your connected locations |
+| `empty:` | Zero-byte files and folders confirmed to have no children |
+| `duplicate:` | Independent copies from the [last duplicate check](archives.md#find-duplicates) |
+| `(ext:mp4;mkv OR audio:) AND NOT path:"D:\Temp"` | MP4, MKV or audio outside the Temp folder |
+| `video: size:>500MB поездка на море` | Larger videos matching a name or an available smart search source |
+
+Use **MB** and **GB** for decimal units, **MiB** and **GiB** for powers of two. Size comparisons
+accept `<`, `<=`, `>`, `>=`, `=` and inclusive ranges. Dates also accept `YYYY-MM-DD` and use the local
+calendar. A folder filter never connects a new folder. Enter a direct path by itself to browse it.
+
+Parentheses group conditions. **NOT** binds first, then **AND**, then **OR**. Adjacent filters act
+like **AND**. A graphical filter applies to the whole expression. Quotes protect literal words
+such as `"Order #452"`. Use `#work` to include a tag or `-#draft` to exclude it. Unknown metadata
+cannot satisfy a negative condition. Shorten a query if it needs more than 128 tokens, 16 nested
+groups or 16 expanded alternatives.
+
+**Find duplicates…** opens the comparison workflow. Choose a connected folder and confirm the
+check there. Searching does not compare contents. Both files must still be in the search scope
+and have the same revisions as during the check. Hard links are excluded. Changing the search
+configuration or closing the app clears this evidence.
+
 ## How updates work
 
 Fora.Deck watches the selected folders and their subfolders. **Basic** also watches the

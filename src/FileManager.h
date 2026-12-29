@@ -29,6 +29,12 @@ class ContentWorker;
 class FileWatch;
 class QFileInfo;
 struct sqlite3;
+namespace archive {
+struct report;
+}
+namespace search_query {
+struct file_expression;
+}
 
 namespace file_index {
 // A necessary condition only. Every surviving name still goes through the full matcher.
@@ -180,7 +186,8 @@ class FileManager : public QObject {
     bool clearing = false;
     void refresh_content();
     void reset_content(bool clear);
-    void search_names(const search_query::file_period &period, quint64 request, QObject *receiver,
+    std::shared_ptr<const archive::report> duplicate_check;
+    void search_names(const search_query::file_expression &expression, quint64 request, QObject *receiver,
                       file_search_callback completed, std::shared_ptr<std::atomic<quint64>> field_generation,
                       const QHash<QString, usage_record> &usage, const QStringList &tags, bool favorites_only,
                       int limit, int sort_mode, const file_collection &collection, bool recent,
@@ -243,6 +250,8 @@ public:
     content_scope analysis_scope() const;
     static QString content_volume(const QString &path);
     static QString content_phrase(const QString &query);
+    void remember_duplicates(const archive::report &report);
+    bool has_duplicate_check() const { return bool(duplicate_check); }
     static QVector<file_match> merge_content(QVector<file_match> names, QVector<file_match> contents, int limit,
                                              int sort_mode);
     ContentModels *models() const { return model_files; }

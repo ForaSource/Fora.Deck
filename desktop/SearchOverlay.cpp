@@ -85,10 +85,11 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
     open_button->setCursor(Qt::PointingHandCursor);
     row->addWidget(open_button);
     layout->addLayout(row);
-    auto *mode = new QHBoxLayout;
+    auto *mode = new QVBoxLayout;
     auto *sources = file_search_switch(service, contents, results);
     sources->setObjectName("quick_sources");
-    mode->addWidget(sources, 1);
+    mode->addWidget(sources);
+    mode->addWidget(file_filter_controls(service, *input, sources, contents, results));
     auto *attachments = ui_helpers::button({}, "quiet", "copy");
     attachments->setObjectName("open_attachments");
     connect(service.attachments, &AttachmentSet::changed, this, &SearchOverlay::refresh_attachments);
