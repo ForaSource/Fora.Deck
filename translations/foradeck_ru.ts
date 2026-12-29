@@ -2290,6 +2290,14 @@
         <source>NTFS changes recorded for this folder.</source>
         <translation>Изменения в этой папке отслеживаются по журналу NTFS.</translation>
     </message>
+    <message>
+        <source>Reconnect the search drive, then choose Retry in Local data.</source>
+        <translation>Подключите диск с индексами и нажмите «Повторить» в разделе «Локальные данные».</translation>
+    </message>
+    <message>
+        <source>Moving search indexes…</source>
+        <translation>Переносим поисковые индексы…</translation>
+    </message>
 </context>
 <context>
     <name>Fora.Deck</name>
@@ -2784,6 +2792,10 @@
     <message>
         <source>Enter Open</source>
         <translation>Enter Открыть</translation>
+    </message>
+    <message>
+        <source>Enter Show in folder</source>
+        <translation>Enter Показать в папке</translation>
     </message>
     <message>
         <source>Esc Close</source>
@@ -6148,6 +6160,10 @@ Qt: %4
         <translation>↑↓  Выбор     Enter  Открыть     Shift+F10  Действия</translation>
     </message>
     <message>
+        <source>↑↓  Select     Enter  Show in folder     Shift+F10  Actions</source>
+        <translation>↑↓  Выбор     Enter  Показать в папке     Shift+F10  Действия</translation>
+    </message>
+    <message>
         <source> from all applications and files? Saved filters will also stop using this tag.</source>
         <translation> из всех приложений и файлов? Сохранённые фильтры также перестанут использовать этот тег.</translation>
     </message>
@@ -8548,6 +8564,70 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
     <message>
         <source>Ignore</source>
         <translation>Игнорировать</translation>
+    </message>
+    <message>
+        <source>Search indexes</source>
+        <translation>Поисковые индексы</translation>
+    </message>
+    <message>
+        <source>Move indexes…</source>
+        <translation>Перенести индексы…</translation>
+    </message>
+    <message>
+        <source>Choose where to store search indexes</source>
+        <translation>Выберите папку для поисковых индексов</translation>
+    </message>
+    <message>
+        <source>Rebuild in profile</source>
+        <translation>Создать заново в профиле</translation>
+    </message>
+    <message>
+        <source>Rebuild search indexes?</source>
+        <translation>Создать поисковые индексы заново?</translation>
+    </message>
+    <message>
+        <source>Search will use a new cache on this computer. Saved files, tags and favorites stay in your library. The disconnected drive will not be changed.</source>
+        <translation>Поиск создаст новый кэш на этом компьютере. Сохранённые файлы, теги и избранное останутся в библиотеке. Данные на отключённом диске не изменятся.</translation>
+    </message>
+    <message>
+        <source>File names</source>
+        <translation>Имена файлов</translation>
+    </message>
+    <message>
+        <source>Content</source>
+        <translation>Содержимое</translation>
+    </message>
+    <message>
+        <source>Temporary files</source>
+        <translation>Временные файлы</translation>
+    </message>
+    <message>
+        <source>Models</source>
+        <translation>Модели</translation>
+    </message>
+    <message>
+        <source>Drive history</source>
+        <translation>История дисков</translation>
+    </message>
+    <message>
+        <source>Total on disk</source>
+        <translation>Всего на диске</translation>
+    </message>
+    <message>
+        <source>The %1 limit in Smart search applies only to content.</source>
+        <translation>Лимит %1 в «Умном поиске» действует только на содержимое.</translation>
+    </message>
+    <message>
+        <source>The index can reuse %1 without growing.</source>
+        <translation>Внутри индекса можно повторно использовать %1.</translation>
+    </message>
+    <message>
+        <source>%1 B</source>
+        <translation>%1 Б</translation>
+    </message>
+    <message>
+        <source>Reconnect the drive and choose Retry, or rebuild the indexes here.</source>
+        <translation>Подключите диск и нажмите «Повторить» или создайте индексы на этом компьютере.</translation>
     </message>
 </context>
 <context>
@@ -11589,6 +11669,33 @@ References · %2   %3</source>
     <message>
         <source>Windows could not verify the service package. Check its source and certificate, then choose Check status. Regular scans remain available.</source>
         <translation>Windows не удалось проверить пакет службы. Проверьте источник и сертификат пакета, затем нажмите «Проверить состояние». Обычное сканирование доступно.</translation>
+    </message>
+</context>
+<context>
+    <name>IndexStorage</name>
+    <message>
+        <source>Reconnect the drive with the search index and try again.</source>
+        <translation>Подключите диск с поисковым индексом и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Choose a local folder outside the current index with a stable drive identity.</source>
+        <translation>Выберите другую папку на локальном диске с постоянным идентификатором.</translation>
+    </message>
+    <message>
+        <source>There is not enough space for both search indexes on this drive.</source>
+        <translation>На диске недостаточно места для двух поисковых индексов.</translation>
+    </message>
+    <message>
+        <source>Cannot create a private search folder here.</source>
+        <translation>Не удалось создать здесь отдельную папку для индексов.</translation>
+    </message>
+    <message>
+        <source>Could not verify the new indexes. The original location is still in use.</source>
+        <translation>Не удалось проверить новые индексы. Поиск продолжит работать с прежней папкой.</translation>
+    </message>
+    <message>
+        <source>The search indexes are busy or unavailable. Try again.</source>
+        <translation>Поисковые индексы заняты или недоступны. Повторите попытку.</translation>
     </message>
 </context>
 </TS>

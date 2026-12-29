@@ -15,14 +15,15 @@
 namespace file_index {
 inline constexpr int settle_ms = 450;
 using connection = std::unique_ptr<sqlite3, decltype(&sqlite3_close)>;
-connection open_index(const QString &path);
+connection open_index(const QString &path, bool create = false);
+void prepare_catalog(sqlite3 *db);
 bool contains_path(const QString &root, const QString &path);
 bool excluded_path(const QStringList &exclusions, const QString &path);
 bool traversable_directory(const QFileInfo &info);
 bool eligible_file(const QFileInfo &info);
 enum class availability { accepted, rejected, busy };
 availability probe_file(const QFileInfo &info);
-QStringList volume_identity(const QString &path);
+QStringList volume_identity(const QString &path, bool cache_location = false);
 bool depth_permits(const QString &root, const QString &path, int depth);
 QByteArray journal_binding(const QString &database, const QString &scope);
 struct journal_update {
@@ -38,9 +39,14 @@ struct entry {
     qint64 size = -1;
     qint64 modified = 0;
     qint64 revision = 0;
+    qint64 created = 0;
+    bool directory = false;
+    int empty_directory = -1;
     bool operator==(const entry &) const = default;
 };
-void write_entries(sqlite3 *db, const QString &scope, const QVector<entry> &entries, qint64 seen, bool live);
+void prepare_names(sqlite3 *db);
+void write_entries(sqlite3 *db, const QString &scope, const QVector<entry> &entries, qint64 seen, bool live,
+                   const std::function<bool()> &cancelled = {});
 }
 
 // Both watch registration and reconciliation can touch removable drives. Keep

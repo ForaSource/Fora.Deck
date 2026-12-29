@@ -184,7 +184,9 @@ class Overview final : public QWidget {
             return;
         for (int i = 0; i < files->count(); ++i) {
             const auto &entry = matches.at(i);
-            const auto icon = service.model.file_icon(entry.path, entry.modified, entry.size, entry.revision);
+            const auto icon = entry.reveal_only()
+                                  ? appearance::icon("file")
+                                  : service.model.file_icon(entry.path, entry.modified, entry.size, entry.revision);
             auto *item = files->item(i);
             if (item->icon().cacheKey() != icon.cacheKey())
                 item->setIcon(icon);
@@ -388,16 +390,27 @@ public:
         add->setObjectName("overview_attach");
         settings_actions(top, {preview, add});
         const auto current = [this] { return matches.value(files->currentRow()); };
+        connect(files, &QListWidget::currentRowChanged, this, [preview, add, current] {
+            const auto item = current();
+            preview->setText(item.reveal_only() ? QCoreApplication::translate("Fora.Deck", "Show in folder")
+                                                : tr("Preview"));
+            const QString icon = item.reveal_only() ? "folder" : "image";
+            preview->setProperty("appearance_icon", icon);
+            preview->setIcon(appearance::icon(icon));
+            add->setVisible(!item.reveal_only());
+        });
         const auto inspect = [this, current] {
             const auto item = current();
-            if (!item.path.isEmpty())
+            if (item.reveal_only())
+                search_results::reveal_name(service, item);
+            else if (!item.path.isEmpty())
                 search_preview::open(service, item, this);
         };
         connect(files, &QListWidget::itemActivated, this, inspect);
         connect(preview, &QPushButton::clicked, this, inspect);
         connect(add, &QPushButton::clicked, this, [this, current] {
             const auto item = current();
-            if (!item.path.isEmpty())
+            if (item.is_file() && !item.path.isEmpty())
                 search_preview::attach(service, item);
         });
         body->addWidget(recent);

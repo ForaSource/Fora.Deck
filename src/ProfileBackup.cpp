@@ -18,6 +18,7 @@
 #include <stdexcept>
 
 #include "Database.h"
+#include "IndexStorage.h"
 #include "PathHelpers.h"
 #include "ProfileBackup.h"
 #include "ProfileSchema.h"
@@ -587,6 +588,16 @@ void ProfileBackup::validate_output_path(const QString &path, const QString &dat
         protect(database);
         for (const auto *suffix : {"-wal", "-shm", "-journal"})
             protect(database + QLatin1String(suffix));
+    }
+    protect(index_storage::pointer(profile.absolutePath()));
+    const auto names = index_storage::location(profile.absolutePath());
+    if (!names.isEmpty() && names != profile.filePath("file-index.sqlite")) {
+        protect(QFileInfo(names).dir().filePath("owner.json"));
+        for (const auto &active : {names, index_storage::content_path(names)}) {
+            protect(active);
+            for (const auto *suffix : {"-wal", "-shm", "-journal"})
+                protect(active + QLatin1String(suffix));
+        }
     }
     protect(database_path + ".profile-restore.json");
     protect(database_path + ".profile-restore.lock");

@@ -24,6 +24,7 @@
 #include "ContentWorker.h"
 #include "FileManager.h"
 #include "FileWatch.h"
+#include "IndexStorage.h"
 #include "SqliteHelpers.h"
 
 namespace {
@@ -31,7 +32,7 @@ using foradeck::SqliteStatement;
 using connection = std::unique_ptr<sqlite3, decltype(&sqlite3_close)>;
 constexpr int vector_bytes = ContentWorker::dimensions * sizeof(float);
 QString cache_path(const QString &database) {
-    return QFileInfo(database).dir().filePath("content-index.sqlite");
+    return index_storage::content_path(database);
 }
 
 auto cache_paths(const QString &database) {
@@ -66,6 +67,8 @@ bool quota_reached(sqlite3 *db, const QString &database, qint64 quota) {
 }
 
 connection open_cache(const QString &database, bool write) {
+    if (!index_storage::available(database))
+        throw std::runtime_error("Search drive unavailable");
     sqlite3 *raw = nullptr;
     const auto flags = write ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READONLY;
     const auto result = sqlite3_open_v2(cache_path(database).toUtf8().constData(), &raw, flags, nullptr);
@@ -594,7 +597,7 @@ bool content_index::supported(const QString &path) {
 }
 
 bool content_index::exists(const QString &database) {
-    return QFileInfo::exists(cache_path(database));
+    return index_storage::available(database) && QFileInfo::exists(cache_path(database));
 }
 
 bool content_index::detail::cache_access::has_files(const QString &database) const {
@@ -620,11 +623,11 @@ bool content_index::detail::cache_access::clear(const QString &database) const {
 }
 
 bool content_index::has_files(const QString &database) {
-    return cache.has_files(database);
+    return index_storage::available(database) && cache.has_files(database);
 }
 
 qint64 content_index::bytes_used(const QString &database) {
-    return cache.bytes_used(database);
+    return index_storage::available(database) ? cache.bytes_used(database) : 0;
 }
 
 QVector<float> content_index::sample_vector(const content_scope &area, const image_sample &sample) {
@@ -663,7 +666,7 @@ bool content_index::has_visuals(const QString &database) {
 }
 
 bool content_index::clear(const QString &database) {
-    return cache.clear(database);
+    return index_storage::available(database) && cache.clear(database);
 }
 
 content_progress content_index::refresh(const content_scope &area, const encoder &encode, const cancellation &cancelled,

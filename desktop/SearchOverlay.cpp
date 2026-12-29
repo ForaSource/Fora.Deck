@@ -119,6 +119,7 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
         emit open_library(query, sample);
     });
     connect(results, &SearchResults::height_changed, this, &SearchOverlay::update_height);
+    connect(results->selectionModel(), &QItemSelectionModel::currentChanged, this, &SearchOverlay::refresh_shortcuts);
     connect(results, &SearchResults::dismissed, this, &QWidget::hide);
     connect(results, &SearchResults::application_activated, this, &QWidget::hide);
     connect(results, &SearchResults::workspace_activated, this, [this] {
@@ -183,24 +184,33 @@ void SearchOverlay::refresh_attachments() {
     attachments->setEnabled(!service.profile_busy() && !service.restart_required());
 }
 
-void SearchOverlay::refresh_appearance() {
-    refresh_attachments();
-    setWindowIcon(QGuiApplication::windowIcon());
-    notice->refresh_appearance();
+void SearchOverlay::refresh_shortcuts() {
     const auto shortcut =
         QKeySequence::fromString(
             service.settings.value("shortcuts/overlay", desktop_platform::default_overlay_shortcut()).toString(),
             QKeySequence::PortableText)
             .toString(QKeySequence::NativeText);
-    QStringList hints{
-        QCoreApplication::translate("Fora.Deck", "↑↓ Select"), QCoreApplication::translate("Fora.Deck", "Enter Open"),
-        QCoreApplication::translate("Fora.Deck", "F3 Preview"), QCoreApplication::translate("Fora.Deck", "Tab Actions"),
-        QCoreApplication::translate("Fora.Deck", "Esc Close")};
+    QStringList hints{QCoreApplication::translate("Fora.Deck", "↑↓ Select")};
+    if (results->reveals_selection())
+        hints.append(QCoreApplication::translate("Fora.Deck", "Enter Show in folder"));
+    else {
+        hints.append(QCoreApplication::translate("Fora.Deck", "Enter Open"));
+        hints.append(QCoreApplication::translate("Fora.Deck", "F3 Preview"));
+    }
+    hints.append(QCoreApplication::translate("Fora.Deck", "Tab Actions"));
+    hints.append(QCoreApplication::translate("Fora.Deck", "Esc Close"));
     if (!shortcut.isEmpty())
         hints.append(QCoreApplication::translate("Fora.Deck", "%1 Quick search").arg(shortcut));
     for (auto &hint : hints)
         hint.replace(' ', QChar(0x00a0));
     shortcut_hint->setText(hints.join("    "));
+}
+
+void SearchOverlay::refresh_appearance() {
+    refresh_attachments();
+    setWindowIcon(QGuiApplication::windowIcon());
+    notice->refresh_appearance();
+    refresh_shortcuts();
     input->findChild<QAction *>("overlay_search_icon")->setIcon(appearance::icon("search"));
     open_button->setIcon(appearance::icon("library"));
     const auto available = screen()->availableGeometry();
@@ -226,6 +236,8 @@ void SearchOverlay::refresh_appearance() {
     compact_action("copy_excerpt", "copy", labels ? QCoreApplication::translate("Fora.Deck", "Text") : QString{});
     compact_action("add_attachment", "add", labels ? QCoreApplication::translate("Fora.Deck", "Attach") : QString{});
     compact_action("clear_recent", nullptr, QCoreApplication::translate("Fora.Deck", "Clear"));
+    compact_action("reveal_name", "folder",
+                   labels ? QCoreApplication::translate("Fora.Deck", "Show in folder") : QString{});
     input->setFixedHeight(header_height);
     open_button->setFixedSize(appearance::scaled(service.settings, 40), appearance::scaled(service.settings, 40));
     open_button->setIconSize(QSize(appearance::scaled(service.settings, 20), appearance::scaled(service.settings, 20)));

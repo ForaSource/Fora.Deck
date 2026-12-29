@@ -13,6 +13,8 @@
 #include "file_manager_fixture.h"
 #include "FileManager.h"
 #include "FileWatch.h"
+#include "IndexStorage.h"
+#include "PathHelpers.h"
 #include "SqliteHelpers.h"
 
 namespace {
@@ -98,6 +100,208 @@ private slots:
         QVERIFY(file_index::journal_binding("/one/files", "s") != file_index::journal_binding("/one/files", "t"));
     }
 
+    void migration_preserves_saved_paths_and_reschedules_missing_metadata() {
+        sqlite3 *raw = nullptr;
+        QCOMPARE(sqlite3_open(":memory:", &raw), SQLITE_OK);
+        file_index::connection db(raw, sqlite3_close);
+        foradeck::sqlite_execute(raw, "CREATE TABLE files(path TEXT PRIMARY KEY,name TEXT,scope TEXT,seen INTEGER);"
+                                      "CREATE TABLE saved(path TEXT PRIMARY KEY);"
+                                      "CREATE TABLE scan_state(scope TEXT PRIMARY KEY,completed INTEGER);"
+                                      "INSERT INTO scan_state VALUES('scope',123);"
+                                      "INSERT INTO saved VALUES('Report.txt');"
+                                      "INSERT INTO files VALUES('Report.txt','Report.txt','scope',123)");
+        file_index::prepare_catalog(raw);
+        file_index::prepare_catalog(raw);
+        foradeck::SqliteStatement stored(
+            raw, "SELECT added,created,normalized,empty_directory,(SELECT count(*) FROM scan_state) "
+                 "FROM files JOIN saved USING(path)");
+        QVERIFY(stored.next());
+        QCOMPARE(stored.number(0), 123);
+        QCOMPARE(stored.number(1), 0);
+        QVERIFY(stored.qtext(2).isEmpty());
+        QCOMPARE(stored.number(3), -1);
+        QCOMPARE(stored.number(4), 0);
+    }
+    void moving_indexes_accounts_for_sidecars_and_never_borrows_model_space() {
+        constexpr qint64 reserve = 16 * 1024 * 1024;
+        const index_storage::footprint sizes{100, 200, 70, 900, 500, 40};
+        QVERIFY(!index_storage::fits(reserve + 369, sizes));
+        QVERIFY(index_storage::fits(reserve + 370, sizes));
+        QVERIFY(!index_storage::fits(-1, {}));
+        QVERIFY(!index_storage::fits(100, {0, -1, 0}));
+        QCOMPARE(index_storage::content_path("/drive/dedicated/file-index.sqlite"),
+                 QString("/drive/dedicated/content-index.sqlite"));
+        QVERIFY(index_storage::content_path({}).isEmpty());
+    }
+    void name_postings_commit_with_the_revision() {
+        sqlite3 *raw = nullptr;
+        QCOMPARE(sqlite3_open(":memory:", &raw), SQLITE_OK);
+        file_index::connection db(raw, sqlite3_close);
+        foradeck::sqlite_execute(
+            raw, "CREATE TABLE files(path TEXT PRIMARY KEY,name TEXT,scope TEXT,seen INTEGER,added INTEGER,"
+                 "volume_root TEXT,volume_device TEXT,size INTEGER,modified INTEGER,revision INTEGER,observed INTEGER,"
+                 "normalized TEXT,parent TEXT,created INTEGER,directory INTEGER,empty_directory INTEGER)");
+        file_index::prepare_names(raw);
+        const file_index::entry first{"/src/draft.cpp", "draft.cpp", "/", "disk", 20, 4, 5, 1};
+        auto fresh = first;
+        fresh.name = QStringLiteral("Проект.cpp");
+        fresh.revision = 7;
+        file_index::write_entries(raw, "one", {first}, 12, false);
+        file_index::write_entries(raw, "one", {fresh}, 15, true);
+        int checks = 0;
+        file_index::write_entries(raw, "one", {first}, 16, true, [&] { return ++checks > 1; });
+        QCOMPARE(checks, 2);
+        file_index::write_entries(raw, "one", {first}, 13, false);
+        {
+            foradeck::SqliteStatement hit(raw, "SELECT name,created,added,revision FROM files WHERE rowid IN "
+                                               "(SELECT rowid FROM name_parts WHERE name_parts MATCH ?)");
+            hit.bind(1, QStringLiteral("про"));
+            QVERIFY(hit.next());
+            QCOMPARE(hit.qtext(0), fresh.name);
+            QCOMPARE(hit.number(1), 1);
+            QCOMPARE(hit.number(2), 12);
+            QCOMPARE(hit.number(3), 7);
+            QVERIFY(!hit.next());
+            hit.reset();
+            hit.bind(1, "dra");
+            QVERIFY(!hit.next());
+        }
+        foradeck::sqlite_execute(
+            raw, "DELETE FROM files; INSERT INTO name_parts(name_parts,rank) VALUES('integrity-check',1)");
+        foradeck::SqliteStatement removed(raw, "SELECT rowid FROM name_parts WHERE name_parts MATCH 'cpp'");
+        QVERIFY(!removed.next());
+    }
+    void metadata_only_extensions_do_not_grant_open_access() {
+        for (const auto &type : {"cpp", "h", "zip", "7z"}) {
+            file_match item;
+            item.name = "demo." + QString::fromLatin1(type);
+            item.path = "/work/" + item.name;
+            item.extension = type;
+            QCOMPARE(FileManager::filter_matches("*." + item.extension, {item}).size(), 1);
+            QVERIFY(!FileManager::supports_file_extension(item.extension));
+        }
+    }
+    void candidate_index_is_a_superset_of_direct_matches() {
+        sqlite3 *raw = nullptr;
+        QCOMPARE(sqlite3_open(":memory:", &raw), SQLITE_OK);
+        file_index::connection db(raw, sqlite3_close);
+        foradeck::sqlite_execute(raw, "CREATE TABLE files(name TEXT, normalized TEXT, scope TEXT)");
+        file_index::prepare_names(raw);
+        const auto long_name = QString(95, 'x') + QString::fromUcs4(U"\U0001F9EA") + "tail";
+        const QStringList names{"Проект.cpp",    "project notes.txt", "Report  final.txt",
+                                "report-12.PDF", "report[4].pdf",     "данные.h",
+                                "ab\"cd.txt",    "Исходники",         long_name + ".zip"};
+        foradeck::SqliteStatement add(raw, "INSERT INTO files(name,normalized,scope) VALUES(?,?,'one')");
+        for (const auto &name : names) {
+            add.bind(1, name);
+            add.bind(2, name.normalized(QString::NormalizationForm_C).toCaseFolded().simplified());
+            add.next();
+            add.reset();
+        }
+        foradeck::sqlite_execute(
+            raw, "INSERT INTO files VALUES('old-cache.txt','','one'),('hidden.cpp','hidden.cpp','other')");
+        const auto candidates = [&](const QString &text, const QString &mask = {},
+                                    const std::optional<QString> &exact = {}) {
+            const file_index::name_lookup lookup(text, mask, exact);
+            const auto sql = QByteArray("SELECT f.name FROM files f WHERE f.scope=?1") + lookup.predicate;
+            foradeck::SqliteStatement rows(raw, sql.constData());
+            rows.bind(1, "one");
+            for (int i = 0; i < lookup.parameters.size(); ++i)
+                rows.bind(i + 2, lookup.parameters.at(i));
+            QSet<QString> result;
+            while (rows.next())
+                result.insert(rows.qtext(0));
+            return result;
+        };
+        for (const auto &text : QStringList{"про", "Проект", "ghjtrn", "gh", "o", "project notes", "исход", "aB\"cD",
+                                            "проект #work", long_name}) {
+            const auto hits = candidates(text);
+            const SearchQuery query(text);
+            bool matched = false;
+            for (const auto &name : names) {
+                if (query.rank(SearchQuery::prepare(name, {}, {"work"}), false) < 0)
+                    continue;
+                matched = true;
+                QVERIFY2(hits.contains(name), qPrintable(text));
+            }
+            QVERIFY2(matched, qPrintable(text));
+            QVERIFY(hits.contains("old-cache.txt"));
+            QVERIFY(!hits.contains("hidden.cpp"));
+        }
+        for (const auto &mask : QStringList{"ПРО*", "report-??.pdf", "Report[?].pdf", "*.H", "*notes*"}) {
+            const auto hits = candidates({}, mask);
+            const auto regex = search_query::file_pattern(mask);
+            QVERIFY(regex);
+            for (const auto &name : names)
+                if (regex->match(name).hasMatch())
+                    QVERIFY2(hits.contains(name), qPrintable(mask));
+        }
+        QVERIFY(candidates({}, {}, "Report  final.txt").contains("Report  final.txt"));
+        QVERIFY(!candidates({}, {}, "Report  final.txt").contains("project notes.txt"));
+        QVERIFY(!candidates("проект").contains("report-12.PDF"));
+        QVERIFY(!candidates({}, "report-??.pdf").contains("report[4].pdf"));
+    }
+
+    void short_extensions_keep_partial_names_and_layout_correction() {
+        const auto named = [](const QString &name) {
+            file_match row;
+            row.name = name;
+            row.path = "/project/" + name;
+            row.extension = QFileInfo(name).suffix().toLower();
+            return row;
+        };
+        for (const auto &[query, name] : QList<QPair<QString, QString>>{{"go", "goals.pdf"},
+                                                                        {"c", "cat.png"},
+                                                                        {"h", "hello.txt"},
+                                                                        {"m", "music.txt"},
+                                                                        {"py", "python.md"},
+                                                                        {"js", "json.txt"},
+                                                                        {"с", "смета.txt"},
+                                                                        {"р", "расчёт.pdf"},
+                                                                        {"плюс", "плюс.pdf"},
+                                                                        {"ghjtrn", "проект.txt"}}) {
+            const auto file = named(name);
+            QCOMPARE(FileManager::filter_matches(query, {file}).size(), 1);
+            QCOMPARE(FileManager::content_phrase(query), query);
+        }
+        const QVector<file_match> files{named("goals.pdf"), named("sample.go"), named("main.CPP"), named("main.h")};
+        for (const auto &query : QStringList{".cpp", ".сзз", "*.cpp", "main.cpp"})
+            QCOMPARE(FileManager::filter_matches(query, files).value(0).name, QString("main.CPP"));
+        QCOMPARE(FileManager::filter_matches(".go", files).size(), 1);
+        QCOMPARE(FileManager::filter_matches("go", files).size(), 2);
+        const auto initials = named("Visual Studio Code.txt");
+        const auto direct = named("vsc.txt");
+        QCOMPARE(FileManager::filter_matches("vsc", {initials, direct}).size(), 1);
+        QCOMPARE(FileManager::filter_matches("vsc", {initials}).size(), 1);
+        QCOMPARE(FileManager::filter_matches("PDF", files).size(), 1);
+        QCOMPARE(FileManager::filter_matches("зва", files).size(), 1);
+        QCOMPARE(FileManager::content_phrase("go notes today"), QString("go notes"));
+        QCOMPARE(FileManager::content_phrase(".go notes today"), QString("notes"));
+    }
+
+    void directory_previews_obey_the_same_file_only_filters() {
+        file_match folder;
+        folder.path = "/docs/notes.cpp";
+        folder.name = "notes.cpp";
+        folder.directory = true;
+        folder.modified = QDateTime::currentMSecsSinceEpoch();
+        auto file = folder;
+        file.path = "/docs/other/notes.cpp";
+        file.directory = false;
+        file.extension = "cpp";
+        const QVector<file_match> entries{folder, file};
+        QCOMPARE(FileManager::filter_matches("notes", entries).size(), 2);
+        for (const auto &query : QStringList{"", "today", ".cpp", "notes.cpp"}) {
+            const auto matches = FileManager::filter_matches(query, entries);
+            QCOMPARE(matches.size(), 1);
+            QVERIFY(!matches.first().directory);
+        }
+        file_collection rule;
+        rule.extensions.insert("cpp");
+        QCOMPARE(FileManager::filter_matches("notes", entries, rule).size(), 1);
+        rule.excluded.insert(normalized_path(file.path));
+        QVERIFY(FileManager::filter_matches("notes", entries, rule).isEmpty());
+    }
     void accepted_content_data() {
         QTest::addColumn<QString>("name");
         QTest::addColumn<QByteArray>("contents");

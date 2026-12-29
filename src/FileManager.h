@@ -23,7 +23,17 @@
 class ContentModels;
 class ContentWorker;
 class FileWatch;
+class QFileInfo;
 struct sqlite3;
+
+namespace file_index {
+// A necessary condition only. Every surviving name still goes through the full matcher.
+struct name_lookup {
+    QByteArray predicate;
+    QStringList parameters;
+    name_lookup(const QString &text, const QString &mask, const std::optional<QString> &exact);
+};
+}
 
 struct file_match {
     QString path;
@@ -54,6 +64,9 @@ struct file_match {
     QString phrase{};
     qint64 revision = 0;
     qint64 recent_ms = 0;
+    qint64 created = 0;
+    bool directory = false;
+    std::optional<bool> empty_directory{};
     bool by_content() const { return image_score > 0 || !excerpt.isEmpty(); }
 };
 Q_DECLARE_METATYPE(QVector<file_match>)
@@ -110,7 +123,14 @@ class FileManager : public QObject {
     static thread_local scan_provider scan_sources;
     scan_provider source_provider = scan_sources;
     std::function<void(const QString &)> inspect_index_path;
+    QString profile_directory;
     QString database_path;
+    bool moving = false;
+    QThreadPool migration_pool;
+    bool storage_offline = false;
+    bool offline_reported = false;
+    void initialize_index();
+    void change_location(const QString &folder, bool rebuild);
     QStringList custom_roots;
     QStringList excluded_paths;
     QStringList hidden_recent;
@@ -215,7 +235,12 @@ public:
     QString content_status() const;
     void pause_content(bool paused);
     void clear_content_index();
-    bool is_enabled() const { return mode != file_search_mode::off; }
+    bool is_enabled() const { return mode != file_search_mode::off && !moving && !storage_offline; }
+    bool moving_indexes() const { return moving; }
+    QString index_database() const { return database_path; }
+    void move_indexes(const QString &folder);
+    void reconnect_indexes();
+    void rebuild_indexes();
     static file_search_mode mode_from_setting(const QString &value);
     void rescan();
     void shutdown();
@@ -239,6 +264,7 @@ public:
                          std::function<void(QHash<QString, qint64>)> completed);
     auto directory_date_reader() const
         -> std::function<QHash<QString, qint64>(const QStringList &, const std::function<bool()> &)>;
+    auto directory_name_reader() const -> std::function<QStringList(const QFileInfo &)>;
     static bool excludes_path(const QString &path, const QStringList &exclusions);
     void saved_files(QObject *receiver, std::function<void(QVector<file_match>)> completed,
                      const QHash<QString, usage_record> &usage = {});
@@ -260,7 +286,7 @@ public:
     void update_metadata(const QString &path, const QStringList &tags, bool favorite);
     QStringList tag_names() const;
     void rename_tag(const QString &old_name, const QString &new_name);
-    bool is_saving() const { return pending_saves > 0; }
+    bool is_saving() const { return moving || pending_saves > 0; }
     QString status() const { return state; }
     QString diagnostics_text() const;
     const QVector<file_index_source> &sources() const { return source_states; }

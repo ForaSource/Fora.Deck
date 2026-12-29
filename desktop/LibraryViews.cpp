@@ -472,7 +472,7 @@ public:
                 painter->drawRoundedRect(bounds, radius, radius);
             }
             const int icon_size = scaled_size(option, 42);
-            auto icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
+            auto icon = search_results::decoration(index, selected, text_color);
             if (icon.isNull())
                 icon = appearance::icon("app");
             icon.paint(painter, QRect(body.topLeft(), QSize(icon_size, icon_size)));
@@ -573,7 +573,7 @@ public:
             }
             const int size = qMin(scaled_size(option, 32), rect.height() - padding);
             const QRect icon_rect(text_rect.left(), rect.center().y() - size / 2, size, size);
-            auto icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
+            auto icon = search_results::decoration(index, selected, text_color);
             if (icon.isNull())
                 icon = appearance::icon("app", option.palette.color(QPalette::PlaceholderText));
             icon.paint(painter, icon_rect);
@@ -596,8 +596,9 @@ public:
         } else {
             if (parent()->property("file_workspace").toBool()) {
                 const bool available = index.data(LibraryModel::available_role).toBool();
-                painter->setPen(available ? option.palette.color(QPalette::Active, QPalette::PlaceholderText)
-                                          : option.palette.color(QPalette::Disabled, QPalette::PlaceholderText));
+                painter->setPen(selected    ? text_color
+                                : available ? secondary_color
+                                            : option.palette.color(QPalette::Disabled, QPalette::PlaceholderText));
                 painter->drawText(
                     text_rect, Qt::AlignVCenter,
                     option.fontMetrics.elidedText(index.data().toString(), Qt::ElideMiddle, text_rect.width()));
@@ -1633,8 +1634,8 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
         hint->setVisible(width > unit * 41);
         const auto *panel = widget->window()->findChild<QWidget *>("details");
         const bool inspector = panel && panel->isVisible();
-        details->setVisible(!inspector);
-        open->setVisible(!inspector);
+        details->setVisible(!inspector && !view->reveals_selection());
+        open->setVisible(!inspector || view->reveals_selection());
         const bool narrow = width < unit * 31;
         save_search->setText(narrow ? QString{} : QCoreApplication::translate("Fora.Deck", "Save search"));
         save_search->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Save search"));
@@ -1652,8 +1653,23 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
                 : QCoreApplication::translate("Fora.Deck", "Save this search as a smart folder");
         save_search->setToolTip(tip);
         save_search->setAccessibleDescription(tip);
-        open->setEnabled(enabled && view->currentIndex().flags().testFlag(Qt::ItemIsEnabled));
-        actions->setEnabled(open->isEnabled());
+        const auto reveal = view->reveals_selection();
+        hint->setText(
+            reveal ? QCoreApplication::translate("Fora.Deck",
+                                                 "↑↓  Select     Enter  Show in folder     Shift+F10  Actions")
+                   : QCoreApplication::translate("Fora.Deck", "↑↓  Select     Enter  Open     Shift+F10  Actions"));
+        open->setText(reveal ? QCoreApplication::translate("Fora.Deck", "Show in folder")
+                             : QCoreApplication::translate("Fora.Deck", "Open"));
+        const QString icon = reveal ? "folder" : "file";
+        if (open->property("appearance_icon").toString() != icon) {
+            open->setProperty("appearance_icon", icon);
+            open->setIcon(appearance::icon(icon));
+        }
+        open->setEnabled(enabled && view->currentIndex().flags().testFlag(Qt::ItemIsEnabled) &&
+                         (!reveal || view->currentIndex().data(LibraryModel::available_role).toBool()));
+        actions->setEnabled(open->isEnabled() &&
+                            (view->reveals_selection() || !view->selected_file_entry().path.isEmpty()));
+        fit_controls();
     };
     QObject::connect(service, &DesktopService::profile_state_changed, widget, update_enabled);
     QObject::connect(view, &SearchResults::sample_changed, widget, update_enabled);

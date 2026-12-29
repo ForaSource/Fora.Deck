@@ -17,10 +17,12 @@ The file index is a separate, rebuildable `file-index.sqlite` cache. Saved file 
 the index is not a copy of the documents themselves.
 
 [Smart search](usage.md#smart-search) stores its model under `smart-search/` and its index in
-`content-index.sqlite` next to the settings file. Each indexed photo or sampled video frame uses
+`content-index.sqlite` next to the name index. Both start in the profile. You can
+[move the two indexes together](file-search.md#move-the-search-indexes) in **Settings → Local data**.
+The location record is local to this profile and is excluded from profile backups. Each indexed photo or sampled video frame uses
 3 KiB of vector data plus database overhead. The database also contains readable document text,
 optional screenshot text, speech transcripts, timing data and in-progress video checkpoints.
-Copying an entire portable folder also copies this data. Clear the content index and remove the model in
+Copying an entire portable folder also copies any indexes still stored there. Clear the content index and remove the model in
 **Settings → Smart search** before sharing a portable copy. Review the search scope after moving a profile.
 Saving Basic or Full file search binds the content permission to the current computer and profile
 location. If you copy a portable data directory to another location, filename indexing can keep running.

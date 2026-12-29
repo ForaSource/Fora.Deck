@@ -112,6 +112,43 @@ public:
     static void initMain() { qputenv("QT_QPA_PLATFORM", "offscreen"); }
 
 private slots:
+    void name_only_results_never_become_open_or_attachment_actions() {
+        file_match match;
+        match.name = "report.zip";
+        match.path = "/project/report.zip";
+        match.extension = "zip";
+        for (const bool compact : {true, false}) {
+            const auto result = search_results::file_entry(match, compact);
+            QCOMPARE(result.type, search_entry::kind::indexed_name);
+            QCOMPARE(result.title, match.name);
+            QVERIFY(result.is_file_result());
+            QVERIFY(result.reveal_only());
+            QVERIFY(!result.is_file());
+            QVERIFY(!result.match_detail.isEmpty());
+            auto saved = match;
+            saved.saved = true;
+            saved.extension = "pdf";
+            saved.excerpt = "stale";
+            saved.moment_ms = 25;
+            const auto restricted = search_results::file_entry(saved, compact);
+            QVERIFY(restricted.reveal_only());
+            QVERIFY(restricted.excerpt.isEmpty());
+            QVERIFY(restricted.moments.isEmpty());
+            saved.extension.clear();
+            QVERIFY(!search_results::file_entry(saved, compact).is_file());
+            auto folder = match;
+            folder.directory = true;
+            const auto directory = search_results::file_entry(folder, compact);
+            QCOMPARE(directory.type, search_entry::kind::directory);
+            QVERIFY(directory.reveal_only() && directory.is_file_result() && !directory.is_file());
+            QVERIFY(directory.extension.isEmpty());
+            search_entry direct{search_entry::kind::directory, "source", "/project/source"};
+            QVERIFY(direct.is_file_result() && !direct.reveal_only());
+            search_entry application{search_entry::kind::application, "Editor", "/app/editor"};
+            QVERIFY(!application.is_file_result() && !application.reveal_only());
+        }
+    }
+
     void initTestCase() {
         QCOMPARE(QGuiApplication::platformName(), QString("offscreen"));
         qApp->setStyle("Fusion");

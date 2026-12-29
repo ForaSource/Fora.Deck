@@ -34,6 +34,34 @@ The service works with file metadata. It grants no additional folder access and 
 not enable content search. You can still change folder permissions and pause content
 analysis independently. Linux uses the regular scanner and folder watches.
 
+## Locate source files and archives
+
+Type part of a name, `*.cpp`, `*.h` or `*.zip` in either search box. Use a dot to filter
+by a source or archive extension. For example, `go` can find `goals.pdf` and `.go` selects Go
+source files. Existing shortcuts such as `PDF` still work.
+
+Select a source file, folder or archive in the index and press **Enter** to show it in
+the system file manager. **Tab** from the search field opens actions for the name,
+including **Copy path**, favorites and tags. These results do not grant permission to
+read the contents, run a script, extract an archive or attach it. Empty searches
+continue to list files only. When browsing a direct path, folders still navigate
+within the search field. Extra name-only formats appear within connected locations.
+
+## Move the search indexes
+
+Open **Settings → Local data → Search indexes** and choose **Move indexes**.
+Select a writable folder on a local drive. Keep both drives connected and allow
+room for a second copy. Search pauses while Fora.Deck copies and checks both
+databases. The location changes only after verification. If the drive is missing,
+reconnect it and select **Retry**. If the drive is no longer available, choose
+**Rebuild in profile** to start a new cache locally. The disconnected drive stays
+untouched. Each profile has its own search folder.
+
+The limit in **Smart search** applies to content. SQLite can reuse space inside
+the database without shrinking the file. The name index, model files and drive
+history are listed separately. Moving indexes leaves the original files, models,
+history and profile in place. A profile backup does not include these caches.
+
 ## Open recent files
 
 Open [quick search](usage.md#quick-search-and-keyboard-shortcuts) with the input empty.

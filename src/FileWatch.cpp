@@ -28,7 +28,8 @@ entry snapshot(const QFileInfo &info, const QStringList &volume) {
             volume[1],
             info.size(),
             info.lastModified().toMSecsSinceEpoch(),
-            FileManager::file_revision(path)};
+            FileManager::file_revision(path),
+            info.birthTime().toMSecsSinceEpoch()};
 }
 
 bool absent(const QString &path) {
@@ -282,15 +283,18 @@ void FileWatch::scan(bool full) {
         if ((full || !recursive_updates.isEmpty()) && !folders.isEmpty())
             exclusive.emplace(folders, [this] { return cancelled(); });
         dirty.clear();
-        // Empty directories and folders with only unfinished downloads have no
-        // catalog rows. A move still needs to release their old watches.
+        // A move must release the old watches even if the subtree has no catalog rows.
         QHash<QString, QSet<QString>> watched_children;
         if (!folders.isEmpty())
             for (const auto &path : directories)
                 watched_children[path.left(path.lastIndexOf('/') + 1)].insert(path);
         std::deque<QString> queue(folders.cbegin(), folders.cend());
-        SqliteStatement rows(database.get(), "SELECT path,name,size,modified,revision FROM files WHERE scope=? "
-                                             "AND path>=? AND path<? AND volume_root=? AND volume_device=?");
+        // A write at a drive root must not fetch every descendant. Directory rows
+        // identify moved subtrees independently of the OS watch budget.
+        SqliteStatement rows(database.get(),
+                             "SELECT path,name,size,modified,revision,created,directory FROM files WHERE scope=? "
+                             "AND parent=? AND volume_root=? AND volume_device=?");
+        QHash<QString, QString> spelling;
         while (!queue.empty() && !cancelled()) {
             auto directory = std::move(queue.front());
             queue.pop_front();
@@ -321,33 +325,28 @@ void FileWatch::scan(bool full) {
             if (watched.contains(directory) || roots.contains(directory))
                 directory_ids.insert(directory, id);
             const auto prefix = directory.endsWith('/') ? directory : directory + '/';
-            const auto end = prefix.chopped(1) + '0';
             rows.bind(1, scope);
-            rows.bind(2, prefix);
-            rows.bind(3, end);
-            rows.bind(4, volume[0]);
-            rows.bind(5, volume[1]);
+            rows.bind(2, directory);
+            rows.bind(3, volume[0]);
+            rows.bind(4, volume[1]);
             QHash<QString, entry> known;
             auto children = watched_children.take(prefix);
             while (rows.next()) {
                 if (cancelled())
                     return;
                 const auto path = rows.qtext(0);
-                const auto separator = path.indexOf('/', prefix.size());
-                if (separator >= 0) {
-                    // A directory can be replaced by a file. Once the old descendants are
-                    // unavailable they must not repeatedly retire the new file's watch.
-                    if (rows.number(2) >= 0)
-                        children.insert(path.left(separator));
+                if (rows.number(6)) {
+                    children.insert(path);
                     continue;
                 }
-                known.insert(
-                    path, {path, rows.qtext(1), volume[0], volume[1], rows.number(2), rows.number(3), rows.number(4)});
+                known.insert(path, {path, rows.qtext(1), volume[0], volume[1], rows.number(2), rows.number(3),
+                                    rows.number(4), rows.number(5)});
             }
             rows.reset();
             std::error_code error;
             std::filesystem::directory_iterator entries(filesystem_path(directory), error);
             const std::filesystem::directory_iterator last;
+            const bool empty = entries == last;
             QStringList add;
             QStringList changed;
             for (; !error && entries != last && !cancelled(); entries.increment(error)) {
@@ -368,6 +367,7 @@ void FileWatch::scan(bool full) {
                             recursive_updates.insert(path);
                             shallow_updates.remove(path);
                         }
+                        spelling.insert(path, file.fileName());
                         queue.push_back(path);
                     }
                     continue;
@@ -395,6 +395,32 @@ void FileWatch::scan(bool full) {
             if (error || approved_volume(directory) != volume) {
                 incomplete_directory(directory);
                 continue;
+            }
+            const QFileInfo folder(directory);
+            if (!roots.contains(directory) && !folder.isHidden() && !folder.fileName().startsWith('.')) {
+                const auto modified = folder.lastModified().toMSecsSinceEpoch();
+                SqliteStatement state(
+                    database.get(),
+                    "SELECT modified,empty_directory,name FROM files WHERE scope=? AND path=? AND directory=1");
+                state.bind(1, scope);
+                state.bind(2, directory);
+                const bool exists = state.next();
+                auto name = spelling.take(directory);
+                if (name.isEmpty() && exists)
+                    name = state.qtext(2);
+                if (name.isEmpty())
+                    name = QFileInfo(folder.canonicalFilePath()).fileName();
+                const bool changed_folder = !name.isEmpty() && (!exists || state.number(0) != modified ||
+                                                                state.number(1) != empty || state.qtext(2) != name);
+                state.reset();
+                if (changed_folder) {
+                    file_index::write_entries(database.get(), scope,
+                                              {{directory, name, volume[0], volume[1], -1, modified, 0,
+                                                folder.birthTime().toMSecsSinceEpoch(), true, empty ? 1 : 0}},
+                                              QDateTime::currentMSecsSinceEpoch(), true,
+                                              [this] { return cancelled(); });
+                    refresh_results = true;
+                }
             }
             for (const auto &child : std::as_const(children)) {
                 if (!absent(child))
@@ -497,7 +523,9 @@ void FileWatch::confirm_writes() {
             observe(current, candidate.indexed);
             continue;
         }
-        const auto status = file_index::probe_file(info);
+        const auto status = FileManager::supports_file_extension(info.suffix()) ? file_index::probe_file(info)
+                            : file_index::eligible_file(info)                   ? file_index::availability::accepted
+                                                                                : file_index::availability::rejected;
         if (status != file_index::availability::accepted) {
             // An exclusive writer can release a lock without emitting another event.
             if (status == file_index::availability::busy && candidate.retries < 5)
@@ -531,7 +559,8 @@ void FileWatch::confirm_writes() {
             foradeck::sqlite_execute(database.get(), cancelled() ? "ROLLBACK" : "COMMIT");
         }
         if (!ready.isEmpty() && !cancelled())
-            file_index::write_entries(database.get(), scope, ready, QDateTime::currentMSecsSinceEpoch(), true);
+            file_index::write_entries(database.get(), scope, ready, QDateTime::currentMSecsSinceEpoch(), true,
+                                      [this] { return cancelled(); });
         if (!cancelled() && (invalidated || !changed.isEmpty()))
             emit updated(expected, changed);
     } catch (const std::exception &error) {

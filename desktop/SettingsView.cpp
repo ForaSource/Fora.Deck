@@ -11,6 +11,8 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QFutureWatcher>
+#include <QGridLayout>
 #include <QHeaderView>
 #include <QKeySequenceEdit>
 #include <QLineEdit>
@@ -27,6 +29,7 @@
 #include <QStylePainter>
 #include <QSysInfo>
 #include <QTabBar>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QTextEdit>
 #include <QTreeWidget>
 #include <QUrl>
@@ -40,6 +43,7 @@
 #include "DesktopService.h"
 #include "file_search_setup.h"
 #include "GithubTokenStore.h"
+#include "IndexStorage.h"
 #include "localization.h"
 #include "PlatformIntegration.h"
 #include "PluginManager.h"
@@ -545,6 +549,113 @@ QWidget *storage_page(const ui_context &context, QWidget *) {
         layout->addWidget(value);
         return value;
     };
+    auto *files = service->files;
+    auto *location = add_path(QCoreApplication::translate("Fora.Deck", "Search indexes"), {});
+    auto *numbers = new QWidget;
+    auto *grid = new QGridLayout(numbers);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(14);
+    grid->setVerticalSpacing(4);
+    for (int i = 0; i < 3; ++i)
+        grid->setColumnStretch(i, 1);
+    const QStringList metrics{QCoreApplication::translate("Fora.Deck", "File names"),
+                              QCoreApplication::translate("Fora.Deck", "Content"),
+                              QCoreApplication::translate("Fora.Deck", "Temporary files"),
+                              QCoreApplication::translate("Fora.Deck", "Models"),
+                              QCoreApplication::translate("Fora.Deck", "Drive history"),
+                              QCoreApplication::translate("Fora.Deck", "Total on disk")};
+    QList<QLabel *> values;
+    for (int i = 0; i < metrics.size(); ++i) {
+        auto *amount = label(QString::fromUtf8("—"), "subheading");
+        amount->setAccessibleName(metrics[i]);
+        values.append(amount);
+        grid->addWidget(label(metrics[i], "caption"), i / 3 * 2, i % 3);
+        grid->addWidget(amount, i / 3 * 2 + 1, i % 3);
+    }
+    layout->addWidget(numbers);
+    auto *summary = label({}, "caption");
+    summary->setObjectName("search_storage_size");
+    layout->addWidget(summary);
+    auto *move = button(QCoreApplication::translate("Fora.Deck", "Move indexes…"), nullptr, "folder");
+    move->setObjectName("move_search_indexes");
+    auto *retry = button(QCoreApplication::translate("Fora.Deck", "Retry"));
+    auto *rebuild = button(QCoreApplication::translate("Fora.Deck", "Rebuild in profile"), nullptr, "refresh");
+    rebuild->setObjectName("rebuild_search_indexes");
+    settings_actions(layout, {move, retry, rebuild});
+    const auto refresh = [=] {
+        const auto database = files->index_database();
+        const auto online = index_storage::available(database);
+        auto folder = QFileInfo(database).dir();
+        const auto full_path = database.isEmpty() ? QString{} : QDir::toNativeSeparators(folder.absolutePath());
+        if (folder.dirName().startsWith(".foradeck-index-"))
+            folder = QFileInfo(folder.absolutePath()).dir();
+        location->setPlainText(database.isEmpty() ? QString{} : QDir::toNativeSeparators(folder.absolutePath()));
+        location->setToolTip(full_path.toHtmlEscaped());
+        const auto editable = !service->profile_busy() && !service->restart_required();
+        numbers->setVisible(online && !files->moving_indexes());
+        retry->setVisible(!online);
+        retry->setEnabled(editable);
+        rebuild->setVisible(!online);
+        rebuild->setEnabled(editable);
+        move->setVisible(online);
+        move->setEnabled(!service->profile_busy() && !service->restart_required());
+        if (!online || files->moving_indexes()) {
+            summary->setText(
+                files->moving_indexes()
+                    ? QCoreApplication::translate("FileManager", "Moving search indexes…")
+                    : QCoreApplication::translate(
+                          "Fora.Deck", "Reconnect the drive and choose Retry, or rebuild the indexes here."));
+            return;
+        }
+        auto *measure = new QFutureWatcher<index_storage::footprint>(widget);
+        QObject::connect(measure, &QFutureWatcherBase::finished, widget, [=] {
+            auto sizes = measure->result();
+            measure->deleteLater();
+            if (files->moving_indexes() || files->index_database() != database)
+                return;
+            const QLocale locale(
+                Localization::language(service->settings.value("interface/language", "system").toString()));
+            const auto format = [&](qint64 bytes) {
+                if (bytes < 1024)
+                    return QCoreApplication::translate("Fora.Deck", "%1 B").arg(locale.toString(bytes));
+                return locale.formattedDataSize(bytes, 1, QLocale::DataSizeTraditionalFormat);
+            };
+            const auto total = sizes.names + sizes.content + sizes.temporary + sizes.models + sizes.history;
+            int index = 0;
+            for (const auto size : {sizes.names, sizes.content, sizes.temporary, sizes.models, sizes.history, total})
+                values[index++]->setText(format(size));
+            const auto limit =
+                qBound(1, service->settings.value("content/quota", 4).toInt(), 256) * 1024LL * 1024 * 1024;
+            auto explanation =
+                QCoreApplication::translate("Fora.Deck", "The %1 limit in Smart search applies only to content.")
+                    .arg(format(limit));
+            if (sizes.reusable)
+                explanation += ' ' + QCoreApplication::translate("Fora.Deck", "The index can reuse %1 without growing.")
+                                         .arg(format(sizes.reusable));
+            summary->setText(explanation);
+        });
+        measure->setFuture(QtConcurrent::run(index_storage::measure,
+                                             QFileInfo(service->settings.fileName()).absolutePath(), database));
+    };
+    QObject::connect(move, &QPushButton::clicked, widget, [=] {
+        const auto target = QFileDialog::getExistingDirectory(
+            widget, QCoreApplication::translate("Fora.Deck", "Choose where to store search indexes"));
+        if (!target.isEmpty() && !service->profile_busy() && !service->restart_required())
+            files->move_indexes(target);
+    });
+    QObject::connect(retry, &QPushButton::clicked, files, &FileManager::reconnect_indexes);
+    QObject::connect(rebuild, &QPushButton::clicked, widget, [=] {
+        if (!service->profile_busy() && !service->restart_required() &&
+            confirm(widget, QCoreApplication::translate("Fora.Deck", "Rebuild search indexes?"),
+                    QCoreApplication::translate(
+                        "Fora.Deck", "Search will use a new cache on this computer. Saved files, tags and favorites "
+                                     "stay in your library. The disconnected drive will not be changed."),
+                    QCoreApplication::translate("Fora.Deck", "Rebuild in profile")))
+            files->rebuild_indexes();
+    });
+    QObject::connect(files, &FileManager::busy_changed, widget, refresh);
+    QObject::connect(files, &FileManager::configuration_changed, widget, refresh);
+    refresh();
     add_path(QCoreApplication::translate("Fora.Deck", "Settings file"), context.settings->fileName());
     auto *database = add_path(QCoreApplication::translate("Fora.Deck", "Catalog database"), {});
     const auto update_path = [=] { database->setPlainText(QDir::toNativeSeparators(service->library_path())); };

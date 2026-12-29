@@ -116,7 +116,7 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
             scenario_timer.start(0);
     });
     connect(files, &FileManager::configuration_changed, this, [this] {
-        if (!files->is_enabled())
+        if (!files->is_enabled() && !files->moving_indexes())
             set_searching_files(false);
     });
     connect(files, &FileManager::saved_paths_changed, this, [this](const QStringList &paths) {
@@ -912,6 +912,8 @@ QString DesktopService::saved_filter_query() const {
 }
 
 void DesktopService::set_searching_files(const bool selected) {
+    if (files->moving_indexes())
+        return;
     const bool enabled = selected && files->is_enabled();
     if (files_selected == enabled)
         return;
