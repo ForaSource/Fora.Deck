@@ -11698,4 +11698,229 @@ References · %2   %3</source>
         <translation>Поисковые индексы заняты или недоступны. Повторите попытку.</translation>
     </message>
 </context>
+<context>
+    <name>IndexActivity</name>
+    <message>
+        <source>Image</source>
+        <translation>Изображение</translation>
+    </message>
+    <message>
+        <source>Video frames</source>
+        <translation>Кадры видео</translation>
+    </message>
+    <message>
+        <source>Speech</source>
+        <translation>Речь</translation>
+    </message>
+    <message>
+        <source>Text in images</source>
+        <translation>Текст на изображениях</translation>
+    </message>
+    <message>
+        <source>Document</source>
+        <translation>Документ</translation>
+    </message>
+    <message>
+        <source>Saving</source>
+        <translation>Файл сохраняется</translation>
+    </message>
+    <message>
+        <source>Check folder access</source>
+        <translation>Проверьте доступ к папке</translation>
+    </message>
+    <message>
+        <source>Decoder unavailable</source>
+        <translation>Нет декодера</translation>
+    </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>Выберите модель</translation>
+    </message>
+    <message>
+        <source>Storage limit reached</source>
+        <translation>Достигнут лимит места</translation>
+    </message>
+    <message>
+        <source>File changed</source>
+        <translation>Файл изменился</translation>
+    </message>
+    <message>
+        <source>Could not read the file</source>
+        <translation>Не удалось прочитать файл</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>Приостановлено</translation>
+    </message>
+    <message>
+        <source>Ready</source>
+        <translation>Готово</translation>
+    </message>
+    <message>
+        <source>Processing</source>
+        <translation>Обработка</translation>
+    </message>
+    <message>
+        <source>Queued</source>
+        <translation>В очереди</translation>
+    </message>
+    <message>
+        <source>Partly searchable</source>
+        <translation>Часть уже доступна в поиске</translation>
+    </message>
+    <message>
+        <source>Failed</source>
+        <translation>Ошибка</translation>
+    </message>
+    <message>
+        <source>Skipped</source>
+        <translation>Пропущено</translation>
+    </message>
+    <message>
+        <source>Waiting</source>
+        <translation>Ожидание</translation>
+    </message>
+    <message>
+        <source>Not yet</source>
+        <translation>Ещё не было</translation>
+    </message>
+    <message>
+        <source>Next</source>
+        <translation>Далее</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Назад</translation>
+    </message>
+    <message>
+        <source>Process next</source>
+        <translation>Обработать следующим</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Повторить</translation>
+    </message>
+    <message>
+        <source>Check folder</source>
+        <translation>Проверить папку</translation>
+    </message>
+    <message>
+        <source>Waiting for writes to finish: %1</source>
+        <translation>Ожидают окончания записи: %1</translation>
+    </message>
+    <message>
+        <source>Files appear here when their folders are checked.</source>
+        <translation>Здесь появятся файлы из проверенных папок.</translation>
+    </message>
+    <message>
+        <source>Waiting for the file to finish saving</source>
+        <translation>Ждём окончания записи файла</translation>
+    </message>
+    <message>
+        <source>Check FFmpeg and FFprobe.</source>
+        <translation>Проверьте наличие FFmpeg и FFprobe.</translation>
+    </message>
+    <message>
+        <source>Connect a folder in File search settings.</source>
+        <translation>Подключите папку в настройках поиска файлов.</translation>
+    </message>
+    <message>
+        <source>Last attempt: %1
+Last complete check: %2</source>
+        <translation>Последняя попытка: %1
+Последняя полная проверка: %2</translation>
+    </message>
+    <message>
+        <source>Drive unavailable</source>
+        <translation>Диск недоступен</translation>
+    </message>
+    <message>
+        <source>Incomplete</source>
+        <translation>Проверена частично</translation>
+    </message>
+    <message>
+        <source>Search indexes on disk: %1</source>
+        <translation>Индексы на диске: %1</translation>
+    </message>
+    <message>
+        <source>Resume analysis</source>
+        <translation>Продолжить анализ</translation>
+    </message>
+    <message>
+        <source>Pause analysis</source>
+        <translation>Приостановить анализ</translation>
+    </message>
+    <message>
+        <source>Ready %1 · Reused %2 · Skipped %3 · Remaining %4</source>
+        <translation>Готово %1 (из кэша %2) · Пропущено %3 · Осталось %4</translation>
+    </message>
+    <message>
+        <source>Downloading model · %1 of %2</source>
+        <translation>Загрузка модели · %1 из %2</translation>
+    </message>
+    <message>
+        <source>No model download in progress</source>
+        <translation>Активных загрузок моделей нет</translation>
+    </message>
+    <message>
+        <source>App discovery is idle</source>
+        <translation>Поиск программ не выполняется</translation>
+    </message>
+    <message>
+        <source>Indexing activity</source>
+        <translation>Ход индексации</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>Файл</translation>
+    </message>
+    <message>
+        <source>Status</source>
+        <translation>Состояние</translation>
+    </message>
+    <message>
+        <source>File path</source>
+        <translation>Путь к файлу</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>Очередь</translation>
+    </message>
+    <message>
+        <source>Folder</source>
+        <translation>Папка</translation>
+    </message>
+    <message>
+        <source>Last complete check</source>
+        <translation>Полная проверка</translation>
+    </message>
+    <message>
+        <source>Folders</source>
+        <translation>Папки</translation>
+    </message>
+    <message>
+        <source>Some folders are checked periodically because the live watch limit was reached.</source>
+        <translation>Достигнут лимит наблюдения. Часть папок проверяется периодически.</translation>
+    </message>
+    <message>
+        <source>Analysis complete</source>
+        <translation>Анализ завершён</translation>
+    </message>
+    <message>
+        <source>Stage</source>
+        <translation>Этап</translation>
+    </message>
+    <message>
+        <source>Some files need attention</source>
+        <translation>Часть файлов не обработана</translation>
+    </message>
+    <message>
+        <source>Open search settings</source>
+        <translation>Открыть настройки поиска</translation>
+    </message>
+    <message>
+        <source>Queued for the next available slot.</source>
+        <translation>Файл получит приоритет при следующем запуске обработки.</translation>
+    </message>
+</context>
 </TS>

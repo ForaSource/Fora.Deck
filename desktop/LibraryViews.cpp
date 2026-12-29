@@ -51,6 +51,7 @@
 #include "ContentWorker.h"
 #include "DesktopService.h"
 #include "editors.h"
+#include "index_activity.h"
 #include "installation_manager.h"
 #include "LibraryViews.h"
 #include "localization.h"
@@ -1624,8 +1625,13 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
     footer->addWidget(details);
     QObject::connect(actions, &QPushButton::clicked, view, &SearchResults::show_actions);
     root->addLayout(footer);
+    auto *progress_panel = new QWidget;
+    auto *progress_row = new QHBoxLayout(progress_panel);
+    progress_row->setContentsMargins(0, 0, 0, 0);
     auto *status = label(service->files->status(), "caption");
-    root->addWidget(status);
+    progress_row->addWidget(status, 1);
+    progress_row->addWidget(index_activity::action(*service, widget));
+    root->addWidget(progress_panel);
     QObject::connect(service->files, &FileManager::status_changed, status,
                      [=] { status->setText(service->files->status()); });
     const auto fit_controls = [=] {
@@ -1677,9 +1683,11 @@ QWidget *file_workspace(const ui_context &context, QWidget *const parent) {
     QObject::connect(view, &SearchResults::height_changed, widget, update_enabled);
     update_view();
     update_enabled();
-    apply_plugin_region(
-        service, "file_workspace", widget,
-        {{"toolbar", header}, {"results", stack}, {"footer", footer}, {"status", root->itemAt(root->indexOf(status))}});
+    apply_plugin_region(service, "file_workspace", widget,
+                        {{"toolbar", header},
+                         {"results", stack},
+                         {"footer", footer},
+                         {"status", root->itemAt(root->indexOf(progress_panel))}});
     return area;
 }
 
@@ -1783,6 +1791,10 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     refresh_pending();
     for (const auto &id : {"library_health", "refresh_availability", "discover", "undo_removal"})
         library_menu->addAction(context.actions.value(id));
+    auto *activity = library_menu->addAction(appearance::icon("running"),
+                                             QCoreApplication::translate("IndexActivity", "Indexing activity"));
+    activity->setObjectName("library_index_activity");
+    QObject::connect(activity, &QAction::triggered, widget, [=] { index_activity::open(*service, widget); });
     auto *report = library_menu->addAction(QCoreApplication::translate("Fora.Deck", "Scan report"));
     QObject::connect(library_menu, &QMenu::aboutToShow, widget,
                      [=] { report->setEnabled(!service->discovery_report().isEmpty()); });

@@ -1052,6 +1052,8 @@ bool content_scope::allows(const QString &path) const {
 content_scope FileManager::analysis_scope() const {
     content_scope area{database_path, scope, {}, excluded_paths};
     area.features = content.features;
+    if (content_paused() || background_paused())
+        area.fresh = fresh_paths;
     if (!is_enabled() || !content.enabled)
         return area;
     if (!content.follow_files) {

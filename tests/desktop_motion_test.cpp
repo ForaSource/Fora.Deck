@@ -75,8 +75,10 @@
 #include "BrowserImportProtocol.h"
 #include "content_search_fixture.h"
 #include "ContentModels.h"
+#include "ContentQueue.h"
 #include "desktop_fixture.h"
 #include "DesktopService.h"
+#include "index_activity.h"
 #include "MainWindow.h"
 #include "NotificationBanner.h"
 #include "PathHelpers.h"
@@ -194,6 +196,21 @@ signals:
     void link_opened(const QUrl &url);
 
 private slots:
+    void indexing_distinguishes_saving_waiting_and_partial_results() {
+        namespace queue = content_queue;
+        queue::job item;
+        const auto queued = index_activity::describe(item, false);
+        const auto paused = index_activity::describe(item, true);
+        QVERIFY(!queued.isEmpty() && queued != paused);
+        item.status = queue::state::partial;
+        const auto partial = index_activity::describe(item, false);
+        QVERIFY(!partial.isEmpty() && partial != queued);
+        item.cause = queue::reason::writer;
+        const auto saving = index_activity::describe(item, true);
+        QVERIFY(!saving.isEmpty() && saving != paused && saving != partial);
+        item.cause = queue::reason::quota;
+        QVERIFY(index_activity::describe(item, true) != saving);
+    }
     void initTestCase() {
         QCOMPARE(QGuiApplication::platformName(), QString("offscreen"));
         qApp->setStyle("Fusion");

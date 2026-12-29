@@ -243,6 +243,7 @@ add_library(foradeck_desktop STATIC
         desktop/search_preview.h desktop/search_preview.cpp
         desktop/SearchOverlay.h desktop/SearchOverlay.cpp
         desktop/DesktopService.h desktop/DesktopService.cpp
+        desktop/index_activity.cpp desktop/index_activity.h
         desktop/file_search_setup.cpp desktop/file_search_setup.h desktop/collection_editor.cpp
         desktop/overview.h desktop/overview.cpp
         desktop/organizer_view.h desktop/organizer_view.cpp

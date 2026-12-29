@@ -830,7 +830,17 @@ content_progress content_index::detail::refresh_with_speech(
     if (!schedule_ranges(area.changed_only ? QStringList(area.fresh.values()) : area.roots, area.changed_only,
                          area.retry))
         return status;
-    if (area.changed_only) {
+    if (!area.changed_only) {
+        // Retired failures still belong in the visible totals even when this pass
+        // does not run their decoders. Count a multi-task file just once.
+        SqliteStatement failed(db.get(), "SELECT count(DISTINCT path) FROM jobs j WHERE scope=? AND attempts>=3 "
+                                         "AND NOT EXISTS(SELECT 1 FROM dispatch d WHERE d.path=j.path)");
+        failed.bind(1, area.key);
+        if (failed.next()) {
+            status.skipped = failed.number(0);
+            status.total += status.skipped;
+        }
+    } else {
         // Summarize the unchanged part from the durable queue, without opening
         // every old recording or asking its decoder to confirm the same version.
         SqliteStatement summary(db.get(), "SELECT COUNT(*),coalesce(SUM(ready),0) FROM "

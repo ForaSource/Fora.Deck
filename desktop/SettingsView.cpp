@@ -43,6 +43,7 @@
 #include "DesktopService.h"
 #include "file_search_setup.h"
 #include "GithubTokenStore.h"
+#include "index_activity.h"
 #include "IndexStorage.h"
 #include "localization.h"
 #include "PlatformIntegration.h"
@@ -817,7 +818,7 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
     QObject::connect(service->files, &FileManager::status_changed, diagnostics,
                      [=] { diagnostics->setPlainText(service->files->diagnostics_text()); });
     auto *scan = button(QCoreApplication::translate("Fora.Deck", "Refresh file index"), nullptr, "refresh");
-    static_cast<QVBoxLayout *>(widget->layout())->addWidget(scan, 0, Qt::AlignLeft);
+    settings_actions(static_cast<QVBoxLayout *>(widget->layout()), {scan, index_activity::action(*service, widget)});
     QObject::connect(scan, &QPushButton::clicked, service->files, &FileManager::rescan);
     auto *scan_hint =
         label(QCoreApplication::translate(
@@ -1015,7 +1016,7 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
     pause->setObjectName("smart_search_pause");
     auto *clear = button(QCoreApplication::translate("Fora.Deck", "Clear content index"));
     clear->setObjectName("smart_search_clear");
-    settings_actions(layout, {pause, clear});
+    settings_actions(layout, {pause, index_activity::action(*service, widget), clear});
     layout->addStretch();
     const auto refresh = [=] {
         const auto installing = model->downloading();

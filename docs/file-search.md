@@ -62,6 +62,20 @@ the database without shrinking the file. The name index, model files and drive
 history are listed separately. Moving indexes leaves the original files, models,
 history and profile in place. A profile backup does not include these caches.
 
+## Follow indexing activity
+
+Choose **Library actions** (…) → **Indexing activity**, or use the button below the
+file results. The same panel is available from **Overview**, **File search** and **Smart search**.
+**Queue** separates files still being written from items waiting for analysis.
+Select a file to see its path and processing stage. **Process next** gives it
+priority without interrupting the current file. **Retry** resubmits a failed
+item. Pausing analysis leaves name searches and folder monitoring available.
+Closing this window keeps the queue running.
+
+**Folders** shows the last attempt and last complete check for the selected
+location. Use **Check folder** to refresh that location only. If a volume
+is missing, reconnect it before checking again.
+
 ## Open recent files
 
 Open [quick search](usage.md#quick-search-and-keyboard-shortcuts) with the input empty.

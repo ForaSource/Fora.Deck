@@ -8,6 +8,7 @@
 
 #include "Archive.h"
 #include "DesktopService.h"
+#include "index_activity.h"
 #include "overview.h"
 #include "PluginPresentation.h"
 #include "search_preview.h"
@@ -388,7 +389,20 @@ public:
         auto *preview = button(tr("Preview"), "quiet", "image");
         auto *add = button(tr("Add to attachments"), "quiet", "copy");
         add->setObjectName("overview_attach");
-        settings_actions(top, {preview, add});
+        auto *activity = index_activity::action(service, this);
+        settings_actions(top, {preview, add, activity});
+        auto *search_status = label({}, "caption");
+        search_status->setObjectName("overview_index_status");
+        const auto update_activity = [this, search_status] {
+            auto *index = service.files;
+            search_status->setVisible(index->is_enabled());
+            search_status->setText(index->indexing_names() || !index->content_available() ? index->status()
+                                                                                          : index->content_status());
+        };
+        connect(service.files, &FileManager::status_changed, this, update_activity);
+        connect(service.files, &FileManager::content_status_changed, this, update_activity);
+        update_activity();
+        top->addWidget(search_status);
         const auto current = [this] { return matches.value(files->currentRow()); };
         connect(files, &QListWidget::currentRowChanged, this, [preview, add, current] {
             const auto item = current();

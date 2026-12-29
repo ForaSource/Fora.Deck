@@ -52,7 +52,10 @@ void initialize(sqlite3 *db) {
             "engine TEXT NOT NULL,queued INTEGER NOT NULL,priority INTEGER NOT NULL,state INTEGER NOT NULL,"
             "reason INTEGER NOT NULL DEFAULT 0,done INTEGER NOT NULL DEFAULT 0,total INTEGER NOT NULL DEFAULT -1,"
             "attempts INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(path,kind)) WITHOUT ROWID;"
-            "CREATE INDEX IF NOT EXISTS jobs_by_state ON jobs(state,priority DESC,queued)");
+            "CREATE INDEX IF NOT EXISTS jobs_exhausted ON jobs(scope,path) WHERE attempts>=3;"
+            "CREATE INDEX IF NOT EXISTS jobs_by_activity ON jobs(scope,"
+            "CASE state WHEN 1 THEN 0 WHEN 2 THEN 1 WHEN 6 THEN 2 WHEN 0 THEN 3 WHEN 3 THEN 5 ELSE 4 END,"
+            "priority DESC,queued DESC,path)");
 }
 void start(sqlite3 *db, const QString &scope) {
     initialize(db);
