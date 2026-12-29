@@ -27,6 +27,31 @@ class ContentSearchTest : public QObject {
     Q_OBJECT
     FileManagerFixture fixture_sources;
 private slots:
+    void background_limits_do_not_leak_into_foreground_queries() {
+        using namespace processing_budget;
+        auto budget = std::make_shared<Runtime>();
+        allocation current;
+        current.parallelism = 2;
+        current.batch_percent = 40;
+        budget->apply(current);
+        {
+            Scope heavy(budget);
+            ChildProcess child(77);
+            QCOMPARE(threads(4), 2);
+            QCOMPARE(io_batch(100), 40);
+            {
+                ChildProcess same(77);
+                QCOMPARE(budget->children().size(), 1);
+            }
+            QVERIFY(budget->children().contains(77));
+            budget->prioritize_search();
+            QVERIFY(!ready([] { return true; }));
+        }
+        QCOMPARE(threads(4), 4);
+        QCOMPARE(io_batch(100), 100);
+        QVERIFY(budget->children().isEmpty());
+    }
+
     void arrivals_and_manual_priority_are_coalesced_independently() {
         content_queue::Requests requests;
         for (int i = 0; i < 10; ++i) {
@@ -257,6 +282,10 @@ private slots:
         QCOMPARE(lookup("originalcontent").size(), 1);
         QVERIFY(lookup("pendingcontent").isEmpty());
         files.set_background_pause(true, false);
+        files.set_processing_limits({processing_budget::profile::performance});
+        files.accelerate(true);
+        QVERIFY(!files.accelerating());
+        QVERIFY(files.content_paused());
         files.pause_content(false);
         QVERIFY(!files.indexing_contents());
         files.set_background_pause(false, true);
@@ -266,6 +295,11 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(lookup("pendingcontent").size(), 1, 10000);
         QTRY_VERIFY_WITH_TIMEOUT(!files.indexing_contents(), 10000);
         QCOMPARE(files.analysis_progress().ready, 2);
+        // Persisted counts span the whole queue, even on a one-row page.
+        content_queue::counts totals;
+        QCOMPARE(content_queue::read(files.analysis_scope(), 1, 1, &totals).size(), 1);
+        QCOMPARE(totals.ready, 2);
+        QCOMPARE(totals.pending, 0);
         QVERIFY(!files.analysis_scope().allows(hidden));
         QVERIFY(lookup("excludedcontent").isEmpty());
         files.configure(file_search_mode::selected, {root}, {excluded, fresh}, {true, {root}});

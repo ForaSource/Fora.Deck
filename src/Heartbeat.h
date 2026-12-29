@@ -2,6 +2,7 @@
 #define FORADECK_HEARTBEAT_H
 
 #include <deque>
+#include <optional>
 
 #include "CatalogTypes.h"
 
@@ -41,6 +42,9 @@ public:
         quint64 birth_cutoff = 0;
     };
     static system_sample sample_system(bool memory, bool cpu);
+    // Machine totals plus explicitly tracked indexing workers. No process enumeration or package energy reads.
+    static system_sample sample_indexing(const QSet<quint32> &pids, bool memory, bool cpu);
+    static std::optional<quint64> process_io_bytes(const process_sample &expected);
     static bool can_control(quint32 pid, quint64 start_time, const QString &executable);
     static bool terminate_one(quint32 pid, quint64 start_time, const QString &executable);
 };

@@ -18,6 +18,7 @@
 
 #include "CatalogTypes.h"
 #include "ContentIndex.h"
+#include "ProcessingBudget.h"
 #include "SearchQuery.h"
 
 namespace content_queue {
@@ -85,6 +86,7 @@ struct content_settings {
     bool follow_files = false;
     content_features features{};
     bool manual = false;
+    bool operator==(const content_settings &) const = default;
 };
 
 struct content_scope {
@@ -159,6 +161,15 @@ class FileManager : public QObject {
     QThreadPool content_pool;
     QThreadPool text_pool;
     std::shared_ptr<ContentWorker> language;
+    QTimer session_idle;
+    void release_sessions();
+    std::shared_ptr<processing_budget::Runtime> budget = std::make_shared<processing_budget::Runtime>();
+    processing_budget::Governor governor;
+    processing_budget::reading load;
+    processing_budget::preferences limits;
+    bool game_detected = false;
+    bool boosted = false;
+    void update_budget(bool was_paused, bool new_sample = false);
     std::atomic<quint64> content_generation{0};
     content_progress progress;
     QString analysis_error;
@@ -242,8 +253,17 @@ public:
     void set_recent_filter(const QStringList &hidden_folders, qint64 cleared_at_ms);
     static qint64 file_revision(const QString &path);
     bool content_paused() const { return content.paused || manual_pending; }
-    bool background_paused() const { return waiting_for_idle || game_running; }
-    void set_background_pause(bool game, bool waiting);
+    bool background_paused() const { return waiting_for_idle || game_running || governor.current().suspended; }
+    void set_background_pause(bool game, bool waiting, bool other_game = false);
+    void set_processing_limits(const processing_budget::preferences &value);
+    void sample_processing(processing_budget::reading sample);
+    const auto &processing_load() const { return load; }
+    const auto &processing_allocation() const { return governor.current(); }
+    const auto &processing_options() const { return limits; }
+    QSet<quint32> processing_children() const { return budget->children(); }
+    bool needs_sample() const;
+    bool accelerating() const { return boosted; }
+    void accelerate(bool enabled);
     content_progress analysis_progress() const { return progress; }
     QString content_status() const;
     void pause_content(bool paused);
@@ -315,6 +335,7 @@ public:
                         qint64 size, qint64 modified, qint64 revision = 0) const;
     static QStringList volume_roots();
 signals:
+    void processing_changed();
     void content_status_changed();
     void content_index_changed();
     void content_pause_changed(bool paused);

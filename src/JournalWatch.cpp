@@ -4,6 +4,7 @@
 #include "ArchiveStorage.h"
 #include "FileWatch.h"
 #include "PathHelpers.h"
+#include "ProcessingBudget.h"
 #include "SqliteHelpers.h"
 #include "VolumeIndex.h"
 
@@ -130,6 +131,7 @@ void FileWatch::commit_journals() {
 void FileWatch::poll_journals() {
     if (cancelled() || !watcher || journals.isEmpty())
         return;
+    const processing_budget::Scope workload(budget, processing_budget::activity::names);
     QElapsedTimer elapsed;
     elapsed.start();
     QStringList lost;

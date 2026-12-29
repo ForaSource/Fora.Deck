@@ -124,7 +124,7 @@ QComboBox *choices(QWidget *const page, QSettings &settings, const QString &key,
     return control;
 }
 
-class OverlayRowsSlider final : public QSlider {
+class SettingsSlider final : public QSlider {
     WidgetMotion squeeze{this, 120};
 
 protected:
@@ -149,8 +149,9 @@ protected:
     }
 
 public:
-    OverlayRowsSlider() : QSlider(Qt::Horizontal) {
-        setRange(3, 10);
+    SettingsSlider(int low, int high) : QSlider(Qt::Horizontal) {
+        setProperty("settings_slider", true);
+        setRange(low, high);
         setSingleStep(1);
         setPageStep(1);
         connect(&squeeze, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
@@ -262,7 +263,7 @@ QWidget *appearance_page(const ui_context &context, QWidget *) {
 #endif
     checkbox(widget, settings, "appearance/animations",
              QCoreApplication::translate("Fora.Deck", "Enable interface animations"), true);
-    auto *slider = new OverlayRowsSlider;
+    auto *slider = new SettingsSlider(3, 10);
     slider->setObjectName("overlay_rows");
     slider->setProperty("setting_key", "search/overlay_rows");
     slider->setValue(qBound(slider->minimum(), settings.value("search/overlay_rows", 5).toInt(), slider->maximum()));
@@ -848,6 +849,98 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
     return widget;
 }
 
+void target_control(QVBoxLayout *layout, const QString &name, QSpinBox *value) {
+    auto *row = new QWidget;
+    auto *fields = new QHBoxLayout(row);
+    fields->setContentsMargins(0, 0, 0, 0);
+    fields->setSpacing(12);
+    auto *slider = new SettingsSlider(value->minimum(), value->maximum());
+    slider->setAccessibleName(name);
+    slider->setValue(value->value());
+    slider->setPageStep(qMax(1, (slider->maximum() - slider->minimum()) / 20));
+    value->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    value->setAlignment(Qt::AlignCenter);
+    value->setAccessibleName(name);
+    value->setFixedWidth(value->fontMetrics().horizontalAdvance("1024 MiB/s") + 32);
+    fields->addWidget(slider, 1);
+    fields->addWidget(value);
+    row->setFocusProxy(slider);
+    QObject::connect(slider, &QSlider::valueChanged, value, &QSpinBox::setValue);
+    QObject::connect(value, &QSpinBox::valueChanged, slider, &QSlider::setValue);
+    setting_field(layout, name, row);
+}
+
+void processing_settings(QWidget *page, DesktopService &service) {
+    auto *layout = static_cast<QVBoxLayout *>(page->layout());
+    auto *files = service.files;
+    settings_section(layout, QCoreApplication::translate("Processing", "Background load"));
+    auto *mode = choices(page, service.settings, "content/load/profile",
+                         QCoreApplication::translate("Processing", "Speed profile"),
+                         {{QCoreApplication::translate("Processing", "Automatic"), "automatic"},
+                          {QCoreApplication::translate("Processing", "Economy"), "economy"},
+                          {QCoreApplication::translate("Processing", "Balanced"), "balanced"},
+                          {QCoreApplication::translate("Processing", "Performance"), "performance"},
+                          {QCoreApplication::translate("Processing", "Custom"), "custom"}},
+                         "automatic");
+    mode->setObjectName("processing_profile");
+    auto *hint = label({}, "caption");
+    layout->addWidget(hint);
+    auto *custom = new QWidget;
+    auto *limits = new QVBoxLayout(custom);
+    limits->setContentsMargins(0, 0, 0, 0);
+    const auto add = [&](const QString &field, const QString &name, int value, int lo, int hi) {
+        auto *box = new QSpinBox;
+        box->setProperty("setting_key", "content/load/" + field);
+        box->setObjectName("limit_" + field);
+        box->setRange(lo, hi);
+        box->setValue(value);
+        box->setSuffix(field == "disk_mib" ? QCoreApplication::translate("Processing", " MiB/s")
+                                           : QStringLiteral(" %"));
+        target_control(limits, name, box);
+    };
+    const auto saved = processing_budget::read_preferences(service.settings).custom;
+    add("cpu", QCoreApplication::translate("Processing", "Processor"), saved.cpu, 1, 100);
+    add("ram", QCoreApplication::translate("Processing", "Memory"), saved.ram, 5, 90);
+    add("disk_mib", QCoreApplication::translate("Processing", "Disk"), saved.disk_mib, 1, 1024);
+    add("gpu", QCoreApplication::translate("Processing", "Graphics processor"), saved.gpu, 0, 100);
+    add("vram", QCoreApplication::translate("Processing", "Video memory"), saved.vram, 0, 90);
+    limits->addWidget(
+        label(QCoreApplication::translate("Processing", "Targets apply between tasks. Analysis currently uses the CPU. "
+                                                        "Graphics limits are saved for compatible engines."),
+              "caption"));
+    layout->addWidget(custom);
+    const auto explain = [=] {
+        const auto key = mode->currentData().toString();
+        custom->setVisible(key == "custom");
+        hint->setText(
+            key == "custom"
+                ? QCoreApplication::translate("Processing", "Set a share of total capacity for each resource.")
+            : key == "economy"
+                ? QCoreApplication::translate("Processing", "Keep CPU use near 5% or less, even when idle.")
+            : key == "balanced"
+                ? QCoreApplication::translate("Processing", "Use up to 20% of the CPU when there is room.")
+            : key == "performance"
+                ? QCoreApplication::translate("Processing", "Finish sooner when power and system load allow.")
+                : QCoreApplication::translate(
+                      "Processing", "Slow down during games or on battery and speed up when the computer is free."));
+    };
+    QObject::connect(mode, &QComboBox::currentIndexChanged, page, explain);
+    explain();
+    auto *effective = label({});
+    auto *usage = label({}, "caption");
+    layout->addWidget(effective);
+    layout->addWidget(usage);
+    const auto update = [=] {
+        effective->setText(index_activity::allocation(*files));
+        effective->setVisible(!effective->text().isEmpty());
+        usage->setText(index_activity::consumption(*files));
+        usage->setVisible(!usage->text().isEmpty());
+    };
+    QObject::connect(files, &FileManager::processing_changed, page, update);
+    QObject::connect(files, &FileManager::content_status_changed, page, update);
+    update();
+}
+
 QWidget *smart_search_settings(const ui_context &context, QWidget *) {
     auto *service = static_cast<DesktopService *>(context.service);
     auto *files = service->files;
@@ -1006,7 +1099,7 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
     quota->setProperty("setting_key", "content/quota");
     quota->setRange(1, 256);
     quota->setValue(context.settings->value("content/quota", 4).toInt());
-    setting_field(layout, QCoreApplication::translate("Fora.Deck", "Index limit (GiB)"), quota);
+    target_control(layout, QCoreApplication::translate("Fora.Deck", "Index limit (GiB)"), quota);
     auto *storage = label({}, "caption");
     layout->addWidget(storage);
     auto *status = label({}, "caption");
@@ -1017,6 +1110,7 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
     auto *clear = button(QCoreApplication::translate("Fora.Deck", "Clear content index"));
     clear->setObjectName("smart_search_clear");
     settings_actions(layout, {pause, index_activity::action(*service, widget), clear});
+    processing_settings(widget, *service);
     layout->addStretch();
     const auto refresh = [=] {
         const auto installing = model->downloading();
@@ -1468,6 +1562,15 @@ public:
     int content_width = 0;
 
 protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        // Scrolling past a setting must not change its value or expand file access.
+        if (event->type() == QEvent::Wheel) {
+            event->ignore();
+            return true;
+        }
+        return QWidget::eventFilter(watched, event);
+    }
+
     void resizeEvent(QResizeEvent *event) override {
         QWidget::resizeEvent(event);
         const bool compact = width() < expanded_width + content_width;
@@ -1547,6 +1650,10 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         const auto &id = sections.at(index).second;
         page->setWidget(context.registry->create(id, context, pages));
         if (search_page(id)) {
+            for (auto *control : page->widget()->findChildren<QWidget *>())
+                if (qobject_cast<QComboBox *>(control) || qobject_cast<QSpinBox *>(control) ||
+                    qobject_cast<QSlider *>(control))
+                    control->installEventFilter(body_widget);
             if (search_permissions->isEmpty())
                 *search_permissions = file_search_setup::permissions(service->settings);
             // Settings pages are created on demand, in either order. Reflect the pending selection.

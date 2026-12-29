@@ -97,9 +97,10 @@ QByteArray file_index::journal_binding(const QString &database, const QString &s
                                     QCryptographicHash::Sha256);
 }
 
-FileWatch::FileWatch(std::shared_ptr<std::atomic<quint64>> current)
-    : generation(std::move(current)), debounce(new QTimer(this)), reconcile(new QTimer(this)),
-      root_check(new QTimer(this)), settle(new QTimer(this)), journal_poll(new QTimer(this)) {
+FileWatch::FileWatch(std::shared_ptr<std::atomic<quint64>> current, std::shared_ptr<processing_budget::Runtime> budget)
+    : generation(std::move(current)), budget(std::move(budget)), debounce(new QTimer(this)),
+      reconcile(new QTimer(this)), root_check(new QTimer(this)), settle(new QTimer(this)),
+      journal_poll(new QTimer(this)) {
     for (auto *timer : {debounce, reconcile, root_check, settle, journal_poll})
         timer->setSingleShot(true);
     connect(debounce, &QTimer::timeout, this, [this] { scan(false); });

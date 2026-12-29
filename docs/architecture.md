@@ -113,6 +113,15 @@ FTS index as documents and can be removed without recomputing image vectors.
 loads the CPU runtime on demand. The desktop requests visual results explicitly. Other callers of
 `FileManager::search` retain name-only behavior by default.
 
+[ProcessingBudget](../src/ProcessingBudget.h) regulates CPU workers, packet sizes and breaks
+between committed work units. Permission, pause, quota and source checks stay with the index owner.
+The three-second activity timer requests [aggregate readings](../src/ProcessingSensors.cpp) on
+the existing system monitor pool. A fresh sample can supply totals and the application's own
+process counters. Otherwise the worker requests only those counters and the active child PIDs.
+The controller keeps no process names or activity history. A changed PID set, a gap in observations
+or an unavailable sensor suppresses acceleration until reliable readings return. The interactive
+search queue stays outside the background budget.
+
 [File watching](file-search.md#how-updates-work) supplements scheduled scans for selected folders.
 Changes are checked against the active scope and volume before publication. A file revision travels
 with the result so [previews](../desktop/search_preview.cpp), copying and drag operations can recheck

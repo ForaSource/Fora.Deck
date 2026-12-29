@@ -23,6 +23,7 @@
 
 #include "ContentOcr.h"
 #include "ContentWorker.h"
+#include "ProcessingBudget.h"
 
 namespace {
 struct recognizer {
@@ -134,7 +135,12 @@ QString windows_text(const QImage &image, const std::function<bool()> &cancelled
     bool ran = false;
     QElapsedTimer timer;
     timer.start();
+    qint64 paused_ms = 0;
     for (const auto *tag : {L"en-US", L"ru-RU"}) {
+        const auto before = timer.elapsed();
+        if (!processing_budget::ready(cancelled))
+            return {};
+        paused_ms += timer.elapsed() - before;
         ComPtr<IInspectable> language;
         ComPtr<ocr_engine> reader;
         if (FAILED(languages->create(HStringReference(tag).Get(), &language)) ||
@@ -146,7 +152,7 @@ QString windows_text(const QImage &image, const std::function<bool()> &cancelled
             return {};
         AsyncStatus status{};
         while (SUCCEEDED(info->get_Status(&status)) && status == AsyncStatus::Started) {
-            if (cancelled() || timer.elapsed() > 20000) {
+            if (cancelled() || timer.elapsed() - paused_ms > 20000) {
                 info->Cancel();
                 return {};
             }
@@ -281,7 +287,7 @@ QString content_ocr::engine() {
 }
 
 QString content_ocr::extract(const QString &path, const std::function<bool()> &cancelled) {
-    if (!available() || cancelled())
+    if (!available() || !processing_budget::ready(cancelled))
         return {};
     const auto &selected = backend();
     const auto image = pixels(path, cancelled);
@@ -296,11 +302,13 @@ QString content_ocr::extract(const QString &path, const std::function<bool()> &c
     data.reserve(data.size() + image.width() * image.height());
     for (int y = 0; y < image.height(); ++y)
         data.append(reinterpret_cast<const char *>(image.constScanLine(y)), image.width());
+    if (!processing_budget::ready(cancelled))
+        return {};
     QProcess process;
     const auto directory = QFileInfo(selected.program).absolutePath();
     QProcessEnvironment environment;
     environment.insert("PATH", QDir::toNativeSeparators(directory));
-    environment.insert("OMP_THREAD_LIMIT", "2");
+    environment.insert("OMP_THREAD_LIMIT", QString::number(processing_budget::threads(2)));
     process.setProcessEnvironment(environment);
     process.setWorkingDirectory(directory);
     process.setStandardErrorFile(QProcess::nullDevice());
@@ -313,7 +321,10 @@ QString content_ocr::extract(const QString &path, const std::function<bool()> &c
             process.waitForFinished(2000);
         }
     });
-    if (!process.waitForStarted(3000) || process.write(data) != data.size())
+    if (!process.waitForStarted(3000))
+        return {};
+    const processing_budget::ChildProcess child(process.processId());
+    if (process.write(data) != data.size())
         return {};
     process.closeWriteChannel();
     do {

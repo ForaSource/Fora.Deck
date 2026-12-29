@@ -31,6 +31,7 @@
 #include "ProfileSchema.h"
 #include "ProfileSettings.h"
 #include "service_settings.h"
+#include "system_monitor.h"
 #include "workspace_automation.h"
 
 namespace {
@@ -140,11 +141,11 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
     });
     auto *activity = new QTimer(this);
     activity->setInterval(3000);
-    const auto refresh_activity = [this, activity] {
+    const bool native_sampling = environment.process_sampler == &Heartbeat::sample_processes;
+    const auto refresh_activity = [this, activity, native_sampling] {
         const auto games = settings.value("content/games").toStringList();
-        const bool idle_only = settings.value("content/policy").toString() == "idle";
-        const bool monitor = files->content_available() && (idle_only || !games.isEmpty());
-        if (monitor && !activity->isActive())
+        const bool monitor = files->is_enabled();
+        if (monitor && native_sampling && !activity->isActive())
             activity->start();
         else if (!monitor)
             activity->stop();
@@ -157,13 +158,33 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
         set_discovery_game_active(running || std::ranges::any_of(snapshot.applications, [](const auto &app) {
                                       return app.running && Application::target_kind(app) == "steam";
                                   }));
+        bool waiting = false;
 #ifdef Q_OS_WIN
-        files->set_background_pause(monitor && running, monitor && idle_only && !desktop_platform::idle_for_indexing());
-#else
-        files->set_background_pause(monitor && running, false);
+        waiting = monitor && native_sampling && settings.value("content/policy").toString() == "idle" &&
+                  !desktop_platform::idle_for_indexing();
 #endif
+        files->set_background_pause(monitor && running, waiting, game_active);
     };
     connect(activity, &QTimer::timeout, this, refresh_activity);
+    // Permission changes take effect immediately. Only timer ticks count as new load measurements.
+    connect(activity, &QTimer::timeout, this, [this] {
+        if (sampling_index_load || !files->needs_sample() || restart_required())
+            return;
+        sampling_index_load = true;
+        const auto deliver = [this](processing_budget::reading sample) {
+            sampling_index_load = false;
+            if (restart_required() || !files->is_enabled())
+                return;
+#ifdef Q_OS_WIN
+            sample.idle = desktop_platform::idle_for_indexing();
+#else
+            // Outside Windows we can detect spare capacity but cannot infer keyboard inactivity.
+            sample.idle = sample.cpu >= 0 && sample.own_cpu >= 0 && sample.cpu - sample.own_cpu < 5;
+#endif
+            files->sample_processing(std::move(sample));
+        };
+        SystemMonitor::for_service(*this).sample_processing(files->processing_children(), deliver);
+    });
     connect(files, &FileManager::configuration_changed, this, refresh_activity);
     connect(this, &DesktopService::processes_sampled, this, refresh_activity);
     QTimer::singleShot(0, this, &DesktopService::apply_file_settings);
@@ -804,6 +825,7 @@ bool DesktopService::limit_content_folders() const {
 }
 
 void DesktopService::apply_file_settings() {
+    files->set_processing_limits(processing_budget::read_preferences(settings));
     const bool limited = limit_content_folders();
     content_features features;
     features.photos = settings.value("content/photos", true).toBool();

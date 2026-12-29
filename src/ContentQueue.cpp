@@ -4,6 +4,7 @@
 
 #include "ContentQueue.h"
 #include "FileManager.h"
+#include "FileWatch.h"
 #include "IndexStorage.h"
 #include "SqliteHelpers.h"
 
@@ -152,7 +153,7 @@ void finish(sqlite3 *db, const QString &path, bool text, bool visual, bool reuse
         update.reset();
     }
 }
-QVector<job> read(const content_scope &area, int offset, int limit) {
+QVector<job> read(const content_scope &area, int offset, int limit, counts *summary) {
     QVector<job> result;
     if (area.roots.isEmpty() || !index_storage::available(area.database))
         return result;
@@ -163,13 +164,55 @@ QVector<job> read(const content_scope &area, int offset, int limit) {
     if (status != SQLITE_OK)
         return {};
     try {
-        SqliteStatement rows(
-            raw, "SELECT path,kind,state,reason,revision,done,total,priority FROM jobs WHERE scope=? "
-                 "ORDER BY CASE state WHEN 1 THEN 0 WHEN 2 THEN 1 WHEN 6 THEN 2 WHEN 0 THEN 3 WHEN 3 THEN 5 ELSE 4 END,"
-                 "priority DESC,queued DESC,path LIMIT ? OFFSET ?");
+        SqliteStatement attach(raw, "ATTACH DATABASE ? AS catalog");
+        attach.bind(1, area.database);
+        attach.next();
+        const auto &features = area.features;
+        const auto mask = (features.documents ? 1 : 0) | (features.photos ? 2 : 0) | (features.ocr ? 4 : 0) |
+                          (features.video ? 8 : 0) | (features.speech_model.isEmpty() ? 0 : 16);
+        const QByteArray current = " FROM jobs WHERE scope=?1 AND ((1<<kind)&?2)<>0 AND EXISTS("
+                                   "SELECT 1 FROM catalog.files f WHERE f.path=jobs.path AND f.scope=jobs.scope AND "
+                                   "f.volume_device=jobs.device AND f.revision=jobs.revision AND f.size=jobs.bytes AND "
+                                   "f.modified=jobs.modified)";
+        // A paused profile has no live progress after restart. Count files across all pages, without
+        // probing the disk per job. Only the displayed page needs to resolve and verify current paths.
+        if (summary) {
+            const auto group =
+                "SELECT path,device,max(CASE WHEN state IN (5,6) THEN 0 WHEN state=3 THEN 1 ELSE 2 END)" + current +
+                " GROUP BY path";
+            SqliteStatement totals(raw, group.constData());
+            totals.bind(1, area.key);
+            totals.bind(2, mask);
+            counts result;
+            while (totals.next()) {
+                const auto path = totals.qtext(0);
+                if (area.fresh.contains(path) || file_index::excluded_path(area.exclusions, path))
+                    continue;
+                const auto device = totals.qtext(1);
+                const auto parent = QFileInfo(path).absolutePath();
+                if (device.isEmpty() || !std::ranges::any_of(area.roots, [&](const auto &root) {
+                        return area.volumes.value(root).toString() == device &&
+                               file_index::depth_permits(root, parent, area.depths.value(root, -1));
+                    }))
+                    continue;
+                if (totals.number(2) == 2)
+                    ++result.pending;
+                else if (totals.number(2) == 1)
+                    ++result.ready;
+                else
+                    ++result.skipped;
+            }
+            *summary = result;
+        }
+        const auto page =
+            "SELECT path,kind,state,reason,revision,done,total,priority" + current +
+            " ORDER BY CASE state WHEN 1 THEN 0 WHEN 2 THEN 1 WHEN 6 THEN 2 WHEN 0 THEN 3 WHEN 3 THEN 5 ELSE 4 END,"
+            "priority DESC,queued DESC,path LIMIT ?3 OFFSET ?4";
+        SqliteStatement rows(raw, page.constData());
         rows.bind(1, area.key);
-        rows.bind(2, std::clamp(limit, 1, 200));
-        rows.bind(3, std::max(offset, 0));
+        rows.bind(2, mask);
+        rows.bind(3, std::clamp(limit, 1, 200));
+        rows.bind(4, std::max(offset, 0));
         while (rows.next()) {
             const auto path = rows.qtext(0);
             if (!area.allows(path) || FileManager::file_revision(path) != rows.number(4))

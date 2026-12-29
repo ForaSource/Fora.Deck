@@ -173,6 +173,100 @@ class SystemMonitorTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void indexing_uses_an_isolated_sample_without_touching_process_history() {
+        fixture test;
+        DesktopService service(nullptr, test.directory.path(), test.path, {}, fixture::isolated_environment());
+        monitor_environment environment;
+        environment.sample_system = [](bool, bool) { return Heartbeat::system_sample{}; };
+        environment.sample_processing = [](const QSet<quint32> &pids, bool, bool) {
+            processing_budget::reading sample;
+            sample.cpu = pids.contains(42) ? 76 : 80;
+            return sample;
+        };
+        SystemMonitor monitor(service, std::make_unique<FixtureWindows>(), std::move(environment));
+        double result = -1;
+        monitor.sample_processing({42}, [&](const auto &sample) { result = sample.cpu; });
+        QTRY_COMPARE(result, 76.);
+        QCOMPARE(monitor.summary().value("available").toBool(), false);
+    }
+
+    void indexing_reacts_immediately_but_recovers_only_after_stable_samples() {
+        using namespace processing_budget;
+        Governor policy;
+        reading sample;
+        sample.cpu = 10;
+        sample.own_cpu = 8;
+        sample.io_pressure = 2;
+        sample.gpu = 4;
+        sample.total_ram = 16LL << 30;
+        sample.free_ram = 6LL << 30;
+        sample.total_vram = sample.free_vram = 4LL << 30;
+        sample.processors = 8;
+        sample.idle = true;
+        sample.supply = power::mains;
+        const auto step = [&](bool game = false, bool boost = false, bool measured = true) {
+            policy.update({}, sample, game, boost, true, measured);
+            return policy.current();
+        };
+        auto value = step();
+        QCOMPARE(value.target.cpu, 70);
+        QCOMPARE(value.target.gpu, 80);
+        value = step(true, true);
+        QCOMPARE(value.target.cpu, 1);
+        QCOMPARE(value.target.gpu, 0);
+        for (int n = 0; n < 4; ++n)
+            QCOMPARE(step(false, false, false).target.cpu, 1);
+        QCOMPARE(step().target.cpu, 1);
+        QCOMPARE(step().target.cpu, 1);
+        QCOMPARE(step().target.cpu, 3);
+        sample.own_cpu = 0;
+        for (auto cpu : {71, 69, 71, 69, 71}) {
+            sample.cpu = cpu;
+            QVERIFY(step().target.cpu <= 3);
+        }
+        sample.supply = power::battery;
+        sample.cpu = 2;
+        value = step(false, true);
+        QVERIFY(value.target.cpu <= 3);
+        QCOMPARE(value.target.gpu, 0);
+        sample.supply = power::mains;
+        for (int n = 0; n < 21; ++n)
+            value = step();
+        QCOMPARE(value.target.cpu, 70);
+        // Spikes in our own CPU use throttle the worker without treating it as another game.
+        sample.cpu = 98;
+        sample.own_cpu = 90;
+        value = step();
+        QVERIFY(!value.suspended);
+        QVERIFY(value.duty < 100);
+        sample.own_cpu = 0;
+        QVERIFY(step().suspended);
+        for (auto cpu : {86, 84, 86, 84, 86, 65, 65}) {
+            sample.cpu = cpu;
+            QVERIFY(step().suspended);
+        }
+        QVERIFY(!step().suspended);
+        sample.free_ram = 100;
+        value = step();
+        QVERIFY(value.suspended);
+        QVERIFY(value.release_sessions);
+        sample.free_ram = 4LL << 30;
+        sample.gpu = -1;
+        for (int n = 0; n < 21; ++n)
+            value = step();
+        QCOMPARE(value.target.gpu, 0);
+        QVERIFY(value.target.cpu <= 10);
+        sample.gpu = 1;
+        sample.cpu = 4;
+        preferences custom{profile::custom, {6, 9, 20, 15, 5}};
+        policy.update(custom, sample, false, true, true, true);
+        QVERIFY(policy.current().target.cpu <= 6);
+        QVERIFY(policy.current().target.gpu <= 9);
+        QVERIFY(policy.current().target.disk_mib <= 5);
+        policy.update(custom, sample, false, true, false, true);
+        QCOMPARE(policy.current().target.gpu, 0);
+    }
+
 #ifdef Q_OS_WIN
     void protected_processes_are_not_controllable() {
         const foradeck::windows_process_identity ordinary{44, 12, 16, 1, 1, true, false};

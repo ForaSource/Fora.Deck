@@ -2298,6 +2298,14 @@
         <source>Moving search indexes…</source>
         <translation>Переносим поисковые индексы…</translation>
     </message>
+    <message>
+        <source>Waiting for more free memory.</source>
+        <translation>Ждём, пока освободится память.</translation>
+    </message>
+    <message>
+        <source>Waiting for system load to fall.</source>
+        <translation>Ждём снижения нагрузки на компьютер.</translation>
+    </message>
 </context>
 <context>
     <name>Fora.Deck</name>
@@ -11921,6 +11929,145 @@ Last complete check: %2</source>
     <message>
         <source>Queued for the next available slot.</source>
         <translation>Файл получит приоритет при следующем запуске обработки.</translation>
+    </message>
+</context>
+<context>
+    <name>Processing</name>
+    <message>
+        <source>Game running</source>
+        <translation>Запущена игра</translation>
+    </message>
+    <message>
+        <source>On battery</source>
+        <translation>Работа от батареи</translation>
+    </message>
+    <message>
+        <source>High system load</source>
+        <translation>Высокая нагрузка</translation>
+    </message>
+    <message>
+        <source>Low memory</source>
+        <translation>Мало памяти</translation>
+    </message>
+    <message>
+        <source>Gradual recovery</source>
+        <translation>Плавное ускорение</translation>
+    </message>
+    <message>
+        <source>Faster this time</source>
+        <translation>Ускоренный анализ</translation>
+    </message>
+    <message>
+        <source>Normal load</source>
+        <translation>Обычная нагрузка</translation>
+    </message>
+    <message>
+        <source>Spare capacity</source>
+        <translation>Компьютер свободен</translation>
+    </message>
+    <message>
+        <source>Limited sensor data</source>
+        <translation>Часть датчиков недоступна</translation>
+    </message>
+    <message>
+        <source>No analysis in progress</source>
+        <translation>Сейчас анализ не идёт</translation>
+    </message>
+    <message>
+        <source>%1 · CPU target %2% · Disk up to %3 MiB/s</source>
+        <translation>%1 · ЦП до %2% · Диск до %3 МиБ/с</translation>
+    </message>
+    <message>
+        <source>Fora.Deck and workers · CPU %1 · RAM %2 · I/O %3</source>
+        <translation>Fora.Deck и его процессы · ЦП %1 · Память %2 · Обмен %3</translation>
+    </message>
+    <message>
+        <source>%1 · GPU %2 · Free video memory %3</source>
+        <translation>%1 · ГП %2 · Свободно видеопамяти %3</translation>
+    </message>
+    <message>
+        <source>Normal speed</source>
+        <translation>Обычная скорость</translation>
+    </message>
+    <message>
+        <source>Speed up this run</source>
+        <translation>Ускорить до конца анализа</translation>
+    </message>
+    <message>
+        <source>Background load</source>
+        <translation>Фоновая нагрузка</translation>
+    </message>
+    <message>
+        <source>Speed profile</source>
+        <translation>Профиль</translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation>Автоматический</translation>
+    </message>
+    <message>
+        <source>Economy</source>
+        <translation>Экономичный</translation>
+    </message>
+    <message>
+        <source>Balanced</source>
+        <translation>Сбалансированный</translation>
+    </message>
+    <message>
+        <source>Performance</source>
+        <translation>Производительный</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>Пользовательский</translation>
+    </message>
+    <message>
+        <source> MiB/s</source>
+        <translation> МиБ/с</translation>
+    </message>
+    <message>
+        <source>Processor</source>
+        <translation>Процессор</translation>
+    </message>
+    <message>
+        <source>Memory</source>
+        <translation>Оперативная память</translation>
+    </message>
+    <message>
+        <source>Disk</source>
+        <translation>Диск</translation>
+    </message>
+    <message>
+        <source>Graphics processor</source>
+        <translation>Видеокарта</translation>
+    </message>
+    <message>
+        <source>Video memory</source>
+        <translation>Видеопамять</translation>
+    </message>
+    <message>
+        <source>Targets apply between tasks. Analysis currently uses the CPU. Graphics limits are saved for compatible engines.</source>
+        <translation>Скорость меняется между заданиями. Анализ сейчас выполняет процессор. Лимиты видеокарты сохраняются для совместимых моделей.</translation>
+    </message>
+    <message>
+        <source>Set a share of total capacity for each resource.</source>
+        <translation>Проценты считаются от общего объёма памяти и мощности процессоров.</translation>
+    </message>
+    <message>
+        <source>Keep CPU use near 5% or less, even when idle.</source>
+        <translation>Даже при простое стараемся использовать до 5% мощности процессора.</translation>
+    </message>
+    <message>
+        <source>Use up to 20% of the CPU when there is room.</source>
+        <translation>Если компьютер свободен, на анализ отводится до 20% мощности процессора.</translation>
+    </message>
+    <message>
+        <source>Finish sooner when power and system load allow.</source>
+        <translation>Анализ ускоряется, когда компьютер подключён к сети и есть свободные ресурсы.</translation>
+    </message>
+    <message>
+        <source>Slow down during games or on battery and speed up when the computer is free.</source>
+        <translation>Анализ замедляется в играх и при работе от батареи. Когда компьютер свободен, скорость растёт.</translation>
     </message>
 </context>
 </TS>

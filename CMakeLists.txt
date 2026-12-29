@@ -141,6 +141,10 @@ add_library(foradeck_core STATIC
         src/Application.h
         src/DiscoveryWatch.cpp
         src/DiscoveryWatch.h
+        src/ProcessingBudget.cpp
+        src/ProcessingBudget.h
+        src/ProcessingSensors.cpp
+        src/ProcessingSensors.h
 
         src/Archive.h src/Archive.cpp src/ArchiveStorage.h src/ArchiveStorage.cpp
         src/ArchiveDrives.cpp src/ArchiveHistory.cpp src/ArchiveBackup.cpp
@@ -189,7 +193,7 @@ if(WIN32)
             NOMINMAX WIN32_LEAN_AND_MEAN
             WINVER=0x0A00 _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000000
     )
-    target_link_libraries(foradeck_core PUBLIC version shell32 advapi32 ole32 uuid PRIVATE cfgmgr32 runtimeobject)
+    target_link_libraries(foradeck_core PUBLIC version shell32 advapi32 ole32 uuid PRIVATE cfgmgr32 runtimeobject pdh dxgi)
 else()
     target_sources(foradeck_core PRIVATE
             src/Linux/Application.cpp

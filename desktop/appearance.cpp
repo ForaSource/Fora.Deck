@@ -657,11 +657,11 @@ void appearance::apply(const QSettings &settings) {
         QListWidget#file_search_roots, QListWidget#file_search_exclusions { background: %3; border: 1px solid %6; border-radius: 8px; padding: 6px; }
         QFrame#settings_surface QPlainTextEdit[rounded_surface="true"]:focus, QFrame#ai_controls QPlainTextEdit:focus, QTextEdit#ai_result:focus,
         QListWidget#file_search_roots:focus, QListWidget#file_search_exclusions:focus { border-color: %16; }
-        QSlider#overlay_rows { min-height: %12px; }
-        QSlider#overlay_rows::groove:horizontal { height: 6px; border-radius: 3px; background: %6; }
-        QSlider#overlay_rows::sub-page:horizontal { background: %16; border-radius: 3px; }
-        QSlider#overlay_rows::handle:horizontal { width: 14px; margin: -6px 0; border-radius: 9px; border: 2px solid %16; background: %16; }
-        QSlider#overlay_rows::handle:horizontal:hover, QSlider#overlay_rows::handle:horizontal:focus { border-color: %1; }
+        QSlider[settings_slider="true"] { min-height: %12px; }
+        QSlider[settings_slider="true"]::groove:horizontal { height: 6px; border-radius: 3px; background: %6; }
+        QSlider[settings_slider="true"]::sub-page:horizontal { background: %16; border-radius: 3px; }
+        QSlider[settings_slider="true"]::handle:horizontal { width: 14px; margin: -6px 0; border-radius: 9px; border: 2px solid %16; background: %16; }
+        QSlider[settings_slider="true"]::handle:horizontal:hover, QSlider[settings_slider="true"]::handle:horizontal:focus { border-color: %1; }
         QDialogButtonBox#settings_buttons QPushButton { min-height: %10px; min-width: 5em; }
         QToolTip { background: %3; color: %1; border: 1px solid %6; padding: 6px 9px; }
         QStatusBar { background: %2; color: %4; }

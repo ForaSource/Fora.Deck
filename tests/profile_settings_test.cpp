@@ -13,6 +13,7 @@
 #include "MetadataService.h"
 #include "NtfsRecords.h"
 #include "PathHelpers.h"
+#include "ProcessingBudget.h"
 #include "ProfileBackup.h"
 #include "ProfileSettings.h"
 #include "VolumeIndex.h"
@@ -94,6 +95,29 @@ auto response(const volume_index::request &scope, std::initializer_list<bytes> p
 class ProfileSettingsTest : public QObject {
     Q_OBJECT
 private slots:
+    void processing_profile_keeps_custom_limits_local_and_validates_each_metric() {
+        using namespace processing_budget;
+        QTemporaryDir directory;
+        QSettings settings(directory.filePath("profile.ini"), QSettings::IniFormat);
+        QCOMPARE(read_preferences(settings).mode, profile::automatic);
+        settings.setValue("content/load/profile", "custom");
+        settings.setValue("content/load/cpu", "invalid");
+        settings.setValue("content/load/ram", -2);
+        settings.setValue("content/load/gpu", 0);
+        settings.setValue("content/load/vram", 180);
+        settings.setValue("content/load/disk_mib", 18);
+        const auto loaded = read_preferences(settings);
+        QCOMPARE(loaded.mode, profile::custom);
+        QCOMPARE(loaded.custom.cpu, 10);
+        QCOMPARE(loaded.custom.ram, 5);
+        QCOMPARE(loaded.custom.gpu, 0);
+        QCOMPARE(loaded.custom.vram, 90);
+        QCOMPARE(loaded.custom.disk_mib, 18);
+        settings.setValue("content/load/profile", "experimental");
+        QCOMPARE(read_preferences(settings).mode, profile::automatic);
+        QCOMPARE(read_preferences(settings).custom.disk_mib, 18);
+    }
+
     void service_offers_follow_user_actions_and_profile() {
         using namespace metadata_service;
         for (const auto first : {entry::search, entry::drives}) {

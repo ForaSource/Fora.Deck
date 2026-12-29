@@ -26,6 +26,7 @@
 #include "FileManager.h"
 #include "FileWatch.h"
 #include "IndexStorage.h"
+#include "ProcessingBudget.h"
 #include "SqliteHelpers.h"
 
 namespace {
@@ -754,16 +755,17 @@ content_progress content_index::detail::refresh_with_speech(
         for (const auto &root : range_roots) {
             auto after = exact_paths || root.endsWith('/') ? root : root + '/';
             const auto end = exact_paths ? root + QChar(1) : after.chopped(1) + '0';
-            while (after < end && !cancelled()) {
+            while (after < end && processing_budget::ready(cancelled)) {
                 QVector<queue::candidate> page;
                 {
                     SqliteStatement rows(
                         db.get(),
                         "SELECT path,volume_root,volume_device,size,modified,revision FROM catalog.files "
-                        "WHERE scope=? AND path>=? AND path<? AND directory=0 AND size>=0 ORDER BY path LIMIT 256");
+                        "WHERE scope=? AND path>=? AND path<? AND directory=0 AND size>=0 ORDER BY path LIMIT ?");
                     rows.bind(1, area.key);
                     rows.bind(2, after);
                     rows.bind(3, end);
+                    rows.bind(4, processing_budget::io_batch(256));
                     while (rows.next())
                         page.append({rows.qtext(0), rows.qtext(1), rows.qtext(2), rows.number(3), rows.number(4),
                                      rows.number(5)});
@@ -857,7 +859,7 @@ content_progress content_index::detail::refresh_with_speech(
     progress(status);
     // Rotate long recordings into a stream of short jobs so neither can starve.
     int short_jobs = 0;
-    while (!cancelled()) {
+    while (processing_budget::ready(cancelled)) {
         auto promoted = area.requests ? area.requests->take() : QSet<QString>{};
         if (area.requests) {
             auto incoming = area.requests->arrivals();

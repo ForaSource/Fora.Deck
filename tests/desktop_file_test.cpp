@@ -31,6 +31,7 @@
 #include <QTranslator>
 #include <QTreeWidget>
 #include <QtTest>
+#include <QWheelEvent>
 
 #include "appearance.h"
 #include "ContentModels.h"
@@ -1518,6 +1519,36 @@ private slots:
         QVERIFY(dialog);
         QVERIFY(!dialog->findChild<QCheckBox *>("smart_search_enabled")->isChecked());
         QVERIFY(!desktop.service->files->models()->downloading());
+    }
+
+    void scrolling_past_index_limits_does_not_change_the_profile_or_its_limits() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.trigger("settings");
+        auto *dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        dialog->findChild<QPushButton *>("settings_smart_search_category")->click();
+        auto *profile = dialog->findChild<QComboBox *>("processing_profile");
+        auto *cpu = dialog->findChild<QSpinBox *>("limit_cpu");
+        QVERIFY(profile && cpu);
+        const auto scroll = [](QWidget *target) {
+            QWheelEvent wheel(QPointF(5, 5), QPointF(5, 5), {}, QPoint(0, -120), Qt::NoButton, Qt::NoModifier,
+                              Qt::NoScrollPhase, false);
+            QApplication::sendEvent(target, &wheel);
+        };
+        scroll(profile);
+        QCOMPARE(profile->currentData().toString(), "automatic");
+        QVERIFY(!cpu->isVisible());
+        profile->setCurrentIndex(profile->findData("custom"));
+        QVERIFY(cpu->isVisible());
+        cpu->setValue(8);
+        scroll(cpu);
+        QCOMPARE(cpu->value(), 8);
+        dialog->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
+        const auto options = desktop.service->files->processing_options();
+        QCOMPARE(options.mode, processing_budget::profile::custom);
+        QCOMPARE(options.custom.cpu, 8);
     }
 
     void selected_mode_requires_explicit_content_consent_data() {

@@ -12,6 +12,10 @@
 #include <QTimer>
 #include <sqlite3.h>
 
+namespace processing_budget {
+class Runtime;
+}
+
 namespace file_index {
 inline constexpr int settle_ms = 450;
 inline constexpr int recording_settle_ms = 2500;
@@ -56,6 +60,7 @@ void write_entries(sqlite3 *db, const QString &scope, const QVector<entry> &entr
 class FileWatch final : public QObject {
     Q_OBJECT
     std::shared_ptr<std::atomic<quint64>> generation;
+    std::shared_ptr<processing_budget::Runtime> budget;
     quint64 expected = 0;
     QString scope;
     QHash<QString, QStringList> roots;
@@ -107,7 +112,8 @@ class FileWatch final : public QObject {
     void confirm_writes();
 
 public:
-    explicit FileWatch(std::shared_ptr<std::atomic<quint64>> current);
+    explicit FileWatch(std::shared_ptr<std::atomic<quint64>> current,
+                       std::shared_ptr<processing_budget::Runtime> budget = {});
     void start(quint64 revision, const QString &path, const QString &key, QHash<QString, QStringList> sources,
                const QStringList &excluded, const QHash<QString, int> &journal_roots = {});
     void stop();

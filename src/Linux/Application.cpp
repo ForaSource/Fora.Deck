@@ -817,7 +817,6 @@ Heartbeat::package_energy package_counters() {
 }
 
 void read_system_cpu(Heartbeat::system_sample &sample) {
-    sample.packages = package_counters();
     const auto ticks = sysconf(_SC_CLK_TCK);
     QFile cpu("/proc/stat");
     if (ticks <= 0 || !cpu.open(QIODevice::ReadOnly))
@@ -868,6 +867,43 @@ void read_system_memory(Heartbeat::system_sample &sample) {
 
 }
 
+Heartbeat::system_sample Heartbeat::sample_indexing(const QSet<quint32> &pids, const bool memory, const bool cpu) {
+    system_sample result;
+    if (memory)
+        read_system_memory(result);
+    if (cpu)
+        read_system_cpu(result);
+    for (const auto pid : pids) {
+        const auto reading = read_process_sample(pid, memory, cpu);
+        if (reading.start_time)
+            result.processes.append({reading, {}, {}, 0});
+    }
+    result.available = !result.processes.isEmpty();
+    return result;
+}
+
+std::optional<quint64> Heartbeat::process_io_bytes(const process_sample &expected) {
+    QFile file(QStringLiteral("/proc/%1/io").arg(expected.pid));
+    if (!expected.start_time || !file.open(QIODevice::ReadOnly))
+        return {};
+    quint64 bytes = 0;
+    int fields = 0;
+    for (const auto &line : file.read(4096).split('\n')) {
+        if (!line.startsWith("read_bytes:") && !line.startsWith("write_bytes:"))
+            continue;
+        bool ok = false;
+        const auto count = line.mid(line.indexOf(':') + 1).trimmed().toULongLong(&ok);
+        if (!ok || count > std::numeric_limits<quint64>::max() - bytes)
+            return {};
+        bytes += count;
+        ++fields;
+    }
+    // The process may have exited and its PID may already belong to a different worker.
+    if (fields != 2 || read_process_sample(expected.pid, false, false).start_time != expected.start_time)
+        return {};
+    return bytes;
+}
+
 Heartbeat::system_sample Heartbeat::sample_system(const bool memory, const bool cpu) {
     system_sample result;
     const QDir proc("/proc");
@@ -875,8 +911,10 @@ Heartbeat::system_sample Heartbeat::sample_system(const bool memory, const bool 
         return result;
     if (memory)
         read_system_memory(result);
-    if (cpu)
+    if (cpu) {
+        result.packages = package_counters();
         read_system_cpu(result);
+    }
     // Linux /proc/<pid>/stat publishes start time in ticks since boot, including sleep.
     timespec boot{};
     const auto ticks = sysconf(_SC_CLK_TCK);

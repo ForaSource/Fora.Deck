@@ -698,6 +698,10 @@ FileManager::FileManager(const QString &directory, const QStringList &saved_path
     recent_pool.setMaxThreadCount(1);
     content_pool.setMaxThreadCount(1);
     text_pool.setMaxThreadCount(1);
+    session_idle.setSingleShot(true);
+    session_idle.setInterval(180000);
+    connect(&session_idle, &QTimer::timeout, this, &FileManager::release_sessions);
+    budget->apply(governor.current());
     model_files = new ContentModels(directory, this);
     connect(model_files, &ContentModels::changed, this, [this] {
         ++*query_generation;
@@ -910,7 +914,7 @@ void FileManager::watch_folders() {
     if (approved.isEmpty())
         return;
     if (!watch) {
-        watch = new FileWatch(watch_generation);
+        watch = new FileWatch(watch_generation, budget);
         watch->moveToThread(&watch_thread);
         connect(&watch_thread, &QThread::finished, watch, &QObject::deleteLater);
         connect(watch, &FileWatch::updated, this, [this](quint64 revision, const QStringList &paths) {
@@ -1085,11 +1089,6 @@ void FileManager::configure(const file_search_mode selected_mode, const QStringL
     // still revoke prior access, even if indexing had been switched off.
     if (moving)
         return;
-    retry_paths.clear();
-    const bool following = content.follow_files;
-    stop_watching();
-    mode = selected_mode;
-    pending_volume_change = false;
     const auto approved_roots = [](const QStringList &paths) {
         QStringList result;
         for (const auto &path : paths) {
@@ -1106,19 +1105,33 @@ void FileManager::configure(const file_search_mode selected_mode, const QStringL
         result.sort();
         return result;
     };
+    analysis.roots = approved_roots(analysis.roots);
+    // Keep an analysis approval independent of later filename scans on a replacement volume.
+    if (analysis.volumes.isEmpty())
+        for (const auto &root : std::as_const(analysis.roots))
+            analysis.volumes.insert(root, content_volume(root));
+    auto next_roots = approved_roots(roots + analysis.roots);
+    auto next_exclusions =
+        normalized_exclusions(exclusions + QStringList{QDir(profile_directory).filePath("smart-search")});
+    // Saving only a budget or a list of games must not discard an active manual pass.
+    if (analyzing && selected_mode == mode && next_roots == custom_roots && next_exclusions == excluded_paths &&
+        analysis == content) {
+        emit configuration_changed();
+        return;
+    }
+    retry_paths.clear();
+    const bool following = content.follow_files;
+    stop_watching();
+    mode = selected_mode;
+    pending_volume_change = false;
     const auto old_roots = content.roots;
     const auto old_scope = scope;
     const auto old_exclusions = excluded_paths;
     content = std::move(analysis);
     manual_pending = content.manual;
-    content.roots = approved_roots(content.roots);
-    // Keep an analysis approval independent of later filename scans on a replacement volume.
-    if (content.volumes.isEmpty())
-        for (const auto &root : std::as_const(content.roots))
-            content.volumes.insert(root, content_volume(root));
     // Pausing or disabling analysis must not remove filename matches from an approved folder.
-    custom_roots = approved_roots(roots + content.roots);
-    excluded_paths = normalized_exclusions(exclusions + QStringList{QDir(profile_directory).filePath("smart-search")});
+    custom_roots = std::move(next_roots);
+    excluded_paths = std::move(next_exclusions);
     ++*scan_generation;
     ++*query_generation;
     progress_timer.stop();
@@ -1377,6 +1390,12 @@ QString FileManager::content_status() const {
         return tr("Waiting for the selected applications to close.");
     if (waiting_for_idle)
         return tr("Waiting for five minutes of inactivity.");
+    if (governor.current().suspended) {
+        using enum processing_budget::constraint;
+        if (governor.current().reason == memory || governor.current().reason == graphics_memory)
+            return tr("Waiting for more free memory.");
+        return tr("Waiting for system load to fall.");
+    }
     if (checking_links)
         return tr("Checking indexed files…");
     if (progress.quota_reached)
@@ -1393,19 +1412,70 @@ QString FileManager::content_status() const {
            (progress.reused ? tr(" Reused from disk: %1.").arg(progress.reused) : QString{});
 }
 
-void FileManager::set_background_pause(const bool game, const bool waiting) {
-    if (game == game_running && waiting == waiting_for_idle)
+void FileManager::release_sessions() {
+    session_idle.stop();
+    if (language)
+        text_pool.start([old = std::move(language)]() mutable { old.reset(); });
+}
+
+bool FileManager::needs_sample() const {
+    return is_enabled() && (analyzing || indexing_names() || governor.current().suspended || language ||
+                            receivers(SIGNAL(processing_changed())) > 0);
+}
+
+void FileManager::sample_processing(processing_budget::reading sample) {
+    load = std::move(sample);
+    update_budget(background_paused(), true);
+}
+
+void FileManager::set_processing_limits(const processing_budget::preferences &value) {
+    if (limits != value) {
+        limits = value;
+        update_budget(background_paused());
+    }
+}
+
+void FileManager::accelerate(bool enabled) {
+    if (enabled && (!analyzing || content_paused() || background_paused() || progress.quota_reached))
         return;
+    if (boosted != enabled) {
+        boosted = enabled;
+        update_budget(background_paused());
+    }
+}
+
+void FileManager::set_background_pause(const bool game, const bool waiting, const bool other_game) {
+    if (game == game_running && waiting == waiting_for_idle && other_game == game_detected)
+        return;
+    const auto was_paused = background_paused();
     game_running = game;
     waiting_for_idle = waiting;
-    if (background_paused()) {
-        ++content_generation;
-        analyzing = false;
-        refresh_pending = false;
-        full_refresh = true;
-        requests.reset();
+    game_detected = other_game;
+    update_budget(was_paused);
+    if (was_paused && background_paused())
+        emit content_status_changed();
+}
+
+void FileManager::update_budget(bool was_paused, bool new_sample) {
+    // All current background engines run on the CPU, including Whisper with -ng.
+    governor.update(limits, load, game_detected || game_running, boosted, false, new_sample);
+    budget->apply(governor.current());
+    if (governor.current().release_sessions)
+        release_sessions();
+    if (was_paused != background_paused()) {
+        if (background_paused()) {
+            ++content_generation;
+            analyzing = false;
+            refresh_pending = false;
+            full_refresh = true;
+            requests.reset();
+        }
+        if (!progress.quota_reached)
+            refresh_content();
+        else
+            emit content_status_changed();
     }
-    refresh_content();
+    emit processing_changed();
 }
 
 void FileManager::pause_content(const bool paused) {
@@ -1414,6 +1484,7 @@ void FileManager::pause_content(const bool paused) {
     manual_pending = false;
     content.paused = paused;
     if (paused) {
+        accelerate(false);
         ++content_generation;
         analyzing = false;
         refresh_pending = false;
@@ -1523,6 +1594,7 @@ void FileManager::clear_content_index() {
 }
 
 void FileManager::reset_content(const bool clear) {
+    accelerate(false);
     ++content_generation;
     analyzing = false;
     refresh_pending = false;
@@ -1530,8 +1602,7 @@ void FileManager::reset_content(const bool clear) {
     requests.reset();
     progress = {};
     analysis_error.clear();
-    if (language)
-        text_pool.start([old = std::move(language)]() mutable { old.reset(); });
+    release_sessions();
     if (clearing)
         return;
     if (!clear) {
@@ -1590,6 +1661,7 @@ void FileManager::refresh_content() {
                              : QStringList{};
     content_pool.start([this, area = std::move(area), folder = model_files->directory(), revision,
                         visual = ContentWorker::available() && model_files->installed(), watched] {
+        const processing_budget::Scope workload(budget);
         const auto cancelled = [this, revision] { return content_generation.load() != revision; };
         if (cancelled())
             return;
@@ -1619,6 +1691,8 @@ void FileManager::refresh_content() {
                     if (finished && !again && content.manual && !value.quota_reached)
                         manual_pending = true;
                     if (finished) {
+                        if (!again)
+                            accelerate(false);
                         requests.reset();
                         if (!failure.isEmpty() || value.quota_reached)
                             full_refresh = true;
@@ -1954,7 +2028,8 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
         &scan_pool,
         [path = database_path, scope = scope, requested_roots, selected_mode, exclusions, generation = scan_generation,
          expected, count = indexed, only_roots, allow_volume_change, use_service, provider = source_provider,
-         inspect = inspect_index_path]() -> scan_result {
+         inspect = inspect_index_path, budget = budget]() -> scan_result {
+            const processing_budget::Scope workload(budget, processing_budget::activity::names);
 #ifndef Q_OS_WIN
             Q_UNUSED(use_service)
 #endif
@@ -2135,6 +2210,7 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                     file_index::write_entries(db.get(), scope, batch, seen, false, cancelled);
                     count->fetch_add(batch.size());
                     batch.clear();
+                    processing_budget::ready(cancelled);
                     batch_age.restart();
                 };
                 while (!pending.empty() && !cancelled()) {
@@ -2249,11 +2325,11 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                                         continue;
                                     batch.append({identity(child), item.name, directory_volume[0], directory_volume[1],
                                                   item.size, item.modified, item.revision, item.created});
-                                    if (batch.size() >= 256 || batch_age.elapsed() > 100)
+                                    if (batch.size() >= processing_budget::io_batch(256) || batch_age.elapsed() > 100)
                                         flush();
                                 }
                                 folder.files.clear();
-                                if (batch.size() >= 256 || batch_age.elapsed() > 100)
+                                if (batch.size() >= processing_budget::io_batch(256) || batch_age.elapsed() > 100)
                                     flush();
                             }
                             if (!cancelled() && volume_identity(directory) == directory_volume)
@@ -2285,7 +2361,7 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                                           directory_volume[1], info.size(), info.lastModified().toMSecsSinceEpoch(),
                                           file_revision(info.absoluteFilePath()),
                                           info.birthTime().toMSecsSinceEpoch()});
-                            if (batch.size() >= 256 || batch_age.elapsed() > 100)
+                            if (batch.size() >= processing_budget::io_batch(256) || batch_age.elapsed() > 100)
                                 flush();
                         }
                     }
@@ -2298,7 +2374,7 @@ void FileManager::start_scan(const QStringList &only_roots, const bool allow_vol
                             batch.append({directory_path, info.fileName(), directory_volume[0], directory_volume[1], -1,
                                           info.lastModified().toMSecsSinceEpoch(), 0,
                                           info.birthTime().toMSecsSinceEpoch(), true, empty ? 1 : 0});
-                            if (batch.size() >= 256)
+                            if (batch.size() >= processing_budget::io_batch(256))
                                 flush();
                         }
                     } else {
@@ -2456,6 +2532,7 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
                          const QHash<QString, usage_record> &usage, const QStringList &tags, bool favorites_only,
                          int limit, int sort_mode, file_search_target target, file_search_callback preview,
                          image_sample sample, const file_collection &collection) {
+    budget->prioritize_search();
     limit = qBound(1, limit, max_result_limit);
     const auto period = search_query::parse_file_period(text);
     const file_terms terms(period);
@@ -2557,8 +2634,11 @@ void FileManager::search(const QString &text, const quint64 request, QObject *re
         !browse && (features.photos || features.video) && !phrase.startsWith('"') && ContentWorker::available() &&
         model_files->installed() &&
         (extension.isEmpty() || ContentWorker::supports_image(extension) || content_video::supported(extension));
-    if (visual && !language)
-        language = std::make_shared<ContentWorker>(model_files->directory());
+    if (visual) {
+        if (!language)
+            language = std::make_shared<ContentWorker>(model_files->directory());
+        session_idle.start();
+    }
     struct content_reply {
         QVector<file_match> hits;
         bool model_failed = false;

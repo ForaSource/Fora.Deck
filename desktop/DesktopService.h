@@ -68,6 +68,7 @@ private:
     bool watch_initialized = false;
     bool request_invitations = false;
     bool game_active = false;
+    bool sampling_index_load = false;
     discovery_sources enabled_sources() const;
     void refresh_discovery_watch();
     void resume_discovery_watch();

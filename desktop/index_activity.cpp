@@ -44,6 +44,64 @@ QString stage(queue::task kind) {
     return {};
 }
 }
+QString index_activity::allocation(const FileManager &files) {
+    if (!files.content_available())
+        return {};
+    const auto &current = files.processing_allocation();
+    const auto reason = [&]() -> QString {
+        using enum processing_budget::constraint;
+        switch (current.reason) {
+        case game:
+            return QCoreApplication::translate("Processing", "Game running");
+        case battery:
+            return QCoreApplication::translate("Processing", "On battery");
+        case busy:
+        case overload:
+            return QCoreApplication::translate("Processing", "High system load");
+        case graphics_memory:
+        case memory:
+            return QCoreApplication::translate("Processing", "Low memory");
+        case recovering:
+            return QCoreApplication::translate("Processing", "Gradual recovery");
+        case boost:
+            return QCoreApplication::translate("Processing", "Faster this time");
+        case normal:
+            return QCoreApplication::translate("Processing", "Normal load");
+        case idle:
+            return QCoreApplication::translate("Processing", "Spare capacity");
+        default:
+            return QCoreApplication::translate("Processing", "Limited sensor data");
+        }
+    };
+    if (files.background_paused() || files.content_paused() || files.analysis_progress().quota_reached)
+        return files.content_status();
+    if (!files.indexing_contents())
+        return QCoreApplication::translate("Processing", "No analysis in progress");
+    return QCoreApplication::translate("Processing", "%1 · CPU target %2% · Disk up to %3 MiB/s")
+        .arg(reason())
+        .arg(current.target.cpu)
+        .arg(current.target.disk_mib);
+}
+
+QString index_activity::consumption(const FileManager &files) {
+    if (!files.is_enabled())
+        return {};
+    const auto &current = files.processing_load();
+    const auto value = [](double number, const QString &unit = QStringLiteral("%")) {
+        return number >= 0 ? QLocale{}.toString(number, 'f', 1) + unit : QStringLiteral("—");
+    };
+    const auto size = [](qint64 bytes) {
+        return bytes >= 0 ? QLocale{}.formattedDataSize(bytes, 1) : QStringLiteral("—");
+    };
+    auto result = QCoreApplication::translate("Processing", "Fora.Deck and workers · CPU %1 · RAM %2 · I/O %3")
+                      .arg(value(current.own_cpu), size(current.own_ram),
+                           value(current.own_io_mib, QCoreApplication::translate("Processing", " MiB/s")));
+    if (!current.adapter.isEmpty() && current.gpu >= 0)
+        result += '\n' + QCoreApplication::translate("Processing", "%1 · GPU %2 · Free video memory %3")
+                             .arg(current.adapter, value(current.gpu), size(current.free_vram));
+    return result;
+}
+
 QString index_activity::describe(const queue::job &item, bool paused) {
     using enum queue::reason;
     switch (item.cause) {
@@ -94,6 +152,7 @@ QString timestamp(qint64 ms, const QLocale &locale) {
 struct snapshot {
     QVector<queue::job> rows;
     qint64 bytes;
+    std::optional<queue::counts> paused;
 };
 
 class IndexActivity final : public QDialog {
@@ -110,6 +169,8 @@ class IndexActivity final : public QDialog {
     QLabel *job_detail = label({}, "caption");
     QLabel *other = label({}, "caption");
     QProgressBar *bar = new QProgressBar;
+    QLabel *load_status = label({}, "caption");
+    QPushButton *speed = button({}, "quiet");
     QPushButton *pause = button({});
     QPushButton *next = button(QCoreApplication::translate("IndexActivity", "Next"), "quiet");
     QPushButton *previous = button(QCoreApplication::translate("IndexActivity", "Back"), "quiet");
@@ -254,22 +315,11 @@ class IndexActivity final : public QDialog {
         if (!offset)
             for (const auto &waiting : files.settling_paths())
                 rows.prepend({waiting, queue::task::document, queue::state::waiting, queue::reason::writer});
-        if (!offset && !next->isEnabled() && !files.indexing_contents() && !files.indexing_names() &&
+        if (result.paused && !files.indexing_contents() && !files.indexing_names() &&
             (files.content_paused() || files.background_paused())) {
-            QSet<QString> ready, skipped, waiting;
-            for (const auto &row : std::as_const(rows)) {
-                if (row.status == queue::state::ready)
-                    ready.insert(row.path);
-                else if (row.status == queue::state::failed || row.status == queue::state::skipped)
-                    skipped.insert(row.path);
-                else
-                    waiting.insert(row.path);
-            }
-            ready.subtract(waiting);
-            skipped.subtract(waiting);
-            skipped.subtract(ready);
-            summary_text(ready.size(), qMin<qint64>(ready.size(), files.analysis_progress().reused), skipped.size(),
-                         waiting.size());
+            const auto &counts = *result.paused;
+            summary_text(counts.ready, qMin(counts.ready, files.analysis_progress().reused), counts.skipped,
+                         counts.pending + files.settling_count());
         }
         for (const auto &row : std::as_const(rows)) {
             auto *item = new QTreeWidgetItem(jobs);
@@ -289,7 +339,16 @@ class IndexActivity final : public QDialog {
                                .arg(locale.formattedDataSize(result.bytes, 1, QLocale::DataSizeTraditionalFormat)));
         select_job();
     }
+    void refresh_load() {
+        speed->setText(files.accelerating() ? QCoreApplication::translate("Processing", "Normal speed")
+                                            : QCoreApplication::translate("Processing", "Speed up this run"));
+        speed->setVisible(files.indexing_contents() || files.accelerating());
+        speed->setEnabled(!service.profile_busy() && !service.restart_required());
+        load_status->setText(index_activity::allocation(files));
+        load_status->setVisible(files.indexing_contents() && !load_status->text().isEmpty());
+    }
     void refresh() {
+        refresh_load();
         if (reading) {
             dirty = true;
             return;
@@ -317,7 +376,11 @@ class IndexActivity final : public QDialog {
             heading = progress.skipped ? QCoreApplication::translate("IndexActivity", "Some files need attention")
                                        : QCoreApplication::translate("IndexActivity", "Analysis complete");
         headline->setText(heading);
-        summary_text(progress.ready, progress.reused, progress.skipped, remaining);
+        const bool paused = !active && !files.indexing_names() && (files.content_paused() || files.background_paused());
+        if (!paused)
+            summary_text(progress.ready, progress.reused, progress.skipped, remaining);
+        else if (summary->text().isEmpty())
+            bar->hide();
         const auto *models = files.models();
         const auto model = models->downloading()
                                ? QCoreApplication::translate("IndexActivity", "Downloading model · %1 of %2")
@@ -342,7 +405,7 @@ class IndexActivity final : public QDialog {
             if (dirty)
                 schedule();
         });
-        work->setFuture(QtConcurrent::run([area, offset = offset] {
+        work->setFuture(QtConcurrent::run([area, offset = offset, paused] {
             qint64 bytes = 0;
             if (index_storage::available(area.database)) {
                 bytes = content_index::bytes_used(area.database);
@@ -372,12 +435,17 @@ class IndexActivity final : public QDialog {
             }
             const auto before = static_cast<int>(waiting.size());
             QVector<queue::job> jobs = offset < before ? waiting.mid(offset, page_size + 1) : QVector<queue::job>{};
-            if (jobs.size() <= page_size) {
-                auto recorded = queue::read(area, qMax(0, offset - before), page_size + 1);
+            std::optional<queue::counts> totals;
+            if (paused)
+                totals.emplace();
+            if (paused || jobs.size() <= page_size) {
+                auto recorded = queue::read(area, qMax(0, offset - before), page_size + 1, totals ? &*totals : nullptr);
                 recorded.removeIf([&](const auto &row) { return area.fresh.contains(row.path); });
                 jobs += recorded;
             }
-            return snapshot{std::move(jobs), bytes};
+            if (totals)
+                totals->pending += before;
+            return snapshot{std::move(jobs), bytes, totals};
         }));
     }
 
@@ -412,7 +480,10 @@ public:
         layout->addWidget(bar);
         layout->addWidget(summary);
         auto *settings = button(QCoreApplication::translate("Fora.Deck", "Smart search"), "quiet", "settings");
-        settings_actions(layout, {pause, settings});
+        layout->addWidget(load_status);
+        settings_actions(layout, {pause, speed, settings});
+        connect(&files, &FileManager::processing_changed, this, &IndexActivity::refresh_load);
+        connect(speed, &QPushButton::clicked, this, [this] { files.accelerate(!files.accelerating()); });
         layout->addWidget(tabs, 1);
         auto *analysis = new QWidget;
         auto *tasks = new QVBoxLayout(analysis);

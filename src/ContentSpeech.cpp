@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <optional>
 #include <QByteArrayView>
 #include <QDataStream>
 #include <QElapsedTimer>
@@ -16,6 +17,7 @@
 
 #include "ContentSpeech.h"
 #include "ContentVideo.h"
+#include "ProcessingBudget.h"
 
 namespace {
 using content_speech::segment;
@@ -103,10 +105,13 @@ bool transcribe(const QByteArray &pcm, qint64 offset, const QString &program, co
     process.setStandardErrorFile(QProcess::nullDevice());
     process.setStandardOutputFile(QProcess::nullDevice());
     const auto cleanup = qScopeGuard([&] { stop(process); });
-    process.start(program, {"-m", model, "-ng", "-t", "2", "-l", "auto", "-oj", "-of", "transcript", "-f", "-"},
+    const auto threads = QString::number(processing_budget::threads(2));
+    process.start(program, {"-m", model, "-ng", "-t", threads, "-l", "auto", "-oj", "-of", "transcript", "-f", "-"},
                   QIODevice::WriteOnly);
-    if (!process.waitForStarted(5000) || process.write(wav_header(quint32(pcm.size()))) != 44 ||
-        process.write(pcm) != pcm.size())
+    if (!process.waitForStarted(5000))
+        return false;
+    const processing_budget::ChildProcess child(process.processId());
+    if (process.write(wav_header(quint32(pcm.size()))) != 44 || process.write(pcm) != pcm.size())
         return false;
     process.closeWriteChannel();
     QElapsedTimer elapsed;
@@ -168,7 +173,7 @@ bool content_speech::extract(const QString &path, const QString &model, const st
                              QVector<segment> &out) {
     out.clear();
     const auto type = content_video::media_demuxer(QFileInfo(path).suffix());
-    if (type.isEmpty() || cancelled())
+    if (type.isEmpty() || !processing_budget::ready(cancelled))
         return false;
     const auto input = content_video::local_file(path);
     const auto weights = content_video::local_file(model);
@@ -189,7 +194,7 @@ bool content_speech::extract(const QString &path, const QString &model, const st
                                    "-max_alloc",
                                    "268435456",
                                    "-threads",
-                                   "2",
+                                   QString::number(processing_budget::threads(2)),
                                    "-max_pixels",
                                    "40000000",
                                    "-filter_threads",
@@ -215,6 +220,7 @@ bool content_speech::extract(const QString &path, const QString &model, const st
     process.start(decoder, arguments, QIODevice::ReadOnly);
     if (!process.waitForStarted(5000))
         return false;
+    std::optional<processing_budget::ChildProcess> decoder_child(std::in_place, process.processId());
     QVector<segment> result;
     qsizetype characters = 0;
     qint64 offset = 0;
@@ -225,28 +231,39 @@ bool content_speech::extract(const QString &path, const QString &model, const st
     QByteArray pcm, errors;
     constexpr int block_bytes = block_ms * bytes_per_ms;
     constexpr int step_ms = block_ms - overlap_ms;
+    // Pace the pipe in smaller batches without changing Whisper's context or overlap.
+    qsizetype batch_end = processing_budget::io_batch(block_bytes);
     while (process.state() != QProcess::NotRunning || process.bytesAvailable()) {
         if (cancelled() || idle.elapsed() > 30000 || decoded_for_ms + decoding.elapsed() > 30 * 60 * 1000)
             return false;
         if (!process.bytesAvailable())
             process.waitForReadyRead(100);
+        // Buffered samples can still need a full Whisper run after FFmpeg exits.
+        if (process.state() == QProcess::NotRunning)
+            decoder_child.reset();
         errors += process.readAllStandardError();
         if (errors.size() > 65536)
             return false;
-        const auto bytes = process.read(block_bytes - pcm.size());
+        const auto bytes = process.read(batch_end - pcm.size());
         if (bytes.isEmpty())
             continue;
         pcm += bytes;
-        if (pcm.size() == block_bytes) {
+        if (pcm.size() == batch_end) {
             decoded_for_ms += decoding.elapsed();
-            if (!transcribe(pcm, offset, recognizer, weights, cancelled, result, characters))
+            if (!processing_budget::ready(cancelled))
                 return false;
+            if (pcm.size() == block_bytes) {
+                if (!transcribe(pcm, offset, recognizer, weights, cancelled, result, characters))
+                    return false;
+                pcm.remove(0, step_ms * bytes_per_ms);
+                offset += step_ms;
+            }
+            batch_end = std::min<qsizetype>(block_bytes, pcm.size() + processing_budget::io_batch(block_bytes));
             decoding.restart();
-            pcm.remove(0, step_ms * bytes_per_ms);
-            offset += step_ms;
         }
         idle.restart();
     }
+    decoder_child.reset();
     if (process.exitStatus() != QProcess::NormalExit || pcm.size() % 2 || cancelled())
         return false;
     if (process.exitCode() != 0) {
@@ -255,7 +272,8 @@ bool content_speech::extract(const QString &path, const QString &model, const st
         return !offset && pcm.isEmpty() && errors.contains("does not contain any stream");
     }
     if ((!offset || pcm.size() > overlap_ms * bytes_per_ms) &&
-        !transcribe(pcm, offset, recognizer, weights, cancelled, result, characters))
+        (!processing_budget::ready(cancelled) ||
+         !transcribe(pcm, offset, recognizer, weights, cancelled, result, characters)))
         return false;
     if (cancelled())
         return false;

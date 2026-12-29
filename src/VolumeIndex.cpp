@@ -10,6 +10,7 @@
 #include "MetadataService.h"
 #include "NtfsRecords.h"
 #include "PathHelpers.h"
+#include "ProcessingBudget.h"
 #include "VolumeIndex.h"
 
 #ifdef Q_OS_WIN
@@ -310,16 +311,21 @@ std::optional<snapshot> exchange(const request &scope, const QByteArray &cursor)
     if (!mounted.isReady() || mounted.fileSystemType().toUpper() != "NTFS" ||
         GetDriveTypeW(QDir::toNativeSeparators(mounted.rootPath()).toStdWString().c_str()) != DRIVE_FIXED)
         return {};
-    return detail::receive(scope, cursor, [&](const bytes &command, const auto &accept) {
+    auto limited = scope;
+    limited.packet_size = processing_budget::io_batch(scope.packet_size);
+    return detail::receive(limited, cursor, [&](const bytes &command, const auto &accept) {
         const auto pipe = service_pipe::connect_service(true, scope.cancelled);
         if (!pipe)
             return false;
+        ULONG service_pid = 0;
+        GetNamedPipeServerProcessId(pipe.get(), &service_pid);
+        const processing_budget::ChildProcess active(service_pid);
         service_pipe::Connection channel(pipe.get(), scope.cancelled, std::chrono::seconds(240));
         if (!channel.send(command))
             return false;
         bytes message;
         while (channel.read(message)) {
-            if (!accept(message))
+            if (!processing_budget::ready(scope.cancelled) || !accept(message))
                 return false;
             Reader input(message);
             if (input.header() && input.number() == static_cast<std::uint32_t>(status::complete))

@@ -7,6 +7,7 @@
 #include <QObject>
 
 #include "Heartbeat.h"
+#include "ProcessingBudget.h"
 
 class DesktopService;
 class QLineEdit;
@@ -20,6 +21,7 @@ struct monitor_environment {
     std::function<bool(quint32, quint64, const QString &)> terminate_one = Heartbeat::terminate_one;
     std::function<QString(const app_record &)> observation_path;
     std::function<qint64()> elapsed_ms;
+    std::function<processing_budget::reading(const QSet<quint32> &, bool, bool)> sample_processing;
 };
 
 class SystemMonitor final : public QObject {
@@ -37,6 +39,8 @@ public:
     bool set_history_minutes(int minutes);
     void set_observing(bool enabled);
     void refresh(bool include_windows = false);
+    // One local aggregate, delivered on the monitor's thread. Does not enable polling or history.
+    void sample_processing(const QSet<quint32> &pids, std::function<void(processing_budget::reading)> deliver);
     QJsonObject summary() const;
     QJsonObject running(int offset, int limit, bool include_windows = false, bool include_titles = false) const;
     QJsonObject history(int offset, int limit, bool include_names = false) const;

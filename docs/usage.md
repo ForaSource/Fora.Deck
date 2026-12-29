@@ -308,6 +308,20 @@ Files and queries stay on the computer. **Pause indexing** keeps existing result
 Background indexing is the default. Choose **Manually** and resume for one pass, or on Windows
 choose **After 5 minutes of inactivity**. You can pause while selected catalog applications are running.
 A manual pause remains in effect when the last application closes.
+
+**Background load** controls how much work is scheduled between files and media blocks.
+**Automatic** slows down during games, on battery and under pressure. **Economy** and
+**Balanced** aim for ceilings of 5% and 20% of total CPU capacity. **Performance** can use
+more spare capacity. **Custom** sets CPU, memory, disk, GPU and video memory targets.
+Analysis currently runs on the CPU. The graphics settings are retained for compatible engines.
+These are targets, so a single task can temporarily exceed them.
+
+**Indexing activity → Speed up this run** asks for more capacity until the current pass ends.
+It respects pauses, the selected schedule, custom limits, battery status and free memory.
+Filename updates and interactive search remain available during analysis pauses.
+The usage line includes Fora.Deck and its active workers. I/O includes process reads and
+writes on Windows and storage traffic on Linux. An em dash means a measurement is unavailable.
+Missing readings limit the speed increase. No load history is saved by this control.
 The default index budget is 4 GiB. The limit is checked between files, so the final file and database
 journals can temporarily exceed it. The model is accounted for separately.
 Turning off a source hides its matches. Document text and visual vectors can remain on disk for reuse.

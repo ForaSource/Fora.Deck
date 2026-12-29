@@ -52,6 +52,11 @@ QVector<candidate> take(sqlite3 *db, bool recording, int count);
 void set_state(sqlite3 *db, const QString &path, state value, reason cause = reason::none, qint64 done = 0,
                qint64 total = -1);
 void finish(sqlite3 *db, const QString &path, bool text, bool visual, bool reused, reason unavailable);
-QVector<job> read(const content_scope &area, int offset = 0, int limit = 100);
+struct counts {
+    qint64 ready = 0;
+    qint64 skipped = 0;
+    qint64 pending = 0;
+};
+QVector<job> read(const content_scope &area, int offset = 0, int limit = 100, counts *summary = nullptr);
 }
 #endif

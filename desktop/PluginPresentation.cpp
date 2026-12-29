@@ -211,7 +211,7 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
                 "QWidget%1#settings_surface, QStatusBar%1 { background-color: %3; }\n"
                 "QSlider%1::groove:horizontal { height: 6px; border: 1px solid %2; border-radius: 3px; "
                 "background-color: %3; }\n"
-                "QSlider%1#overlay_rows::sub-page:horizontal { background-color: %4; }\n"
+                "QSlider%1[settings_slider=\"true\"]::sub-page:horizontal { background-color: %4; }\n"
                 "QSlider%1::handle:horizontal { width: 14px; margin: -5px 0; border-radius: 7px; "
                 "border: 2px solid %4; background-color: %4; }\n"
                 "QSlider%1::handle:horizontal:hover, QSlider%1::handle:horizontal:focus "
