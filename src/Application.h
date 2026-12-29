@@ -79,6 +79,7 @@ public:
                                               const std::atomic_bool &cancelled,
                                               const std::function<void(const discovery_progress &)> &progress = {});
     static bool resolve_steam_application(app_record &record, const QStringList &roots = {});
+    static QStringList steam_directories(const std::atomic_bool &cancelled);
     static QString current_steam_manifest(const app_record &record);
     static qint64 launch_application(const app_record &record, launch_mode mode);
 #ifdef Q_OS_LINUX
@@ -93,6 +94,9 @@ public:
     static app_record resolve_application(const QString &path);
     static discovery_inventory discover(bool system, bool user, const std::atomic_bool &cancelled,
                                         const std::function<void(const discovery_progress &)> &progress = {});
+    static discovery_inventory discover(const discovery_sources &sources, const std::atomic_bool &cancelled,
+                                        const std::function<void(const discovery_progress &)> &progress = {});
+    static QStringList discovery_directories(const discovery_sources &sources);
     static bool discovery_incomplete_for(const app_record &record, const QSet<discovery_source_kind> &sources);
 #ifdef __linux__
     static QProcessEnvironment environment();

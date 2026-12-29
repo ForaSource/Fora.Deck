@@ -3,6 +3,8 @@
   "search_libraries": [@foradeck_search_libraries@],
   "version": "@FORADECK_RELEASE_VERSION@",
   "windows_numeric_version": "@FORADECK_WINDOWS_NUMERIC_VERSION@",
+  "service_sha256": "@FORADECK_SERVICE_MSI_SHA256@",
+  "service_version": "@FORADECK_NUMERIC_VERSION@",
   "prerelease": "@FORADECK_IS_PRERELEASE@",
   "compiler_id": "@CMAKE_CXX_COMPILER_ID@",
   "compiler_version": "@CMAKE_CXX_COMPILER_VERSION@",

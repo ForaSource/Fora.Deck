@@ -222,7 +222,7 @@ function uninstall_candidate([string]$install_path, [string]$label) {
     while ($cleanup.Elapsed.TotalSeconds -lt 10 -and (Test-Path -LiteralPath $uninstaller)) {
         Start-Sleep -Milliseconds 100
     }
-    foreach ($file in @('foradeck.exe', 'XLibrary.exe', 'unins000.exe')) {
+    foreach ($file in @('foradeck.exe', 'XLibrary.exe', 'unins000.exe', 'Fora.Service.msi', 'Fora.Service.exe')) {
         if (Test-Path -LiteralPath "$install_path/$file") { throw "${label}: Uninstall left '$file' installed." }
     }
     require_absent_shortcuts $installer_links
@@ -335,6 +335,10 @@ try {
     }
     invoke_installer $setup "/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /MERGETASKS=!desktopicon /DIR=`"$installed`" /LOG=`"$scratch/install.log`""
     if (Test-Path -LiteralPath "$installed/portable.flag") { throw 'Installer enabled portable mode.' }
+    if ((Test-Path -LiteralPath "$portable/Fora.Service.msi") -ne
+        (Test-Path -LiteralPath "$installed/Fora.Service.msi")) {
+        throw 'Setup and portable must include the same optional service package.'
+    }
     check_shortcut $menu_link (Join-Path $installed 'foradeck.exe')
     require_absent_shortcuts (@($desktop_link) + $legacy_links)
     if (Test-Path -LiteralPath "$installed/build-info.json") { throw 'Unexpected build-info.json in setup.' }

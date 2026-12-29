@@ -569,7 +569,7 @@ saved_filter filter_draft(saved_filter item, const QJsonObject &patch) {
     if (patch.contains("sortOrder"))
         item.sort_order = static_cast<Qt::SortOrder>(int_value(patch.value("sortOrder"), 0, 1));
     if (item.name.trimmed().isEmpty() ||
-        (item.collection && (item.section == "running" || !file_collection::valid_query(item.query))) ||
+        (item.collection && (item.section == "running" || !item.collection->accepts_query(item.query))) ||
         (item.section != "library" && item.section != "favorites" && item.section != "running") ||
         (!item.tag.isEmpty() && !valid_tag_name(item.tag)))
         throw api_error("invalid_input");

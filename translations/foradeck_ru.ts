@@ -2203,6 +2203,436 @@
         <source>Some model files could not be removed.</source>
         <translation>Часть файлов модели не удалось удалить.</translation>
     </message>
+    <message>
+        <source>Cannot read the model selection. Check the profile folder.</source>
+        <translation>Не удалось прочитать список выбранных моделей. Проверьте папку профиля.</translation>
+    </message>
+    <message>
+        <source>Waiting for active searches to finish…</source>
+        <translation>Ждём завершения активных задач…</translation>
+    </message>
+    <message>
+        <source>Checking this computer…</source>
+        <translation>Проверяем возможности компьютера…</translation>
+    </message>
+    <message>
+        <source>Checking %1…</source>
+        <translation>Проверяем %1…</translation>
+    </message>
+    <message>
+        <source>Downloading %1…</source>
+        <translation>Загружаем %1…</translation>
+    </message>
+    <message>
+        <source>The model source redirected to an untrusted address.</source>
+        <translation>Загрузка остановлена. Источник перенаправил запрос на неподтверждённый адрес.</translation>
+    </message>
+    <message>
+        <source>Checking compatibility…</source>
+        <translation>Проверяем совместимость…</translation>
+    </message>
+    <message>
+        <source>The model did not pass its local compatibility check. Your previous choice is unchanged.</source>
+        <translation>Модель не прошла проверку совместимости. Прежняя модель осталась активной.</translation>
+    </message>
+    <message>
+        <source>Choose a local Whisper model outside the managed model folder.</source>
+        <translation>Выберите локальный файл Whisper вне папки моделей Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>This is not a supported Whisper model.</source>
+        <translation>Не удалось прочитать модель Whisper. Задайте файл в поддерживаемом формате GGML.</translation>
+    </message>
+</context>
+<context>
+    <name>FileFilters</name>
+    <message>
+        <source>Videos</source>
+        <translation>Видео</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>Изображения</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <translation>Аудио</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>Документы</translation>
+    </message>
+    <message>
+        <source>Archives</source>
+        <translation>Архивы</translation>
+    </message>
+    <message>
+        <source>Empty</source>
+        <translation>Пустые</translation>
+    </message>
+    <message>
+        <source>Duplicates</source>
+        <translation>Дубликаты</translation>
+    </message>
+    <message>
+        <source>In %1</source>
+        <translation>В папке %1</translation>
+    </message>
+    <message>
+        <source>Size %1</source>
+        <translation>Размер %1</translation>
+    </message>
+    <message>
+        <source>today</source>
+        <translation>сегодня</translation>
+    </message>
+    <message>
+        <source>yesterday</source>
+        <translation>вчера</translation>
+    </message>
+    <message>
+        <source>Created %1</source>
+        <translation>Создано %1</translation>
+    </message>
+    <message>
+        <source>Modified %1</source>
+        <translation>Изменено %1</translation>
+    </message>
+    <message>
+        <source>Exclude %1</source>
+        <translation>Исключить %1</translation>
+    </message>
+    <message>
+        <source>Remove %1</source>
+        <translation>Снять фильтр «%1»</translation>
+    </message>
+    <message>
+        <source>These filters do not overlap. Remove a condition or reset the filters.</source>
+        <translation>Эти условия несовместимы. Снимите одно из них или сбросьте фильтры.</translation>
+    </message>
+    <message>
+        <source>Empty files and folders</source>
+        <translation>Пустые файлы и папки</translation>
+    </message>
+    <message>
+        <source>Verified duplicates</source>
+        <translation>Подтверждённые дубликаты</translation>
+    </message>
+    <message>
+        <source>Files without a creation date are skipped.</source>
+        <translation>Файлы без даты создания не попадут в результаты.</translation>
+    </message>
+    <message>
+        <source>Apply filters</source>
+        <translation>Применить фильтры</translation>
+    </message>
+    <message>
+        <source>Check the value of the filter.</source>
+        <translation>Проверьте значение фильтра.</translation>
+    </message>
+    <message>
+        <source>Shorten the query before adding a filter.</source>
+        <translation>Сократите запрос перед добавлением фильтра.</translation>
+    </message>
+    <message>
+        <source>Choose a folder to search</source>
+        <translation>Выберите папку для поиска</translation>
+    </message>
+    <message>
+        <source>File filters</source>
+        <translation>Фильтры файлов</translation>
+    </message>
+    <message>
+        <source>Narrow your search</source>
+        <translation>Уточните поиск</translation>
+    </message>
+    <message>
+        <source>Extensions</source>
+        <translation>Расширения</translation>
+    </message>
+    <message>
+        <source>Extensions, e.g. PDF, DOCX</source>
+        <translation>Расширения, например PDF, DOCX</translation>
+    </message>
+    <message>
+        <source>File size</source>
+        <translation>Размер файла</translation>
+    </message>
+    <message>
+        <source>Size comparison</source>
+        <translation>Сравнение размера</translation>
+    </message>
+    <message>
+        <source>Larger than</source>
+        <translation>Больше</translation>
+    </message>
+    <message>
+        <source>Smaller than</source>
+        <translation>Меньше</translation>
+    </message>
+    <message>
+        <source>Between</source>
+        <translation>В диапазоне</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Размер</translation>
+    </message>
+    <message>
+        <source>Any size</source>
+        <translation>Любой размер</translation>
+    </message>
+    <message>
+        <source>Maximum size</source>
+        <translation>Максимальный размер</translation>
+    </message>
+    <message>
+        <source>Up to</source>
+        <translation>До</translation>
+    </message>
+    <message>
+        <source>Size unit</source>
+        <translation>Единица размера</translation>
+    </message>
+    <message>
+        <source>1 GB = 1,000 MB. 1 GiB = 1,024 MiB. A range includes both ends.</source>
+        <translation>1 GB = 1 000 MB. 1 GiB = 1 024 MiB. Обе границы входят в диапазон.</translation>
+    </message>
+    <message>
+        <source>Date</source>
+        <translation>Дата</translation>
+    </message>
+    <message>
+        <source>Date field</source>
+        <translation>Какую дату учитывать</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>Изменение</translation>
+    </message>
+    <message>
+        <source>Created</source>
+        <translation>Создание</translation>
+    </message>
+    <message>
+        <source>Any date</source>
+        <translation>Любая дата</translation>
+    </message>
+    <message>
+        <source>Today</source>
+        <translation>Сегодня</translation>
+    </message>
+    <message>
+        <source>Yesterday</source>
+        <translation>Вчера</translation>
+    </message>
+    <message>
+        <source>Specific date</source>
+        <translation>Указать дату</translation>
+    </message>
+    <message>
+        <source>Folder</source>
+        <translation>Папка</translation>
+    </message>
+    <message>
+        <source>All connected folders</source>
+        <translation>Все подключённые папки</translation>
+    </message>
+    <message>
+        <source>Choose…</source>
+        <translation>Выбрать…</translation>
+    </message>
+    <message>
+        <source>Includes subfolders within your search locations.</source>
+        <translation>Поиск охватывает вложенные папки в подключённых расположениях.</translation>
+    </message>
+    <message>
+        <source>Find duplicates…</source>
+        <translation>Найти дубликаты…</translation>
+    </message>
+    <message>
+        <source>Uses the last duplicate check. Searching never starts a comparison.</source>
+        <translation>Поиск использует результаты последней проверки дубликатов. Новое сравнение запускаете вы.</translation>
+    </message>
+    <message>
+        <source>Search with these filters</source>
+        <translation>Запрос с фильтрами</translation>
+    </message>
+    <message>
+        <source>All matching files</source>
+        <translation>Все подходящие файлы</translation>
+    </message>
+    <message>
+        <source>Reset filters</source>
+        <translation>Сбросить фильтры</translation>
+    </message>
+    <message>
+        <source>Filters</source>
+        <translation>Фильтры</translation>
+    </message>
+    <message>
+        <source>%1  ·  Ctrl+Space</source>
+        <translation>%1  ·  Ctrl+Пробел</translation>
+    </message>
+    <message>
+        <source>Filter by type, size, date or folder</source>
+        <translation>Отбор по типу, размеру, дате или папке</translation>
+    </message>
+    <message>
+        <source>Show all filters</source>
+        <translation>Показать все фильтры</translation>
+    </message>
+    <message>
+        <source>Check a connected folder for duplicates first.</source>
+        <translation>Сначала проверьте подключённую папку на дубликаты.</translation>
+    </message>
+    <message>
+        <source>No verified duplicates here. Check a connected folder again.</source>
+        <translation>Подтверждённых дубликатов здесь нет. Повторите проверку подключённой папки.</translation>
+    </message>
+    <message>
+        <source>No matching creation dates. Some files have no creation date.</source>
+        <translation>Совпадений по дате создания нет. У некоторых файлов эта дата неизвестна.</translation>
+    </message>
+    <message>
+        <source>No matches for this combination. Remove a filter or reset the filters.</source>
+        <translation>По этим условиям совпадений нет. Снимите один фильтр или сбросьте все.</translation>
+    </message>
+    <message>
+        <source>Opened %1</source>
+        <translation>Открыты %1</translation>
+    </message>
+    <message>
+        <source>Added %1</source>
+        <translation>Добавлены %1</translation>
+    </message>
+    <message>
+        <source>Recognized from “%1”</source>
+        <translation>Из запроса «%1»</translation>
+    </message>
+    <message>
+        <source>Spoken words have not been checked. Set up speech recognition in Smart search.</source>
+        <translation>Слова в записи ещё не проверены. Настройте распознавание речи в «Умном поиске».</translation>
+    </message>
+    <message>
+        <source>Photo descriptions are unavailable. Check the image model in Smart search.</source>
+        <translation>Поиск по описанию фото недоступен. Проверьте модель изображений в «Умном поиске».</translation>
+    </message>
+    <message>
+        <source>Only file names were checked. Choose folders in Smart search to include their contents.</source>
+        <translation>Поиск прошёл только по именам. Чтобы искать в содержимом, выберите папки в «Умном поиске».</translation>
+    </message>
+</context>
+<context>
+    <name>FileQuery</name>
+    <message>
+        <source>Enter extensions separated by a semicolon, for example ext:pdf;docx.</source>
+        <translation>Разделите расширения точкой с запятой, например ext:pdf;docx.</translation>
+    </message>
+    <message>
+        <source>Use a size such as size:&gt;5GB or size:100MB..1GiB. 1 GB = 1,000 MB. 1 GiB = 1,024 MiB.</source>
+        <translation>Укажите размер, например size:&gt;5GB или size:100MB..1GiB. 1 GB = 1 000 MB. 1 GiB = 1 024 MiB.</translation>
+    </message>
+    <message>
+        <source>Enter a folder path. Use quotes around spaces.</source>
+        <translation>Укажите путь к папке. Если в нём есть пробелы, заключите путь в кавычки.</translation>
+    </message>
+    <message>
+        <source>Use the full path to a connected folder.</source>
+        <translation>Укажите полный путь к подключённой папке.</translation>
+    </message>
+    <message>
+        <source>Use today, yesterday or a date in YYYY-MM-DD format.</source>
+        <translation>Введите today, yesterday или дату в формате ГГГГ-ММ-ДД.</translation>
+    </message>
+    <message>
+        <source>This query is too complex. Use fewer conditions or groups.</source>
+        <translation>Слишком сложный запрос. Сократите число условий или групп.</translation>
+    </message>
+    <message>
+        <source>Close the double quote.</source>
+        <translation>Закройте двойную кавычку.</translation>
+    </message>
+    <message>
+        <source>Enter a condition or phrase here.</source>
+        <translation>Укажите условие или фразу.</translation>
+    </message>
+    <message>
+        <source>Add a condition inside the parentheses.</source>
+        <translation>Добавьте условие внутри скобок.</translation>
+    </message>
+    <message>
+        <source>Close the parenthesis.</source>
+        <translation>Закройте скобку.</translation>
+    </message>
+    <message>
+        <source>Remove the extra closing parenthesis.</source>
+        <translation>Уберите лишнюю закрывающую скобку.</translation>
+    </message>
+    <message>
+        <source>At character %1 · %2</source>
+        <translation>Символ %1 · %2</translation>
+    </message>
+    <message>
+        <source>Extensions, separated by a semicolon</source>
+        <translation>Расширения через точку с запятой</translation>
+    </message>
+    <message>
+        <source>File size · 1 GB = 1000 MB, 1 GiB = 1024 MiB</source>
+        <translation>Размер файла · 1 GB = 1 000 MB, 1 GiB = 1 024 MiB</translation>
+    </message>
+    <message>
+        <source>Size range, including both ends</source>
+        <translation>Размер от и до, включая обе границы</translation>
+    </message>
+    <message>
+        <source>Modified today</source>
+        <translation>Изменено сегодня</translation>
+    </message>
+    <message>
+        <source>Modified yesterday</source>
+        <translation>Изменено вчера</translation>
+    </message>
+    <message>
+        <source>Created yesterday, when known</source>
+        <translation>Создано вчера, если дата известна</translation>
+    </message>
+    <message>
+        <source>Created today, when known</source>
+        <translation>Создано сегодня, если дата известна</translation>
+    </message>
+    <message>
+        <source>Folder and subfolders · enter the full path</source>
+        <translation>Папка и подпапки · укажите полный путь</translation>
+    </message>
+    <message>
+        <source>Videos</source>
+        <translation>Видео</translation>
+    </message>
+    <message>
+        <source>Audio files</source>
+        <translation>Аудиофайлы</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>Изображения</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>Документы</translation>
+    </message>
+    <message>
+        <source>Archives</source>
+        <translation>Архивы</translation>
+    </message>
+    <message>
+        <source>Empty files and verified empty folders</source>
+        <translation>Пустые файлы и папки, в которых точно нет содержимого</translation>
+    </message>
+    <message>
+        <source>Verified copies from the last duplicate check</source>
+        <translation>Подтверждённые копии по итогам последней проверки</translation>
+    </message>
 </context>
 <context>
     <name>FileManager</name>
@@ -2285,6 +2715,26 @@
     <message>
         <source>Content search failed. Check the index and try again.</source>
         <translation>Поиск по содержимому не удался. Проверьте индекс и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>NTFS changes recorded for this folder.</source>
+        <translation>Изменения в этой папке отслеживаются по журналу NTFS.</translation>
+    </message>
+    <message>
+        <source>Reconnect the search drive, then choose Retry in Local data.</source>
+        <translation>Подключите диск с индексами и нажмите «Повторить» в разделе «Локальные данные».</translation>
+    </message>
+    <message>
+        <source>Moving search indexes…</source>
+        <translation>Переносим поисковые индексы…</translation>
+    </message>
+    <message>
+        <source>Waiting for more free memory.</source>
+        <translation>Ждём, пока освободится память.</translation>
+    </message>
+    <message>
+        <source>Waiting for system load to fall.</source>
+        <translation>Ждём снижения нагрузки на компьютер.</translation>
     </message>
 </context>
 <context>
@@ -2770,8 +3220,8 @@
         <translation>Не удалось добавить файлы в «Мои файлы».</translation>
     </message>
     <message>
-        <source>Use Add or save a file from the search result menu. Removing a saved file keeps it on disk.</source>
-        <translation>Нажмите «Добавить» или сохраните файл из меню результата поиска. При удалении из коллекции файл остаётся на диске.</translation>
+        <source>Keep links here without moving the originals.</source>
+        <translation>Добавьте ссылки на файлы. Оригиналы останутся на месте.</translation>
     </message>
     <message>
         <source>↑↓ Select</source>
@@ -2780,6 +3230,10 @@
     <message>
         <source>Enter Open</source>
         <translation>Enter Открыть</translation>
+    </message>
+    <message>
+        <source>Enter Show in folder</source>
+        <translation>Enter Показать в папке</translation>
     </message>
     <message>
         <source>Esc Close</source>
@@ -6144,6 +6598,10 @@ Qt: %4
         <translation>↑↓  Выбор     Enter  Открыть     Shift+F10  Действия</translation>
     </message>
     <message>
+        <source>↑↓  Select     Enter  Show in folder     Shift+F10  Actions</source>
+        <translation>↑↓  Выбор     Enter  Показать в папке     Shift+F10  Действия</translation>
+    </message>
+    <message>
         <source> from all applications and files? Saved filters will also stop using this tag.</source>
         <translation> из всех приложений и файлов? Сохранённые фильтры также перестанут использовать этот тег.</translation>
     </message>
@@ -6894,8 +7352,80 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Если вы переместили папку, проверьте новые пути к приложениям перед сохранением.</translation>
     </message>
     <message>
-        <source>Fora.Deck checks for new applications at startup. Manually removed entries stay hidden until you reset exclusions.</source>
-        <translation>При запуске Fora.Deck предлагает новые приложения. Удалённые вручную записи скрыты до сброса исключений.</translation>
+        <source>Fora.Deck checks these sources at startup and when they change. Review new applications before adding them to your library.</source>
+        <translation>Fora.Deck проверяет эти источники при запуске и после изменений. Вы сами выбираете, какие приложения добавить в библиотеку.</translation>
+    </message>
+    <message>
+        <source>Additional shortcut folders</source>
+        <translation>Дополнительные папки с ярлыками</translation>
+    </message>
+    <message>
+        <source>Only %1 shortcuts directly inside these folders are checked.</source>
+        <translation>Проверяются только ярлыки %1 в выбранных папках, без вложенных папок.</translation>
+    </message>
+    <message>
+        <source>Application changes: %1</source>
+        <translation>Изменения в приложениях: %1</translation>
+    </message>
+    <message>
+        <source>New applications: %1</source>
+        <translation>Новые приложения: %1</translation>
+    </message>
+    <message>
+        <source>Library entries updated: %1</source>
+        <translation>Обновлено записей в библиотеке: %1</translation>
+    </message>
+    <message>
+        <source>To restore removed entries, choose Undo removal in Library actions.</source>
+        <translation>Чтобы вернуть удалённые записи, выберите «Отменить удаление» в меню библиотеки.</translation>
+    </message>
+    <message>
+        <source>Review changes</source>
+        <translation>Посмотреть изменения</translation>
+    </message>
+    <message>
+        <source>Review application changes (%1)</source>
+        <translation>Изменения в приложениях (%1)</translation>
+    </message>
+    <message>
+        <source>Later keeps this list in the library menu (…). Ignore hides the selected apps from future scans.</source>
+        <translation>«Позже» сохранит список в меню библиотеки (…). «Игнорировать» скроет выбранные приложения при следующих проверках.</translation>
+    </message>
+    <message>
+        <source>Arguments: %1</source>
+        <translation>Параметры запуска: %1</translation>
+    </message>
+    <message>
+        <source>Working directory: %1</source>
+        <translation>Рабочая папка: %1</translation>
+    </message>
+    <message>
+        <source>Ignore selected</source>
+        <translation>Игнорировать выбранные</translation>
+    </message>
+    <message>
+        <source>Saving discovery exclusions…</source>
+        <translation>Сохраняем исключения…</translation>
+    </message>
+    <message>
+        <source>Selected items hidden from future scans.</source>
+        <translation>Выбранные варианты запуска скрыты из дальнейшего поиска приложений.</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>Позже</translation>
+    </message>
+    <message>
+        <source>No changes are available to review.</source>
+        <translation>Список изменений уже пуст.</translation>
+    </message>
+    <message>
+        <source>Checking the selected applications…</source>
+        <translation>Проверяем выбранные приложения…</translation>
+    </message>
+    <message>
+        <source>The applications changed or became unavailable. Review them again.</source>
+        <translation>Приложения изменились или стали недоступны. Проверьте обновлённый список.</translation>
     </message>
     <message>
         <source>Not found in checked files</source>
@@ -8469,6 +8999,146 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <source>Use this file</source>
         <translation>Использовать файл</translation>
     </message>
+    <message>
+        <source>Ignore</source>
+        <translation>Игнорировать</translation>
+    </message>
+    <message>
+        <source>Search indexes</source>
+        <translation>Поисковые индексы</translation>
+    </message>
+    <message>
+        <source>Move indexes…</source>
+        <translation>Перенести индексы…</translation>
+    </message>
+    <message>
+        <source>Choose where to store search indexes</source>
+        <translation>Выберите папку для поисковых индексов</translation>
+    </message>
+    <message>
+        <source>Rebuild in profile</source>
+        <translation>Создать заново в профиле</translation>
+    </message>
+    <message>
+        <source>Rebuild search indexes?</source>
+        <translation>Создать поисковые индексы заново?</translation>
+    </message>
+    <message>
+        <source>Search will use a new cache on this computer. Saved files, tags and favorites stay in your library. The disconnected drive will not be changed.</source>
+        <translation>Поиск создаст новый кэш на этом компьютере. Сохранённые файлы, теги и избранное останутся в библиотеке. Данные на отключённом диске не изменятся.</translation>
+    </message>
+    <message>
+        <source>File names</source>
+        <translation>Имена файлов</translation>
+    </message>
+    <message>
+        <source>Content</source>
+        <translation>Содержимое</translation>
+    </message>
+    <message>
+        <source>Temporary files</source>
+        <translation>Временные файлы</translation>
+    </message>
+    <message>
+        <source>Models</source>
+        <translation>Модели</translation>
+    </message>
+    <message>
+        <source>Drive history</source>
+        <translation>История дисков</translation>
+    </message>
+    <message>
+        <source>Total on disk</source>
+        <translation>Всего на диске</translation>
+    </message>
+    <message>
+        <source>The %1 limit in Smart search applies only to content.</source>
+        <translation>Лимит %1 в «Умном поиске» действует только на содержимое.</translation>
+    </message>
+    <message>
+        <source>The index can reuse %1 without growing.</source>
+        <translation>Внутри индекса можно повторно использовать %1.</translation>
+    </message>
+    <message>
+        <source>%1 B</source>
+        <translation>%1 Б</translation>
+    </message>
+    <message>
+        <source>Reconnect the drive and choose Retry, or rebuild the indexes here.</source>
+        <translation>Подключите диск и нажмите «Повторить» или создайте индексы на этом компьютере.</translation>
+    </message>
+    <message>
+        <source>Language, startup, tray, launch, memory, CPU, reset</source>
+        <translation>Язык, запуск, автозагрузка, трей, память, процессор, сброс</translation>
+    </message>
+    <message>
+        <source>Theme, colors, text size, animations, quick search</source>
+        <translation>Тема, цвет, размер текста, шрифт, анимация, быстрый поиск</translation>
+    </message>
+    <message>
+        <source>Hotkeys, navigation, quick search</source>
+        <translation>Горячие клавиши, сочетания, навигация, быстрый поиск</translation>
+    </message>
+    <message>
+        <source>Apps, folders, discovery, import, export, cleanup</source>
+        <translation>Приложения, папки, сканирование, импорт, экспорт, очистка</translation>
+    </message>
+    <message>
+        <source>Backup, restore, diagnostics</source>
+        <translation>Резервная копия, восстановление, диагностика</translation>
+    </message>
+    <message>
+        <source>Disk space, index location, move indexes</source>
+        <translation>Место на диске, хранилище, расположение и перенос индексов</translation>
+    </message>
+    <message>
+        <source>Folders, exclusions, recent files, indexing, diagnostics, Fora.Service</source>
+        <translation>Папки, исключения, недавние файлы, индексация, диагностика, служба Fora.Service</translation>
+    </message>
+    <message>
+        <source>Documents, photos, video, text, voice, models, background load</source>
+        <translation>Документы, фото, видео, текст, речь, модели, нагрузка</translation>
+    </message>
+    <message>
+        <source>Version, channel, downloads, GitHub</source>
+        <translation>Версия, канал, загрузки, GitHub</translation>
+    </message>
+    <message>
+        <source>Guide, tour, getting started</source>
+        <translation>Справка, знакомство, обучение, начало работы</translation>
+    </message>
+    <message>
+        <source>Version, support, licenses</source>
+        <translation>Версия, поддержка, лицензии</translation>
+    </message>
+    <message>
+        <source>Add files</source>
+        <translation>Добавить файлы</translation>
+    </message>
+    <message>
+        <source>Search a folder and save files from the results.</source>
+        <translation>Найдите файл в папке и сохраните его из результатов поиска.</translation>
+    </message>
+    <message>
+        <source>Filter saved files by name or folder</source>
+        <translation>Поиск по имени файла или папке</translation>
+    </message>
+    <message>
+        <source>No saved files match this search.</source>
+        <translation>Среди сохранённых файлов совпадений нет.</translation>
+    </message>
+    <message>
+        <source>Search updates</source>
+        <translation>Обновление поиска</translation>
+    </message>
+    <message>
+        <source>Find a setting</source>
+        <translation>Найти настройку</translation>
+    </message>
+    <message>
+        <source>No matching sections</source>
+        <translation>Разделы не найдены</translation>
+    </message>
 </context>
 <context>
     <name>MarketDescriptions</name>
@@ -9897,6 +10567,34 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <source>Use the new name to save your changes to the resources.</source>
         <translation>Чтобы сохранить изменения ресурсов, используйте новое имя.</translation>
     </message>
+    <message>
+        <source>Create your first workspace</source>
+        <translation>Создайте первое пространство</translation>
+    </message>
+    <message>
+        <source>Choose apps, files and links and set the order they open in.</source>
+        <translation>Выберите приложения, файлы и ссылки. Задайте порядок запуска.</translation>
+    </message>
+    <message>
+        <source>Choose which open windows to save and reuse their layout.</source>
+        <translation>Сохраните открытые окна и их расположение на экране.</translation>
+    </message>
+    <message>
+        <source>Wait for a connection before opening the next app.</source>
+        <translation>Настройте запуск приложения после подключения к сети.</translation>
+    </message>
+    <message>
+        <source>Items</source>
+        <translation>Элементы</translation>
+    </message>
+    <message>
+        <source>Workspace contents</source>
+        <translation>Состав пространства</translation>
+    </message>
+    <message>
+        <source>Last run</source>
+        <translation>Последний запуск</translation>
+    </message>
 </context>
   <context>
     <name>PluginRunner</name>
@@ -10842,6 +11540,38 @@ References · %2   %3</source>
         <source>Backup and restore</source>
         <translation>Копии и восстановление</translation>
     </message>
+    <message>
+        <source>All drives</source>
+        <translation>Все диски</translation>
+    </message>
+    <message>
+        <source>Select a drive to see which folders use the most space.</source>
+        <translation>Нажмите на диск, чтобы увидеть самые большие папки.</translation>
+    </message>
+    <message>
+        <source>Quick access</source>
+        <translation>Быстрый доступ</translation>
+    </message>
+    <message>
+        <source>Saved files</source>
+        <translation>Сохранённые файлы</translation>
+    </message>
+    <message>
+        <source>Keep your most used files in one place.</source>
+        <translation>Соберите нужные файлы в одном месте.</translation>
+    </message>
+    <message>
+        <source>Open apps and files together.</source>
+        <translation>Откройте приложения и файлы вместе.</translation>
+    </message>
+    <message>
+        <source>Backups</source>
+        <translation>Резервные копии</translation>
+    </message>
+    <message>
+        <source>Compare folders or restore a copy.</source>
+        <translation>Сравните папки или восстановите копию.</translation>
+    </message>
 </context>
 <context>
     <name>StorageCleanupDialog</name>
@@ -11085,12 +11815,196 @@ References · %2   %3</source>
 <context>
     <name>StorageView</name>
     <message>
+        <source>Open a folder with Enter or a double-click.</source>
+        <translation>Откройте папку двойным щелчком или клавишей Enter.</translation>
+    </message>
+    <message>
+        <source>Hide controls</source>
+        <translation>Скрыть панель</translation>
+    </message>
+    <message>
+        <source>Show controls</source>
+        <translation>Показать панель</translation>
+    </message>
+    <message>
+        <source>Fora.Service could not finish this scan. Local results are shown.</source>
+        <translation>Fora.Service не завершила замер. Показаны результаты локального обхода.</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>Остановить</translation>
+    </message>
+    <message>
+        <source>Files and folders</source>
+        <translation>Файлы и папки</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Имя</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Размер</translation>
+    </message>
+    <message>
+        <source>Allocated</source>
+        <translation>Занято</translation>
+    </message>
+    <message>
+        <source>% of parent</source>
+        <translation>% от папки</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>Изменено</translation>
+    </message>
+    <message>
+        <source>Waiting to scan</source>
+        <translation>В очереди на замер</translation>
+    </message>
+    <message>
+        <source>Size %1 B · Allocated %2 B</source>
+        <translation>Размер %1 Б · Занято %2 Б</translation>
+    </message>
+    <message>
+        <source>Some entries could not be measured.</source>
+        <translation>Часть объектов не удалось измерить.</translation>
+    </message>
+    <message>
+        <source>Hard link. Space is counted under the first name.</source>
+        <translation>Жёсткая ссылка. Место учтено у первого имени файла.</translation>
+    </message>
+    <message>
+        <source>[Files · %1]</source>
+        <translation>[Файлы · %1]</translation>
+    </message>
+    <message>
+        <source>Calculate shares by</source>
+        <translation>По какому показателю считать доли</translation>
+    </message>
+    <message>
+        <source>Size units</source>
+        <translation>Единицы размера</translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation>Авто</translation>
+    </message>
+    <message>
+        <source>B</source>
+        <translation>Б</translation>
+    </message>
+    <message>
+        <source>KiB</source>
+        <translation>КиБ</translation>
+    </message>
+    <message>
+        <source>MiB</source>
+        <translation>МиБ</translation>
+    </message>
+    <message>
+        <source>GiB</source>
+        <translation>ГиБ</translation>
+    </message>
+    <message>
+        <source>Collapse</source>
+        <translation>Свернуть</translation>
+    </message>
+    <message>
+        <source>Fora.Service and local scan</source>
+        <translation>Fora.Service и локальный обход</translation>
+    </message>
+    <message>
+        <source>Fora.Service</source>
+        <translation>Fora.Service</translation>
+    </message>
+    <message>
+        <source>Local scan</source>
+        <translation>Локальный обход</translation>
+    </message>
+    <message>
+        <source>%1 on disk · %2 files · %3 folders</source>
+        <translation>Занято %1 · Файлов %2 · Папок %3</translation>
+    </message>
+    <message>
+        <source>Local NTFS scan</source>
+        <translation>Локальный замер NTFS</translation>
+    </message>
+    <message>
+        <source>%1 ms</source>
+        <translation>%1 мс</translation>
+    </message>
+    <message>
+        <source>%1 s</source>
+        <translation>%1 с</translation>
+    </message>
+    <message>
+        <source>Read NTFS directory entries without using the change journal.</source>
+        <translation>Замер выполнен по каталогам NTFS без журнала изменений.</translation>
+    </message>
+    <message>
+        <source>Unaccounted space · %1</source>
+        <translation>Не учтено в замере · %1</translation>
+    </message>
+    <message>
+        <source>Skipped · %1</source>
+        <translation>Пропущено · %1</translation>
+    </message>
+    <message>
+        <source>Extra hard links · %1</source>
+        <translation>Дополнительных жёстких ссылок · %1</translation>
+    </message>
+    <message>
+        <source>Large tree. Measure a smaller folder for history or cleanup.</source>
+        <translation>Большой замер. Для истории или очистки выберите папку поменьше.</translation>
+    </message>
+    <message>
+        <source>Measure a smaller folder to compare or save its history.</source>
+        <translation>Чтобы сохранить замер или сравнить его с предыдущим, выберите папку поменьше.</translation>
+    </message>
+    <message>
+        <source>Waiting for another scan to finish…</source>
+        <translation>Ждём завершения другого сканирования…</translation>
+    </message>
+    <message>
+        <source>Preparing measurement…</source>
+        <translation>Подготовка к замеру…</translation>
+    </message>
+    <message>
+        <source>Scanning files and folders…</source>
+        <translation>Сканируем файлы и папки…</translation>
+    </message>
+    <message>
+        <source>Checking results…</source>
+        <translation>Проверяем результаты…</translation>
+    </message>
+    <message>
+        <source>Rechecking this folder locally…</source>
+        <translation>Повторно измеряем папку локально…</translation>
+    </message>
+    <message>
+        <source>Calculating totals…</source>
+        <translation>Подсчитываем итоги…</translation>
+    </message>
+    <message>
+        <source>Preparing results…</source>
+        <translation>Готовим результаты…</translation>
+    </message>
+    <message>
+        <source>%1 entries · %2 on disk</source>
+        <translation>Объектов %1 · Занято %2</translation>
+    </message>
+    <message>
+        <source>Stopped. These results are partial.</source>
+        <translation>Замер остановлен. Показаны предварительные результаты.</translation>
+    </message>
+    <message>
         <source>Refresh</source>
         <translation>Обновить</translation>
     </message>
     <message>
-        <source>Measure drive…</source>
-        <translation>Измерить весь диск…</translation>
+        <source>Scan drive</source>
+        <translation>Сканировать диск</translation>
     </message>
     <message>
         <source>Browse…</source>
@@ -11121,8 +12035,8 @@ References · %2   %3</source>
         <translation>Последний замер %1 · %2 в %3</translation>
     </message>
     <message>
-        <source>Choose a folder to see which files and folders take up space.</source>
-        <translation>Выберите папку, чтобы узнать, какие файлы и каталоги занимают место.</translation>
+        <source>Select a drive or folder to see what takes up space.</source>
+        <translation>Выберите диск или папку, чтобы увидеть, что занимает место.</translation>
     </message>
     <message>
         <source>No local drive is available.</source>
@@ -11177,10 +12091,6 @@ References · %2   %3</source>
         <translation>Другие папки · %1</translation>
     </message>
     <message>
-        <source>Files here and directory data</source>
-        <translation>Файлы в этой папке и данные каталога</translation>
-    </message>
-    <message>
         <source>First saved measurement for this folder and drive. Measure again to see changes.</source>
         <translation>Это первый сохранённый замер для этой папки и диска. Повторите замер, чтобы увидеть изменения.</translation>
     </message>
@@ -11191,10 +12101,6 @@ References · %2   %3</source>
     <message>
         <source>%1 → %2 · Measured space %3 · Free on drive %4</source>
         <translation>%1 → %2 · Изменение объёма %3 · Изменение свободного места %4</translation>
-    </message>
-    <message>
-        <source>Unchecked or outside this folder · %1. Skipped · %2. Extra hard links · %3.</source>
-        <translation>Не проверено или вне этой папки · %1. Пропущено · %2. Дополнительных жёстких ссылок · %3.</translation>
     </message>
     <message>
         <source>Measurement limit reached. Choose a smaller folder.</source>
@@ -11261,8 +12167,8 @@ References · %2   %3</source>
         <translation>Измерить папку</translation>
     </message>
     <message>
-        <source>Counts space on disk, including hidden files and items excluded from search. File contents stay unread. Links and inaccessible paths can leave gaps.</source>
-        <translation>Замер учитывает скрытые и исключённые из поиска файлы без чтения их содержимого. Ссылки и недоступные пути могут привести к пропускам.</translation>
+        <source>Includes hidden files and items excluded from search. File contents stay unread.</source>
+        <translation>Учитываются скрытые и исключённые из поиска файлы. Содержимое не читается.</translation>
     </message>
     <message>
         <source>Choose a local folder</source>
@@ -11317,16 +12223,8 @@ References · %2   %3</source>
         <translation>Отмена…</translation>
     </message>
     <message>
-        <source>Checked entries · %1</source>
-        <translation>Проверено объектов · %1</translation>
-    </message>
-    <message>
         <source>Moved or renamed · %1 (%2). Skipped before · %3. Skipped now · %4. Uncertain changes · %5. Other activity can also change free space.</source>
         <translation>Перемещено или переименовано файлов · %1 (%2). Пропущено раньше · %3. Сейчас · %4. Неясных изменений · %5. На свободное место могут влиять и другие операции.</translation>
-    </message>
-    <message>
-        <source>Measured %1 · File count %2 · %3</source>
-        <translation>Занято %1 · Файлов %2 · %3</translation>
     </message>
     <message>
         <source>Free space change since the previous measurement %1</source>
@@ -11357,16 +12255,8 @@ References · %2   %3</source>
         <translation>На уровень выше</translation>
     </message>
     <message>
-        <source>Show more folders · %1</source>
-        <translation>Показать ещё папки · %1</translation>
-    </message>
-    <message>
-        <source>Double-click a folder or press Enter to explore it.</source>
-        <translation>Дважды нажмите на папку или нажмите Enter, чтобы посмотреть размеры подпапок.</translation>
-    </message>
-    <message>
-        <source>Open in Drives</source>
-        <translation>Открыть в разделе «Диски»</translation>
+        <source>Switching drives…</source>
+        <translation>Переключаем диск…</translation>
     </message>
     <message>
         <source>%1 available to this account</source>
@@ -11396,12 +12286,946 @@ References · %2   %3</source>
         <source>Measurement history is unavailable. Check the profile folder and try again.</source>
         <translation>История замеров недоступна. Проверьте папку профиля и повторите попытку.</translation>
     </message>
+    <message>
+        <source>The contents of this folder are only shown after a full scan.</source>
+        <translation>Содержимое этой папки появится после полного сканирования.</translation>
+    </message>
 </context>
 <context>
     <name>SearchPreview</name>
     <message>
         <source>Preview</source>
         <translation>Просмотр</translation>
+    </message>
+</context>
+<context>
+    <name>ServiceSettings</name>
+    <message>
+        <source>Could not save your preference for Fora.Service.</source>
+        <translation>Не удалось сохранить выбор для Fora.Service.</translation>
+    </message>
+    <message>
+        <source>Cancelled. Search and drive measurements are still available.</source>
+        <translation>Действие отменено. Поиск и измерение дисков по-прежнему доступны.</translation>
+    </message>
+    <message>
+        <source>Could not verify the change to Fora.Service. Check its status in File search.</source>
+        <translation>Не удалось подтвердить изменение службы. Проверьте её состояние в настройках поиска файлов.</translation>
+    </message>
+    <message>
+        <source>Fora.Service is installed. Choose Check status to retry the connection.</source>
+        <translation>Fora.Service установлена. Нажмите «Проверить состояние», чтобы подключиться ещё раз.</translation>
+    </message>
+    <message>
+        <source>Windows denied access to the Fora.Service connection. Regular scans are active.</source>
+        <translation>Windows не разрешила подключиться к Fora.Service. Поиск работает в обычном режиме.</translation>
+    </message>
+    <message>
+        <source>Fora.Service removed.</source>
+        <translation>Служба Fora.Service удалена.</translation>
+    </message>
+    <message>
+        <source>Fora.Service is ready.</source>
+        <translation>Служба Fora.Service готова к работе.</translation>
+    </message>
+    <message>
+        <source>Install Fora.Service</source>
+        <translation>Установить Fora.Service</translation>
+    </message>
+    <message>
+        <source>Update Fora.Service</source>
+        <translation>Обновить Fora.Service</translation>
+    </message>
+    <message>
+        <source>Remove Fora.Service</source>
+        <translation>Удалить Fora.Service</translation>
+    </message>
+    <message>
+        <source>Speed up file search and drive measurements?</source>
+        <translation>Ускорить поиск файлов и анализ дисков?</translation>
+    </message>
+    <message>
+        <source>Fora.Service reads NTFS folders in batches to measure disk space. File search can also follow changes when a journal is available.</source>
+        <translation>Для замера места Fora.Service получает данные из каталогов NTFS порциями. Если доступен журнал изменений, поиск может следить за обновлениями файлов.</translation>
+    </message>
+    <message>
+        <source>This stops and removes the service for everyone on this computer. Each profile can still search files and measure drives using a regular scan.</source>
+        <translation>Служба остановится и будет удалена для всех пользователей компьютера. Во всех профилях останутся доступны обычный поиск и анализ дисков.</translation>
+    </message>
+    <message>
+        <source>Updating briefly stops the service for everyone on this computer. Regular scans stay available.</source>
+        <translation>Обновление ненадолго остановит службу для всех пользователей компьютера. Обычное сканирование останется доступным.</translation>
+    </message>
+    <message>
+        <source>Windows may ask for administrator approval. The service runs on demand. It does not read file contents or change which folders you can access.</source>
+        <translation>Windows может запросить права администратора. Служба запускается по запросу, не читает содержимое файлов и не меняет права доступа к папкам.</translation>
+    </message>
+    <message>
+        <source>Continue without acceleration</source>
+        <translation>Продолжить без ускорения</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Don’t ask again</source>
+        <translation>Больше не предлагать</translation>
+    </message>
+    <message>
+        <source>Checking Fora.Service…</source>
+        <translation>Проверяем Fora.Service…</translation>
+    </message>
+    <message>
+        <source>Installing Fora.Service…</source>
+        <translation>Устанавливаем Fora.Service…</translation>
+    </message>
+    <message>
+        <source>Updating Fora.Service…</source>
+        <translation>Обновляем Fora.Service…</translation>
+    </message>
+    <message>
+        <source>Removing Fora.Service…</source>
+        <translation>Удаляем Fora.Service…</translation>
+    </message>
+    <message>
+        <source>Optional. Measure NTFS folders without a journal and use it for search updates when available.</source>
+        <translation>Служба измеряет папки NTFS даже без журнала изменений. Если журнал доступен, он ускоряет обновление поиска.</translation>
+    </message>
+    <message>
+        <source>Regular scans are active. Installing Fora.Service requires a verified package for this version.</source>
+        <translation>Доступно обычное сканирование. Для установки Fora.Service нужен проверенный пакет для этой версии приложения.</translation>
+    </message>
+    <message>
+        <source>Installed. Starts automatically when a local NTFS folder needs an update.</source>
+        <translation>Служба установлена. Запустится при обновлении данных о папках на дисках NTFS.</translation>
+    </message>
+    <message>
+        <source>Ready to update file names and drive measurements on local NTFS drives.</source>
+        <translation>Служба готова обновлять список файлов и результаты анализа локальных дисков NTFS.</translation>
+    </message>
+    <message>
+        <source>This version of Fora.Service is incompatible. Regular scans are active.</source>
+        <translation>Эта версия Fora.Service несовместима с приложением. Доступно обычное сканирование.</translation>
+    </message>
+    <message>
+        <source>Fora.Service could not be verified or did not respond. Regular scans are active.</source>
+        <translation>Fora.Service недоступна или не прошла проверку. Доступно обычное сканирование.</translation>
+    </message>
+    <message>
+        <source>Check status</source>
+        <translation>Проверить состояние</translation>
+    </message>
+    <message>
+        <source>Restart Windows to finish changing Fora.Service. Regular scans remain available.</source>
+        <translation>Чтобы завершить изменение Fora.Service, перезагрузите Windows. Обычное сканирование по-прежнему доступно.</translation>
+    </message>
+    <message>
+        <source>Windows could not verify the service package. Check its source and certificate, then choose Check status. Regular scans remain available.</source>
+        <translation>Windows не удалось проверить пакет службы. Проверьте источник и сертификат пакета, затем нажмите «Проверить состояние». Обычное сканирование доступно.</translation>
+    </message>
+    <message>
+        <source>This package is signed locally. Windows may show an unknown publisher. Continue only if you trust the build you are using.</source>
+        <translation>Пакет подписан локально. Windows может показать «Неизвестный издатель». Продолжайте только в том случае, если доверяете этой сборке.</translation>
+    </message>
+    <message>
+        <source>The service package does not match this build. Rebuild Fora.Deck to restore it.</source>
+        <translation>Пакет службы не прошёл проверку. Пересоберите Fora.Deck, чтобы восстановить его.</translation>
+    </message>
+    <message>
+        <source>Fora.Service.msi is missing. Rebuild Fora.Deck to restore it.</source>
+        <translation>Файл Fora.Service.msi не найден. Пересоберите Fora.Deck, чтобы восстановить пакет.</translation>
+    </message>
+    <message>
+        <source>Fora.Service.msi is missing. Reinstall Fora.Deck from your original package.</source>
+        <translation>Файл Fora.Service.msi не найден. Переустановите Fora.Deck из исходного комплекта.</translation>
+    </message>
+    <message>
+        <source>Local package verified. Install Fora.Service to speed up updates on NTFS drives.</source>
+        <translation>Локальный пакет проверен. Установите Fora.Service, чтобы быстрее обновлять список файлов на дисках NTFS.</translation>
+    </message>
+    <message>
+        <source>A different build of Fora.Service is installed. Choose Update Fora.Service to use this build.</source>
+        <translation>Установлена другая сборка службы. Нажмите «Обновить Fora.Service», чтобы использовать сборку из этого приложения.</translation>
+    </message>
+    <message>
+        <source>This will briefly stop Fora.Service and replace it for all users with the build included with this app. The version number will stay the same.</source>
+        <translation>Fora.Service ненадолго остановится. Для всех пользователей компьютера будет установлена сборка службы из этого приложения. Номер версии останется прежним.</translation>
+    </message>
+</context>
+<context>
+    <name>IndexStorage</name>
+    <message>
+        <source>Reconnect the drive with the search index and try again.</source>
+        <translation>Подключите диск с поисковым индексом и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Choose a local folder outside the current index with a stable drive identity.</source>
+        <translation>Выберите другую папку на локальном диске с постоянным идентификатором.</translation>
+    </message>
+    <message>
+        <source>There is not enough space for both search indexes on this drive.</source>
+        <translation>На диске недостаточно места для двух поисковых индексов.</translation>
+    </message>
+    <message>
+        <source>Cannot create a private search folder here.</source>
+        <translation>Не удалось создать здесь отдельную папку для индексов.</translation>
+    </message>
+    <message>
+        <source>Could not verify the new indexes. The original location is still in use.</source>
+        <translation>Не удалось проверить новые индексы. Поиск продолжит работать с прежней папкой.</translation>
+    </message>
+    <message>
+        <source>The search indexes are busy or unavailable. Try again.</source>
+        <translation>Поисковые индексы заняты или недоступны. Повторите попытку.</translation>
+    </message>
+</context>
+<context>
+    <name>IndexActivity</name>
+    <message>
+        <source>Image</source>
+        <translation>Изображение</translation>
+    </message>
+    <message>
+        <source>Video frames</source>
+        <translation>Кадры видео</translation>
+    </message>
+    <message>
+        <source>Speech</source>
+        <translation>Речь</translation>
+    </message>
+    <message>
+        <source>Text in images</source>
+        <translation>Текст на изображениях</translation>
+    </message>
+    <message>
+        <source>Document</source>
+        <translation>Документ</translation>
+    </message>
+    <message>
+        <source>Saving</source>
+        <translation>Файл сохраняется</translation>
+    </message>
+    <message>
+        <source>Check folder access</source>
+        <translation>Проверьте доступ к папке</translation>
+    </message>
+    <message>
+        <source>Decoder unavailable</source>
+        <translation>Нет декодера</translation>
+    </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>Выберите модель</translation>
+    </message>
+    <message>
+        <source>Storage limit reached</source>
+        <translation>Достигнут лимит места</translation>
+    </message>
+    <message>
+        <source>File changed</source>
+        <translation>Файл изменился</translation>
+    </message>
+    <message>
+        <source>Could not read the file</source>
+        <translation>Не удалось прочитать файл</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>Приостановлено</translation>
+    </message>
+    <message>
+        <source>Ready</source>
+        <translation>Готово</translation>
+    </message>
+    <message>
+        <source>Processing</source>
+        <translation>Обработка</translation>
+    </message>
+    <message>
+        <source>Queued</source>
+        <translation>В очереди</translation>
+    </message>
+    <message>
+        <source>Partly searchable</source>
+        <translation>Часть уже доступна в поиске</translation>
+    </message>
+    <message>
+        <source>Failed</source>
+        <translation>Ошибка</translation>
+    </message>
+    <message>
+        <source>Skipped</source>
+        <translation>Пропущено</translation>
+    </message>
+    <message>
+        <source>Waiting</source>
+        <translation>Ожидание</translation>
+    </message>
+    <message>
+        <source>Not yet</source>
+        <translation>Ещё не было</translation>
+    </message>
+    <message>
+        <source>Next</source>
+        <translation>Далее</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Назад</translation>
+    </message>
+    <message>
+        <source>Process next</source>
+        <translation>Обработать следующим</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Повторить</translation>
+    </message>
+    <message>
+        <source>Check folder</source>
+        <translation>Проверить папку</translation>
+    </message>
+    <message>
+        <source>Waiting for writes to finish: %1</source>
+        <translation>Ожидают окончания записи: %1</translation>
+    </message>
+    <message>
+        <source>Files appear here when their folders are checked.</source>
+        <translation>Здесь появятся файлы из проверенных папок.</translation>
+    </message>
+    <message>
+        <source>Waiting for the file to finish saving</source>
+        <translation>Ждём окончания записи файла</translation>
+    </message>
+    <message>
+        <source>Check FFmpeg and FFprobe.</source>
+        <translation>Проверьте наличие FFmpeg и FFprobe.</translation>
+    </message>
+    <message>
+        <source>Connect a folder in File search settings.</source>
+        <translation>Подключите папку в настройках поиска файлов.</translation>
+    </message>
+    <message>
+        <source>Last attempt: %1
+Last complete check: %2</source>
+        <translation>Последняя попытка: %1
+Последняя полная проверка: %2</translation>
+    </message>
+    <message>
+        <source>Drive unavailable</source>
+        <translation>Диск недоступен</translation>
+    </message>
+    <message>
+        <source>Incomplete</source>
+        <translation>Проверена частично</translation>
+    </message>
+    <message>
+        <source>Search indexes on disk: %1</source>
+        <translation>Индексы на диске: %1</translation>
+    </message>
+    <message>
+        <source>Resume analysis</source>
+        <translation>Продолжить анализ</translation>
+    </message>
+    <message>
+        <source>Pause analysis</source>
+        <translation>Приостановить анализ</translation>
+    </message>
+    <message>
+        <source>Ready %1 · Reused %2 · Skipped %3 · Remaining %4</source>
+        <translation>Готово %1 (из кэша %2) · Пропущено %3 · Осталось %4</translation>
+    </message>
+    <message>
+        <source>Downloading model · %1 of %2</source>
+        <translation>Загрузка модели · %1 из %2</translation>
+    </message>
+    <message>
+        <source>No model download in progress</source>
+        <translation>Активных загрузок моделей нет</translation>
+    </message>
+    <message>
+        <source>App discovery is idle</source>
+        <translation>Поиск программ не выполняется</translation>
+    </message>
+    <message>
+        <source>Indexing activity</source>
+        <translation>Ход индексации</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>Файл</translation>
+    </message>
+    <message>
+        <source>Status</source>
+        <translation>Состояние</translation>
+    </message>
+    <message>
+        <source>File path</source>
+        <translation>Путь к файлу</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>Очередь</translation>
+    </message>
+    <message>
+        <source>Folder</source>
+        <translation>Папка</translation>
+    </message>
+    <message>
+        <source>Last complete check</source>
+        <translation>Полная проверка</translation>
+    </message>
+    <message>
+        <source>Folders</source>
+        <translation>Папки</translation>
+    </message>
+    <message>
+        <source>Some folders are checked periodically because the live watch limit was reached.</source>
+        <translation>Достигнут лимит наблюдения. Часть папок проверяется периодически.</translation>
+    </message>
+    <message>
+        <source>Analysis complete</source>
+        <translation>Анализ завершён</translation>
+    </message>
+    <message>
+        <source>Stage</source>
+        <translation>Этап</translation>
+    </message>
+    <message>
+        <source>Some files need attention</source>
+        <translation>Часть файлов не обработана</translation>
+    </message>
+    <message>
+        <source>Open search settings</source>
+        <translation>Открыть настройки поиска</translation>
+    </message>
+    <message>
+        <source>Queued for the next available slot.</source>
+        <translation>Файл получит приоритет при следующем запуске обработки.</translation>
+    </message>
+</context>
+<context>
+    <name>Processing</name>
+    <message>
+        <source>Game running</source>
+        <translation>Запущена игра</translation>
+    </message>
+    <message>
+        <source>On battery</source>
+        <translation>Работа от батареи</translation>
+    </message>
+    <message>
+        <source>High system load</source>
+        <translation>Высокая нагрузка</translation>
+    </message>
+    <message>
+        <source>Low memory</source>
+        <translation>Мало памяти</translation>
+    </message>
+    <message>
+        <source>Gradual recovery</source>
+        <translation>Плавное ускорение</translation>
+    </message>
+    <message>
+        <source>Faster this time</source>
+        <translation>Ускоренный анализ</translation>
+    </message>
+    <message>
+        <source>Normal load</source>
+        <translation>Обычная нагрузка</translation>
+    </message>
+    <message>
+        <source>Spare capacity</source>
+        <translation>Компьютер свободен</translation>
+    </message>
+    <message>
+        <source>Limited sensor data</source>
+        <translation>Часть датчиков недоступна</translation>
+    </message>
+    <message>
+        <source>No analysis in progress</source>
+        <translation>Сейчас анализ не идёт</translation>
+    </message>
+    <message>
+        <source>%1 · CPU target %2% · Disk up to %3 MiB/s</source>
+        <translation>%1 · ЦП до %2% · Диск до %3 МиБ/с</translation>
+    </message>
+    <message>
+        <source>Fora.Deck and workers · CPU %1 · RAM %2 · I/O %3</source>
+        <translation>Fora.Deck и его процессы · ЦП %1 · Память %2 · Обмен %3</translation>
+    </message>
+    <message>
+        <source>%1 · GPU %2 · Free video memory %3</source>
+        <translation>%1 · ГП %2 · Свободно видеопамяти %3</translation>
+    </message>
+    <message>
+        <source>Normal speed</source>
+        <translation>Обычная скорость</translation>
+    </message>
+    <message>
+        <source>Speed up this run</source>
+        <translation>Ускорить до конца анализа</translation>
+    </message>
+    <message>
+        <source>Background load</source>
+        <translation>Фоновая нагрузка</translation>
+    </message>
+    <message>
+        <source>Speed profile</source>
+        <translation>Профиль</translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation>Автоматический</translation>
+    </message>
+    <message>
+        <source>Economy</source>
+        <translation>Экономичный</translation>
+    </message>
+    <message>
+        <source>Balanced</source>
+        <translation>Сбалансированный</translation>
+    </message>
+    <message>
+        <source>Performance</source>
+        <translation>Производительный</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>Пользовательский</translation>
+    </message>
+    <message>
+        <source> MiB/s</source>
+        <translation> МиБ/с</translation>
+    </message>
+    <message>
+        <source>Processor</source>
+        <translation>Процессор</translation>
+    </message>
+    <message>
+        <source>Memory</source>
+        <translation>Оперативная память</translation>
+    </message>
+    <message>
+        <source>Disk</source>
+        <translation>Диск</translation>
+    </message>
+    <message>
+        <source>Graphics processor</source>
+        <translation>Видеокарта</translation>
+    </message>
+    <message>
+        <source>Video memory</source>
+        <translation>Видеопамять</translation>
+    </message>
+    <message>
+        <source>Targets apply between tasks. Analysis currently uses the CPU. Graphics limits are saved for compatible engines.</source>
+        <translation>Скорость меняется между заданиями. Анализ сейчас выполняет процессор. Лимиты видеокарты сохраняются для совместимых моделей.</translation>
+    </message>
+    <message>
+        <source>Set a share of total capacity for each resource.</source>
+        <translation>Проценты считаются от общего объёма памяти и мощности процессоров.</translation>
+    </message>
+    <message>
+        <source>Keep CPU use near 5% or less, even when idle.</source>
+        <translation>Даже при простое стараемся использовать до 5% мощности процессора.</translation>
+    </message>
+    <message>
+        <source>Use up to 20% of the CPU when there is room.</source>
+        <translation>Если компьютер свободен, на анализ отводится до 20% мощности процессора.</translation>
+    </message>
+    <message>
+        <source>Finish sooner when power and system load allow.</source>
+        <translation>Анализ ускоряется, когда компьютер подключён к сети и есть свободные ресурсы.</translation>
+    </message>
+    <message>
+        <source>Slow down during games or on battery and speed up when the computer is free.</source>
+        <translation>Анализ замедляется в играх и при работе от батареи. Когда компьютер свободен, скорость растёт.</translation>
+    </message>
+</context>
+<context>
+    <name>LocalModels</name>
+    <message>
+        <source>Remove</source>
+        <translation>Удалить</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Обновить</translation>
+    </message>
+    <message>
+        <source>PC details</source>
+        <translation>О компьютере</translation>
+    </message>
+    <message>
+        <source>Choose file…</source>
+        <translation>Выбрать файл…</translation>
+    </message>
+    <message>
+        <source>Detach</source>
+        <translation>Отсоединить</translation>
+    </message>
+    <message>
+        <source>Cancel download</source>
+        <translation>Отменить загрузку</translation>
+    </message>
+    <message>
+        <source>Pictures and frames</source>
+        <translation>Картинки и кадры</translation>
+    </message>
+    <message>
+        <source>Speech in audio and video</source>
+        <translation>Речь в аудио и видео</translation>
+    </message>
+    <message>
+        <source>Text meaning</source>
+        <translation>Смысл текста</translation>
+    </message>
+    <message>
+        <source>Speakers</source>
+        <translation>Собеседники</translation>
+    </message>
+    <message>
+        <source>Names are searchable without a model. A model lets you find pictures and video scenes by description and look for similar images.</source>
+        <translation>Без модели доступен поиск по имени файла. Модель позволяет искать картинки и сцены из видео по описанию, а также находить похожие изображения.</translation>
+    </message>
+    <message>
+        <source>Search by file name without a model. Whisper turns speech into searchable text and links matches to the recording.</source>
+        <translation>Без модели доступен поиск по имени файла. Whisper расшифровывает речь, чтобы по словам из записи можно было найти нужный фрагмент.</translation>
+    </message>
+    <message>
+        <source>Find words in documents without a model. Matching passages with different wording would require a semantic search model.</source>
+        <translation>Для поиска слов в документах модель не нужна. Чтобы находить близкие по смыслу фрагменты с другими формулировками, нужна модель смыслового поиска.</translation>
+    </message>
+    <message>
+        <source>Search transcripts without speaker labels. A speaker model would separate the voices in a conversation.</source>
+        <translation>В расшифровке можно искать слова. Для разделения реплик по собеседникам нужна модель, которая различает голоса.</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Нет данных</translation>
+    </message>
+    <message>
+        <source>Checking this PC locally…</source>
+        <translation>Проверяем характеристики компьютера локально…</translation>
+    </message>
+    <message>
+        <source>Free RAM %1 of %2 · Free disk space %3</source>
+        <translation>Свободно ОЗУ %1 из %2 · На диске свободно %3</translation>
+    </message>
+    <message>
+        <source>%1 · Cores %2 · Threads %3
+Graphics %4 · Free video memory %5
+These models run on the CPU.</source>
+        <translation>%1 · Ядра %2 · Потоки %3
+Видеокарта %4 · Свободно видеопамяти %5
+Эти модели работают на процессоре.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Choose a multilingual Whisper model</source>
+        <translation>Выберите многоязычную модель Whisper</translation>
+    </message>
+    <message>
+        <source>Use an external model?</source>
+        <translation>Использовать внешнюю модель?</translation>
+    </message>
+    <message>
+        <source>Allow Fora.Deck to read this file and use it for speech recognition?
+
+%1
+
+The file format will be checked. The file is outside the verified catalog. Only continue if you trust its source.</source>
+        <translation>Разрешить Fora.Deck читать этот файл и использовать его для распознавания речи?
+
+%1
+
+Приложение проверит формат файла. Файл не входит в проверенный каталог. Продолжайте, только если доверяете источнику.</translation>
+    </message>
+    <message>
+        <source>Use</source>
+        <translation>Использовать</translation>
+    </message>
+    <message>
+        <source>Download and use this model?</source>
+        <translation>Скачать и использовать модель?</translation>
+    </message>
+    <message>
+        <source>Download %1 (%2) from %3? After verification it will become the active model for “%4”.</source>
+        <translation>Скачать %1 (%2) с %3? После проверки эта модель станет активной для задачи «%4».</translation>
+    </message>
+    <message>
+        <source>Download and use</source>
+        <translation>Скачать и использовать</translation>
+    </message>
+    <message>
+        <source>The current selection will stay the same.</source>
+        <translation>Выбранная модель останется прежней.</translation>
+    </message>
+    <message>
+        <source>Transcription will stop until you choose another speech model.</source>
+        <translation>Расшифровка остановится, пока вы не выберете другую модель речи.</translation>
+    </message>
+    <message>
+        <source>Visual search will stop until you choose another image model.</source>
+        <translation>Поиск по изображениям и кадрам остановится, пока вы не выберете другую модель.</translation>
+    </message>
+    <message>
+        <source>Remove model?</source>
+        <translation>Удалить модель?</translation>
+    </message>
+    <message>
+        <source>%1 · %2
+Free up %3 in this profile?
+
+%4</source>
+        <translation>%1 · %2
+Освободить %3 в этом профиле?
+
+%4</translation>
+    </message>
+    <message>
+        <source>%1 · %2 · %3 · Revision %4
+%5</source>
+        <translation>%1 · %2 · %3 · Версия %4
+%5</translation>
+    </message>
+    <message>
+        <source>Time per hour of audio</source>
+        <translation>Время разбора часа записи</translation>
+    </message>
+    <message>
+        <source>Images per second</source>
+        <translation>Изображений в секунду</translation>
+    </message>
+    <message>
+        <source>Texts per second</source>
+        <translation>Текстов в секунду</translation>
+    </message>
+    <message>
+        <source>Peak RAM — %1 · Peak VRAM — %2
+%3 — %4 · Quality — %5</source>
+        <translation>Пик ОЗУ — %1 · Пик видеопамяти — %2
+%3 — %4 · Качество — %5</translation>
+    </message>
+    <message>
+        <source>Not measured</source>
+        <translation>Нет замера</translation>
+    </message>
+    <message>
+        <source>In use</source>
+        <translation>Используется</translation>
+    </message>
+    <message>
+        <source>Installed</source>
+        <translation>Установлена</translation>
+    </message>
+    <message>
+        <source>Incomplete</source>
+        <translation>Неполный комплект</translation>
+    </message>
+    <message>
+        <source>Recommended for your PC</source>
+        <translation>Рекомендуется для вашего ПК</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Повторить</translation>
+    </message>
+    <message>
+        <source>Switch</source>
+        <translation>Сменить</translation>
+    </message>
+    <message>
+        <source>%1 of %2 · %3 left</source>
+        <translation>%1 из %2 · Осталось %3</translation>
+    </message>
+    <message>
+        <source>%1 bytes received · %2 bytes left</source>
+        <translation>Получено %1 байт · Осталось %2 байт</translation>
+    </message>
+    <message>
+        <source>This build has no engine or model packages for this task.</source>
+        <translation>В этой сборке для задачи нет движка и доступных моделей.</translation>
+    </message>
+    <message>
+        <source>Speech recognition needs whisper-cli and FFmpeg. Add them to PATH and restart.</source>
+        <translation>Для распознавания речи нужны whisper-cli и FFmpeg. Добавьте их в PATH и перезапустите Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>This build has no compatible ONNX Runtime for image search.</source>
+        <translation>В этой сборке нет совместимого движка ONNX Runtime для поиска по изображениям.</translation>
+    </message>
+    <message>
+        <source>Pictures are supported. Add FFmpeg to PATH and restart to search video frames.</source>
+        <translation>Можно искать картинки. Для поиска по кадрам видео добавьте FFmpeg в PATH и перезапустите Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>Local models</source>
+        <translation>Локальные модели</translation>
+    </message>
+    <message>
+        <source>Choices apply immediately. They do not enable analysis or change folder access.</source>
+        <translation>Выбор сохраняется сразу. Анализ и доступ к папкам настраиваются отдельно.</translation>
+    </message>
+    <message>
+        <source>External Whisper file · Outside the verified catalog</source>
+        <translation>Внешняя модель Whisper · Файл вне проверенного каталога</translation>
+    </message>
+    <message>
+        <source>Active external model</source>
+        <translation>Активная внешняя модель</translation>
+    </message>
+    <message>
+        <source>Detach this model?</source>
+        <translation>Отсоединить модель?</translation>
+    </message>
+    <message>
+        <source>Transcription will stop. This file will stay on disk.
+
+%1</source>
+        <translation>Расшифровка остановится. Файл останется на диске.
+
+%1</translation>
+    </message>
+    <message>
+        <source>Model download</source>
+        <translation>Загрузка модели</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>%1 min</source>
+        <translation>%1 мин</translation>
+    </message>
+    <message>
+        <source>%1 · %2 · %3 threads</source>
+        <translation>%1 · %2 · Потоков %3</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>Загрузка</translation>
+    </message>
+    <message>
+        <source>Installed size</source>
+        <translation>После установки</translation>
+    </message>
+    <message>
+        <source>RAM budget</source>
+        <translation>Оценка ОЗУ</translation>
+    </message>
+    <message>
+        <source>Free space needed</source>
+        <translation>Нужно на диске</translation>
+    </message>
+    <message>
+        <source>Measurements</source>
+        <translation>Замеры</translation>
+    </message>
+    <message>
+        <source>%1 B</source>
+        <translation>%1 Б</translation>
+    </message>
+    <message>
+        <source>Downloaded %1 · Reused %2 · %3 left</source>
+        <translation>Получено %1 · С диска %2 · Осталось %3</translation>
+    </message>
+</context>
+<context>
+    <name>ModelCatalog</name>
+    <message>
+        <source>Multilingual, including English and Russian</source>
+        <translation>Несколько языков, включая русский и английский</translation>
+    </message>
+    <message>
+        <source>Looks for the scene as a whole. Very brief moments can be missed.</source>
+        <translation>Оценивает сцену целиком. Очень короткие моменты могут не попасть в результаты.</translation>
+    </message>
+    <message>
+        <source>Smallest download. Background noise and overlapping voices can reduce accuracy.</source>
+        <translation>Самая компактная модель. На шумной записи или при одновременной речи возможны ошибки.</translation>
+    </message>
+    <message>
+        <source>An intermediate option for everyday recordings. Check names and numbers against the audio.</source>
+        <translation>Средняя по размеру модель для повседневных записей. Имена и числа стоит сверять с оригиналом.</translation>
+    </message>
+    <message>
+        <source>The largest speech model here. Allow more memory and time for long recordings.</source>
+        <translation>Самая крупная из доступных моделей речи. Для длинных записей потребуется больше памяти и времени.</translation>
+    </message>
+    <message>
+        <source>This package has an invalid size.</source>
+        <translation>Размер комплекта указан неверно.</translation>
+    </message>
+    <message>
+        <source>Install FFmpeg and whisper-cli, then restart Fora.Deck.</source>
+        <translation>Установите FFmpeg и whisper-cli, затем перезапустите Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>This build needs a working ONNX Runtime for the CPU.</source>
+        <translation>Для этой модели требуется ONNX Runtime с поддержкой процессора.</translation>
+    </message>
+    <message>
+        <source>This package requires a 64-bit x86 processor with SSE2.</source>
+        <translation>Требуется 64-разрядный процессор x86 с поддержкой SSE2.</translation>
+    </message>
+    <message>
+        <source>Could not check free disk space.</source>
+        <translation>Не удалось определить свободное место на диске.</translation>
+    </message>
+    <message>
+        <source>Not enough disk space to keep the current version during installation.</source>
+        <translation>Недостаточно места для сохранения текущей версии на время установки.</translation>
+    </message>
+    <message>
+        <source>Not enough free memory with space reserved for the system.</source>
+        <translation>Недостаточно свободной памяти с учётом резерва для системы.</translation>
+    </message>
+    <message>
+        <source>CPU supported. Available memory could not be measured.</source>
+        <translation>Процессор подходит. Объём доступной памяти определить не удалось.</translation>
+    </message>
+    <message>
+        <source>Fits the available memory. No comparable benchmark is available for a recommendation.</source>
+        <translation>Памяти достаточно. Для рекомендации пока нет сопоставимых замеров.</translation>
+    </message>
+    <message>
+        <source>Local models</source>
+        <translation>Локальные модели</translation>
+    </message>
+    <message>
+        <source>Manage models…</source>
+        <translation>Управление моделями…</translation>
+    </message>
+    <message>
+        <source>Whisper from disk</source>
+        <translation>Whisper с диска</translation>
+    </message>
+    <message>
+        <source>No model selected. Names and document text need no download.</source>
+        <translation>Модели не выбраны. Поиск по именам и тексту документов работает без загрузки моделей.</translation>
+    </message>
+    <message>
+        <source>In use · %1</source>
+        <translation>Используются · %1</translation>
+    </message>
+    <message>
+        <source>Choose a speech model to find spoken words.</source>
+        <translation>Для поиска по словам в записи выберите модель речи.</translation>
+    </message>
+    <message>
+        <source>Best measured quality and speed for this processor.</source>
+        <translation>Лучшие показатели качества и скорости на этом процессоре.</translation>
+    </message>
+    <message>
+        <source>Fits this PC. Compare speed and quality for your task.</source>
+        <translation>Комплект подходит. Сравните скорость и качество для вашей задачи.</translation>
     </message>
 </context>
 </TS>

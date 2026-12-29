@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <filesystem>
 #include <iterator>
+#include <QTimer>
+#include <QWinEventNotifier>
 #include <string>
 #include <utility>
 #include <vector>
@@ -29,8 +31,6 @@ bool RegistryTargets::OrdinalLess::operator()(const std::wstring &left, const st
     return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_LESS_THAN;
 }
 
-constexpr wchar_t app_paths_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths";
-
 struct RegistryKey {
     HKEY handle = nullptr;
     RegistryKey() = default;
@@ -45,6 +45,53 @@ struct RegistryKey {
 bool absent(const LSTATUS status) {
     return status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND;
 }
+
+class AppPathsWatcher final : public QObject {
+    HKEY root;
+    REGSAM view;
+    std::unique_ptr<void, decltype(&CloseHandle)> event{CreateEventW(nullptr, FALSE, FALSE, nullptr), CloseHandle};
+    RegistryKey key;
+    QWinEventNotifier notifier;
+    QTimer retry;
+    std::function<void()> changed;
+
+    void subscribe() {
+        if (!event)
+            return;
+        if (!key.handle && RegOpenKeyExW(root, app_paths_key, 0, KEY_NOTIFY | view, &key.handle) != ERROR_SUCCESS) {
+            retry.start();
+            return;
+        }
+        // One notification consumes one registration. Only rearm after the auto-reset event fires.
+        if (RegNotifyChangeKeyValue(key.handle, TRUE,
+                                    REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_SECURITY,
+                                    event.get(), TRUE) != ERROR_SUCCESS) {
+            notifier.setEnabled(false);
+            RegCloseKey(std::exchange(key.handle, nullptr));
+            retry.start();
+            return;
+        }
+        notifier.setEnabled(true);
+    }
+
+public:
+    AppPathsWatcher(HKEY root, REGSAM view, std::function<void()> changed, QObject *parent)
+        : QObject(parent), root(root), view(view), changed(std::move(changed)) {
+        retry.setSingleShot(true);
+        retry.setInterval(30000);
+        notifier.setHandle(event.get());
+        connect(&notifier, &QWinEventNotifier::activated, this, [this] {
+            subscribe();
+            this->changed();
+        });
+        connect(&retry, &QTimer::timeout, this, [this] {
+            subscribe();
+            if (notifier.isEnabled())
+                this->changed();
+        });
+        subscribe();
+    }
+};
 
 std::wstring read_string(const HKEY key, const wchar_t *const name, const registry_source &source,
                          std::vector<scan_issue> &issues) {
@@ -173,7 +220,7 @@ void scan_app_paths(const registry_scope scope, scan_result &result, RegistryTar
                       const DWORD attributes = GetFileAttributesW(path.c_str());
                       if (attributes == INVALID_FILE_ATTRIBUTES) {
                           const auto error = static_cast<LSTATUS>(GetLastError());
-                          result.issues.push_back({source, L"GetFileAttributesW", error, absent(error)});
+                          result.issues.push_back({source, L"GetFileAttributesW", error, absent(error), path.native()});
                           return;
                       }
                       if ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
@@ -205,6 +252,14 @@ std::vector<::Application> make_applications(scan_result scan, std::vector<scan_
 }
 
 } // namespace detail
+
+std::unique_ptr<QObject> watch_app_paths(std::function<void()> changed) {
+    auto subscriptions = std::make_unique<QObject>();
+    for (const auto root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE})
+        for (const REGSAM view : {KEY_WOW64_32KEY, KEY_WOW64_64KEY})
+            new detail::AppPathsWatcher(root, view, changed, subscriptions.get());
+    return subscriptions;
+}
 
 std::vector<::Application> scan_registry_applications(std::vector<scan_issue> *const issues,
                                                       const registry_progress &progress) {

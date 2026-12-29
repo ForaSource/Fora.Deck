@@ -75,8 +75,10 @@
 #include "BrowserImportProtocol.h"
 #include "content_search_fixture.h"
 #include "ContentModels.h"
+#include "ContentQueue.h"
 #include "desktop_fixture.h"
 #include "DesktopService.h"
+#include "index_activity.h"
 #include "MainWindow.h"
 #include "NotificationBanner.h"
 #include "PathHelpers.h"
@@ -194,6 +196,21 @@ signals:
     void link_opened(const QUrl &url);
 
 private slots:
+    void indexing_distinguishes_saving_waiting_and_partial_results() {
+        namespace queue = content_queue;
+        queue::job item;
+        const auto queued = index_activity::describe(item, false);
+        const auto paused = index_activity::describe(item, true);
+        QVERIFY(!queued.isEmpty() && queued != paused);
+        item.status = queue::state::partial;
+        const auto partial = index_activity::describe(item, false);
+        QVERIFY(!partial.isEmpty() && partial != queued);
+        item.cause = queue::reason::writer;
+        const auto saving = index_activity::describe(item, true);
+        QVERIFY(!saving.isEmpty() && saving != paused && saving != partial);
+        item.cause = queue::reason::quota;
+        QVERIFY(index_activity::describe(item, true) != saving);
+    }
     void initTestCase() {
         QCOMPARE(QGuiApplication::platformName(), QString("offscreen"));
         qApp->setStyle("Fusion");
@@ -3920,8 +3937,17 @@ private slots:
             capture_widget(saved->parentWidget(), "files-page-" + QString::number(width) + ".png");
             const auto tab_center = files->mapTo(window, files->tabRect(0).center());
             const auto add_rect = QRect(saved->mapTo(window, QPoint{}), saved->size());
-            QVERIFY(tab_center.y() >= add_rect.top() && tab_center.y() <= add_rect.bottom());
-            QVERIFY(files->mapTo(window, files->rect().topRight()).x() < add_rect.left());
+            const auto bar_rect = QRect(files->mapTo(window, QPoint{}), files->size());
+            const bool separate = add_rect.bottom() < bar_rect.top();
+            if (separate) {
+                QVERIFY(files->sizeHint().width() + saved->sizeHint().width() + 20 > saved->parentWidget()->width());
+                QVERIFY(window->rect().contains(add_rect));
+                if (files->sizeHint().width() <= bar_rect.width())
+                    QVERIFY(files->rect().contains(files->tabRect(3)));
+            } else {
+                QVERIFY(tab_center.y() >= add_rect.top() && tab_center.y() <= add_rect.bottom());
+                QVERIFY(bar_rect.right() < add_rect.left());
+            }
             QVERIFY(files->rect().contains(files->tabRect(0).center()));
             const auto bar_size = files->size();
             if (files->font().pixelSize() == 14 && saved->parentWidget()->width() >= 636)
@@ -3946,7 +3972,7 @@ private slots:
                 saved->parentWidget()->layout()->activate();
                 QVERIFY(gap(saved, empty) >= 0);
             }
-            QTRY_VERIFY(gap(saved, empty) <= saved->fontMetrics().height());
+            QTRY_VERIFY(gap(separate ? files->parentWidget() : saved, empty) <= saved->fontMetrics().height());
             for (const auto *route : {"organizer", "storage", "archive"}) {
                 QTest::keyClick(files, Qt::Key_Right);
                 QCOMPARE(service.section(), route);
@@ -4804,7 +4830,17 @@ private slots:
 
         auto *files = dialog->findChild<QPushButton *>("settings_files_category");
         QVERIFY(files);
-        files->click();
+        auto *filter = dialog->findChild<QLineEdit *>("settings_filter");
+        QVERIFY(filter && filter->isVisible());
+        filter->setText("no such settings group");
+        QVERIFY(files->isHidden());
+        QTest::keyClick(filter, Qt::Key_Return);
+        QVERIFY(dialog->isVisible());
+        filter->setText("EXCLUSIONS");
+        QVERIFY(!files->isHidden());
+        QVERIFY(!dialog->findChild<QComboBox *>("file_search_mode"));
+        QTest::keyClick(filter, Qt::Key_Return);
+        QVERIFY(files->isChecked() && filter->text().isEmpty());
         auto *mode = dialog->findChild<QComboBox *>("file_search_mode");
         auto *scope = dialog->findChild<QLabel *>("file_search_scope");
         QVERIFY(mode && scope);

@@ -1,4 +1,5 @@
 #include <cmath>
+#include <optional>
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
@@ -16,6 +17,7 @@
 #endif
 #include "ContentVideo.h"
 #include "ContentWorker.h"
+#include "ProcessingBudget.h"
 
 namespace {
 constexpr int side = 224;
@@ -225,7 +227,7 @@ QImage content_video::preview_frame(const QString &path, qint64 milliseconds,
 QVector<content_index::frame> content_video::extract(const QString &path, ContentWorker &encoder,
                                                      const content_index::cancellation &cancelled,
                                                      QVector<content_index::frame> *checkpoint) {
-    if (cancelled())
+    if (!processing_budget::ready(cancelled))
         return {};
     auto result = checkpoint ? std::exchange(*checkpoint, {}) : QVector<content_index::frame>{};
     if (result.size() == frame_limit)
@@ -243,7 +245,8 @@ QVector<content_index::frame> content_video::extract(const QString &path, Conten
     // Keep the original timeline across seeks. A cut does not shift the periodic sample grid.
     QStringList arguments;
     arguments << "-nostdin" << "-hide_banner" << "-nostats" << "-loglevel" << "info" << "-xerror"
-              << "-max_alloc" << "268435456" << "-threads" << "2" << "-max_pixels" << "40000000"
+              << "-max_alloc" << "268435456" << "-threads" << QString::number(processing_budget::threads(2))
+              << "-max_pixels" << "40000000"
               << "-filter_threads" << "1" << "-protocol_whitelist" << "file" << "-f" << type << "-copyts"
               << "-start_at_zero";
     if (resume_ms > interval_ms)
@@ -257,13 +260,14 @@ QVector<content_index::frame> content_video::extract(const QString &path, Conten
     process.start(program, arguments, QIODevice::ReadOnly);
     if (!process.waitForStarted(5000))
         return {};
+    std::optional<processing_budget::ChildProcess> child(std::in_place, process.processId());
     const auto stop = qScopeGuard([&] {
         if (process.state() != QProcess::NotRunning) {
             process.kill();
             process.waitForFinished(2000);
         }
     });
-    const auto interrupted = [&] {
+    const content_index::cancellation interrupted = [&] {
         if (!cancelled())
             return false;
         if (checkpoint)
@@ -292,10 +296,13 @@ QVector<content_index::frame> content_video::extract(const QString &path, Conten
     QElapsedTimer idle, elapsed;
     idle.start();
     elapsed.start();
+    qint64 paused_ms = 0;
     do {
-        if (interrupted() || idle.elapsed() > 30000 || elapsed.elapsed() > 30 * 60 * 1000)
+        if (interrupted() || idle.elapsed() > 30000 || elapsed.elapsed() - paused_ms > 30 * 60 * 1000)
             return {};
         process.waitForReadyRead(100);
+        if (process.state() == QProcess::NotRunning)
+            child.reset();
         lines += process.readAllStandardError();
         while (true) {
             auto newline = lines.indexOf('\n');
@@ -316,8 +323,11 @@ QVector<content_index::frame> content_video::extract(const QString &path, Conten
             return {};
         pixels += process.readAllStandardOutput();
         while (pixels.size() >= frame_bytes && consumed < times.size()) {
-            if (interrupted())
+            // Only yield at a paired frame. Time spent waiting for the budget is not decoder time.
+            const auto before = elapsed.elapsed();
+            if (!processing_budget::ready(interrupted))
                 return {};
+            paused_ms += elapsed.elapsed() - before;
             idle.restart();
             const auto ms = times[consumed++];
             const auto current = pixels.left(frame_bytes);
@@ -341,7 +351,7 @@ QVector<content_index::frame> content_video::extract(const QString &path, Conten
         }
     } while (process.state() != QProcess::NotRunning);
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0 || !pixels.isEmpty() || consumed == 0 ||
-        interrupted() || !encode_pending())
+        !processing_budget::ready(interrupted) || !encode_pending())
         return {};
     return result;
 }

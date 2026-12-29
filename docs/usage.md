@@ -18,12 +18,14 @@ from **Settings → General**.
 
 Choose the interface language in **Settings → General**, then restart. The system language is used by default when supported,
 with English as the fallback. Appearance settings control the theme, text size, and interface animations.
+In the full Settings sidebar, type a topic such as `language`, `theme` or `backup` in **Find a setting**.
+Press **Enter** to open the first matching section or **Esc** to clear the filter.
 
 ## Overview
 
 The library opens first. Choose **Overview** for a chart of used and free space on each local drive.
-Select a chart to open **My files → Drives** with that drive selected. Confirm **Measure drive…** to
-[explore folder sizes](storage.md#read-the-breakdown).
+Select a chart to start a one-time scan in **My files → Drives** and
+[explore folder sizes](storage.md#read-the-breakdown). This leaves your file search settings unchanged.
 
 Up to five recent files appear with thumbnails or file icons. Select a file to preview it or add it
 to [Attachments](attachments.md). Overview also shows changes from saved measurements and the last
@@ -194,6 +196,8 @@ Click a file's star or use its context menu to change its favorite status. **Edi
 `#tag` includes a tag and `-#tag` excludes it, including alongside filename masks and extension filters.
 File favorites and tags are saved in the profile and included in complete profile backups.
 **Save to My files** remains a separate action; removing a favorite does not remove a saved file.
+Use the filter in **My files → Saved** to find a link by file name or folder. It only filters the
+saved list and works even when file indexing is off.
 
 If a saved link has no recorded drive, Fora.Deck asks before opening it. Confirm only when the file and
 drive match the original. A different drive at a known location cannot replace the saved one automatically.
@@ -225,7 +229,7 @@ in the background and reuses unchanged content. Missing files are removed only w
 can be checked on the same volume. Offline drives retain their cached records. A [folder watcher](file-search.md#how-updates-work) checks new
 and changed files in selected folders between full scans. A scheduled scan runs roughly every six hours. Changing scope builds the newly selected index.
 **Refresh file index** bypasses the interval manually. Apply settings before using it.
-The diagnostics below the status show each source's last attempt, last complete scan and unavailable folders
+Expand **File index diagnostics** under **Search updates** to see each source's last attempt, last complete scan and unavailable folders
 (up to 200 paths displayed per source). These records survive restart. A partial or interrupted scan does not
 advance the last complete scan time; a refresh warning means an empty result is not proof that a file is absent.
 While file search is enabled, a background check runs about every 30 seconds when no scan is active.
@@ -269,11 +273,8 @@ Use **Settings → Smart search** to check recognition languages, current source
    Saving a link in **My files** alone does not grant content access.
    If a second window changes folder permissions, review the updated settings before saving again.
    After [moving a portable profile](profile.md), review its content permissions in the new location.
-2. Documents are indexed immediately after the filename scan. For photos and videos, choose **Download model**
-   on the same settings page. This downloads [SigLIP 2 Base 224](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX)
-   from Hugging Face into the current profile (1.43 GiB). You can cancel and retry. Completed files
-   are verified and reused. For video, install [FFmpeg](https://ffmpeg.org/download.html) on the system
-   PATH and restart Fora.Deck. The model and FFmpeg are optional for text searches.
+2. Documents are indexed after the filename scan. For descriptions or transcripts, open
+   [Manage models](#local-models) and choose a package. Searching document text needs no model.
 3. Check **Content index** for progress. To request a full scan, use **Settings → File search → Refresh file index**.
    Select **Files** in the library or quick search. Try `lemon orchard .pdf`,
    `dog with a balloon .mp4`, `самолет фото` or `собака с воздушным шариком .jpg #party`.
@@ -308,13 +309,58 @@ Files and queries stay on the computer. **Pause indexing** keeps existing result
 Background indexing is the default. Choose **Manually** and resume for one pass, or on Windows
 choose **After 5 minutes of inactivity**. You can pause while selected catalog applications are running.
 A manual pause remains in effect when the last application closes.
+
+**Background load** controls how much work is scheduled between files and media blocks.
+**Automatic** slows down during games, on battery and under pressure. **Economy** and
+**Balanced** aim for ceilings of 5% and 20% of total CPU capacity. **Performance** can use
+more spare capacity. **Custom** sets CPU, memory, disk, GPU and video memory targets.
+Analysis currently runs on the CPU. The graphics settings are retained for compatible engines.
+These are targets, so a single task can temporarily exceed them.
+
+**Indexing activity → Speed up this run** asks for more capacity until the current pass ends.
+It respects pauses, the selected schedule, custom limits, battery status and free memory.
+Filename updates and interactive search remain available during analysis pauses.
+The usage line includes Fora.Deck and its active workers. I/O includes process reads and
+writes on Windows and storage traffic on Linux. An em dash means a measurement is unavailable.
+Missing readings limit the speed increase. No load history is saved by this control.
 The default index budget is 4 GiB. The limit is checked between files, so the final file and database
 journals can temporarily exceed it. The model is accounted for separately.
 Turning off a source hides its matches. Document text and visual vectors can remain on disk for reuse.
 **Clear content index** deletes the derived text and vectors and pauses indexing until you resume.
 Uncheck **Search file contents** and save to stop analysis and hide content matches. The selected folders
-are still available for filename searches. **Remove model** frees space separately. These actions leave
+are still available for filename searches. **Manage models → Remove** frees space separately. These actions leave
 original files, tags and favorites intact. See [profile storage](profile.md#storage-modes).
+
+### Local models
+
+Open **Settings → Smart search → Manage models**. Inspecting this PC and enabling file search
+do not download weights. Choosing a model takes effect immediately. Enabling a source and
+giving it access to folders are separate settings.
+
+- **Pictures and frames** uses [SigLIP 2 Base 224](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX)
+  for descriptions and visual similarity. The download includes the tokenizer and both CPU
+  encoders. Add [FFmpeg](https://ffmpeg.org/download.html) to PATH for video frames.
+- **Speech in audio and video** offers multilingual [Whisper](https://huggingface.co/ggerganov/whisper.cpp)
+  Tiny, Base and Small when FFmpeg and [whisper-cli](https://github.com/ggml-org/whisper.cpp) are available.
+  Restart after installing the tools. You can also use **Choose file…** to attach a local GGML
+  model. Fora.Deck checks its structure. Only choose an external file from a source you trust.
+- **Text meaning** and **Speakers** explain the unavailable capabilities in this build.
+  Document text search and speech transcription work independently of these categories.
+
+**PC details** shows the available CPU and graphics information. Current packages use the CPU.
+The RAM budget is a planning estimate with a separate system reserve. **Measurements** shows
+whether a comparable speed, quality or peak memory measurement exists. The app only recommends
+a compatible model when comparable measurements support the choice. **Refresh** repeats the
+local resource check.
+
+Review the required disk space and confirm **Download and use**. Follow progress here or in
+**Indexing activity**. A retry rechecks completed files and starts any interrupted file again.
+The previous selection stays active until the entire package passes verification and a local
+compatibility check. **Use** or **Switch** selects a previously installed package.
+
+**Remove** shows the affected capability and the space used by managed files. The app waits
+for active sessions before removing them. **Detach** forgets an external model and leaves
+the original file in place. These actions do not delete the media you searched.
 
 ## Calculator and folder browsing
 
@@ -393,7 +439,7 @@ To request a fresh launch, edit the application resource, open **Launch and wind
 **Reuse existing window when identity is verified**. A browser set always requests a fresh launch, even
 when the browser is running. Disable the set before running if you want to avoid reopening its tabs.
 
-**Last run across workspaces** shows the percentage of enabled resources launched. Each browser set
+**Last run** shows the latest launch across all workspaces and the percentage of enabled resources launched. Each browser set
 counts as one resource. With two of four resources launched, the bar shows 50% even if the run has ended.
 
 - **Launched** counts successful launch requests and reused windows. Reviewing the position of an
@@ -416,7 +462,7 @@ For a regular browser set, **Checking tabs** waits in the background for a fresh
 the third address before the snapshot is written. **Tabs not verified** means there was insufficient evidence.
 **Position not verified** concerns the saved window position. Private tabs are not checked.
 
-Select a row in **Last run across workspaces** to **Edit resource** in its original workspace. **Retry resource**
+Select a row in **Last run** to **Edit resource** in its original workspace. **Retry resource**
 runs just that step when it is safe to do so. The step must be unchanged, skipped, refused or cancelled without
 an outstanding launch. Workspaces with readiness conditions require a full run. If a session snapshot timed out,
 **Verify tabs again** checks the same launch without opening or moving windows.

@@ -22,6 +22,7 @@
 #include "desktop/workspace_automation.h"
 #include "src/ApplicationPaths.h"
 #include "src/LaunchArguments.h"
+#include "src/MetadataService.h"
 #include "src/PathHelpers.h"
 #include "src/PluginMcp.h"
 #include "src/ProfileBackup.h"
@@ -209,6 +210,10 @@ int main(int argc, char *argv[]) {
         if (!server.listen(server_name))
             throw std::runtime_error(
                 QCoreApplication::translate("Fora.Deck", "Could not open the Fora.Deck local channel.").toStdString());
+#ifdef Q_OS_WIN
+        if (!check_startup && !arguments.contains("--safe-mode"))
+            metadata_service::enable_client();
+#endif
         // Portable mode and startup checks use their own directory without replacing the child process environment.
         DesktopService service(nullptr, profile, database_path);
         if (!service.settings.isWritable())
@@ -216,6 +221,8 @@ int main(int argc, char *argv[]) {
                 QCoreApplication::translate("Fora.Deck", "Cannot write Fora.Deck settings. Choose a writable folder.")
                     .toStdString());
         MainWindow window(service);
+        if (!check_startup)
+            service.start_discovery_watch();
         const auto handle_invocation = [&window, &service](const QJsonObject &request) {
             const auto command = request.value("command").toString();
             if (command == "show" || command == "overlay") {

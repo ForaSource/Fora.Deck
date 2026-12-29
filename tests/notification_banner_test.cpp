@@ -1,3 +1,4 @@
+#include <QDir>
 #include <QProgressBar>
 #include <QTemporaryDir>
 #include <QTextCursor>
@@ -5,6 +6,7 @@
 #include <QToolButton>
 #include <QtTest>
 
+#include "DiscoveryWatch.h"
 #include "NotificationBanner.h"
 
 namespace desktop_platform {
@@ -16,6 +18,80 @@ bool animations_enabled() {
 class NotificationBannerTest : public QObject {
     Q_OBJECT
 private slots:
+    void deferred_undo_is_announced_once_with_the_other_changes() {
+        DiscoveryInbox inbox;
+        inbox.reset();
+        inbox.set_playing(true);
+        inbox.defer_undo(true);
+        inbox.library_changed(0, 3);
+        QVERIFY(!inbox.take_notice());
+        inbox.set_playing(false);
+        const auto removed = inbox.take_notice();
+        QVERIFY(removed.undo);
+        QCOMPARE(removed.updated, 0);
+        QCOMPARE(removed.pending, 0);
+        QVERIFY(!inbox.take_notice());
+
+        inbox.set_playing(true);
+        inbox.defer_undo(true);
+        inbox.library_changed(2, 1);
+        app_record program;
+        program.path = "editor.exe";
+        inbox.reconcile(discovery_group::applications, {}, {program}, {}, true);
+        QVERIFY(!inbox.take_notice());
+        inbox.set_playing(false);
+        const auto combined = inbox.take_notice();
+        QVERIFY(combined.undo);
+        QCOMPARE(combined.pending, 1);
+        QCOMPARE(combined.updated, 2);
+        QVERIFY(!inbox.take_notice());
+
+        inbox.set_playing(true);
+        inbox.defer_undo(true);
+        inbox.library_changed(0, 1);
+        inbox.defer_undo(false);
+        inbox.set_playing(false);
+        QVERIFY(!inbox.take_notice());
+        inbox.defer_undo(true);
+        inbox.reset();
+        QVERIFY(!inbox.take_notice());
+    }
+
+    void installation_banner_waits_for_game_and_dismissal_keeps_the_review() {
+        DiscoveryInbox inbox;
+        const auto revision = inbox.reset();
+        inbox.set_playing(true);
+        for (int i = 0; i < 10; ++i)
+            inbox.changed(revision, discovery_group::applications);
+        app_record program;
+        program.path = QDir::current().absoluteFilePath("fixture/editor.exe");
+        auto shortcut = program;
+        shortcut.discovery_source = "Editor.lnk";
+        inbox.reconcile(inbox.take_changes(false), {}, {program, shortcut}, {}, true);
+        QCOMPARE(inbox.pending().size(), 1);
+        QVERIFY(!inbox.take_notice());
+        inbox.set_playing(false);
+        QVERIFY(inbox.take_notice());
+        QVERIFY(!inbox.take_notice());
+
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        QSettings settings(profile.filePath("settings.ini"), QSettings::IniFormat);
+        NotificationBanner banner(settings);
+        banner.show_message("New applications: 1", {}, "Review changes");
+        auto *dismiss = banner.findChild<QToolButton *>("notification_dismiss");
+        QVERIFY(dismiss);
+        dismiss->click();
+        QVERIFY(!banner.isVisible());
+        QCOMPARE(inbox.pending().size(), 1);
+        const auto deferred = inbox.pending().values();
+        inbox.reset();
+        QVERIFY(inbox.pending().isEmpty());
+        inbox.reset(deferred);
+        QCOMPARE(inbox.pending().size(), 1);
+        QVERIFY(!inbox.take_notice());
+    }
+
     void dismiss_and_replace_message() {
         QTemporaryDir profile;
         QVERIFY(profile.isValid());

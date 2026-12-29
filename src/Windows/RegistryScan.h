@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <QObject>
 #include <set>
 #include <string>
 #include <vector>
@@ -12,6 +14,8 @@
 #include "Application.h"
 
 namespace foradeck {
+
+std::unique_ptr<QObject> watch_app_paths(std::function<void()> changed);
 
 class ComScope {
     std::int32_t result;
@@ -34,9 +38,12 @@ struct scan_issue {
     std::wstring operation;
     std::int32_t error; // Win32 error code.
     bool missing_target = false;
+    std::wstring target{};
 };
 
 namespace detail {
+inline constexpr wchar_t app_paths_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths";
+
 class RegistryTargets {
     struct OrdinalLess {
         bool operator()(const std::wstring &left, const std::wstring &right) const;

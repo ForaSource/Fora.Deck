@@ -63,6 +63,10 @@ applies observed location updates, additions, and revalidated removals in the sa
 is checked before commit; once commit begins, cancellation is no longer accepted.
 Startup inventory checks reuse discovery and the same review/write path, with
 quieter presentation than a manual scan.
+[DiscoveryWatch](../src/DiscoveryWatch.h) observes active application sources on a separate event loop.
+It coalesces changes and signals the desktop to reconcile the affected source group using the discovery pool.
+The profile keeps fingerprints of pending choices. Reopening a suggestion reads the current source,
+and confirming it checks the selected launch data again before import.
 
 Scenario scheduling and per-step state live in `DesktopService`. Validation and
 launching reuse `Manager` and `Application`, including launch profiles and native
@@ -106,8 +110,23 @@ parts in memory, and an optional FFmpeg process supplies sampled frames and time
 feeds overlapping audio blocks to an external local recognizer. These opt-in sources use the same
 FTS index as documents and can be removed without recomputing image vectors.
 [ContentModels](../src/ContentModels.cpp) checks pinned downloads and [ContentWorker](../src/ContentWorker.cpp)
-loads the CPU runtime on demand. The desktop requests visual results explicitly. Other callers of
+loads the CPU runtime on demand. [ModelCatalog](../src/ModelCatalog.cpp) lists immutable artifacts
+with their revision, size, format and digest. Downloads use HTTPS, verified redirect destinations,
+bounded reads and exact byte ranges. Continuation within a transfer requires a stable strong ETag.
+Completed files in staging are verified again on retry. A single atomic selection record points
+to the validated package. A barrier on the serial content and query queues releases active sessions
+before replacement or removal. External Whisper paths are kept separate from managed packages.
+The desktop requests visual results explicitly. Other callers of
 `FileManager::search` retain name-only behavior by default.
+
+[ProcessingBudget](../src/ProcessingBudget.h) regulates CPU workers, packet sizes and breaks
+between committed work units. Permission, pause, quota and source checks stay with the index owner.
+The three-second activity timer requests [aggregate readings](../src/ProcessingSensors.cpp) on
+the existing system monitor pool. A fresh sample can supply totals and the application's own
+process counters. Otherwise the worker requests only those counters and the active child PIDs.
+The controller keeps no process names or activity history. A changed PID set, a gap in observations
+or an unavailable sensor suppresses acceleration until reliable readings return. The interactive
+search queue stays outside the background budget.
 
 [File watching](file-search.md#how-updates-work) supplements scheduled scans for selected folders.
 Changes are checked against the active scope and volume before publication. A file revision travels
@@ -124,6 +143,72 @@ File search, process history, disk measurement and archive operations have indep
 [Portable folder backups](archives.md#make-a-portable-backup-or-transfer) use a description beside ordinary files.
 The description carries relative paths and checksums so verification and recovery work without a catalog.
 A saved comparison or matched file name alone cannot authorize an overwrite, cleanup or verification result.
+
+## Optional Windows metadata service
+
+The user process owns the search and measurement scopes. Only explicit controls in
+the desktop can request service management. [Packaging](releasing.md#optional-windows-service-package)
+keeps the machine-wide image separate from the per-user client. An unavailable service,
+incompatible protocol or failed trust check leaves the ordinary scanner in place.
+
+The service accepts one bounded request per local connection. The client matches the
+server process to SCM and checks the pipe owner. The service uses
+[explicit pipe access rights](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)
+and identifies the caller through [Windows impersonation](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-impersonatenamedpipeclient).
+Closing the connection cancels the request. No profile database, plugin code or
+content decoder is loaded into the service.
+
+[`VolumeIndex`](../src/VolumeIndex.h) requests one local NTFS root at a time. Name search
+and disk measurement have independent limits and checkpoints. A drive-wide recursive pass
+uses [MFT enumeration](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_enum_usn_data)
+for directory relationships. For a selected subfolder the service enumerates only that subtree.
+Live directory listings under the caller’s token confirm the names, including hard links.
+Reparse points are never traversed. A skipped directory contributes a gap to its accessible
+parent without exposing the restricted path. Measurements request allocation and link counts
+separately. Sparse, compressed or uncertain files require a local `inspect_space` check.
+
+### One-time measurements
+
+The optional `measure` operation in protocol v2 accepts a fresh recursive space request only.
+The [NTFS reader](../src/Windows/NtfsListing.cpp) is shared by the service and the local
+fallback. It runs with the caller's directory access throughout and opens no raw volume handle.
+It keeps the active ancestor handles, checks directory IDs and paths and rechecks access if
+an ancestor changes. A [directory listing](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_extd_dir_info)
+supplies lengths and ordinary allocations without opening each file. The client verifies
+the selected root and refines sparse, compressed or uncertain entries. Cleanup requires a
+fresh matching file revision and a single hard link before accepting any listing-only candidate.
+
+Multiple records share a bounded packet. A matching terminal record must confirm the directory
+and file counts. This result carries no cursor. Journal updates, incomplete transfers and
+responses from other generations cannot complete a one-time measurement.
+
+### Journal snapshots and updates
+
+The service records the [journal identity](https://learn.microsoft.com/en-us/windows/win32/fileio/using-the-change-journal-identifier)
+and start position before enumeration. It reads a bounded range of
+[change records](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_read_usn_journal)
+and replaces affected listings through a fixed end position. The initial result already includes
+those replacements. A subsequent request returns the accessible parent directories that need
+rechecking. For a write to a hard-linked file, the provider also checks the parents of its
+[other names](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-findfirstfilenamew).
+Changes to the link set itself can leave the old parent unknown and require a fresh listing.
+The consumer advances its cursor only after applying that range. Replaying a range
+after a crash rechecks current metadata instead of applying byte deltas twice.
+
+The cursor binds the user, volume, root identity, creation time, operation and journal.
+The client also checks the profile and folder-selection fingerprint. A request generation
+only identifies replies to the active subscription and can change on restart. A missing or
+truncated journal, a replacement volume, an incomplete rename or an unsupported record invalidates
+incremental coverage. The service never creates or reconfigures the system journal.
+
+The transport allows up to one million files and 250,000 subdirectories per snapshot.
+The client also budgets 256 MiB for decoded entries. Long names, high directory counts,
+the 320 MiB connection budget or a timeout can require an ordinary scan before reaching
+the entry limits. For a whole-drive [measurement](storage.md#follow-a-measurement), the desktop
+process lists the root and requests separate subtrees. Each subtree is verified before it joins
+the measurement. The combined result does not advance a volume-wide journal cursor. The bounded
+preview has no cleanup or history authority. [Survey limits](storage.md#read-the-breakdown) apply
+to the combined tree independently of the transport.
 
 ## UI extension boundary
 

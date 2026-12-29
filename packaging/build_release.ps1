@@ -32,6 +32,12 @@ if ((Read-Cache 'CMAKE_PROJECT_NAME') -ne 'foradeck' -or
     (Resolve-RepositoryPath (Read-Cache 'CMAKE_HOME_DIRECTORY')) -ne $repository) {
     throw 'Build directory must be configured from this Fora.Deck checkout.'
 }
+# Reject a development tree before changing its service signing configuration.
+$build_type = Read-Cache 'CMAKE_BUILD_TYPE' -Optional
+$configurations = (Read-Cache 'CMAKE_CONFIGURATION_TYPES' -Optional) -split ';'
+if ($build_type -ne 'Release' -and 'Release' -notin $configurations) {
+    throw 'Use a Release build directory or a multi-config generator with Release.'
+}
 $cmake = Read-Cache 'CMAKE_COMMAND'
 $log = Join-Path $build 'packaging-release.log'
 "Release packaging started at $([DateTime]::UtcNow.ToString('o'))" | Set-Content -LiteralPath $log -Encoding utf8
@@ -123,7 +129,10 @@ try {
     }
     $env:PATH = ($build_paths + $saved_path) -join ';'
     # The build may rerun configure; refresh the version before choosing the package name.
-    invoke_cmake -step 'Release configuration' -command_arguments @('-S', $repository, '-B', $build)
+    # A release client must never carry a development signing pin, even when reusing a local build tree.
+    # An explicitly approved production MSI still follows the separate release verification path.
+    invoke_cmake -step 'Release configuration' -command_arguments @('-S', $repository, '-B', $build,
+        '-DFORADECK_LOCAL_SERVICE=OFF')
     $cache = Get-Content -LiteralPath (Join-Path $build 'CMakeCache.txt')
     $config = Get-Content -LiteralPath "$build/packaging-config.json" -Raw | ConvertFrom-Json
     $compiler = switch ($config.compiler_id) {
@@ -140,11 +149,6 @@ try {
         if ($LASTEXITCODE -ne 0 -or $target_machine -notmatch '^x86_64-.*mingw32$') {
             throw 'Distribution requires an x86_64 MinGW target.'
         }
-    }
-    $build_type = Read-Cache 'CMAKE_BUILD_TYPE' -Optional
-    $configurations = (Read-Cache 'CMAKE_CONFIGURATION_TYPES' -Optional) -split ';'
-    if ($build_type -ne 'Release' -and 'Release' -notin $configurations) {
-        throw 'Use a Release build directory or a multi-config generator with Release.'
     }
     if ((Read-Cache 'FORADECK_NATIVE_CPU') -ne 'OFF') { throw 'Distribution requires FORADECK_NATIVE_CPU=OFF.' }
     $qt_version = $config.qt_version
@@ -169,8 +173,9 @@ try {
     $package_name = "Fora.Deck-$version-windows-x64-$compiler-portable"
     $stage = Join-Path $repository "build/release-$([guid]::NewGuid().ToString('N'))"
     $package = Join-Path $stage $package_name
-    invoke_cmake -step 'Release build' -command_arguments @('--build', $build, '--config', 'Release',
-        '--target', 'foradeck', '--parallel', '4')
+    $build_arguments = @('--build', $build, '--config', 'Release', '--target', 'foradeck')
+    if (-not $env:CMAKE_BUILD_PARALLEL_LEVEL) { $build_arguments += @('--parallel', '4') }
+    invoke_cmake -step 'Release build' -command_arguments $build_arguments
     invoke_cmake -step 'Qt deployment' -command_arguments @('--install', $build, '--config', 'Release',
         '--prefix', $package)
 
@@ -317,7 +322,8 @@ No Qt installation or administrator rights are required.
 portable.flag enables portable mode: database and settings use data/.
 Keep this folder writable. Move the whole folder to move the program and data.
 The installer uses the Windows user profile and preserves data on uninstall.
-This build has no digital signature. See licenses/, sources/ and THIRD_PARTY_NOTICES.txt.
+The optional Fora.Service MSI, when included, is installed separately from Settings.
+The desktop application is unsigned. See licenses/, sources/ and THIRD_PARTY_NOTICES.txt.
 "@ | Set-Content -LiteralPath "$package/README.txt" -Encoding utf8
     & "$repository/.github/scripts/check_package.ps1" -PackagePath $package -Compiler $compiler -BuildPath $build
     New-Item -ItemType Directory -Path $output | Out-Null

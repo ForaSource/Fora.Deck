@@ -4,6 +4,7 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QLineEdit>
+#include <QPointer>
 #include <QStandardPaths>
 #include <QStorageInfo>
 
@@ -14,10 +15,12 @@
 #include "ContentWorker.h"
 #include "DesktopService.h"
 #include "file_search_setup.h"
+#include "FileQuery.h"
 #include "NotificationBanner.h"
 #include "PathHelpers.h"
 #include "ProfileSettings.h"
 #include "SearchOverlay.h"
+#include "service_settings.h"
 #include "UiHelpers.h"
 
 namespace {
@@ -117,7 +120,17 @@ QString DesktopService::empty_search_hint(const file_search_target target, const
                                            "No connected folder is available. Check the drive and exclusions.");
     if (target == recent)
         return QCoreApplication::translate("Fora.Deck", "No recent files in the visible folders.");
+    const auto expression = search_query::parse_file_expression(query);
     if (target != names) {
+        const auto wants_recording = expression.describes(search_query::file_field::video) ||
+                                     expression.describes(search_query::file_field::audio);
+        const auto wants_photo = expression.describes(search_query::file_field::picture);
+        const auto wants_text = expression.describes(search_query::file_field::document);
+        const bool has_description = wants_recording || wants_photo || wants_text;
+        if (!files->content_available() && target == everywhere && has_description)
+            return QCoreApplication::translate(
+                "FileFilters",
+                "Only file names were checked. Choose folders in Smart search to include their contents.");
         if (!files->content_available() && (target != everywhere || features.ocr))
             return files->content_status();
         if (files->content_available()) {
@@ -126,7 +139,18 @@ QString DesktopService::empty_search_hint(const file_search_target target, const
             if (!files->content_error().isEmpty() || files->content_paused() || files->background_paused() ||
                 files->analysis_progress().quota_reached || files->indexing_contents())
                 return files->content_status();
-            if ((target == content || target == everywhere) && features.ocr)
+            if (target == content || target == everywhere) {
+                if (wants_recording && !content_speech::available(features.speech_model))
+                    return QCoreApplication::translate(
+                        "FileFilters",
+                        "Spoken words have not been checked. Set up speech recognition in Smart search.");
+                if (wants_text && !features.documents)
+                    return QCoreApplication::translate("Fora.Deck", "Document text search is off.");
+                if (wants_photo && (!features.photos || !ContentWorker::available() || !files->models()->installed()))
+                    return QCoreApplication::translate(
+                        "FileFilters", "Photo descriptions are unavailable. Check the image model in Smart search.");
+            }
+            if ((target == content || target == everywhere) && features.ocr && (!has_description || wants_photo))
                 if (const auto issue = recognition_error(query); !issue.isEmpty())
                     return issue;
             if (files->analysis_progress().skipped > 0)
@@ -139,6 +163,17 @@ QString DesktopService::empty_search_hint(const file_search_target target, const
         }))
         return QCoreApplication::translate("Fora.Deck",
                                            "No matches in the accessible folders. Some folders could not be checked.");
+    if (!expression.filters.isEmpty()) {
+        if (expression.uses(search_query::file_field::duplicate))
+            return QCoreApplication::translate("FileFilters",
+                                               "No verified duplicates here. Check a connected folder again.");
+        if (expression.uses(search_query::file_field::created))
+            return QCoreApplication::translate("FileFilters",
+                                               "No matching creation dates. Some files have no creation date.");
+        if (target == names || target == everywhere)
+            return QCoreApplication::translate(
+                "FileFilters", "No matches for this combination. Remove a filter or reset the filters.");
+    }
     if ((target == content || target == everywhere) && !features.ocr)
         return QCoreApplication::translate("Fora.Deck", "No matches. Text recognition in images is off.");
     return QCoreApplication::translate("Fora.Deck", "No matches in the connected folders.");
@@ -350,8 +385,12 @@ void DesktopService::setup_file_search(QWidget *parent, const bool request_ocr) 
             return;
         }
         const bool keep_ocr = request_ocr && editing() && ocr->isChecked() && file_target() == file_search_target::ocr;
+        const bool search_was_off = !files->is_enabled();
+        const QPointer<QWidget> initiator = dialog->parentWidget();
         dialog->accept();
         apply_file_settings();
+        if (search_was_off && files->is_enabled())
+            service_settings::offer(*this, metadata_service::entry::search, initiator);
         // Permissions are shared, but a quick search must not replace the open smart folder's source.
         if (quick && active_collection())
             return;

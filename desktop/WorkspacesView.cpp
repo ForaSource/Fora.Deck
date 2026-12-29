@@ -10,6 +10,7 @@
 #include <QDrag>
 #include <QDropEvent>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QFutureWatcher>
 #include <QGroupBox>
@@ -2018,13 +2019,14 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     auto *layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(10);
-    layout->addWidget(label(
+    auto *intro = label(
         QCoreApplication::translate("Workspaces", "Open a group of applications, files, folders and links together."),
-        "muted"));
+        "muted");
+    layout->addWidget(intro);
     auto *header = new ui_helpers::AdaptiveToolbar;
-    auto *create = button(QCoreApplication::translate("Workspaces", "New workspace"), "primary", "add");
-    auto *capture = button(QCoreApplication::translate("Workspaces", "Capture open windows"), nullptr, "workspaces");
-    auto *record = button(QCoreApplication::translate("Automation", "Record actions"));
+    auto *create = button(QCoreApplication::translate("Workspaces", "New workspace"), nullptr, "add");
+    auto *capture = button(QCoreApplication::translate("Workspaces", "Capture open windows"), "quiet", "workspaces");
+    auto *record = button(QCoreApplication::translate("Automation", "Record actions"), "quiet", "activity");
     record->setObjectName("workspace_record");
     header->addWidget(create);
     header->addWidget(capture);
@@ -2037,14 +2039,29 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     layout->addLayout(header);
     auto *limitation = label({}, "muted");
     layout->addWidget(limitation);
-    auto *empty = empty_card(
-        QCoreApplication::translate("Workspaces", "No workspaces yet"),
-        QCoreApplication::translate("Workspaces", "Start with an empty workspace or capture the windows already open."),
-        "workspaces");
+    auto *empty = new QWidget;
+    auto *options = new QVBoxLayout(empty);
+    options->setContentsMargins(0, 0, 0, 0);
+    options->setSpacing(12);
+    options->addWidget(label(QCoreApplication::translate("Workspaces", "Create your first workspace"), "subheading"));
+    const auto starter = [=](QPushButton *action, const QString &hint) {
+        auto *choice =
+            task_button(service->settings, action->text(), hint, action->property("appearance_icon").toString());
+        QObject::connect(choice, &QPushButton::clicked, action, &QPushButton::click);
+        options->addWidget(choice);
+        return choice;
+    };
+    auto *manual = starter(create, QCoreApplication::translate(
+                                       "Workspaces", "Choose apps, files and links and set the order they open in."));
+    auto *windows =
+        starter(capture,
+                QCoreApplication::translate("Workspaces", "Choose which open windows to save and reuse their layout."));
+    auto *automation = starter(
+        record, QCoreApplication::translate("Workspaces", "Wait for a connection before opening the next app."));
     layout->addWidget(empty, 1, Qt::AlignTop);
-    auto *list = table(
-        {QCoreApplication::translate("Workspaces", "Name"), QCoreApplication::translate("Workspaces", "Resources")},
-        QCoreApplication::translate("Workspaces", "Saved workspaces"));
+    auto *list = table({QCoreApplication::translate("Workspaces", "Saved workspaces"),
+                        QCoreApplication::translate("Workspaces", "Items")},
+                       QCoreApplication::translate("Workspaces", "Saved workspaces"));
     const auto minimum_table_height = appearance::scaled(service->settings, 96);
     list->setObjectName("workspace_projects");
     list->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -2085,18 +2102,22 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     divider->setObjectName("settings_divider");
     divider->setFixedHeight(1);
     layout->addWidget(divider);
+    auto *action_panel = new QFrame;
+    action_panel->setProperty("card", true);
+    auto *selected_layout = new QVBoxLayout(action_panel);
+    selected_layout->setContentsMargins(14, 12, 14, 12);
+    selected_layout->setSpacing(8);
     auto *workspace_title = label({}, "subheading");
-    layout->addWidget(workspace_title);
-    auto *action_panel = new QWidget;
+    selected_layout->addWidget(workspace_title);
     auto *actions = new ui_helpers::AdaptiveToolbar;
-    action_panel->setLayout(actions);
+    selected_layout->addLayout(actions);
     auto *run = button(QCoreApplication::translate("Workspaces", "Run workspace"), "primary", "play");
     run->setObjectName("workspace_run");
     auto *edit = button(QCoreApplication::translate("Workspaces", "Edit"), nullptr, "edit");
     edit->setObjectName("workspace_edit");
-    auto *duplicate = button(QCoreApplication::translate("Workspaces", "Duplicate"), nullptr, "copy");
+    auto *duplicate = button(QCoreApplication::translate("Workspaces", "Duplicate"), "quiet", "copy");
     auto *remove = button(QCoreApplication::translate("Workspaces", "Delete"), "quiet", "trash");
-    auto *login = button(QCoreApplication::translate("Automation", "Run at login"));
+    auto *login = button(QCoreApplication::translate("Automation", "Run at login"), "quiet", "profile");
     login->setObjectName("workspace_login");
     actions->addWidget(run);
     actions->addWidget(edit);
@@ -2114,11 +2135,11 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
         QCoreApplication::translate("Workspaces", "Selected workspace resources"));
     resources->setMinimumHeight(minimum_table_height);
     resources->setTextElideMode(Qt::ElideMiddle);
-    tabs->addTab(resources, QCoreApplication::translate("Workspaces", "Resources"));
+    tabs->addTab(resources, QCoreApplication::translate("Workspaces", "Workspace contents"));
     auto *last_run = new QWidget;
     auto *run_layout = new QVBoxLayout(last_run);
-    const auto run_tab =
-        tabs->addTab(last_run, QCoreApplication::translate("Workspaces", "Last run across workspaces"));
+    const auto run_tab = tabs->addTab(last_run, QCoreApplication::translate("Workspaces", "Last run"));
+    tabs->setTabToolTip(run_tab, QCoreApplication::translate("Workspaces", "Last run across workspaces"));
     auto *progress_panel = new QFrame;
     progress_panel->setProperty("card", true);
     auto *progress_layout = new QVBoxLayout(progress_panel);
@@ -2220,6 +2241,9 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
         create->setEnabled(!locked && !busy);
         record->setEnabled(create->isEnabled());
         capture->setEnabled(create->isEnabled() && runs->desktop().can_capture);
+        manual->setEnabled(create->isEnabled());
+        windows->setEnabled(capture->isEnabled());
+        automation->setEnabled(record->isEnabled());
         run->setEnabled(create->isEnabled() && selected());
         edit->setEnabled(run->isEnabled());
         remove->setEnabled(run->isEnabled());
@@ -2269,8 +2293,17 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
                     status = QCoreApplication::translate("Workspaces", "Invalid resource");
                 else if (item.enabled && item.placement && !item.condition && !item.requires_ready)
                     status = QCoreApplication::translate("Workspaces", "Window layout");
-                row(resources, {workspace_item_label(item, apps), status})
-                    ->setIcon(0, resource_icon(item, service->model));
+                const auto full = workspace_item_label(item, apps);
+                auto name = full;
+                if (item.display_name.isEmpty() &&
+                    (item.kind == workspace_item_kind::file || item.kind == workspace_item_kind::folder)) {
+                    const QFileInfo target(item.target);
+                    if (!target.fileName().isEmpty())
+                        name = target.fileName() + "  ·  " + QDir::toNativeSeparators(target.path());
+                }
+                auto *entry = row(resources, {name, status});
+                entry->setToolTip(0, full.toHtmlEscaped());
+                entry->setIcon(0, resource_icon(item, service->model));
             }
         tabs->setTabEnabled(0, workspace != nullptr);
         if (workspace && runs->report().isEmpty())
@@ -2285,6 +2318,9 @@ QWidget *workspaces_view(const ui_context &context, QWidget *const parent) {
     const auto sync_panels = [=] {
         const bool has_workspaces = list->topLevelItemCount() > 0;
         const bool has_report = !runs->report().isEmpty();
+        for (auto *action : {create, capture, record})
+            action->setVisible(has_workspaces || has_report);
+        intro->setVisible(!has_workspaces && !has_report);
         empty->setVisible(!has_workspaces && !has_report);
         list->setVisible(has_workspaces);
         divider->setVisible(has_workspaces);

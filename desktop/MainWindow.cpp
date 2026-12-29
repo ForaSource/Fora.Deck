@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <memory>
 #include <QAbstractButton>
 #include <QApplication>
 #include <QClipboard>
@@ -51,7 +52,7 @@ bool shows_applications(const DesktopService &service) {
     return !service.file_search_active() && navigation_section(section) == "library";
 }
 
-QVBoxLayout *page_column(QWidget *page, DesktopService &service, const QString &title) {
+QVBoxLayout *page_column(QWidget *page, DesktopService &service, const QString &title, QHBoxLayout *heading = nullptr) {
     auto *column = new QWidget;
     auto *outer = new QHBoxLayout(page);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -59,7 +60,11 @@ QVBoxLayout *page_column(QWidget *page, DesktopService &service, const QString &
     auto *layout = new QVBoxLayout(column);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(12);
-    layout->addWidget(label(title, "heading"));
+    if (heading) {
+        heading->addWidget(label(title, "heading"), 1);
+        layout->addLayout(heading);
+    } else
+        layout->addWidget(label(title, "heading"));
     const auto fit = [column, &service] { column->setMaximumWidth(appearance::scaled(service.settings, 1250)); };
     fit();
     QObject::connect(&service, &DesktopService::appearance_changed, column, fit);
@@ -80,6 +85,8 @@ class MyFilesPage final : public QWidget {
     MyFilesTabs *tabs = new MyFilesTabs;
     int archive_tab = -1;
     QPushButton *add_files;
+    QHBoxLayout *heading = new QHBoxLayout;
+    QHBoxLayout *toolbar = new QHBoxLayout;
     QStackedWidget *content = new QStackedWidget;
     QHash<QString, QWidget *> pages;
     QStringList icons;
@@ -87,11 +94,19 @@ class MyFilesPage final : public QWidget {
     void fit_icons() {
         const int size = std::clamp(width() / 40, appearance::scaled(settings, 16), appearance::scaled(settings, 20));
         tabs->setIconSize({size, size});
-        // Keep all four tabs in reach beside the Saved toolbar on smaller windows.
-        if (archive_tab >= 0)
-            tabs->setTabText(archive_tab, width() < appearance::scaled(settings, 820)
-                                              ? QCoreApplication::translate("Fora.Deck", "Backups")
-                                              : tabs->tabToolTip(archive_tab));
+        if (archive_tab < 0)
+            return;
+        const int room = qMin(width(), appearance::scaled(settings, 1250));
+        tabs->setTabText(archive_tab, room < appearance::scaled(settings, 820)
+                                          ? QCoreApplication::translate("Fora.Deck", "Backups")
+                                          : tabs->tabToolTip(archive_tab));
+        // Give the tabs the full row before resorting to scroll arrows.
+        const int required = tabs->sizeHint().width() + 8 + toolbar->spacing() + add_files->sizeHint().width();
+        auto *target = room < required ? heading : toolbar;
+        if (target->indexOf(add_files) < 0) {
+            (target == heading ? toolbar : heading)->removeWidget(add_files);
+            target->addWidget(add_files);
+        }
     }
 
     void resizeEvent(QResizeEvent *event) override {
@@ -116,8 +131,7 @@ public:
     MyFilesPage(DesktopService &service, QAction *add_items)
         : settings(service.settings), add_files(action_button(add_items, false, {}, true)) {
         const auto title = QCoreApplication::translate("Fora.Deck", "My files");
-        auto *layout = page_column(this, service, title);
-        auto *toolbar = new QHBoxLayout;
+        auto *layout = page_column(this, service, title, heading);
         toolbar->setSpacing(12);
         auto *strip = new QFrame;
         strip->setObjectName("my_files_sections");
@@ -159,13 +173,13 @@ public:
             connect(presentation, &PluginPresentation::changed, this, &MyFilesPage::refresh_icons);
         }
         const auto refresh = [this] {
-            fit_icons();
             refresh_icons();
+            fit_icons();
         };
         refresh();
         connect(&service, &DesktopService::appearance_changed, this, refresh, Qt::QueuedConnection);
         connect(tabs, &QTabBar::currentChanged, this,
-                [this, &service](int index) { service.navigate(tabs->tabData(index).toString()); });
+                [this, &service](int index) { service.navigate_from_ui(tabs->tabData(index).toString(), this); });
     }
 
     void add_page(const QString &section, QWidget *page) {
@@ -311,20 +325,62 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
     auto *notice = new NotificationBanner(*context.settings, 20);
     QObject::connect(service, &DesktopService::appearance_changed, notice, &NotificationBanner::refresh_appearance);
     body->addWidget(notice);
-    const auto show_notice = [=](const QString &text) { notice->show_message(text); };
+    const auto shown = std::make_shared<DiscoveryInbox::notification>();
+    const auto show_notice = [=](const QString &text) {
+        *shown = {};
+        notice->show_message(text);
+    };
     QObject::connect(service, &DesktopService::message, notice, show_notice);
+    QObject::connect(service, &DesktopService::discovery_inbox_changed, notice, [=] {
+        if (shown->pending && shown->pending != service->discovery_inbox_size())
+            notice->dismiss();
+    });
+    QObject::connect(service, &DesktopService::undo_removal_changed, notice, [=] {
+        if (shown->undo && !shown->pending)
+            notice->dismiss();
+    });
+    QObject::connect(
+        service, &DesktopService::discovery_notice, notice, [=](qsizetype pending, qsizetype updated, bool undo) {
+            *shown = {pending, updated, undo};
+            auto applied = updated
+                               ? QCoreApplication::translate("Fora.Deck", "Library entries updated: %1").arg(updated)
+                               : QString{};
+            if (undo && !pending) {
+                notice->activated = [=] {
+                    notice->dismiss();
+                    if (service->can_undo_removal())
+                        service->undo_removal();
+                };
+                notice->show_message(QCoreApplication::translate("Fora.Deck", "Applications removed from the library."),
+                                     applied, QCoreApplication::translate("Fora.Deck", "Undo"));
+                return;
+            }
+            if (!pending) {
+                notice->show_message(applied);
+                return;
+            }
+            if (undo) {
+                if (!applied.isEmpty())
+                    applied += '\n';
+                applied += QCoreApplication::translate(
+                    "Fora.Deck", "To restore removed entries, choose Undo removal in Library actions.");
+            }
+            notice->activated = [=] {
+                notice->dismiss();
+                service->review_discovery_inbox();
+            };
+            const auto title = service->discovery_has_removals()
+                                   ? QCoreApplication::translate("Fora.Deck", "Application changes: %1")
+                                   : QCoreApplication::translate("Fora.Deck", "New applications: %1");
+            notice->show_message(title.arg(pending), applied,
+                                 QCoreApplication::translate("Fora.Deck", "Review changes"));
+        });
     QObject::connect(service, &DesktopService::saved_files_notice, notice, [=](const QString &text, bool link) {
+        *shown = {};
         notice->activated = [=] { service->navigate("files"); };
         notice->show_message(text, {}, link ? QCoreApplication::translate("Fora.Deck", "My files") : QString{});
     });
     QObject::connect(service, &DesktopService::scenario_changed, notice, show_notice);
-    QObject::connect(service, &DesktopService::undo_removal_changed, notice, [=] {
-        if (service->can_undo_removal()) {
-            notice->activated = [=] { service->undo_removal(); };
-            notice->show_message(QCoreApplication::translate("Fora.Deck", "Applications removed from the library."), {},
-                                 QCoreApplication::translate("Fora.Deck", "Undo"));
-        }
-    });
     auto *update_notice = new NotificationBanner(*context.settings, 20);
     body->addWidget(update_notice);
     QObject::connect(service, &DesktopService::appearance_changed, update_notice,
@@ -631,6 +687,16 @@ void MainWindow::create_actions() {
         if (overlay)
             overlay->hide();
         open_settings_section("settings_smart_search");
+    });
+    connect(&service, &DesktopService::duplicate_check_requested, this, [this] {
+        if (overlay)
+            overlay->hide();
+        if (!isVisible() || isMinimized())
+            show_library();
+        service.navigate("archive");
+        // Never interrupt an existing comparison or start reading a folder on the user's behalf.
+        if (auto *choice = findChild<QPushButton *>("archive_task_duplicates"); choice && choice->isVisible())
+            choice->click();
     });
     add("add_application", QCoreApplication::translate("Fora.Deck", "Add application"), "add",
         [this] { open_dialog("application_editor", context); });

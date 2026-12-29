@@ -31,6 +31,7 @@
 #include <QTranslator>
 #include <QTreeWidget>
 #include <QtTest>
+#include <QWheelEvent>
 
 #include "appearance.h"
 #include "ContentModels.h"
@@ -871,6 +872,18 @@ private slots:
 
         QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, position);
         QCOMPARE(service.selected_file(), FileManager::saved_path_identity(path));
+        auto *filter = desktop.window->findChild<QLineEdit *>("saved_files_filter");
+        QVERIFY(filter && filter->isVisible());
+        filter->setText("INVOICE");
+        QVERIFY(!list->topLevelItem(0)->isHidden());
+        filter->setText("missing-record");
+        QVERIFY(list->topLevelItem(0)->isHidden());
+        QVERIFY(service.selected_file().isEmpty());
+        QVERIFY(!(*remove)->isEnabled());
+        filter->clear();
+        QVERIFY(!list->topLevelItem(0)->isHidden());
+        list->setCurrentItem(list->topLevelItem(0));
+        QVERIFY((*remove)->isEnabled());
         (*remove)->click();
         QTRY_COMPARE(list->topLevelItemCount(), 0);
         QVERIFY(!(*remove)->isEnabled());
@@ -1520,6 +1533,36 @@ private slots:
         QVERIFY(!desktop.service->files->models()->downloading());
     }
 
+    void scrolling_past_index_limits_does_not_change_the_profile_or_its_limits() {
+        TestDesktop desktop;
+        QTRY_VERIFY(desktop.service->is_ready());
+        desktop.trigger("settings");
+        auto *dialog = desktop.window->findChild<QDialog *>("settings");
+        QVERIFY(dialog);
+        dialog->findChild<QPushButton *>("settings_smart_search_category")->click();
+        auto *profile = dialog->findChild<QComboBox *>("processing_profile");
+        auto *cpu = dialog->findChild<QSpinBox *>("limit_cpu");
+        QVERIFY(profile && cpu);
+        const auto scroll = [](QWidget *target) {
+            QWheelEvent wheel(QPointF(5, 5), QPointF(5, 5), {}, QPoint(0, -120), Qt::NoButton, Qt::NoModifier,
+                              Qt::NoScrollPhase, false);
+            QApplication::sendEvent(target, &wheel);
+        };
+        scroll(profile);
+        QCOMPARE(profile->currentData().toString(), "automatic");
+        QVERIFY(!cpu->isVisible());
+        profile->setCurrentIndex(profile->findData("custom"));
+        QVERIFY(cpu->isVisible());
+        cpu->setValue(8);
+        scroll(cpu);
+        QCOMPARE(cpu->value(), 8);
+        dialog->findChild<QDialogButtonBox *>("settings_buttons")->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY(!desktop.window->findChild<QDialog *>("settings"));
+        const auto options = desktop.service->files->processing_options();
+        QCOMPARE(options.mode, processing_budget::profile::custom);
+        QCOMPARE(options.custom.cpu, 8);
+    }
+
     void selected_mode_requires_explicit_content_consent_data() {
         QTest::addColumn<bool>("visit_smart_first");
         QTest::newRow("settings-first") << true;
@@ -1793,15 +1836,19 @@ private slots:
         QVERIFY(pages);
         auto *page = qobject_cast<QScrollArea *>(pages->currentWidget());
         QVERIFY(page);
-        QTRY_VERIFY(details->isVisible());
+        auto *toggle = dialog->findChild<QPushButton *>("show_index_diagnostics");
+        QVERIFY(toggle && toggle->isVisible());
+        QVERIFY(!details->isVisible());
         section->setFocus(Qt::TabFocusReason);
         QTRY_VERIFY_WITH_TIMEOUT(section->hasFocus(), 2000);
-        for (int i = 0; i < 20 && !details->hasFocus(); ++i) {
+        for (int i = 0; i < 20 && !toggle->hasFocus(); ++i) {
             QVERIFY(dialog->focusWidget());
             QTest::keyClick(dialog->focusWidget(), Qt::Key_Tab);
             QCoreApplication::processEvents();
         }
-        QVERIFY(details->hasFocus());
+        QVERIFY(toggle->hasFocus());
+        QTest::keyClick(toggle, Qt::Key_Space);
+        QTRY_VERIFY(details->isVisible() && details->hasFocus());
         auto *viewport = page->viewport();
         const auto visible_height = [=] {
             const QRect rect(details->mapTo(viewport, QPoint{}), details->size());

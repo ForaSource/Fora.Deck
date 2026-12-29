@@ -5,6 +5,7 @@
 #include <cfgmgr32.h>
 #include <cwchar>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <psapi.h>
 #include <QCoreApplication>
@@ -262,10 +263,8 @@ Heartbeat::process_snapshot Heartbeat::sample_processes(const QVector<app_record
     return paths;
 }
 
-Heartbeat::system_sample Heartbeat::sample_system(const bool memory, const bool cpu) {
-    system_sample result;
-    if (cpu)
-        result.packages = package_counters();
+namespace {
+void machine_totals(Heartbeat::system_sample &result, const bool memory, const bool cpu) {
     FILETIME idle{}, kernel{}, user{};
     if (cpu && GetActiveProcessorGroupCount() > 1) {
         // GetSystemTimes covers only the calling thread's primary group on these machines.
@@ -284,6 +283,40 @@ Heartbeat::system_sample Heartbeat::sample_system(const bool memory, const bool 
         result.total_memory_bytes = static_cast<qint64>(status.ullTotalPhys);
         result.memory_bytes = static_cast<qint64>(status.ullTotalPhys - status.ullAvailPhys);
     }
+}
+}
+
+Heartbeat::system_sample Heartbeat::sample_indexing(const QSet<quint32> &pids, const bool memory, const bool cpu) {
+    system_sample result;
+    machine_totals(result, memory, cpu);
+    for (const auto pid : pids) {
+        const unique_handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid), &CloseHandle);
+        if (!process)
+            continue;
+        const auto reading = read_sample(process.get(), pid, memory, cpu);
+        if (reading.start_time)
+            result.processes.append({reading, {}, {}, 0});
+    }
+    result.available = !result.processes.isEmpty();
+    return result;
+}
+
+std::optional<quint64> Heartbeat::process_io_bytes(const process_sample &expected) {
+    const unique_handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, expected.pid), &CloseHandle);
+    IO_COUNTERS io{};
+    if (!expected.start_time || !process ||
+        read_sample(process.get(), expected.pid, false, false).start_time != expected.start_time ||
+        !GetProcessIoCounters(process.get(), &io) ||
+        io.ReadTransferCount > std::numeric_limits<quint64>::max() - io.WriteTransferCount)
+        return {};
+    return io.ReadTransferCount + io.WriteTransferCount;
+}
+
+Heartbeat::system_sample Heartbeat::sample_system(const bool memory, const bool cpu) {
+    system_sample result;
+    if (cpu)
+        result.packages = package_counters();
+    machine_totals(result, memory, cpu);
     FILETIME before{};
     GetSystemTimeAsFileTime(&before);
     result.birth_cutoff = ticks(before);

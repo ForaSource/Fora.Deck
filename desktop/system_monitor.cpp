@@ -34,6 +34,7 @@
 #include "PathHelpers.h"
 #include "PlatformIntegration.h"
 #include "PluginPresentation.h"
+#include "ProcessingSensors.h"
 #include "ProfileSettings.h"
 #include "SelectionButton.h"
 #include "system_monitor.h"
@@ -282,6 +283,7 @@ public:
     QTimer demand;
     QElapsedTimer clock;
     QThreadPool pool;
+    std::shared_ptr<processing_budget::Sampler> sampler = std::make_shared<processing_budget::Sampler>();
     UsageHistory buffer;
     std::unique_ptr<ActivityHistory> history;
     QString history_library;
@@ -443,6 +445,9 @@ public:
         const auto read_cpu = service.settings.value("monitoring/cpu", true).toBool();
         const auto read_memory = service.settings.value("monitoring/memory", true).toBool();
         const auto retention = service.settings.value(retention_key, 0).toInt();
+        // Outstanding work keeps its own counters. A disabled metric cannot reappear after re-enabling it.
+        if (service.restart_required() || cpu != read_cpu || memory != read_memory)
+            sampler = std::make_shared<processing_budget::Sampler>();
         if (service.restart_required()) {
             buffer = {};
             invalidate();
@@ -559,12 +564,14 @@ public:
                 emit owner.updated();
             });
         watcher->setFuture(
-            QtConcurrent::run(&pool, [this, collect_windows, with_memory = live && memory, with_cpu = live && cpu,
-                                      library = record ? history_library : QString{}] {
+            QtConcurrent::run(&pool, [this, collect_windows, sampler = sampler, with_memory = live && memory,
+                                      with_cpu = live && cpu, library = record ? history_library : QString{}] {
                 reading result;
                 result.timestamp_ms = QDateTime::currentMSecsSinceEpoch();
                 result.monotonic_ms = elapsed_ms();
                 result.sample = environment.sample_system(with_memory, with_cpu);
+                if (with_memory || with_cpu)
+                    sampler->observe(result.sample, result.timestamp_ms, result.monotonic_ms, with_memory, with_cpu);
                 if (collect_windows && result.sample.available) {
                     result.windows = backend->monitor_windows();
                     verify_windows(result.windows, result.sample, environment);
@@ -618,6 +625,7 @@ SystemMonitor::SystemMonitor(DesktopService &service, std::unique_ptr<WorkspaceW
             state->mark_launch("scenario");
         if (result.operation == "library") {
             state->buffer = {};
+            state->sampler = std::make_shared<processing_budget::Sampler>();
             state->invalidate();
             state->sync_settings();
         }
@@ -666,6 +674,35 @@ void SystemMonitor::refresh(bool include_windows) {
     if (include_windows)
         state->windows_until = state->requested_until;
     state->update_timer();
+}
+
+void SystemMonitor::sample_processing(const QSet<quint32> &pids,
+                                      std::function<void(processing_budget::reading)> deliver) {
+    if (!deliver)
+        return;
+    if (state->service.restart_required()) {
+        QTimer::singleShot(0, this, [deliver = std::move(deliver)] { deliver({}); });
+        return;
+    }
+    const auto sampler = state->sampler;
+    auto *watcher = new QFutureWatcher<processing_budget::reading>(this);
+    connect(watcher, &QFutureWatcher<processing_budget::reading>::finished, this,
+            [this, watcher, sampler, started = QDateTime::currentMSecsSinceEpoch(), deliver = std::move(deliver)] {
+                watcher->deleteLater();
+                const auto age = QDateTime::currentMSecsSinceEpoch() - started;
+                if (state->service.restart_required() || state->sampler != sampler || age < 0 ||
+                    age > UsageHistory::stale_ms)
+                    deliver({});
+                else
+                    deliver(watcher->result());
+            });
+    // The same serial pool updates the private cache in poll() and drains before State is destroyed.
+    watcher->setFuture(
+        QtConcurrent::run(&state->pool, [s = state.get(), pids, sampler, memory = state->memory, cpu = state->cpu] {
+            if (s->environment.sample_processing)
+                return s->environment.sample_processing(pids, memory, cpu);
+            return sampler->sample(pids, memory, cpu, s->elapsed_ms());
+        }));
 }
 
 QJsonObject SystemMonitor::summary() const {

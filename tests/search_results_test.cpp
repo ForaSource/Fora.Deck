@@ -24,6 +24,7 @@
 #include <QSemaphore>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QTimeZone>
 #include <QToolButton>
 #include <QTranslator>
 #include <QTreeWidget>
@@ -39,6 +40,7 @@
 #include "ContentVideo.h"
 #include "desktop_fixture.h"
 #include "DesktopService.h"
+#include "FileQuery.h"
 #include "MainWindow.h"
 #include "NotificationBanner.h"
 #include "PlatformIntegration.h"
@@ -112,6 +114,107 @@ public:
     static void initMain() { qputenv("QT_QPA_PLATFORM", "offscreen"); }
 
 private slots:
+    void name_only_results_never_become_open_or_attachment_actions() {
+        file_match match;
+        match.name = "report.zip";
+        match.path = "/project/report.zip";
+        match.extension = "zip";
+        for (const bool compact : {true, false}) {
+            const auto result = search_results::file_entry(match, compact);
+            QCOMPARE(result.type, search_entry::kind::indexed_name);
+            QCOMPARE(result.title, match.name);
+            QVERIFY(result.is_file_result());
+            QVERIFY(result.reveal_only());
+            QVERIFY(!result.is_file());
+            QVERIFY(!result.match_detail.isEmpty());
+            auto saved = match;
+            saved.saved = true;
+            saved.extension = "pdf";
+            saved.excerpt = "stale";
+            saved.moment_ms = 25;
+            const auto restricted = search_results::file_entry(saved, compact);
+            QVERIFY(restricted.reveal_only());
+            QVERIFY(restricted.excerpt.isEmpty());
+            QVERIFY(restricted.moments.isEmpty());
+            saved.extension.clear();
+            QVERIFY(!search_results::file_entry(saved, compact).is_file());
+            auto folder = match;
+            folder.directory = true;
+            const auto directory = search_results::file_entry(folder, compact);
+            QCOMPARE(directory.type, search_entry::kind::directory);
+            QVERIFY(directory.reveal_only() && directory.is_file_result() && !directory.is_file());
+            QVERIFY(directory.extension.isEmpty());
+            search_entry direct{search_entry::kind::directory, "source", "/project/source"};
+            QVERIFY(direct.is_file_result() && !direct.reveal_only());
+            search_entry application{search_entry::kind::application, "Editor", "/app/editor"};
+            QVERIFY(!application.is_file_result() && !application.reveal_only());
+        }
+    }
+
+    void completing_a_filter_changes_only_the_current_token() {
+        const QString query = "trip  (vid OR audio:) #work";
+        const auto hint = search_query::suggest_file_filter(query, query.indexOf("vid") + 3);
+        QCOMPARE(hint.value, QString("video:"));
+        QVERIFY(!hint.description.isEmpty());
+        auto edited = query;
+        edited.replace(hint.span.start, hint.span.length, hint.value);
+        QCOMPARE(edited, QString("trip  (video: OR audio:) #work"));
+        for (const auto &text : QStringList{"#vid", "-#vid", "\"vid\"", "name:vid", "@vid"})
+            QVERIFY(search_query::suggest_file_filter(text, text.size()).value.isEmpty());
+        const auto size = search_query::suggest_file_filter("size:", 5);
+        QVERIFY(size.value.startsWith("size:"));
+        QVERIFY(size.description.contains("GiB"));
+    }
+
+    void removing_a_recognized_condition_preserves_the_remaining_filters() {
+        using namespace search_query;
+        const QDateTime now(QDate(2024, 3, 1), QTime(12, 0), QTimeZone::utc());
+        const QString query = "Videos  larger than  5 GB  \"Order #452\" #work";
+        const auto plan = parse_file_expression(query, now);
+        QCOMPARE(plan.filters.size(), 3);
+        QVERIFY(plan.filters[0].inferred && plan.filters[1].inferred);
+        QVERIFY(!plan.filters[2].inferred);
+        QCOMPARE(plan.filters[1].span.text(query), QString("larger than  5 GB"));
+        QCOMPARE(plan.filters[1].value, QString(">5GB"));
+        const auto smaller = parse_file_expression(plan.without_filter(plan.filters[1].span.start), now);
+        QCOMPARE(smaller.filters.size(), 2);
+        QCOMPARE(smaller.filters[0].field, file_field::video);
+        QCOMPARE(smaller.filters[1].value, QString("work"));
+        QCOMPARE(smaller.branches.first().text, QString("\"Order #452\""));
+        QCOMPARE(plan.without_filters(), QString("\"Order #452\""));
+
+        const QString spoken = "Видео за последний месяц, где мы обсуждали экзамены";
+        const auto dated = parse_file_expression(spoken, now);
+        QCOMPARE(dated.filters.size(), 2);
+        QCOMPARE(dated.filters[1].period.label, QString("за последний месяц"));
+        const auto undated = parse_file_expression(dated.without_filter(dated.filters[1].span.start), now);
+        QCOMPARE(undated.filters.size(), 1);
+        QCOMPARE(undated.filters[0].field, file_field::video);
+        QCOMPARE(undated.branches.first().text, QString("мы обсуждали экзамены"));
+        QVERIFY(undated.describes(file_field::video));
+        const auto conflict = parse_file_expression("audio: Videos larger than 5 GB", now);
+        QVERIFY(conflict.conflicting());
+        QCOMPARE(conflict.filters.size(), 3);
+        QVERIFY(!conflict.filters.first().inferred && conflict.filters[1].inferred);
+        const auto fixed = parse_file_expression(conflict.without_filter(conflict.filters[1].span.start), now);
+        QVERIFY(!fixed.conflicting());
+        QVERIFY(fixed.uses(file_field::audio) && fixed.uses(file_field::size));
+    }
+
+    void content_hints_require_a_description_in_the_same_branch() {
+        using namespace search_query;
+        const QDateTime now(QDate(2024, 3, 1), QTime(12, 0), QTimeZone::utc());
+        const auto spoken = parse_file_expression("Видео за последний месяц, где мы обсуждали экзамены", now);
+        QVERIFY(spoken.describes(file_field::video));
+        QVERIFY(!spoken.describes(file_field::document));
+        for (const auto &query : QStringList{"Videos larger than 5 GB", "video: вчера #work", "video: *.mp4",
+                                             "NOT video: exams", "video: OR document: exams", "\"video: exams\""}) {
+            const auto plan = parse_file_expression(query, now);
+            QVERIFY2(plan.valid(), qPrintable(query));
+            QVERIFY2(!plan.describes(file_field::video), qPrintable(query));
+        }
+    }
+
     void initTestCase() {
         QCOMPARE(QGuiApplication::platformName(), QString("offscreen"));
         qApp->setStyle("Fusion");

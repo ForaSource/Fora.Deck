@@ -127,6 +127,7 @@ add_library(foradeck_core STATIC
         src/ApplicationPaths.h
         src/SearchQuery.h
         src/SearchQuery.cpp
+        src/FileQuery.h src/FileQuery.cpp
         src/ProfileBackup.h
         src/ProfileBackup.cpp
         src/ProfileSettings.h
@@ -139,13 +140,23 @@ add_library(foradeck_core STATIC
 
         src/Application.cpp
         src/Application.h
+        src/DiscoveryWatch.cpp
+        src/DiscoveryWatch.h
+        src/ProcessingBudget.cpp
+        src/ProcessingBudget.h
+        src/ProcessingSensors.cpp
+        src/ProcessingSensors.h
 
         src/Archive.h src/Archive.cpp src/ArchiveStorage.h src/ArchiveStorage.cpp
         src/ArchiveDrives.cpp src/ArchiveHistory.cpp src/ArchiveBackup.cpp
+        src/VolumeIndex.h src/VolumeIndex.cpp
         src/PhotoAlbums.h src/PhotoAlbums.cpp
+        src/IndexStorage.h src/IndexStorage.cpp
         src/FileManager.h src/FileManager.cpp src/FileWatch.h src/FileWatch.cpp
-        src/ContentModels.h src/ContentModels.cpp
+        src/JournalWatch.cpp
+        src/ContentModels.h src/ContentModels.cpp src/ModelCatalog.cpp
         src/ContentIndex.h src/ContentIndex.cpp
+        src/ContentQueue.cpp src/ContentQueue.h
         src/DocumentReview.h src/DocumentReview.cpp
         src/StorageSurvey.h src/StorageSurvey.cpp
         src/StorageCleanup.h src/StorageCleanup.cpp
@@ -176,6 +187,7 @@ if(WIN32)
             src/Windows/Application.cpp
             src/Windows/Database.cpp
             src/Windows/Heartbeat.cpp
+            src/Windows/NtfsListing.cpp src/Windows/NtfsListing.h
             src/Windows/RegistryScan.cpp src/Windows/RegistryScan.h
     )
     # Expose the Windows 10 APIs required by the application, including AUMID activation.
@@ -183,7 +195,7 @@ if(WIN32)
             NOMINMAX WIN32_LEAN_AND_MEAN
             WINVER=0x0A00 _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000000
     )
-    target_link_libraries(foradeck_core PUBLIC version shell32 advapi32 ole32 uuid PRIVATE cfgmgr32 runtimeobject)
+    target_link_libraries(foradeck_core PUBLIC version shell32 advapi32 ole32 uuid PRIVATE cfgmgr32 runtimeobject pdh dxgi)
 else()
     target_sources(foradeck_core PRIVATE
             src/Linux/Application.cpp
@@ -230,13 +242,16 @@ add_library(foradeck_desktop STATIC
         desktop/system_monitor.h desktop/system_monitor.cpp
         desktop/installation_manager.h desktop/installation_manager.cpp
         desktop/storage_view.h desktop/storage_view.cpp
+        desktop/storage_tree.h desktop/storage_tree.cpp
         desktop/storage_cleanup.h desktop/storage_cleanup.cpp
         desktop/usage_charts.h desktop/usage_charts.cpp
         desktop/SearchTools.h desktop/SearchTools.cpp
+        desktop/file_filters.cpp
         desktop/SearchResults.h desktop/SearchResults.cpp
         desktop/search_preview.h desktop/search_preview.cpp
         desktop/SearchOverlay.h desktop/SearchOverlay.cpp
         desktop/DesktopService.h desktop/DesktopService.cpp
+        desktop/index_activity.cpp desktop/index_activity.h
         desktop/file_search_setup.cpp desktop/file_search_setup.h desktop/collection_editor.cpp
         desktop/overview.h desktop/overview.cpp
         desktop/organizer_view.h desktop/organizer_view.cpp
@@ -262,6 +277,7 @@ add_library(foradeck_desktop STATIC
         desktop/editors.h desktop/editors.cpp
         desktop/LibraryViews.h desktop/LibraryViews.cpp
         desktop/SettingsView.h desktop/SettingsView.cpp
+        desktop/local_models.cpp desktop/local_models.h
         desktop/GithubTokenStore.h desktop/GithubTokenStore.cpp
         desktop/UpdateChecker.h desktop/UpdateChecker.cpp
         desktop/MainWindow.h desktop/MainWindow.cpp
@@ -398,10 +414,14 @@ if(WIN32)
     endif()
 
     # The selected toolchain's metadata is needed only for explicit packaging.
+    include(cmake/windows_service.cmake)
     configure_file(packaging/build_config.json.in packaging-config.json @ONLY)
 endif()
 
 set(foradeck_targets foradeck foradeck_desktop foradeck_core foradeck-plugin-host)
+if(WIN32)
+    list(APPEND foradeck_targets fora_service)
+endif()
 if(FORADECK_ENABLE_BROWSER_EXTENSION)
     list(APPEND foradeck_targets foradeck-browser-host)
 endif()

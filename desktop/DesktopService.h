@@ -13,6 +13,7 @@
 #include <QTimer>
 
 #include "Application.h"
+#include "DiscoveryWatch.h"
 #include "FileManager.h"
 #include "Heartbeat.h"
 #include "LibraryModel.h"
@@ -50,6 +51,31 @@ private:
     Manager *worker;
     std::function<qint64(const app_record &, Application::launch_mode)> launch_application;
     QThreadPool discovery_pool;
+    QThread discovery_thread;
+    DiscoveryWatch *discovery_watch = nullptr;
+    std::shared_ptr<std::atomic_bool> watch_stop = std::make_shared<std::atomic_bool>(false);
+    DiscoveryInbox discovery_inbox;
+    discovery_sources watched_sources;
+    discovery_sources scan_sources;
+    bool scan_auto_remove = false;
+    bool scan_cleanup = false;
+    QSet<discovery_source_kind> incomplete_sources;
+    QSet<QString> resolved_invitations;
+    QTimer discovery_resume;
+    enum class scan_origin { regular, baseline, background, invitations };
+    scan_origin current_scan = scan_origin::regular;
+    bool baseline_pending = false;
+    bool watch_initialized = false;
+    bool request_invitations = false;
+    bool game_active = false;
+    bool sampling_index_load = false;
+    discovery_sources enabled_sources() const;
+    void refresh_discovery_watch();
+    void resume_discovery_watch();
+    void save_discovery_inbox();
+    void commit_catalog_preview(const QVector<int> &rows, bool remember_exclusions, import_conflict_policy policy,
+                                bool ignore);
+    void recheck_discovery(const QVector<int> &rows, bool remember_exclusions);
     QThreadPool launch_profile_pool;
     QHash<QString, QVector<launch_profile>> launch_profile_cache;
     QHash<QString, app_record> pending_launch_profiles;
@@ -156,7 +182,8 @@ private:
     void finish_scenario(operation_state state, const operation_error &error = {});
     void next_scenario_step();
     bool begin_catalog_preview(const QString &operation, bool at_startup = false);
-    void begin_discovery(bool at_startup, bool additions_only);
+    void begin_discovery(bool at_startup, bool additions_only, scan_origin origin = scan_origin::regular,
+                         discovery_groups groups = discovery_group::applications | discovery_group::games);
     void present_catalog_preview(QVector<app_record> records, QVector<discovery_issue> issues = {});
 
 public:
@@ -171,6 +198,13 @@ public:
                             const QString &database_path = {}, std::unique_ptr<WorkspaceCoordinator> coordinator = {},
                             desktop_environment environment = {});
     ~DesktopService() override;
+    void start_discovery_watch();
+    void set_discovery_game_active(bool running);
+    void review_discovery_inbox();
+    qsizetype discovery_inbox_size() const { return discovery_inbox.reviewable().size(); }
+    bool discovery_has_removals() const { return discovery_inbox.has_removals(); }
+    bool is_invitation_review() const { return current_scan == scan_origin::invitations; }
+    void ignore_discovery_rows(const QVector<int> &rows);
     void apply_file_settings();
     QStringList approved_content_folders() const;
     bool limit_content_folders() const;
@@ -291,6 +325,8 @@ public:
     QString saved_filter_query() const;
     void navigate_tags(const QString &section, const QStringList &tags);
     Q_INVOKABLE void select(qint64 id);
+    // Only an explicit control in the desktop may offer optional system integration.
+    void navigate_from_ui(const QString &section, QWidget *initiator);
     Q_INVOKABLE void navigate(const QString &section, const QString &tag = {});
     Q_INVOKABLE quint64 save_application(app_record record);
     quint64 set_application_favorite(qint64 id, bool favorite);
@@ -338,6 +374,7 @@ public:
 
 signals:
     void smart_search_settings_requested();
+    void duplicate_check_requested();
     void file_target_changed();
     void collection_changed();
     void processes_sampled(qint64 timestamp_ms);
@@ -352,6 +389,8 @@ signals:
     void selections_changed();
     void undo_removal_changed();
     void catalog_preview_ready();
+    void discovery_inbox_changed();
+    void discovery_notice(qsizetype pending, qsizetype updated, bool undo);
     void navigation_changed();
     void message(const QString &text);
     void saved_files_notice(const QString &text, bool show_collection_link);

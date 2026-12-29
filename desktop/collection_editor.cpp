@@ -13,6 +13,7 @@
 #include "ContentModels.h"
 #include "ContentWorker.h"
 #include "DesktopService.h"
+#include "FileQuery.h"
 #include "NotificationBanner.h"
 #include "organizer_view.h"
 #include "PathHelpers.h"
@@ -43,6 +44,7 @@ class CollectionEditor final : public QDialog {
     DesktopService &service;
     const saved_filter original;
     saved_filter record;
+    QString initial_query;
     QLineEdit *title = new QLineEdit;
     QLineEdit *query = new QLineEdit;
     QComboBox *source = new QComboBox;
@@ -132,6 +134,7 @@ class CollectionEditor final : public QDialog {
         record.query = query->text().trimmed();
         record.section = favorites->isChecked() ? "favorites" : "library";
         auto &rule = *record.collection;
+        rule.expressions = !original.collection || original.collection->expressions || record.query != initial_query;
         rule.target = file_source(*source);
         rule.folder = folder->currentData().toString();
         rule.pictures = pictures->isChecked();
@@ -152,6 +155,13 @@ class CollectionEditor final : public QDialog {
         if (!file_collection::valid_query(record.query)) {
             status->setText(tr("Use a search phrase or tags. Choose the folder in the location list."));
             return false;
+        }
+        if (rule.expressions) {
+            const auto expression = search_query::parse_file_expression(record.query);
+            if (!expression.valid()) {
+                status->setText(expression.diagnostic());
+                return false;
+            }
         }
         return true;
     }
@@ -259,12 +269,18 @@ public:
         title->setPlaceholderText(tr("Folder name, e.g. Order 452"));
         body->addWidget(title);
         if (!record.tag.isEmpty()) {
-            record.query += (record.query.isEmpty() ? QString{} : QStringLiteral(" ")) + '#' + record.tag;
+            const auto expression = search_query::parse_file_expression(record.query);
+            if (rule.expressions && expression.valid() && expression.tree)
+                record.query = expression.with_filter('#' + record.tag);
+            else
+                record.query += (record.query.isEmpty() ? QString{} : QStringLiteral(" ")) + '#' + record.tag;
             record.tag.clear();
         }
         query->setObjectName("collection_query");
         // Keep appended sidebar tags intact even when the original phrase is at the storage limit.
         query->setMaxLength(static_cast<int>(qMax(catalog_limits::text_length, record.query.size())));
+        // Opening an older rule folds its sidebar tag into the displayed query. That is not a syntax change.
+        initial_query = record.query.trimmed();
         query->setText(record.query);
         query->setAccessibleName(tr("Search phrase, date and tags"));
         query->setPlaceholderText(tr("Search phrase, date and tags"));
@@ -332,6 +348,7 @@ public:
         excluded->setMaximumHeight(appearance::scaled(service.settings, 100));
         body->addWidget(excluded);
         body->addWidget(restore, 0, Qt::AlignLeft);
+        scroll_search_form(contents);
         outer->addWidget(ui_helpers::scroll(contents), 1);
         outer->addWidget(notice);
         buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("Fora.Deck", "Cancel"));

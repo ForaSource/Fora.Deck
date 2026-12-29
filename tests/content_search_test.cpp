@@ -1,13 +1,21 @@
+#include <functional>
 #include <numeric>
+#include <QBuffer>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QPointer>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <utility>
 
 #include "content_search_fixture.h"
 #include "ContentIndex.h"
 #include "ContentModels.h"
+#include "ContentQueue.h"
 #include "ContentWorker.h"
 #include "file_manager_fixture.h"
 #include "FileManager.h"
@@ -20,12 +28,206 @@ QVector<float> unit_vector() {
     result[0] = 1;
     return result;
 }
+
+class ModelReply final : public QNetworkReply {
+public:
+    ModelReply(const QNetworkRequest &request, QObject *parent) : QNetworkReply(parent) {
+        setRequest(request);
+        setUrl(request.url());
+        open(ReadOnly);
+    }
+
+    void respond(const QByteArray &body, NetworkError error = NoError, const QUrl &destination = {},
+                 const QByteArray &range = {}) {
+        if (!destination.isEmpty())
+            setUrl(destination);
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, range.isEmpty() ? 200 : 206);
+        if (!range.isEmpty()) {
+            setRawHeader("Content-Range", range);
+            setRawHeader("ETag", "\"model-b\"");
+        }
+        if (error == NoError)
+            setRawHeader("Content-Length", QByteArray::number(body.size()));
+        response.setData(body);
+        response.open(ReadOnly);
+        emit readyRead();
+        if (!isFinished())
+            complete(error);
+    }
+
+    void abort() override { complete(OperationCanceledError); }
+    qint64 bytesAvailable() const override { return response.bytesAvailable() + QNetworkReply::bytesAvailable(); }
+
+private:
+    void complete(NetworkError error) {
+        if (error != NoError)
+            setError(error, "transfer interrupted");
+        setFinished(true);
+        emit finished();
+    }
+    qint64 readData(char *data, qint64 length) override { return response.read(data, length); }
+    QBuffer response;
+};
+
+class ModelNetwork final : public QNetworkAccessManager {
+public:
+    int requests = 0;
+    QPointer<ModelReply> reply;
+    bool pending(const QString &name) const { return reply && reply->isRunning() && reply->url().fileName() == name; }
+
+private:
+    QNetworkReply *createRequest(Operation, const QNetworkRequest &request, QIODevice *) override {
+        ++requests;
+        reply = new ModelReply(request, this);
+        return reply;
+    }
+};
+
+model_catalog::pack test_pack(char version) {
+    const auto file = [version](const QByteArray &stem) {
+        const auto body = stem + '-' + version;
+        const auto name = QString::fromLatin1(stem) + ".bin";
+        const auto hash = QCryptographicHash::hash(body, QCryptographicHash::Sha256).toHex();
+        return model_catalog::artifact{name, name, body.size(), hash, "ONNX"};
+    };
+    return {model_task::visuals,
+            QString("vision-test-") + version,
+            "Test model",
+            "https://huggingface.co/example/model/resolve/",
+            QString(40, QLatin1Char(version)),
+            "Apache-2.0",
+            "FP32",
+            {file("first"), file("last")},
+            512 * 1024 * 1024};
+}
+
+const auto pack_a = test_pack('a');
+const auto pack_b = test_pack('b');
+
+QByteArray model_file(const QString &directory, const QString &name) {
+    QFile file(QDir(directory).filePath(name));
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+}
 }
 
 class ContentSearchTest : public QObject {
     Q_OBJECT
     FileManagerFixture fixture_sources;
+
+    static void configure_models(ContentModels &models, ModelNetwork &network) {
+        models.network = &network;
+        models.entries = {pack_a, pack_b};
+        models.check_engine = [](const auto &, const auto &) { return true; };
+        models.inspect_machine = [](const QString &) {
+            model_catalog::machine pc;
+            pc.architecture = "x86_64";
+            pc.instructions = {"SSE2", "AVX", "AVX2"};
+            pc.cores = 8;
+            pc.threads = 16;
+            pc.free_ram = pc.total_ram = pc.free_disk = 16LL * 1024 * 1024 * 1024;
+            pc.onnx = true;
+            return pc;
+        };
+    }
+
+    static void install_first_pack(ContentModels &models, ModelNetwork &network) {
+        configure_models(models, network);
+        models.download(pack_a.id);
+        QTRY_VERIFY(network.pending("first.bin"));
+        QCOMPARE(network.reply->url().path(), "/example/model/resolve/" + pack_a.revision + "/first.bin");
+        network.reply->respond("first-a");
+        QTRY_VERIFY(network.pending("last.bin"));
+        network.reply->respond("last-a");
+        QTRY_VERIFY(!models.busy());
+        QVERIFY2(models.error().isEmpty(), qPrintable(models.error()));
+        QCOMPARE(models.selected(model_task::visuals), pack_a.id);
+    }
+
 private slots:
+    void background_limits_do_not_leak_into_foreground_queries() {
+        using namespace processing_budget;
+        auto budget = std::make_shared<Runtime>();
+        allocation current;
+        current.parallelism = 2;
+        current.batch_percent = 40;
+        budget->apply(current);
+        {
+            Scope heavy(budget);
+            ChildProcess child(77);
+            QCOMPARE(threads(4), 2);
+            QCOMPARE(io_batch(100), 40);
+            {
+                ChildProcess same(77);
+                QCOMPARE(budget->children().size(), 1);
+            }
+            QVERIFY(budget->children().contains(77));
+            budget->prioritize_search();
+            QVERIFY(!ready([] { return true; }));
+        }
+        QCOMPARE(threads(4), 4);
+        QCOMPARE(io_batch(100), 100);
+        QVERIFY(budget->children().isEmpty());
+    }
+
+    void arrivals_and_manual_priority_are_coalesced_independently() {
+        content_queue::Requests requests;
+        for (int i = 0; i < 10; ++i) {
+            requests.append({"first", "second"});
+            requests.prioritize("second");
+        }
+        QCOMPARE(requests.take(), QSet<QString>{"second"});
+        QCOMPARE(requests.arrivals(), (QSet<QString>{"first", "second"}));
+        QVERIFY(requests.take().isEmpty());
+        QVERIFY(requests.arrivals().isEmpty());
+    }
+
+    void queued_work_survives_restart_and_forgets_only_obsolete_revisions() {
+        namespace queue = content_queue;
+        sqlite3 *raw = nullptr;
+        QCOMPARE(sqlite3_open(":memory:", &raw), SQLITE_OK);
+        std::unique_ptr<sqlite3, decltype(&sqlite3_close)> database(raw, sqlite3_close);
+        foradeck::sqlite_execute(
+            raw,
+            "ATTACH DATABASE ':memory:' AS catalog;"
+            "CREATE TABLE catalog.files(path,scope,volume_device,revision,size,modified);"
+            "INSERT INTO catalog.files VALUES('game.mkv','a','local',1,12,100),('notes.txt','a','local',1,12,100)");
+        queue::candidate video{"game.mkv", "/", "local", 12, 100, 1, true};
+        queue::candidate text{"notes.txt", "/", "local", 12, 100, 1};
+        const auto add = [&](bool retry = false) {
+            return queue::enqueue(raw, "a", video, queue::task::speech, "voice-v1", 1, retry);
+        };
+        queue::start(raw, "a");
+        QVERIFY(add());
+        QVERIFY(!add());
+        QVERIFY(queue::enqueue(raw, "a", text, queue::task::document, "doc", 2, false));
+        auto promoted = text;
+        promoted.path = "later.txt";
+        QVERIFY(queue::enqueue(raw, "a", promoted, queue::task::document, "doc", 3, false));
+        queue::promote(raw, {promoted.path});
+        QCOMPARE(queue::take(raw, false, 1).first().path, promoted.path);
+        QCOMPARE(queue::take(raw, false, 8).first().path, text.path);
+        QCOMPARE(queue::take(raw, true, 1).first().path, video.path);
+        queue::set_state(raw, video.path, queue::state::partial, queue::reason::none, 120000, 240000);
+        foradeck::sqlite_execute(raw, "UPDATE catalog.files SET revision=2 WHERE path='notes.txt'");
+        queue::start(raw, "a");
+        QVERIFY(add());
+        {
+            foradeck::SqliteStatement jobs(raw, "SELECT path,done FROM jobs");
+            QVERIFY(jobs.next());
+            QCOMPARE(jobs.qtext(0), video.path);
+            QCOMPARE(jobs.number(1), 120000);
+            QVERIFY(!jobs.next());
+        }
+        for (int i = 0; i < 3; ++i)
+            queue::set_state(raw, video.path, queue::state::failed, queue::reason::unreadable);
+        queue::start(raw, "a");
+        QVERIFY(!add());
+        QVERIFY(add(true));
+        queue::start(raw, "revoked");
+        foradeck::SqliteStatement jobs(raw, "SELECT 1 FROM jobs");
+        QVERIFY(!jobs.next());
+    }
+
     void clear_retries_sidecars_after_database_removal() {
         const QString database = "profile/files.sqlite";
         const QString base = "profile/content-index.sqlite";
@@ -197,6 +399,10 @@ private slots:
         QCOMPARE(lookup("originalcontent").size(), 1);
         QVERIFY(lookup("pendingcontent").isEmpty());
         files.set_background_pause(true, false);
+        files.set_processing_limits({processing_budget::profile::performance});
+        files.accelerate(true);
+        QVERIFY(!files.accelerating());
+        QVERIFY(files.content_paused());
         files.pause_content(false);
         QVERIFY(!files.indexing_contents());
         files.set_background_pause(false, true);
@@ -206,6 +412,11 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(lookup("pendingcontent").size(), 1, 10000);
         QTRY_VERIFY_WITH_TIMEOUT(!files.indexing_contents(), 10000);
         QCOMPARE(files.analysis_progress().ready, 2);
+        // Persisted counts span the whole queue, even on a one-row page.
+        content_queue::counts totals;
+        QCOMPARE(content_queue::read(files.analysis_scope(), 1, 1, &totals).size(), 1);
+        QCOMPARE(totals.ready, 2);
+        QCOMPARE(totals.pending, 0);
         QVERIFY(!files.analysis_scope().allows(hidden));
         QVERIFY(lookup("excludedcontent").isEmpty());
         files.configure(file_search_mode::selected, {root}, {excluded, fresh}, {true, {root}});
@@ -338,6 +549,153 @@ private slots:
         QVERIFY(found(scope).isEmpty());
         QVERIFY(!QFileInfo::exists(temporary.filePath("profile/content-index.sqlite")));
         QVERIFY(!manager.tags_for(root + "/01.png").isEmpty());
+    }
+
+    void model_catalog_is_offline_until_an_explicit_download() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        ModelNetwork network;
+        ContentModels models(directory.path());
+        QVERIFY(!models.network);
+        configure_models(models, network);
+        for (const auto &pack : models.catalog()) {
+            QVERIFY(!models.installed(pack.id));
+            QVERIFY(model_catalog::assess(pack, models.inspect_machine(directory.path())).compatible);
+        }
+        QCoreApplication::processEvents();
+        QVERIFY(!models.busy());
+        QVERIFY(!models.has_files());
+        QCOMPARE(network.requests, 0);
+    }
+
+    void rejected_model_update_preserves_active_pack_data() {
+        QTest::addColumn<QByteArray>("last_file");
+        QTest::addColumn<QUrl>("destination");
+        QTest::addColumn<QByteArray>("range");
+        QTest::addColumn<bool>("compatible");
+        QTest::newRow("wrong-final-hash") << QByteArray("last-x") << QUrl{} << QByteArray{} << true;
+        QTest::newRow("oversized-response") << QByteArray("last-b!") << QUrl{} << QByteArray{} << true;
+        QTest::newRow("untrusted-final-url")
+            << QByteArray("last-b") << QUrl("https://elsewhere.invalid/last.bin") << QByteArray{} << true;
+        QTest::newRow("incorrect-range") << QByteArray("last-b") << QUrl{} << QByteArray("bytes 1-6/7") << true;
+        QTest::newRow("engine-rejected") << QByteArray("last-b") << QUrl{} << QByteArray{} << false;
+    }
+
+    void rejected_model_update_preserves_active_pack() {
+        QFETCH(QByteArray, last_file);
+        QFETCH(QUrl, destination);
+        QFETCH(QByteArray, range);
+        QFETCH(bool, compatible);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        ModelNetwork network;
+        QString original;
+        {
+            ContentModels models(directory.path());
+            install_first_pack(models, network);
+            QVERIFY(models.installed(pack_a.id));
+            original = models.active_directory(model_task::visuals);
+            models.check_engine = [compatible](const auto &, const auto &) { return compatible; };
+            models.download(pack_b.id);
+            QTRY_VERIFY(network.pending("first.bin"));
+            network.reply->respond("first-b");
+            QTRY_VERIFY(network.pending("last.bin"));
+            QCOMPARE(models.selected(model_task::visuals), pack_a.id);
+            QCOMPARE(model_file(original, "first.bin"), QByteArray("first-a"));
+            network.reply->respond(last_file, QNetworkReply::NoError, destination, range);
+            QTRY_VERIFY(!models.busy());
+            QVERIFY(!models.error().isEmpty());
+            QCOMPARE(models.selected(model_task::visuals), pack_a.id);
+            QCOMPARE(models.active_directory(model_task::visuals), original);
+            QVERIFY(!models.installed(pack_b.id));
+        }
+        ContentModels reopened(directory.path());
+        configure_models(reopened, network);
+        QCOMPARE(reopened.selected(model_task::visuals), pack_a.id);
+        QCOMPARE(reopened.active_directory(model_task::visuals), original);
+        QCOMPARE(model_file(original, "first.bin"), QByteArray("first-a"));
+        QCOMPARE(model_file(original, "last.bin"), QByteArray("last-a"));
+        QCOMPARE(network.requests, 4);
+    }
+
+    void interrupted_model_update_retries_only_the_unverified_file() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        ModelNetwork network;
+        ContentModels models(directory.path());
+        install_first_pack(models, network);
+        QVERIFY(models.installed(pack_a.id));
+        models.download(pack_b.id);
+        QVERIFY(models.busy());
+        QCOMPARE(models.transfer_id(), pack_b.id);
+        QCOMPARE(models.transfer_size(), pack_b.bytes());
+        QTRY_VERIFY(network.pending("first.bin"));
+        network.reply->respond("first-b");
+        QTRY_VERIFY(network.pending("last.bin"));
+        QCOMPARE(models.received(), pack_b.files.first().bytes);
+        network.reply->respond("las", QNetworkReply::RemoteHostClosedError);
+        QTRY_VERIFY(!models.busy());
+        QVERIFY(!models.error().isEmpty());
+        QCOMPARE(models.selected(model_task::visuals), pack_a.id);
+
+        models.download(pack_b.id);
+        QTRY_VERIFY(network.pending("last.bin"));
+        QCOMPARE(models.transferred(), 0);
+        QCOMPARE(models.received(), pack_b.files.first().bytes);
+        const auto range = network.reply->request().rawHeader("Range");
+        QVERIFY(range.isEmpty() || range.startsWith("bytes=0-"));
+        models.cancel();
+        QTRY_VERIFY(!models.busy());
+        QVERIFY(!network.pending("last.bin"));
+        QVERIFY(models.error().isEmpty());
+        QCOMPARE(models.selected(model_task::visuals), pack_a.id);
+        QVERIFY(!models.installed(pack_b.id));
+
+        models.download(pack_b.id);
+        QTRY_VERIFY(network.pending("last.bin"));
+        network.reply->respond("last-b", QNetworkReply::NoError, {}, "bytes 0-5/6");
+        QTRY_VERIFY(!models.busy());
+        QVERIFY2(models.error().isEmpty(), qPrintable(models.error()));
+        QCOMPARE(models.selected(model_task::visuals), pack_b.id);
+        const auto active = models.active_directory(model_task::visuals);
+        QCOMPARE(model_file(active, "first.bin"), QByteArray("first-b"));
+        QCOMPARE(model_file(active, "last.bin"), QByteArray("last-b"));
+        models.use(pack_a.id);
+        QTRY_VERIFY(!models.busy());
+        QCOMPARE(models.selected(model_task::visuals), pack_a.id);
+        QVERIFY(models.installed(pack_b.id));
+        QCOMPARE(network.requests, 6);
+    }
+
+    void model_removal_waits_for_sessions_and_preserves_unmanaged_files() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        ModelNetwork network;
+        std::function<void()> released;
+        ContentModels models(directory.path());
+        install_first_pack(models, network);
+        QVERIFY(models.installed(pack_a.id));
+        const auto active = models.active_directory(model_task::visuals);
+        QVERIFY(QDir::cleanPath(active).startsWith(directory.path() + '/'));
+        QFile unrelated(QDir(active).filePath("notes.txt"));
+        QVERIFY(unrelated.open(QIODevice::WriteOnly));
+        QCOMPARE(unrelated.write("personal"), 8);
+        unrelated.close();
+        QCOMPARE(models.stored_bytes(pack_a.id), pack_a.bytes());
+        models.set_release_handler([&](auto resume) { released = std::move(resume); });
+        models.remove_pack(pack_a.id);
+        QTRY_VERIFY(bool(released));
+        QVERIFY(models.busy());
+        QVERIFY(models.releasing());
+        QCOMPARE(model_file(active, "first.bin"), QByteArray("first-a"));
+        QCOMPARE(model_file(active, "last.bin"), QByteArray("last-a"));
+        released();
+        QTRY_VERIFY(!models.busy());
+        QVERIFY2(models.error().isEmpty(), qPrintable(models.error()));
+        QVERIFY(!models.installed(pack_a.id));
+        QVERIFY(!QFileInfo::exists(QDir(active).filePath("first.bin")));
+        QVERIFY(!QFileInfo::exists(QDir(active).filePath("last.bin")));
+        QCOMPARE(model_file(active, "notes.txt"), QByteArray("personal"));
     }
 
     void partial_model_is_not_installed() {

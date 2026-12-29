@@ -35,6 +35,8 @@ storage_cleanup::protections capture(const DesktopService &service) {
     rules.reference = archive::reference_location(service.settings);
     rules.linked = service.files->saved_path_keys();
     rules.linked.insert(QFileInfo(rules.settings_file).absolutePath());
+    if (!service.files->index_database().isEmpty())
+        rules.linked.insert(QFileInfo(service.files->index_database()).absolutePath());
     rules.linked.insert(service.library_path());
     rules.linked.insert(QCoreApplication::applicationFilePath());
     for (const auto &path : service.attachments->paths())

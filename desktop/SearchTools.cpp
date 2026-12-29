@@ -1,9 +1,11 @@
+#include <QAbstractSpinBox>
 #include <QButtonGroup>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QLineEdit>
 #include <QRegularExpression>
 #include <QSignalBlocker>
+#include <QSlider>
 
 #include "DesktopService.h"
 #include "PlatformIntegration.h"
@@ -288,6 +290,26 @@ QWidget *search_tools(DesktopService &service, QLineEdit &input, QWidget *const 
     });
     refresh();
     return widget;
+}
+
+void scroll_search_form(QWidget *page) {
+    class WheelFilter final : public QObject {
+    public:
+        using QObject::QObject;
+        bool eventFilter(QObject *watched, QEvent *event) override {
+            // Let the page scroll without changing a filter, a budget or search permissions.
+            if (event->type() == QEvent::Wheel) {
+                event->ignore();
+                return true;
+            }
+            return QObject::eventFilter(watched, event);
+        }
+    };
+    auto *guard = new WheelFilter(page);
+    for (auto *control : page->findChildren<QWidget *>())
+        if (qobject_cast<QComboBox *>(control) || qobject_cast<QAbstractSpinBox *>(control) ||
+            qobject_cast<QSlider *>(control))
+            control->installEventFilter(guard);
 }
 
 QComboBox *search_choice(QWidget *parent) {

@@ -18,6 +18,7 @@ public:
     explicit ContentWorker(const QString &directory);
     ~ContentWorker();
     static bool available();
+    static bool runtime_ready();
     static bool supports_image(const QString &format);
     static QImage read_image(const QString &path, int maximum_side = 0);
     static QImage read_image(const QString &path, int maximum_side, const std::function<bool()> &cancelled);

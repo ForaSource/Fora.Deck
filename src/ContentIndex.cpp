@@ -19,11 +19,14 @@
 #include "ContentDocuments.h"
 #include "ContentIndex.h"
 #include "ContentOcr.h"
+#include "ContentQueue.h"
 #include "ContentSpeech.h"
 #include "ContentVideo.h"
 #include "ContentWorker.h"
 #include "FileManager.h"
 #include "FileWatch.h"
+#include "IndexStorage.h"
+#include "ProcessingBudget.h"
 #include "SqliteHelpers.h"
 
 namespace {
@@ -31,7 +34,7 @@ using foradeck::SqliteStatement;
 using connection = std::unique_ptr<sqlite3, decltype(&sqlite3_close)>;
 constexpr int vector_bytes = ContentWorker::dimensions * sizeof(float);
 QString cache_path(const QString &database) {
-    return QFileInfo(database).dir().filePath("content-index.sqlite");
+    return index_storage::content_path(database);
 }
 
 auto cache_paths(const QString &database) {
@@ -66,6 +69,8 @@ bool quota_reached(sqlite3 *db, const QString &database, qint64 quota) {
 }
 
 connection open_cache(const QString &database, bool write) {
+    if (!index_storage::available(database))
+        throw std::runtime_error("Search drive unavailable");
     sqlite3 *raw = nullptr;
     const auto flags = write ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READONLY;
     const auto result = sqlite3_open_v2(cache_path(database).toUtf8().constData(), &raw, flags, nullptr);
@@ -594,7 +599,7 @@ bool content_index::supported(const QString &path) {
 }
 
 bool content_index::exists(const QString &database) {
-    return QFileInfo::exists(cache_path(database));
+    return index_storage::available(database) && QFileInfo::exists(cache_path(database));
 }
 
 bool content_index::detail::cache_access::has_files(const QString &database) const {
@@ -620,11 +625,11 @@ bool content_index::detail::cache_access::clear(const QString &database) const {
 }
 
 bool content_index::has_files(const QString &database) {
-    return cache.has_files(database);
+    return index_storage::available(database) && cache.has_files(database);
 }
 
 qint64 content_index::bytes_used(const QString &database) {
-    return cache.bytes_used(database);
+    return index_storage::available(database) ? cache.bytes_used(database) : 0;
 }
 
 QVector<float> content_index::sample_vector(const content_scope &area, const image_sample &sample) {
@@ -663,7 +668,7 @@ bool content_index::has_visuals(const QString &database) {
 }
 
 bool content_index::clear(const QString &database) {
-    return cache.clear(database);
+    return index_storage::available(database) && cache.clear(database);
 }
 
 content_progress content_index::refresh(const content_scope &area, const encoder &encode, const cancellation &cancelled,
@@ -720,198 +725,358 @@ content_progress content_index::detail::refresh_with_speech(
             return features.photos || features.ocr;
         return (features.video && content_video::supported(ext)) || !speech.isEmpty();
     };
-    // Read a bounded page, then release the catalog snapshot before decoding or running the model.
-    constexpr auto candidates = " FROM catalog.files f WHERE f.scope=? AND f.path>=? AND f.path<?";
-    QVector<QPair<QString, QString>> ranges;
-    for (const auto &root : area.roots) {
-        const auto start = root.endsWith('/') ? root : root + '/';
-        // Lexicographic upper bound of a UTF-8 prefix ending in '/'.
-        const auto end = start.chopped(1) + '0';
-        if (std::ranges::any_of(ranges, [&](const auto &range) { return start.startsWith(range.first); }))
-            continue;
-        ranges.append({start, end});
-        SqliteStatement count(db.get(), (QByteArray("SELECT f.path") + candidates).constData());
-        count.bind(1, area.key);
-        count.bind(2, start);
-        count.bind(3, end);
-        while (count.next()) {
-            if (cancelled())
-                return status;
-            if (included(count.qtext(0)))
-                ++status.total;
-        }
+    namespace queue = content_queue;
+    queue::start(db.get(), area.key);
+    {
+        SqliteStatement disabled(db.get(), "DELETE FROM jobs WHERE kind=?");
+        const auto discard = [&](queue::task kind, bool enabled) {
+            if (enabled)
+                return;
+            disabled.bind(1, static_cast<int>(kind));
+            disabled.next();
+            disabled.reset();
+        };
+        discard(queue::task::document, features.documents);
+        discard(queue::task::image, features.photos);
+        discard(queue::task::video, features.video);
+        discard(queue::task::ocr, features.ocr);
+        discard(queue::task::speech, !speech.isEmpty());
     }
-    // Give new items a bounded head start, even in a long-running initial import.
-    // Exact paths use a one-file range and still go through all normal scope checks.
-    QVector<QPair<QString, QString>> prioritized;
-    for (const auto &path : area.fresh)
-        if (std::ranges::any_of(ranges, [&](const auto &range) { return path.startsWith(range.first); }))
-            prioritized.append({path, path + QChar(1)});
-    ranges = prioritized + ranges;
-    progress(status);
+    if (quota_reached(db.get(), area.database, features.quota_bytes)) {
+        status.quota_reached = true;
+        return status;
+    }
+    const auto now = QDateTime::currentMSecsSinceEpoch();
     QElapsedTimer timer;
     timer.start();
-    // A long recording must not hold up the first searchable photos or documents.
-    for (bool recordings : {false, true}) {
-        for (const auto &[start, end] : std::as_const(ranges)) {
-            const bool priority = !start.endsWith('/');
-            auto after = start;
-            while (after < end && !cancelled()) {
-                QVector<source_file> batch;
+    // Read bounded pages. The scope and the revision are checked again at
+    // dispatch and publication, not just when the work is collected.
+    const auto schedule_ranges = [&](const QStringList &range_roots, bool exact_paths, const QSet<QString> &retries) {
+        for (const auto &root : range_roots) {
+            auto after = exact_paths || root.endsWith('/') ? root : root + '/';
+            const auto end = exact_paths ? root + QChar(1) : after.chopped(1) + '0';
+            while (after < end && processing_budget::ready(cancelled)) {
+                QVector<queue::candidate> page;
                 {
-                    const auto sql =
-                        QByteArray("SELECT f.path,f.volume_root,f.volume_device,f.size,f.modified,f.revision") +
-                        candidates + " ORDER BY f.path LIMIT 64";
-                    SqliteStatement rows(db.get(), sql.constData());
+                    SqliteStatement rows(
+                        db.get(),
+                        "SELECT path,volume_root,volume_device,size,modified,revision FROM catalog.files "
+                        "WHERE scope=? AND path>=? AND path<? AND directory=0 AND size>=0 ORDER BY path LIMIT ?");
                     rows.bind(1, area.key);
                     rows.bind(2, after);
                     rows.bind(3, end);
+                    rows.bind(4, processing_budget::io_batch(256));
                     while (rows.next())
-                        batch.append({rows.qtext(0), rows.qtext(1), rows.qtext(2), rows.number(3), rows.number(4), 0,
-                                      rows.number(5)});
+                        page.append({rows.qtext(0), rows.qtext(1), rows.qtext(2), rows.number(3), rows.number(4),
+                                     rows.number(5)});
                 }
-                if (batch.isEmpty())
+                if (page.isEmpty())
                     break;
-                after = batch.last().path + QChar(1);
-                for (auto &item : batch) {
-                    if (cancelled())
-                        return status;
-                    if ((!priority && area.fresh.contains(item.path)) || !included(item.path))
-                        continue;
-                    const auto ext = QFileInfo(item.path).suffix().toLower();
+                after = page.back().path + QChar(1);
+                page.removeIf(
+                    [&](const auto &file) { return cancelled() || !included(file.path) || !area.allows(file.path); });
+                if (cancelled())
+                    return false;
+                foradeck::sqlite_execute(db.get(), "BEGIN");
+                auto rollback = qScopeGuard([&] { sqlite3_exec(db.get(), "ROLLBACK", nullptr, nullptr, nullptr); });
+                for (auto &file : page) {
+                    const auto ext = QFileInfo(file.path).suffix().toLower();
                     const bool document = content_documents::supported(ext);
-                    const auto parser_version = document ? document_parser_version(ext) : 0;
-                    const bool photo = ContentWorker::supports_image(ext);
-                    if (recordings != (!document && !photo))
-                        continue;
-                    const bool video = content_video::supported(ext);
-                    const bool visual = (photo && features.photos) || (video && features.video);
-                    const auto engine = photo ? ocr : recordings ? speech : QString{};
-                    if (!area.allows(item.path)) {
-                        ++status.skipped;
-                        continue;
+                    const bool image = ContentWorker::supports_image(ext);
+                    file.recording = !document && !image;
+                    file.priority = exact_paths || area.fresh.contains(file.path);
+                    if (exact_paths) {
+                        SqliteStatement stale(db.get(), "DELETE FROM dispatch WHERE path=? AND "
+                                                        "(device<>? OR bytes<>? OR modified<>? OR revision<>?)");
+                        stale.bind(1, file.path);
+                        stale.bind(2, file.device);
+                        stale.bind(3, file.bytes);
+                        stale.bind(4, file.modified);
+                        stale.bind(5, file.revision);
+                        stale.next();
+                        if (sqlite3_changes(db.get()))
+                            --status.total;
                     }
-                    const QFileInfo info(item.path);
-                    const auto size = info.size();
-                    const auto modified = info.lastModified().toMSecsSinceEpoch();
-                    const auto revision = FileManager::file_revision(item.path);
-                    // A change to a sibling can start a pass while this file is still
-                    // being saved. Let the watcher publish the stable version first.
-                    if ((item.size != size || item.modified != modified || item.revision != revision) &&
-                        std::ranges::any_of(watched_roots, [&](const auto &root) {
-                            return file_index::contains_path(root, item.path);
-                        })) {
-                        ++status.skipped;
-                        continue;
-                    }
-                    item.size = size;
-                    item.modified = modified;
-                    item.created = info.birthTime().toMSecsSinceEpoch();
-                    item.revision = revision;
-                    qint64 id = 0;
-                    bool has_frames = false;
-                    bool has_text = false;
-                    {
-                        SqliteStatement check(
-                            db.get(), "SELECT id,bytes,modified,created,EXISTS(SELECT 1 FROM siglip2_v1 "
+                    bool added = false;
+                    const auto schedule = [&](queue::task kind, const QString &engine) {
+                        added |=
+                            queue::enqueue(db.get(), area.key, file, kind, engine, now, retries.contains(file.path));
+                    };
+                    if (document)
+                        schedule(queue::task::document, QString::number(document_parser_version(ext)));
+                    if (image && features.ocr)
+                        schedule(queue::task::ocr, ocr);
+                    if (image && features.photos)
+                        schedule(queue::task::image, "siglip2_v1");
+                    if (features.video && content_video::supported(ext))
+                        schedule(queue::task::video, "siglip2_v1");
+                    if (file.recording && !speech.isEmpty())
+                        schedule(queue::task::speech, speech);
+                    if (added)
+                        ++status.total;
+                }
+                foradeck::sqlite_execute(db.get(), "COMMIT");
+                rollback.dismiss();
+                if (quota_reached(db.get(), area.database, features.quota_bytes)) {
+                    status.quota_reached = true;
+                    return false;
+                }
+                if (timer.elapsed() >= 500) {
+                    progress(status);
+                    timer.restart();
+                }
+            }
+        }
+        return !cancelled();
+    };
+    if (!schedule_ranges(area.changed_only ? QStringList(area.fresh.values()) : area.roots, area.changed_only,
+                         area.retry))
+        return status;
+    if (!area.changed_only) {
+        // Retired failures still belong in the visible totals even when this pass
+        // does not run their decoders. Count a multi-task file just once.
+        SqliteStatement failed(db.get(), "SELECT count(DISTINCT path) FROM jobs j WHERE scope=? AND attempts>=3 "
+                                         "AND NOT EXISTS(SELECT 1 FROM dispatch d WHERE d.path=j.path)");
+        failed.bind(1, area.key);
+        if (failed.next()) {
+            status.skipped = failed.number(0);
+            status.total += status.skipped;
+        }
+    } else {
+        // Summarize the unchanged part from the durable queue, without opening
+        // every old recording or asking its decoder to confirm the same version.
+        SqliteStatement summary(db.get(), "SELECT COUNT(*),coalesce(SUM(ready),0) FROM "
+                                          "(SELECT path,max(state=?) AS ready FROM jobs j WHERE scope=? AND "
+                                          "NOT EXISTS(SELECT 1 FROM dispatch d WHERE d.path=j.path) GROUP BY path)");
+        summary.bind(1, static_cast<int>(queue::state::ready));
+        summary.bind(2, area.key);
+        if (summary.next()) {
+            status.total += summary.number(0);
+            status.ready = status.reused = summary.number(1);
+            status.skipped += summary.number(0) - status.ready;
+        }
+    }
+    progress(status);
+    // Rotate long recordings into a stream of short jobs so neither can starve.
+    int short_jobs = 0;
+    while (processing_budget::ready(cancelled)) {
+        auto promoted = area.requests ? area.requests->take() : QSet<QString>{};
+        if (area.requests) {
+            auto incoming = area.requests->arrivals();
+            incoming.unite(promoted);
+            if (!incoming.isEmpty() && !schedule_ranges(incoming.values(), true, promoted))
+                return status;
+        }
+        queue::promote(db.get(), promoted);
+        const auto long_next = short_jobs >= 8 || std::ranges::any_of(promoted, [](const auto &path) {
+                                   const auto ext = QFileInfo(path).suffix().toLower();
+                                   return content_video::supported(ext) || content_speech::supported(ext);
+                               });
+        auto pending = queue::take(db.get(), long_next, 1);
+        if (pending.isEmpty())
+            pending = queue::take(db.get(), !long_next, 1);
+        if (pending.isEmpty())
+            break;
+        for (const auto &job : std::as_const(pending)) {
+            short_jobs = job.recording ? 0 : qMin(8, short_jobs + 1);
+            if (cancelled())
+                return status;
+            source_file item{job.path, job.root, job.device, job.bytes, job.modified, 0, job.revision};
+            const bool recordings = job.recording;
+            const bool priority = job.priority;
+            const auto update = [&](queue::state state, queue::reason reason = queue::reason::none) {
+                queue::set_state(db.get(), item.path, state, reason);
+            };
+            const auto ext = QFileInfo(item.path).suffix().toLower();
+            const bool document = content_documents::supported(ext);
+            const auto parser_version = document ? document_parser_version(ext) : 0;
+            const bool photo = ContentWorker::supports_image(ext);
+            const bool video = content_video::supported(ext);
+            const bool visual = (photo && features.photos) || (video && features.video);
+            const auto engine = photo ? ocr : recordings ? speech : QString{};
+            if (!area.allows(item.path)) {
+                update(queue::state::skipped, queue::reason::access);
+                ++status.skipped;
+                continue;
+            }
+            const QFileInfo info(item.path);
+            const auto size = info.size();
+            const auto modified = info.lastModified().toMSecsSinceEpoch();
+            const auto revision = FileManager::file_revision(item.path);
+            // A change to a sibling can start a pass while this file is still
+            // being saved. Let the watcher publish the stable version first.
+            const auto age = QDateTime::currentMSecsSinceEpoch() - modified;
+            const bool settling =
+                recordings && !area.fresh.contains(item.path) &&
+                ((age >= 0 && age < file_index::recording_settle_ms) || file_index::being_written(item.path));
+            if ((settling || item.size != size || item.modified != modified || item.revision != revision) &&
+                std::ranges::any_of(watched_roots,
+                                    [&](const auto &root) { return file_index::contains_path(root, item.path); })) {
+                update(queue::state::waiting, queue::reason::writer);
+                ++status.skipped;
+                continue;
+            }
+            item.size = size;
+            item.modified = modified;
+            item.created = info.birthTime().toMSecsSinceEpoch();
+            item.revision = revision;
+            qint64 id = 0;
+            bool has_frames = false;
+            bool has_text = false;
+            {
+                SqliteStatement check(db.get(),
+                                      "SELECT id,bytes,modified,created,EXISTS(SELECT 1 FROM siglip2_v1 "
                                       "WHERE item=i.id), (SELECT engine FROM recognition WHERE item=i.id),revision,"
                                       "(SELECT version FROM document_parsers WHERE item=i.id) "
                                       "FROM items i WHERE path=? AND device=?");
-                        check.bind(1, item.path);
-                        check.bind(2, item.device);
-                        if (check.next() && check.number(1) == item.size && check.number(2) == item.modified &&
-                            check.number(3) == item.created && check.number(6) == item.revision) {
-                            id = check.number(0);
-                            has_frames = check.number(4) != 0;
-                            has_text = document ? check.number(7) >= parser_version
-                                                : !engine.isEmpty() && check.qtext(5) == engine;
+                check.bind(1, item.path);
+                check.bind(2, item.device);
+                if (check.next() && check.number(1) == item.size && check.number(2) == item.modified &&
+                    check.number(3) == item.created && check.number(6) == item.revision) {
+                    id = check.number(0);
+                    has_frames = check.number(4) != 0;
+                    has_text =
+                        document ? check.number(7) >= parser_version : !engine.isEmpty() && check.qtext(5) == engine;
+                }
+            }
+            QElapsedTimer checked;
+            checked.start();
+            bool changed = false;
+            const cancellation interrupted = [&] {
+                if (cancelled() || changed)
+                    return true;
+                if (checked.elapsed() >= 500) {
+                    checked.restart();
+                    changed = !item.unchanged(QFileInfo(item.path));
+                }
+                return changed;
+            };
+            // The visual and speech jobs can have different retry histories for one video.
+            // A successful sibling must not keep restarting a damaged track.
+            bool retry_text = true, retry_frames = true;
+            if (!has_frames || !has_text) {
+                SqliteStatement limit(db.get(), "SELECT kind FROM jobs WHERE path=? AND attempts>=3");
+                limit.bind(1, item.path);
+                while (limit.next()) {
+                    const auto kind = static_cast<queue::task>(limit.number(0));
+                    if (kind == queue::task::image || kind == queue::task::video)
+                        retry_frames = false;
+                    else
+                        retry_text = false;
+                }
+            }
+            const bool speech_requested = recordings && !speech.isEmpty();
+            const bool prepare_frames =
+                visual && retry_frames && !has_frames && (video ? bool(encode_video) : bool(encode));
+            const bool prepare_text = retry_text && !has_text &&
+                                      (document || (photo && !ocr.isEmpty()) || (speech_requested && speech_ready));
+            const auto blocked = speech_requested && !speech_ready                        ? queue::reason::decoder
+                                 : visual && !(video ? bool(encode_video) : bool(encode)) ? queue::reason::model
+                                 : photo && features.ocr && ocr.isEmpty()                 ? queue::reason::decoder
+                                                                                          : queue::reason::unreadable;
+            if (!prepare_text && !prepare_frames) {
+                queue::finish(db.get(), item.path, has_text, has_frames, true, blocked);
+                if (!has_text && (speech_requested || !(visual && has_frames))) {
+                    ++status.skipped;
+                    continue;
+                }
+                ++status.reused;
+            } else {
+                if (!item.valid(area)) {
+                    update(queue::state::skipped, queue::reason::access);
+                    ++status.skipped;
+                    continue;
+                }
+                if (quota_reached(db.get(), area.database, features.quota_bytes)) {
+                    update(queue::state::paused, queue::reason::quota);
+                    status.quota_reached = true;
+                    return status;
+                }
+                if (QStorageInfo(area.database).bytesAvailable() < 64 * 1024 * 1024)
+                    throw std::runtime_error("Not enough disk space");
+                update(queue::state::running);
+                recognized_text text;
+                QVector<frame> frames;
+                if (prepare_frames) {
+                    if (video) {
+                        auto checkpoint = read_checkpoint(db.get(), item);
+                        if (checkpoint.complete) {
+                            frames = std::move(checkpoint.frames);
+                        } else {
+                            frames = encode_video(item.path, checkpoint.frames);
+                            if (cancelled()) {
+                                if (frames.isEmpty())
+                                    save_checkpoint(db.get(), item, checkpoint.frames, false);
+                                else
+                                    save_checkpoint(db.get(), item, frames, true);
+                                update(queue::state::paused);
+                                return status;
+                            }
+                            if (prepare_text)
+                                save_checkpoint(db.get(), item, frames, true);
                         }
-                    }
-                    const bool prepare_frames = visual && !has_frames && (video ? bool(encode_video) : bool(encode));
-                    const bool prepare_text =
-                        !has_text && (document || (photo && !ocr.isEmpty()) || (recordings && speech_ready));
-                    if (!prepare_text && !prepare_frames) {
-                        if (!has_text && !(visual && has_frames)) {
-                            ++status.skipped;
-                            continue;
+                    } else
+                        frames = encode(item.path);
+                    if (!std::ranges::all_of(frames, [](const auto &f) { return valid_vector(f.vector); }))
+                        frames.clear();
+                }
+                if (prepare_text && !cancelled()) {
+                    if (document) {
+                        text.body = content_documents::extract(item.path, interrupted);
+                        // Null means the decoder failed. An empty successful extraction supersedes stale text.
+                        if (parser_version && !text.body.isNull()) {
+                            text.parser_version = parser_version;
+                            if (text.body.trimmed().isEmpty())
+                                text.body.clear();
                         }
-                        ++status.reused;
+                    } else if (photo) {
+                        text.body = content_ocr::extract(item.path, interrupted);
+                        if (!text.body.isNull())
+                            text.engine = engine;
                     } else {
-                        if (!item.valid(area)) {
-                            ++status.skipped;
-                            continue;
-                        }
-                        if (quota_reached(db.get(), area.database, features.quota_bytes)) {
-                            status.quota_reached = true;
-                            return status;
-                        }
-                        if (QStorageInfo(area.database).bytesAvailable() < 64 * 1024 * 1024)
-                            throw std::runtime_error("Not enough disk space");
-                        recognized_text text;
-                        QVector<frame> frames;
-                        if (prepare_frames) {
-                            if (video) {
-                                auto checkpoint = read_checkpoint(db.get(), item);
-                                if (checkpoint.complete) {
-                                    frames = std::move(checkpoint.frames);
-                                } else {
-                                    frames = encode_video(item.path, checkpoint.frames);
-                                    if (cancelled()) {
-                                        if (frames.isEmpty())
-                                            save_checkpoint(db.get(), item, checkpoint.frames, false);
-                                        else
-                                            save_checkpoint(db.get(), item, frames, true);
-                                        return status;
-                                    }
-                                    if (prepare_text)
-                                        save_checkpoint(db.get(), item, frames, true);
-                                }
-                            } else
-                                frames = encode(item.path);
-                            if (!std::ranges::all_of(frames, [](const auto &f) { return valid_vector(f.vector); }))
-                                frames.clear();
-                        }
-                        if (prepare_text && !cancelled()) {
-                            if (document) {
-                                text.body = content_documents::extract(item.path, cancelled);
-                                // Null means the decoder failed. An empty successful extraction supersedes stale text.
-                                if (parser_version && !text.body.isNull()) {
-                                    text.parser_version = parser_version;
-                                    if (text.body.trimmed().isEmpty())
-                                        text.body.clear();
-                                }
-                            } else if (photo) {
-                                text.body = content_ocr::extract(item.path, cancelled);
-                                if (!text.body.isNull())
-                                    text.engine = engine;
-                            } else {
-                                QVector<content_speech::segment> segments;
-                                if (transcribe(item.path, features.speech_model, cancelled, segments)) {
-                                    text.engine = engine;
-                                    QDataStream times(&text.times, QIODevice::WriteOnly);
-                                    for (const auto &segment : segments) {
-                                        times << segment.start_ms;
-                                        text.body += segment.text.simplified() + '\n';
-                                    }
-                                }
+                        QVector<content_speech::segment> segments;
+                        if (transcribe(item.path, features.speech_model, interrupted, segments)) {
+                            text.engine = engine;
+                            QDataStream times(&text.times, QIODevice::WriteOnly);
+                            for (const auto &segment : segments) {
+                                times << segment.start_ms;
+                                text.body += segment.text.simplified() + '\n';
                             }
                         }
-                        if (cancelled())
-                            return status;
-                        if ((frames.isEmpty() && text.body.trimmed().isEmpty() && text.engine.isEmpty() &&
-                             !text.parser_version) ||
-                            !item.unchanged(QFileInfo(item.path)) || !item.valid(area)) {
-                            ++status.skipped;
-                            continue;
-                        }
-                        store(db.get(), item, id, frames, text, cancelled);
-                    }
-                    ++status.ready;
-                    if ((priority && status.ready == 1) || timer.elapsed() >= 500) {
-                        progress(status);
-                        timer.restart();
                     }
                 }
+                if (cancelled()) {
+                    update(queue::state::paused);
+                    return status;
+                }
+                if (!item.unchanged(QFileInfo(item.path)) || !item.valid(area)) {
+                    update(queue::state::waiting, queue::reason::changed);
+                    ++status.skipped;
+                    continue;
+                }
+                if (frames.isEmpty() && text.body.trimmed().isEmpty() && text.engine.isEmpty() &&
+                    !text.parser_version) {
+                    const auto cause =
+                        video && prepare_frames && !content_video::available() ? queue::reason::decoder : blocked;
+                    queue::finish(db.get(), item.path, has_text, has_frames, false, cause);
+                    ++status.skipped;
+                    continue;
+                }
+                store(db.get(), item, id, frames, text, cancelled);
+                if (cancelled())
+                    return status;
+                queue::finish(db.get(), item.path,
+                              has_text || !text.body.isEmpty() || !text.engine.isEmpty() || text.parser_version,
+                              has_frames || !frames.isEmpty(), false, blocked);
+                if (speech_requested && !has_text && text.engine.isEmpty()) {
+                    ++status.skipped;
+                    continue;
+                }
+            }
+            ++status.ready;
+            if ((priority && status.ready == status.reused + 1) || timer.elapsed() >= 500) {
+                progress(status);
+                timer.restart();
             }
         }
     }

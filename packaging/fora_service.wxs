@@ -1,0 +1,44 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <?ifndef AllowSameVersionUpgrades ?>
+    <?define AllowSameVersionUpgrades = "no" ?>
+  <?endif ?>
+  <Package Name="Fora.Service" Manufacturer="ForaSource" Version="$(ServiceVersion)"
+           UpgradeCode="0835AA54-F37B-4A26-99E1-F3CE5382AFD5"
+           InstallerVersion="500" Scope="perMachine" Compressed="yes">
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="$(AllowSameVersionUpgrades)"
+                  DowngradeErrorMessage="A newer Fora.Service is installed." />
+    <!-- A first install must not take ownership of an unrelated folder. The client also checks
+         the existing installation's owner, ACL and reparse points before invoking Windows Installer. -->
+    <Property Id="FORA_SERVICE_DIRECTORY" Secure="yes">
+      <DirectorySearch Id="ExistingServiceDirectory" Path="[ProgramFiles64Folder]Fora.Service" Depth="0" />
+    </Property>
+    <Property Id="FORA_SERVICE_COMPONENT" Secure="yes">
+      <ComponentSearch Id="RegisteredServiceComponent" Guid="6EF25D18-1000-45F8-A5F1-6C3D0C50E462" Type="file" />
+    </Property>
+    <Launch Condition="Installed OR NOT FORA_SERVICE_DIRECTORY OR (WIX_UPGRADE_DETECTED AND FORA_SERVICE_COMPONENT)"
+            Message="The Fora.Service folder already exists. Ask the administrator to verify it before installing." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="ServiceFolder" Name="Fora.Service">
+        <Component Id="MetadataProvider" Guid="6EF25D18-1000-45F8-A5F1-6C3D0C50E462" Bitness="always64">
+          <CreateFolder>
+            <PermissionEx Sddl="D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FRFX;;;BU)" />
+          </CreateFolder>
+          <File Id="ServiceImage" Name="Fora.Service.exe" Source="$(ServiceFile)" KeyPath="yes">
+            <PermissionEx Sddl="D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;BU)" />
+          </File>
+          <ServiceInstall Id="MetadataService" Name="Fora.Service" DisplayName="Fora.Service"
+                          Description="Read local NTFS metadata for Fora.Deck on demand."
+                          Type="ownProcess" Start="demand" ErrorControl="normal" Vital="yes">
+            <!-- Interactive users can query configuration and status, and start the service. -->
+            <PermissionEx Sddl="D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00000015;;;IU)" />
+          </ServiceInstall>
+          <ServiceControl Id="ServiceLifecycle" Name="Fora.Service" Stop="both" Remove="uninstall" Wait="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Provider" Title="Fora.Service" Level="1">
+      <ComponentRef Id="MetadataProvider" />
+    </Feature>
+  </Package>
+</Wix>

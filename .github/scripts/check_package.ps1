@@ -10,6 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $package = (Resolve-Path -LiteralPath $PackagePath).Path
+& "$PSScriptRoot/check_service_package.ps1" -Root $package -BuildPath $BuildPath
 & "$PSScriptRoot/check_search_runtime.ps1" -Root $package -BuildPath $BuildPath -Distribution
 $required_files = @('foradeck.exe', 'qt.conf', 'Qt6Core.dll', 'Qt6Gui.dll',
     'Qt6Widgets.dll', 'Qt6Network.dll', 'Qt6Concurrent.dll', 'plugins/platforms/qwindows.dll',

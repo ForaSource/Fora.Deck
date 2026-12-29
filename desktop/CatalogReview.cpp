@@ -1,6 +1,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QFileInfo>
 #include <QHeaderView>
 #include <QLineEdit>
 #include <QListWidget>
@@ -90,7 +91,9 @@ void show_catalog_review(const ui_context &context) {
         return;
     const bool removal = service->is_removal_preview();
     const bool scan = service->is_scan_preview();
+    const bool invitations = service->is_invitation_review() && !removal;
     const auto records = service->catalog_preview();
+    const bool single_invitation = invitations && records.size() == 1;
     auto *dialog =
         make_dialog(context, removal ? QCoreApplication::translate("Fora.Deck", "Uninstalled applications")
                              : scan  ? QCoreApplication::translate("Fora.Deck", "New applications")
@@ -98,6 +101,16 @@ void show_catalog_review(const ui_context &context) {
     dialog->setObjectName("catalog_review");
     prepare_dialog(dialog, context, {800, 300}, {480, 180});
     auto *layout = new QVBoxLayout(dialog);
+    if (invitations) {
+        const auto margin = appearance::scaled(*context.settings, 18);
+        layout->setContentsMargins(margin, margin, margin, margin);
+        layout->setSpacing(appearance::scaled(*context.settings, 12));
+        layout->addWidget(label(
+            QCoreApplication::translate(
+                "Fora.Deck",
+                "Later keeps this list in the library menu (…). Ignore hides the selected apps from future scans."),
+            "muted"));
+    }
     if (removal)
         layout->addWidget(label(QCoreApplication::translate(
             "Fora.Deck",
@@ -107,11 +120,14 @@ void show_catalog_review(const ui_context &context) {
     search->setPlaceholderText(QCoreApplication::translate("Fora.Deck", "Search name, source or target"));
     search->setAccessibleName(search->placeholderText());
     search->setClearButtonEnabled(true);
+    search->setVisible(!single_invitation);
     layout->addWidget(search);
     auto *tools = new QHBoxLayout;
     auto *all = button(QCoreApplication::translate("Fora.Deck", "Select all"));
     auto *none = button(QCoreApplication::translate("Fora.Deck", "Clear selection"));
     auto *count = label({}, "muted");
+    for (QWidget *control : QList<QWidget *>{all, none, count})
+        control->setVisible(!single_invitation);
     tools->addWidget(all);
     tools->addWidget(none);
     tools->addWidget(count, 1);
@@ -180,6 +196,14 @@ void show_catalog_review(const ui_context &context) {
         auto target = QDir::toNativeSeparators(Application::application_path(record));
         if (Application::target_kind(record) == "steam")
             target = "Steam AppID " + record.path + (target.isEmpty() ? QString{} : " · " + target);
+        if (scan && !removal) {
+            if (!record.arguments.isEmpty())
+                target += "\n" + QCoreApplication::translate("Fora.Deck", "Arguments: %1").arg(record.arguments);
+            if (!record.working_directory.isEmpty() &&
+                record.working_directory != QFileInfo(record.path).absolutePath())
+                target += "\n" + QCoreApplication::translate("Fora.Deck", "Working directory: %1")
+                                     .arg(QDir::toNativeSeparators(record.working_directory));
+        }
         const QStringList values{removal ? record.removal_reason
                                  : record.discovery_source.isEmpty()
                                      ? QCoreApplication::translate("Fora.Deck", "JSON catalog")
@@ -196,6 +220,9 @@ void show_catalog_review(const ui_context &context) {
     auto *confirm = buttons->button(QDialogButtonBox::Ok);
     confirm->setProperty(removal ? "danger" : "primary", true);
     auto *cancel = buttons->button(QDialogButtonBox::Cancel);
+    auto *ignore = invitations ? buttons->addButton(QCoreApplication::translate("Fora.Deck", "Ignore selected"),
+                                                    QDialogButtonBox::ActionRole)
+                               : nullptr;
     const auto update_count = [=] {
         int selected = 0;
         int visible = 0;
@@ -207,8 +234,10 @@ void show_catalog_review(const ui_context &context) {
                            .arg(selected)
                            .arg(table->rowCount())
                            .arg(visible));
-        if (removal)
+        if (removal || invitations)
             confirm->setEnabled(selected > 0);
+        if (ignore)
+            ignore->setEnabled(selected > 0);
     };
     QObject::connect(table, &QTableWidget::itemChanged, dialog, [=] { update_count(); });
     const auto set_visible_checked = [=](const Qt::CheckState state) {
@@ -261,25 +290,44 @@ void show_catalog_review(const ui_context &context) {
     }
     auto *remember = new QCheckBox(
         QCoreApplication::translate("Fora.Deck", "Hide unchecked applications from future scans after confirming"));
-    remember->setChecked(true);
-    remember->setVisible(scan && !removal);
+    remember->setChecked(!invitations);
+    remember->setVisible(scan && !removal && !invitations);
     layout->addWidget(remember);
     confirm->setText(removal ? QCoreApplication::translate("Fora.Deck", "Remove selected")
                      : scan  ? QCoreApplication::translate("Fora.Deck", "Add selected")
                              : QCoreApplication::translate("Fora.Deck", "Import selected"));
-    cancel->setText(removal ? QCoreApplication::translate("Fora.Deck", "Keep all")
-                            : QCoreApplication::translate("Fora.Deck", "Cancel"));
+    cancel->setText(removal       ? QCoreApplication::translate("Fora.Deck", "Keep all")
+                    : invitations ? QCoreApplication::translate("Fora.Deck", "Later")
+                                  : QCoreApplication::translate("Fora.Deck", "Cancel"));
     layout->addWidget(buttons);
     if (removal) {
         confirm->setAutoDefault(false);
         cancel->setDefault(true);
     }
-    QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=] {
+    const auto selected_rows = [table] {
         QVector<int> rows;
         for (int row = 0; row < table->rowCount(); ++row)
             if (table->item(row, 0)->checkState() == Qt::Checked)
                 rows.append(row);
-        service->apply_catalog_preview(rows, remember->isChecked(),
+        return rows;
+    };
+    if (ignore) {
+        if (single_invitation) {
+            ignore->setText(QCoreApplication::translate("Fora.Deck", "Ignore"));
+            confirm->setText(QCoreApplication::translate("Fora.Deck", "Add"));
+        }
+        // Native dialog icons vary by platform and can conflict with the selected theme.
+        confirm->setIcon({});
+        cancel->setIcon({});
+        ignore->setAutoDefault(false);
+        confirm->setDefault(true);
+        QObject::connect(ignore, &QPushButton::clicked, dialog, [=] {
+            service->ignore_discovery_rows(selected_rows());
+            dialog->accept();
+        });
+    }
+    QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, [=] {
+        service->apply_catalog_preview(selected_rows(), remember->isChecked(),
                                        policy->currentIndex() == 1 ? import_conflict_policy::replace_metadata
                                                                    : import_conflict_policy::skip);
         dialog->accept();

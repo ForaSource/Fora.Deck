@@ -11,7 +11,10 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QFutureWatcher>
+#include <QGridLayout>
 #include <QHeaderView>
+#include <QKeyEvent>
 #include <QKeySequenceEdit>
 #include <QLineEdit>
 #include <QListWidget>
@@ -27,25 +30,29 @@
 #include <QStylePainter>
 #include <QSysInfo>
 #include <QTabBar>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QTextEdit>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QUrl>
 
 #include "ApplicationPaths.h"
 #include "ContentModels.h"
 #include "ContentOcr.h"
-#include "ContentSpeech.h"
-#include "ContentVideo.h"
-#include "ContentWorker.h"
 #include "DesktopService.h"
 #include "file_search_setup.h"
 #include "GithubTokenStore.h"
+#include "index_activity.h"
+#include "IndexStorage.h"
+#include "local_models.h"
 #include "localization.h"
 #include "PlatformIntegration.h"
 #include "PluginManager.h"
 #include "ProfileSettings.h"
 #include "ProfileView.h"
+#include "SearchTools.h"
 #include "SelectionButton.h"
+#include "service_settings.h"
 #include "SettingsView.h"
 #include "UiHelpers.h"
 #include "UpdateChecker.h"
@@ -64,7 +71,7 @@ void setting_field(QVBoxLayout *layout, const QString &name, QWidget *control) {
     caption->setBuddy(control);
     if (control->accessibleName().isEmpty())
         control->setAccessibleName(name);
-    caption->setFixedWidth(caption->fontMetrics().horizontalAdvance("M") * 16);
+    caption->setFixedWidth(caption->fontMetrics().horizontalAdvance("M") * 13);
     auto *row = new QFormLayout;
     row->setContentsMargins(0, 0, 0, 0);
     row->setHorizontalSpacing(12);
@@ -118,7 +125,7 @@ QComboBox *choices(QWidget *const page, QSettings &settings, const QString &key,
     return control;
 }
 
-class OverlayRowsSlider final : public QSlider {
+class SettingsSlider final : public QSlider {
     WidgetMotion squeeze{this, 120};
 
 protected:
@@ -143,8 +150,9 @@ protected:
     }
 
 public:
-    OverlayRowsSlider() : QSlider(Qt::Horizontal) {
-        setRange(3, 10);
+    SettingsSlider(int low, int high) : QSlider(Qt::Horizontal) {
+        setProperty("settings_slider", true);
+        setRange(low, high);
         setSingleStep(1);
         setPageStep(1);
         connect(&squeeze, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
@@ -172,27 +180,38 @@ QWidget *general(const ui_context &context, QWidget *) {
     QObject::connect(
         language, &QComboBox::currentIndexChanged, restart_hint,
         [restart_hint, initial = language->currentIndex()](int index) { restart_hint->setVisible(index != initial); });
-    settings_section(layout, QCoreApplication::translate("Fora.Deck", "Startup and closing"));
-    choices(widget, settings, "behavior/startup", QCoreApplication::translate("Fora.Deck", "At startup"),
+    const auto group = [layout](const QString &heading) {
+        auto *panel = new QFrame;
+        panel->setProperty("card", true);
+        auto *fields = new QVBoxLayout(panel);
+        fields->setContentsMargins(14, 12, 14, 12);
+        fields->setSpacing(6);
+        fields->addWidget(label(heading, "subheading"));
+        layout->addWidget(panel);
+        return panel;
+    };
+    auto *startup = group(QCoreApplication::translate("Fora.Deck", "Startup and closing"));
+    choices(startup, settings, "behavior/startup", QCoreApplication::translate("Fora.Deck", "At startup"),
             {{QCoreApplication::translate("Fora.Deck", "Show the library"), "show"},
              {QCoreApplication::translate("Fora.Deck", "Start in the tray"), "tray"}},
             "show");
-    checkbox(widget, settings, "behavior/autostart", QCoreApplication::translate("Fora.Deck", "Start at login"), false);
-    checkbox(widget, settings, "behavior/close_to_tray",
+    checkbox(startup, settings, "behavior/autostart", QCoreApplication::translate("Fora.Deck", "Start at login"),
+             false);
+    checkbox(startup, settings, "behavior/close_to_tray",
              QCoreApplication::translate("Fora.Deck", "Minimize to tray on close"), true);
-    settings_section(layout, QCoreApplication::translate("Fora.Deck", "Launching applications"));
-    choices(widget, settings, "behavior/after_launch", QCoreApplication::translate("Fora.Deck", "After launch"),
+    auto *launch = group(QCoreApplication::translate("Fora.Deck", "Launching applications"));
+    choices(launch, settings, "behavior/after_launch", QCoreApplication::translate("Fora.Deck", "After launch"),
             {{QCoreApplication::translate("Fora.Deck", "Keep window in background"), "keep"},
              {QCoreApplication::translate("Fora.Deck", "Minimize the window"), "minimize"}},
             "keep");
-    choices(widget, settings, "behavior/relaunch", QCoreApplication::translate("Fora.Deck", "Launch again"),
+    choices(launch, settings, "behavior/relaunch", QCoreApplication::translate("Fora.Deck", "Launch again"),
             {{QCoreApplication::translate("Fora.Deck", "Switch to the open window"), "activate"},
              {QCoreApplication::translate("Fora.Deck", "Open a new instance"), "new"}},
             "activate");
-    settings_section(layout, QCoreApplication::translate("Fora.Deck", "Running applications"));
-    checkbox(widget, settings, "monitoring/memory", QCoreApplication::translate("Fora.Deck", "Show memory usage"),
+    auto *running = group(QCoreApplication::translate("Fora.Deck", "Running applications"));
+    checkbox(running, settings, "monitoring/memory", QCoreApplication::translate("Fora.Deck", "Show memory usage"),
              true);
-    checkbox(widget, settings, "monitoring/cpu", QCoreApplication::translate("Fora.Deck", "Show CPU usage"), true);
+    checkbox(running, settings, "monitoring/cpu", QCoreApplication::translate("Fora.Deck", "Show CPU usage"), true);
     auto *reset = button(QCoreApplication::translate("Fora.Deck", "Reset settings…"), "danger");
     layout->addSpacing(8);
     settings_actions(layout, {action_button(context.actions.value("welcome")), reset});
@@ -256,7 +275,7 @@ QWidget *appearance_page(const ui_context &context, QWidget *) {
 #endif
     checkbox(widget, settings, "appearance/animations",
              QCoreApplication::translate("Fora.Deck", "Enable interface animations"), true);
-    auto *slider = new OverlayRowsSlider;
+    auto *slider = new SettingsSlider(3, 10);
     slider->setObjectName("overlay_rows");
     slider->setProperty("setting_key", "search/overlay_rows");
     slider->setValue(qBound(slider->minimum(), settings.value("search/overlay_rows", 5).toInt(), slider->maximum()));
@@ -422,6 +441,9 @@ QWidget *hotkeys(const ui_context &context, QWidget *) {
     return widget;
 }
 
+QListWidget *folder_setting(const ui_context &context, QWidget *widget, const QString &title, const QString &key,
+                            bool allow_files);
+
 QWidget *library_settings(const ui_context &context, QWidget *) {
     auto *service = static_cast<DesktopService *>(context.service);
     auto *widget = page(QCoreApplication::translate("Fora.Deck", "Application sources"));
@@ -437,10 +459,10 @@ QWidget *library_settings(const ui_context &context, QWidget *) {
     checkbox(widget, *context.settings, "sources/start_menu",
              QCoreApplication::translate("Fora.Deck", "Linux user applications"), true);
 #endif
-    layout->addWidget(
-        label(QCoreApplication::translate("Fora.Deck", "Fora.Deck checks for new applications at startup. Manually "
-                                                       "removed entries stay hidden until you reset exclusions."),
-              "caption"));
+    layout->addWidget(label(
+        QCoreApplication::translate("Fora.Deck", "Fora.Deck checks these sources at startup and when they change. "
+                                                 "Review new applications before adding them to your library."),
+        "caption"));
     auto *clear_exclusions = button(QCoreApplication::translate("Fora.Deck", "Reset discovery exclusions"));
     settings_actions(layout, {action_button(context.actions.value("discover")), clear_exclusions});
     QObject::connect(clear_exclusions, &QPushButton::clicked, service, &DesktopService::clear_discovery_exclusions);
@@ -452,6 +474,17 @@ QWidget *library_settings(const ui_context &context, QWidget *) {
     QObject::connect(service, &DesktopService::discovery_changed, clear_exclusions, refresh_exclusions);
     refresh_exclusions();
     widget->layout()->addWidget(context.registry->create("discovery_progress", context, widget));
+    folder_setting(context, widget, QCoreApplication::translate("Fora.Deck", "Additional shortcut folders"),
+                   "discovery/folders", false);
+#ifdef Q_OS_WIN
+    const auto extension = QStringLiteral(".lnk");
+#else
+    const auto extension = QStringLiteral(".desktop");
+#endif
+    layout->addWidget(
+        label(QCoreApplication::translate("Fora.Deck", "Only %1 shortcuts directly inside these folders are checked.")
+                  .arg(extension),
+              "caption"));
     settings_section(layout, QCoreApplication::translate("Fora.Deck", "Library cleanup"));
     checkbox(widget, *context.settings, "sources/confirm_removal",
              QCoreApplication::translate("Fora.Deck", "Ask before removing uninstalled applications from the library"),
@@ -530,6 +563,113 @@ QWidget *storage_page(const ui_context &context, QWidget *) {
         layout->addWidget(value);
         return value;
     };
+    auto *files = service->files;
+    auto *location = add_path(QCoreApplication::translate("Fora.Deck", "Search indexes"), {});
+    auto *numbers = new QWidget;
+    auto *grid = new QGridLayout(numbers);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(14);
+    grid->setVerticalSpacing(4);
+    for (int i = 0; i < 3; ++i)
+        grid->setColumnStretch(i, 1);
+    const QStringList metrics{QCoreApplication::translate("Fora.Deck", "File names"),
+                              QCoreApplication::translate("Fora.Deck", "Content"),
+                              QCoreApplication::translate("Fora.Deck", "Temporary files"),
+                              QCoreApplication::translate("Fora.Deck", "Models"),
+                              QCoreApplication::translate("Fora.Deck", "Drive history"),
+                              QCoreApplication::translate("Fora.Deck", "Total on disk")};
+    QList<QLabel *> values;
+    for (int i = 0; i < metrics.size(); ++i) {
+        auto *amount = label(QString::fromUtf8("—"), "subheading");
+        amount->setAccessibleName(metrics[i]);
+        values.append(amount);
+        grid->addWidget(label(metrics[i], "caption"), i / 3 * 2, i % 3);
+        grid->addWidget(amount, i / 3 * 2 + 1, i % 3);
+    }
+    layout->addWidget(numbers);
+    auto *summary = label({}, "caption");
+    summary->setObjectName("search_storage_size");
+    layout->addWidget(summary);
+    auto *move = button(QCoreApplication::translate("Fora.Deck", "Move indexes…"), nullptr, "folder");
+    move->setObjectName("move_search_indexes");
+    auto *retry = button(QCoreApplication::translate("Fora.Deck", "Retry"));
+    auto *rebuild = button(QCoreApplication::translate("Fora.Deck", "Rebuild in profile"), nullptr, "refresh");
+    rebuild->setObjectName("rebuild_search_indexes");
+    settings_actions(layout, {move, retry, rebuild});
+    const auto refresh = [=] {
+        const auto database = files->index_database();
+        const auto online = index_storage::available(database);
+        auto folder = QFileInfo(database).dir();
+        const auto full_path = database.isEmpty() ? QString{} : QDir::toNativeSeparators(folder.absolutePath());
+        if (folder.dirName().startsWith(".foradeck-index-"))
+            folder = QFileInfo(folder.absolutePath()).dir();
+        location->setPlainText(database.isEmpty() ? QString{} : QDir::toNativeSeparators(folder.absolutePath()));
+        location->setToolTip(full_path.toHtmlEscaped());
+        const auto editable = !service->profile_busy() && !service->restart_required();
+        numbers->setVisible(online && !files->moving_indexes());
+        retry->setVisible(!online);
+        retry->setEnabled(editable);
+        rebuild->setVisible(!online);
+        rebuild->setEnabled(editable);
+        move->setVisible(online);
+        move->setEnabled(!service->profile_busy() && !service->restart_required());
+        if (!online || files->moving_indexes()) {
+            summary->setText(
+                files->moving_indexes()
+                    ? QCoreApplication::translate("FileManager", "Moving search indexes…")
+                    : QCoreApplication::translate(
+                          "Fora.Deck", "Reconnect the drive and choose Retry, or rebuild the indexes here."));
+            return;
+        }
+        auto *measure = new QFutureWatcher<index_storage::footprint>(widget);
+        QObject::connect(measure, &QFutureWatcherBase::finished, widget, [=] {
+            auto sizes = measure->result();
+            measure->deleteLater();
+            if (files->moving_indexes() || files->index_database() != database)
+                return;
+            const QLocale locale(
+                Localization::language(service->settings.value("interface/language", "system").toString()));
+            const auto format = [&](qint64 bytes) {
+                if (bytes < 1024)
+                    return QCoreApplication::translate("Fora.Deck", "%1 B").arg(locale.toString(bytes));
+                return locale.formattedDataSize(bytes, 1, QLocale::DataSizeTraditionalFormat);
+            };
+            const auto total = sizes.names + sizes.content + sizes.temporary + sizes.models + sizes.history;
+            int index = 0;
+            for (const auto size : {sizes.names, sizes.content, sizes.temporary, sizes.models, sizes.history, total})
+                values[index++]->setText(format(size));
+            const auto limit =
+                qBound(1, service->settings.value("content/quota", 4).toInt(), 256) * 1024LL * 1024 * 1024;
+            auto explanation =
+                QCoreApplication::translate("Fora.Deck", "The %1 limit in Smart search applies only to content.")
+                    .arg(format(limit));
+            if (sizes.reusable)
+                explanation += ' ' + QCoreApplication::translate("Fora.Deck", "The index can reuse %1 without growing.")
+                                         .arg(format(sizes.reusable));
+            summary->setText(explanation);
+        });
+        measure->setFuture(QtConcurrent::run(index_storage::measure,
+                                             QFileInfo(service->settings.fileName()).absolutePath(), database));
+    };
+    QObject::connect(move, &QPushButton::clicked, widget, [=] {
+        const auto target = QFileDialog::getExistingDirectory(
+            widget, QCoreApplication::translate("Fora.Deck", "Choose where to store search indexes"));
+        if (!target.isEmpty() && !service->profile_busy() && !service->restart_required())
+            files->move_indexes(target);
+    });
+    QObject::connect(retry, &QPushButton::clicked, files, &FileManager::reconnect_indexes);
+    QObject::connect(rebuild, &QPushButton::clicked, widget, [=] {
+        if (!service->profile_busy() && !service->restart_required() &&
+            confirm(widget, QCoreApplication::translate("Fora.Deck", "Rebuild search indexes?"),
+                    QCoreApplication::translate(
+                        "Fora.Deck", "Search will use a new cache on this computer. Saved files, tags and favorites "
+                                     "stay in your library. The disconnected drive will not be changed."),
+                    QCoreApplication::translate("Fora.Deck", "Rebuild in profile")))
+            files->rebuild_indexes();
+    });
+    QObject::connect(files, &FileManager::busy_changed, widget, refresh);
+    QObject::connect(files, &FileManager::configuration_changed, widget, refresh);
+    refresh();
     add_path(QCoreApplication::translate("Fora.Deck", "Settings file"), context.settings->fileName());
     auto *database = add_path(QCoreApplication::translate("Fora.Deck", "Catalog database"), {});
     const auto update_path = [=] { database->setPlainText(QDir::toNativeSeparators(service->library_path())); };
@@ -544,6 +684,7 @@ QListWidget *folder_setting(const ui_context &context, QWidget *widget, const QS
     settings_section(static_cast<QVBoxLayout *>(widget->layout()), title);
     auto *paths = new QListWidget;
     paths->setObjectName(key == "files/hidden_recent" ? "recent_exclusions"
+                         : key == "discovery/folders" ? "application_shortcut_folders"
                          : key == "content/roots"     ? "smart_search_roots"
                          : allow_files                ? "file_search_exclusions"
                                                       : "file_search_roots");
@@ -680,17 +821,34 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
         QCoreApplication::translate("Fora.Deck", "Exclusions override additional folders and apply to all subfolders."),
         "caption"));
     settings_section(static_cast<QVBoxLayout *>(widget->layout()),
-                     QCoreApplication::translate("Fora.Deck", "File index diagnostics"));
-    auto *diagnostics = new QPlainTextEdit(service->files->diagnostics_text());
+                     QCoreApplication::translate("Fora.Deck", "Search updates"));
+    auto *details = button(QCoreApplication::translate("Fora.Deck", "File index diagnostics"), "quiet", "chevron_down");
+    details->setObjectName("show_index_diagnostics");
+    details->setCheckable(true);
+    auto *diagnostics = new QPlainTextEdit;
     diagnostics->setObjectName("file_index_diagnostics");
     diagnostics->setReadOnly(true);
     diagnostics->setProperty("rounded_surface", true);
     diagnostics->setAccessibleName(QCoreApplication::translate("Fora.Deck", "File index diagnostics"));
-    widget->layout()->addWidget(diagnostics);
-    QObject::connect(service->files, &FileManager::status_changed, diagnostics,
-                     [=] { diagnostics->setPlainText(service->files->diagnostics_text()); });
+    diagnostics->hide();
+    const auto update_details = [=] {
+        if (details->isChecked())
+            diagnostics->setPlainText(service->files->diagnostics_text());
+    };
+    QObject::connect(service->files, &FileManager::status_changed, diagnostics, update_details);
+    QObject::connect(details, &QPushButton::toggled, diagnostics, [=](bool visible) {
+        const QString icon = visible ? "chevron_up" : "chevron_down";
+        details->setProperty("appearance_icon", icon);
+        details->setIcon(appearance::icon(icon));
+        diagnostics->setVisible(visible);
+        update_details();
+        if (visible)
+            diagnostics->setFocus(Qt::TabFocusReason);
+    });
     auto *scan = button(QCoreApplication::translate("Fora.Deck", "Refresh file index"), nullptr, "refresh");
-    static_cast<QVBoxLayout *>(widget->layout())->addWidget(scan, 0, Qt::AlignLeft);
+    settings_actions(static_cast<QVBoxLayout *>(widget->layout()),
+                     {scan, index_activity::action(*service, widget), details});
+    widget->layout()->addWidget(diagnostics);
     QObject::connect(scan, &QPushButton::clicked, service->files, &FileManager::rescan);
     auto *scan_hint =
         label(QCoreApplication::translate(
@@ -715,8 +873,101 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
                   "Fora.Deck", "Hides previous items in quick search. Your files and opening counts stay unchanged."),
               "caption"));
     QObject::connect(clear_recent, &QPushButton::clicked, service, &DesktopService::clear_recent);
+    service_settings::append(*service, widget);
     static_cast<QVBoxLayout *>(widget->layout())->addStretch(1);
     return widget;
+}
+
+void target_control(QVBoxLayout *layout, const QString &name, QSpinBox *value) {
+    auto *row = new QWidget;
+    auto *fields = new QHBoxLayout(row);
+    fields->setContentsMargins(0, 0, 0, 0);
+    fields->setSpacing(12);
+    auto *slider = new SettingsSlider(value->minimum(), value->maximum());
+    slider->setAccessibleName(name);
+    slider->setValue(value->value());
+    slider->setPageStep(qMax(1, (slider->maximum() - slider->minimum()) / 20));
+    value->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    value->setAlignment(Qt::AlignCenter);
+    value->setAccessibleName(name);
+    value->setFixedWidth(value->fontMetrics().horizontalAdvance("1024 MiB/s") + 32);
+    fields->addWidget(slider, 1);
+    fields->addWidget(value);
+    row->setFocusProxy(slider);
+    QObject::connect(slider, &QSlider::valueChanged, value, &QSpinBox::setValue);
+    QObject::connect(value, &QSpinBox::valueChanged, slider, &QSlider::setValue);
+    setting_field(layout, name, row);
+}
+
+void processing_settings(QWidget *page, DesktopService &service) {
+    auto *layout = static_cast<QVBoxLayout *>(page->layout());
+    auto *files = service.files;
+    settings_section(layout, QCoreApplication::translate("Processing", "Background load"));
+    auto *mode = choices(page, service.settings, "content/load/profile",
+                         QCoreApplication::translate("Processing", "Speed profile"),
+                         {{QCoreApplication::translate("Processing", "Automatic"), "automatic"},
+                          {QCoreApplication::translate("Processing", "Economy"), "economy"},
+                          {QCoreApplication::translate("Processing", "Balanced"), "balanced"},
+                          {QCoreApplication::translate("Processing", "Performance"), "performance"},
+                          {QCoreApplication::translate("Processing", "Custom"), "custom"}},
+                         "automatic");
+    mode->setObjectName("processing_profile");
+    auto *hint = label({}, "caption");
+    layout->addWidget(hint);
+    auto *custom = new QWidget;
+    auto *limits = new QVBoxLayout(custom);
+    limits->setContentsMargins(0, 0, 0, 0);
+    const auto add = [&](const QString &field, const QString &name, int value, int lo, int hi) {
+        auto *box = new QSpinBox;
+        box->setProperty("setting_key", "content/load/" + field);
+        box->setObjectName("limit_" + field);
+        box->setRange(lo, hi);
+        box->setValue(value);
+        box->setSuffix(field == "disk_mib" ? QCoreApplication::translate("Processing", " MiB/s")
+                                           : QStringLiteral(" %"));
+        target_control(limits, name, box);
+    };
+    const auto saved = processing_budget::read_preferences(service.settings).custom;
+    add("cpu", QCoreApplication::translate("Processing", "Processor"), saved.cpu, 1, 100);
+    add("ram", QCoreApplication::translate("Processing", "Memory"), saved.ram, 5, 90);
+    add("disk_mib", QCoreApplication::translate("Processing", "Disk"), saved.disk_mib, 1, 1024);
+    add("gpu", QCoreApplication::translate("Processing", "Graphics processor"), saved.gpu, 0, 100);
+    add("vram", QCoreApplication::translate("Processing", "Video memory"), saved.vram, 0, 90);
+    limits->addWidget(
+        label(QCoreApplication::translate("Processing", "Targets apply between tasks. Analysis currently uses the CPU. "
+                                                        "Graphics limits are saved for compatible engines."),
+              "caption"));
+    layout->addWidget(custom);
+    const auto explain = [=] {
+        const auto key = mode->currentData().toString();
+        custom->setVisible(key == "custom");
+        hint->setText(
+            key == "custom"
+                ? QCoreApplication::translate("Processing", "Set a share of total capacity for each resource.")
+            : key == "economy"
+                ? QCoreApplication::translate("Processing", "Keep CPU use near 5% or less, even when idle.")
+            : key == "balanced"
+                ? QCoreApplication::translate("Processing", "Use up to 20% of the CPU when there is room.")
+            : key == "performance"
+                ? QCoreApplication::translate("Processing", "Finish sooner when power and system load allow.")
+                : QCoreApplication::translate(
+                      "Processing", "Slow down during games or on battery and speed up when the computer is free."));
+    };
+    QObject::connect(mode, &QComboBox::currentIndexChanged, page, explain);
+    explain();
+    auto *effective = label({});
+    auto *usage = label({}, "caption");
+    layout->addWidget(effective);
+    layout->addWidget(usage);
+    const auto update = [=] {
+        effective->setText(index_activity::allocation(*files));
+        effective->setVisible(!effective->text().isEmpty());
+        usage->setText(index_activity::consumption(*files));
+        usage->setVisible(!usage->text().isEmpty());
+    };
+    QObject::connect(files, &FileManager::processing_changed, page, update);
+    QObject::connect(files, &FileManager::content_status_changed, page, update);
+    update();
 }
 
 QWidget *smart_search_settings(const ui_context &context, QWidget *) {
@@ -791,58 +1042,18 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
     auto *speech = checkbox(widget, *context.settings, "content/speech",
                             QCoreApplication::translate("Fora.Deck", "Speech in audio and video"), false);
     speech->setObjectName("smart_search_speech");
-    auto *speech_model = new QLineEdit(context.settings->value("content/speech_model").toString());
-    speech_model->setObjectName("speech_model");
-    speech_model->setReadOnly(true);
-    speech_model->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Local Whisper model"));
-    auto *choose_model = button(QCoreApplication::translate("Fora.Deck", "Choose Whisper model"));
-    auto *speech_note = label({}, "caption");
-    const auto refresh_speech = [=] {
-        speech_note->setText(
-            content_speech::available(speech_model->text())
-                ? QCoreApplication::translate("Fora.Deck", "Speech recognition is ready. Processing stays local.")
-                : QCoreApplication::translate("Fora.Deck",
-                                              "Requires FFmpeg, whisper-cli and a local multilingual model (.bin)."));
-    };
-    QObject::connect(choose_model, &QPushButton::clicked, widget, [=] {
-        const auto path = QFileDialog::getOpenFileName(widget, choose_model->text(), {}, "Whisper (*.bin)");
-        if (!path.isEmpty()) {
-            speech_model->setText(path);
-            refresh_speech();
-        }
-    });
-    layout->addWidget(speech_model);
-    settings_actions(layout, {choose_model});
-    layout->addWidget(speech_note);
-    refresh_speech();
-    auto *visual = new QWidget;
-    auto *visual_layout = new QVBoxLayout(visual);
-    visual_layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(visual);
-    settings_section(visual_layout, QCoreApplication::translate("Fora.Deck", "Photos and videos"));
-    const auto size = QLocale{}.formattedDataSize(model->download_bytes(), 2);
-    auto *description = label(QCoreApplication::translate("Fora.Deck", "SigLIP 2 Base 224 · CPU · %1").arg(size));
-    description->setToolTip(QDir::toNativeSeparators(model->directory()));
-    visual_layout->addWidget(description);
-    visual_layout->addWidget(label(
-        content_video::available()
-            ? QCoreApplication::translate(
-                  "Fora.Deck", "Videos are sampled every 5 seconds with FFmpeg. Document search needs no model.")
-            : QCoreApplication::translate(
-                  "Fora.Deck", "Add FFmpeg to PATH and restart to search videos. Document search needs no model."),
-        "caption"));
+    settings_section(layout, QCoreApplication::translate("ModelCatalog", "Local models"));
     auto *model_status = label({}, "caption");
     model_status->setObjectName("smart_search_model_status");
-    visual_layout->addWidget(model_status);
-    auto *bar = new QProgressBar;
-    bar->setRange(0, 100);
-    bar->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Model download"));
-    visual_layout->addWidget(bar);
-    auto *download = button(QCoreApplication::translate("Fora.Deck", "Download model"), "primary");
-    download->setObjectName("smart_search_download");
-    auto *cancel = button(QCoreApplication::translate("Fora.Deck", "Cancel download"));
-    auto *remove = button(QCoreApplication::translate("Fora.Deck", "Remove model"));
-    settings_actions(visual_layout, {download, cancel, remove});
+    layout->addWidget(model_status);
+    auto *manage = button(QCoreApplication::translate("ModelCatalog", "Manage models…"), nullptr, "settings");
+    manage->setObjectName("manage_local_models");
+    settings_actions(layout, {manage});
+    QObject::connect(manage, &QPushButton::clicked, widget, [=] {
+        const auto initial =
+            speech->isChecked() && model->speech_model().isEmpty() ? model_task::speech : model_task::visuals;
+        local_models::open(*service, widget, initial);
+    });
     settings_section(layout, QCoreApplication::translate("Fora.Deck", "Content index"));
     QList<QPair<QString, QVariant>> policies{
         {QCoreApplication::translate("Fora.Deck", "In the background"), "background"},
@@ -877,7 +1088,7 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
     quota->setProperty("setting_key", "content/quota");
     quota->setRange(1, 256);
     quota->setValue(context.settings->value("content/quota", 4).toInt());
-    setting_field(layout, QCoreApplication::translate("Fora.Deck", "Index limit (GiB)"), quota);
+    target_control(layout, QCoreApplication::translate("Fora.Deck", "Index limit (GiB)"), quota);
     auto *storage = label({}, "caption");
     layout->addWidget(storage);
     auto *status = label({}, "caption");
@@ -887,20 +1098,31 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
     pause->setObjectName("smart_search_pause");
     auto *clear = button(QCoreApplication::translate("Fora.Deck", "Clear content index"));
     clear->setObjectName("smart_search_clear");
-    settings_actions(layout, {pause, clear});
+    settings_actions(layout, {pause, index_activity::action(*service, widget), clear});
+    processing_settings(widget, *service);
     layout->addStretch();
     const auto refresh = [=] {
-        const auto installing = model->downloading();
-        const auto installed = model->installed();
-        const bool runtime = ContentWorker::available();
         const bool writable = !service->restart_required() && !service->profile_busy();
-        const bool active = enabled->isChecked();
-        const bool visuals = active && (photos->isChecked() || video->isChecked());
-        const bool voice = active && speech->isChecked();
-        speech_model->setVisible(voice);
-        speech_note->setVisible(voice);
-        choose_model->setVisible(voice);
-        visual->setVisible(visuals || installing || model->has_files());
+        manage->setEnabled(writable);
+        QStringList selected;
+        for (auto task : {model_task::visuals, model_task::speech, model_task::text, model_task::speakers}) {
+            if (const auto *pack = model->find(model->selected(task)))
+                selected.append(pack->name);
+        }
+        if (!model->external_speech().isEmpty())
+            selected.append(QCoreApplication::translate("ModelCatalog", "Whisper from disk"));
+        auto summary = selected.isEmpty()
+                           ? QCoreApplication::translate("ModelCatalog",
+                                                         "No model selected. Names and document text need no download.")
+                           : QCoreApplication::translate("ModelCatalog", "In use · %1").arg(selected.join(", "));
+        if (speech->isChecked() && model->speech_model().isEmpty())
+            summary +=
+                '\n' + QCoreApplication::translate("ModelCatalog", "Choose a speech model to find spoken words.");
+        if (model->busy())
+            summary += '\n' + model->status();
+        else if (!model->error().isEmpty())
+            summary += '\n' + model->error();
+        model_status->setText(summary);
         if (!files->is_enabled())
             sources->setText(QCoreApplication::translate(
                 "Fora.Deck", "File search is off. Choose a folder below or enable File search to start indexing."));
@@ -916,39 +1138,16 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
                              "\n" + files->content_status());
             sources->setToolTip(roots.join('\n'));
         }
-        bar->setVisible(installing);
-        bar->setValue(static_cast<int>(100 * model->received() / model->download_bytes()));
-        download->setVisible(visuals && !installed && !installing && runtime);
-        download->setEnabled(writable && enabled->isChecked());
-        cancel->setVisible(installing);
-        remove->setVisible(!installing && model->has_files());
-        remove->setEnabled(writable);
-        if (!model->error().isEmpty())
-            model_status->setText(model->error());
-        else if (!runtime)
-            model_status->setText(QCoreApplication::translate("Fora.Deck", "This build has no image search runtime."));
-        else if (installing)
-            model_status->setText(QCoreApplication::translate("Fora.Deck", "Downloading %1 of %2")
-                                      .arg(QLocale{}.formattedDataSize(model->received()), size));
-        else
-            model_status->setText(
-                installed
-                    ? QCoreApplication::translate("Fora.Deck", "Installed in this profile. Search works offline.")
-                    : QCoreApplication::translate(
-                          "Fora.Deck",
-                          "Download from Hugging Face to this profile. Allow 1.5 GiB of free space plus the index."));
         status->setText(files->content_status());
         storage->setText(
             QCoreApplication::translate("Fora.Deck", "Index on disk: %1")
-                .arg(QLocale{}.formattedDataSize(content_index::bytes_used(files->analysis_scope().database))));
+                .arg(QLocale(Localization::language(context.settings->value("interface/language", "system").toString()))
+                         .formattedDataSize(content_index::bytes_used(files->analysis_scope().database))));
         pause->setText(files->content_paused() ? QCoreApplication::translate("Fora.Deck", "Resume indexing")
                                                : QCoreApplication::translate("Fora.Deck", "Pause indexing"));
         pause->setEnabled(writable && files->content_available());
         clear->setEnabled(writable && content_index::has_files(files->analysis_scope().database));
     };
-    QObject::connect(download, &QPushButton::clicked, model, &ContentModels::install);
-    QObject::connect(cancel, &QPushButton::clicked, model, &ContentModels::cancel);
-    QObject::connect(remove, &QPushButton::clicked, model, &ContentModels::remove);
     QObject::connect(clear, &QPushButton::clicked, files, &FileManager::clear_content_index);
     QObject::connect(pause, &QPushButton::clicked, files, [files] { files->pause_content(!files->content_paused()); });
     QObject::connect(model, &ContentModels::progress, widget, refresh);
@@ -1330,10 +1529,27 @@ QWidget *update_page(const ui_context &context, QWidget *) {
     return widget;
 }
 
+class SettingsFilter final : public QLineEdit {
+protected:
+    void keyPressEvent(QKeyEvent *event) override {
+        // Enter should navigate, never activate the dialog's default Save button.
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+            emit returnPressed();
+            return;
+        }
+        if (event->key() == Qt::Key_Escape && !text().isEmpty()) {
+            clear();
+            return;
+        }
+        QLineEdit::keyPressEvent(event);
+    }
+};
+
 class SettingsBody final : public QWidget {
 public:
     using QWidget::QWidget;
     QScrollArea *navigation = nullptr;
+    SettingsFilter *filter = new SettingsFilter;
     int expanded_width = 0;
     int compact_width = 0;
     int content_width = 0;
@@ -1345,6 +1561,9 @@ protected:
         const int target = compact ? compact_width : expanded_width;
         if (navigation->minimumWidth() == target)
             return;
+        if (compact)
+            filter->clear();
+        filter->setVisible(!compact);
         for (auto *item : navigation->widget()->findChildren<QPushButton *>())
             item->setText(compact ? QString{} : item->accessibleName());
         navigation->setFixedWidth(target);
@@ -1396,28 +1615,59 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
     auto *navigation_layout = new QVBoxLayout(navigation);
     navigation_layout->setContentsMargins(6, 8, 6, 8);
     navigation_layout->setSpacing(4);
+    auto *filter = body_widget->filter;
+    filter->setObjectName("settings_filter");
+    filter->setPlaceholderText(QCoreApplication::translate("Fora.Deck", "Find a setting"));
+    filter->setAccessibleName(filter->placeholderText());
+    filter->addAction(appearance::icon("search"), QLineEdit::LeadingPosition);
+    filter->setClearButtonEnabled(true);
+    filter->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    navigation_layout->addWidget(filter);
+    auto *no_match = label(QCoreApplication::translate("Fora.Deck", "No matching sections"), "muted");
+    navigation_layout->addWidget(no_match);
+    no_match->hide();
+    QList<QFrame *> dividers;
     auto *pages = new QStackedWidget;
-    const QList<QPair<QString, QString>> sections{
-        {QCoreApplication::translate("Fora.Deck", "General"), "settings_general"},
-        {QCoreApplication::translate("Fora.Deck", "Appearance"), "settings_appearance"},
-        {QCoreApplication::translate("Fora.Deck", "Keyboard shortcuts"), "settings_hotkeys"},
-        {QCoreApplication::translate("Fora.Deck", "Library"), "settings_library"},
-        {QCoreApplication::translate("Fora.Deck", "Profile"), "settings_profile"},
-        {QCoreApplication::translate("Fora.Deck", "Local data"), "settings_storage"},
-        {QCoreApplication::translate("Fora.Deck", "File search"), "settings_files"},
-        {QCoreApplication::translate("Fora.Deck", "Smart search"), "settings_smart_search"},
-        {QCoreApplication::translate("Fora.Deck", "Update"), "settings_update"},
-        {QCoreApplication::translate("Fora.Deck", "Quick help"), "settings_help"},
-        {QCoreApplication::translate("Fora.Deck", "About"), "settings_about"}};
+    struct section_info {
+        QString name;
+        QString id;
+        QString icon;
+        QString topics;
+    };
+    const QList<section_info> sections{
+        {QCoreApplication::translate("Fora.Deck", "General"), "settings_general", "settings",
+         QCoreApplication::translate("Fora.Deck", "Language, startup, tray, launch, memory, CPU, reset")},
+        {QCoreApplication::translate("Fora.Deck", "Appearance"), "settings_appearance", "palette",
+         QCoreApplication::translate("Fora.Deck", "Theme, colors, text size, animations, quick search")},
+        {QCoreApplication::translate("Fora.Deck", "Keyboard shortcuts"), "settings_hotkeys", "keyboard",
+         QCoreApplication::translate("Fora.Deck", "Hotkeys, navigation, quick search")},
+        {QCoreApplication::translate("Fora.Deck", "Library"), "settings_library", "library",
+         QCoreApplication::translate("Fora.Deck", "Apps, folders, discovery, import, export, cleanup")},
+        {QCoreApplication::translate("Fora.Deck", "Profile"), "settings_profile", "profile",
+         QCoreApplication::translate("Fora.Deck", "Backup, restore, diagnostics")},
+        {QCoreApplication::translate("Fora.Deck", "Local data"), "settings_storage", "database",
+         QCoreApplication::translate("Fora.Deck", "Disk space, index location, move indexes")},
+        {QCoreApplication::translate("Fora.Deck", "File search"), "settings_files", "file",
+         QCoreApplication::translate("Fora.Deck",
+                                     "Folders, exclusions, recent files, indexing, diagnostics, Fora.Service")},
+        {QCoreApplication::translate("Fora.Deck", "Smart search"), "settings_smart_search", "search",
+         QCoreApplication::translate("Fora.Deck", "Documents, photos, video, text, voice, models, background load")},
+        {QCoreApplication::translate("Fora.Deck", "Update"), "settings_update", "refresh",
+         QCoreApplication::translate("Fora.Deck", "Version, channel, downloads, GitHub")},
+        {QCoreApplication::translate("Fora.Deck", "Quick help"), "settings_help", "help",
+         QCoreApplication::translate("Fora.Deck", "Guide, tour, getting started")},
+        {QCoreApplication::translate("Fora.Deck", "About"), "settings_about", "info",
+         QCoreApplication::translate("Fora.Deck", "Version, support, licenses")}};
     const auto search_permissions = std::make_shared<QVariantMap>();
     const auto search_page = [](const QString &id) { return id == "settings_files" || id == "settings_smart_search"; };
     const auto load_page = [=](const int index) {
         auto *page = static_cast<QScrollArea *>(pages->widget(index));
         if (page->widget())
             return;
-        const auto &id = sections.at(index).second;
+        const auto &id = sections.at(index).id;
         page->setWidget(context.registry->create(id, context, pages));
         if (search_page(id)) {
+            scroll_search_form(page->widget());
             if (search_permissions->isEmpty())
                 *search_permissions = file_search_setup::permissions(service->settings);
             // Settings pages are created on demand, in either order. Reflect the pending selection.
@@ -1448,9 +1698,14 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             QObject::connect(qApp, &QApplication::focusChanged, details, [page, details](QWidget *, QWidget *now) {
                 if (now != details)
                     return;
-                const auto center = details->mapTo(page->widget(), details->rect().center());
-                page->ensureVisible(center.x(), center.y(), 0,
-                                    qMin(details->height() / 2 + 4, page->viewport()->height() / 2));
+                // Expanding the panel schedules a layout pass. Scroll once its new position is known.
+                QTimer::singleShot(0, details, [page, details] {
+                    if (!details->hasFocus() || !details->isVisible())
+                        return;
+                    const auto center = details->mapTo(page->widget(), details->rect().center());
+                    page->ensureVisible(center.x(), center.y(), 0,
+                                        qMin(details->height() / 2 + 6, page->viewport()->height() / 2));
+                });
             });
         }
         // Lazy pages join the settings region. Sensitive pages keep host typography and layout.
@@ -1466,20 +1721,24 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
     const auto icon_size = appearance::scaled(*context.settings, 20);
     for (const auto &section : sections) {
         const auto index = pages->count();
-        auto *item = new SelectionButton(section.first);
-        const QHash<QString, QString> icons{
-            {"settings_general", "settings"}, {"settings_appearance", "palette"},  {"settings_hotkeys", "keyboard"},
-            {"settings_library", "library"},  {"settings_profile", "profile"},     {"settings_storage", "database"},
-            {"settings_files", "file"},       {"settings_smart_search", "search"}, {"settings_update", "refresh"},
-            {"settings_help", "help"},        {"settings_about", "info"}};
-        item->setIcon(appearance::icon(icons.value(section.second), item->palette().color(QPalette::ButtonText)));
-        item->setProperty("appearance_icon", icons.value(section.second));
+        if (section.id == "settings_library" || section.id == "settings_files" || section.id == "settings_update") {
+            auto *divider = new QFrame;
+            divider->setObjectName("settings_divider");
+            divider->setFixedHeight(1);
+            navigation_layout->addWidget(divider);
+            dividers.append(divider);
+        }
+        auto *item = new SelectionButton(section.name);
+        item->setIcon(appearance::icon(section.icon, item->palette().color(QPalette::ButtonText)));
+        item->setProperty("appearance_icon", section.icon);
         item->setIconSize({icon_size, icon_size});
-        item->setObjectName(section.second + "_category");
-        item->setAccessibleName(section.first);
+        item->setObjectName(section.id + "_category");
+        item->setAccessibleName(section.name);
+        item->setAccessibleDescription(section.topics);
+        item->setToolTip(section.name + '\n' + section.topics);
         item->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         body_widget->expanded_width =
-            qMax(body_widget->expanded_width, item->fontMetrics().horizontalAdvance(section.first) + icon_size + 48);
+            qMax(body_widget->expanded_width, item->fontMetrics().horizontalAdvance(section.name) + icon_size + 48);
         categories->addButton(item, index);
         navigation_layout->addWidget(item);
         auto *page = new QScrollArea;
@@ -1487,6 +1746,30 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         page->setProperty("rounded_surface", true);
         pages->addWidget(page);
     }
+    // Match topics without constructing the pages or reading their settings.
+    QObject::connect(filter, &QLineEdit::textChanged, navigation, [=](const QString &text) {
+        const auto terms = text.simplified().split(' ', Qt::SkipEmptyParts);
+        bool any = false;
+        for (auto *item : categories->buttons()) {
+            const auto topics = item->accessibleName() + ' ' + item->accessibleDescription();
+            const bool match = std::ranges::all_of(
+                terms, [&](const QString &term) { return topics.contains(term, Qt::CaseInsensitive); });
+            item->setVisible(match);
+            any |= match;
+        }
+        no_match->setVisible(!any);
+        for (auto *divider : dividers)
+            divider->setVisible(terms.isEmpty());
+    });
+    QObject::connect(filter, &QLineEdit::returnPressed, navigation, [=] {
+        for (auto *item : categories->buttons())
+            if (!item->isHidden()) {
+                item->click();
+                item->setFocus(Qt::TabFocusReason);
+                return;
+            }
+    });
+    QObject::connect(categories, &QButtonGroup::idClicked, filter, &QLineEdit::clear);
     load_page(0);
     navigation_layout->addStretch();
     auto *navigation_scroll = scroll(navigation);
@@ -1526,7 +1809,7 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
     categories->button(0)->setChecked(true);
     const auto initial_section = context.parameters.value("settings_section").toString();
     for (qsizetype index = 0; index < sections.size(); ++index)
-        if (sections[index].second == initial_section)
+        if (sections[index].id == initial_section)
             categories->button(static_cast<int>(index))->click();
     auto *error = label("", "error");
     error->setObjectName("settings_error");
@@ -1569,9 +1852,9 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             // Reload the two linked pages together, keeping unsaved changes in other sections.
             search_permissions->clear();
             for (int index = 0; index < pages->count(); ++index)
-                if (search_page(sections.at(index).second))
+                if (search_page(sections.at(index).id))
                     delete static_cast<QScrollArea *>(pages->widget(index))->takeWidget();
-            if (search_page(sections.at(pages->currentIndex()).second))
+            if (search_page(sections.at(pages->currentIndex()).id))
                 load_page(pages->currentIndex());
             else if (auto *files = dialog->findChild<QPushButton *>("settings_files_category"))
                 files->click();
@@ -1641,14 +1924,15 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                             continue;
                         }
                     }
-                    if (!entry.isAbsolute() ||
-                        ((key == "files/roots" || key == "content/roots" || key == "files/hidden_recent") &&
-                         entry.exists() && !entry.isDir())) {
+                    if (!entry.isAbsolute() || ((key == "files/roots" || key == "content/roots" ||
+                                                 key == "files/hidden_recent" || key == "discovery/folders") &&
+                                                entry.exists() && !entry.isDir())) {
                         show_error(QCoreApplication::translate("Fora.Deck", "Choose an absolute file or folder path."));
                         return;
                     }
                     const auto canonical = entry.canonicalFilePath();
-                    if ((key == "content/roots" || key == "files/roots") && !canonical.isEmpty() &&
+                    if ((key == "content/roots" || key == "files/roots" || key == "discovery/folders") &&
+                        !canonical.isEmpty() &&
                         FileManager::saved_path_identity(entry.absoluteFilePath()) !=
                             FileManager::saved_path_identity(canonical)) {
                         show_error(
@@ -1676,8 +1960,6 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                 values.insert(key, paths);
             }
         }
-        if (const auto *model = dialog->findChild<QLineEdit *>("speech_model"))
-            values.insert("content/speech_model", model->text());
         // Basic and Full enable content indexing by default, even if Smart search was never opened.
         // Bind that default locally without approving roots carried over from a previous profile.
         const auto mode = FileManager::mode_from_setting(values.value("files/mode").toString());
@@ -1728,6 +2010,7 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             show_error(result.message);
             return;
         }
+        const bool search_was_off = values.contains("files/mode") && !service->files->is_enabled();
         const bool content_changed =
             std::any_of(values.keyBegin(), values.keyEnd(), [](const auto &key) { return key.startsWith("content/"); });
         if (content_changed || values.contains("files/roots") || values.contains("files/exclusions") ||
@@ -1737,6 +2020,8 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             service->files->set_recent_filter(values.value("files/hidden_recent").toStringList(),
                                               service->recent_cutoff());
         emit service->appearance_changed();
+        if (search_was_off && service->files->is_enabled())
+            service_settings::offer(*service, metadata_service::entry::search, dialog->parentWidget());
         dialog->accept();
     });
     return dialog;

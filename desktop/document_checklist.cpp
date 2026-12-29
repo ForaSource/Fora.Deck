@@ -109,9 +109,11 @@ class DocumentChecklist final : public QDialog {
 
     void selected() {
         const auto entry = selection();
-        add->setEnabled(entry.has_value());
+        add->setEnabled(entry && entry->is_file());
         preview->setEnabled(entry.has_value());
-        link->setEnabled(entry.has_value());
+        preview->setText(entry && entry->reveal_only() ? QCoreApplication::translate("Fora.Deck", "Show in folder")
+                                                       : tr("Preview"));
+        link->setEnabled(entry && entry->is_file());
         if (entry)
             evidence->setText(
                 (entry->excerpt.isEmpty() ? QString{} : entry->location_label + " · " + entry->excerpt + '\n') +
@@ -281,7 +283,9 @@ public:
         connect(check, &QPushButton::clicked, this, &DocumentChecklist::start);
         connect(rows, &QTreeWidget::currentItemChanged, this, &DocumentChecklist::selected);
         connect(preview, &QPushButton::clicked, this, [this] {
-            if (const auto file = selection())
+            if (const auto file = selection(); file && file->reveal_only())
+                search_results::reveal_name(service, *file);
+            else if (file)
                 search_preview::open(service, *file, this);
         });
         connect(add, &QPushButton::clicked, this, [this] {

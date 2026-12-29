@@ -627,8 +627,22 @@ QVector<path_relocation> Application::windows_updates(const QVector<app_record> 
     return changes;
 }
 
-discovery_inventory Application::discover(const bool registry, const bool start_menu, const std::atomic_bool &cancelled,
+QStringList Application::discovery_directories(const discovery_sources &sources) {
+    QStringList roots;
+    if (sources.user) {
+        for (const auto *folder : {&FOLDERID_Programs, &FOLDERID_CommonPrograms}) {
+            PWSTR raw_path = nullptr;
+            if (SUCCEEDED(SHGetKnownFolderPath(*folder, 0, nullptr, &raw_path)))
+                roots.append(QDir::fromNativeSeparators(QString::fromWCharArray(raw_path)));
+            CoTaskMemFree(raw_path);
+        }
+    }
+    return roots;
+}
+
+discovery_inventory Application::discover(const discovery_sources &sources, const std::atomic_bool &cancelled,
                                           const std::function<void(const discovery_progress &)> &progress) {
+    const bool registry = sources.system;
     discovery_inventory inventory;
     auto &issues = inventory.issues;
     QVector<app_record> result;
@@ -636,20 +650,17 @@ discovery_inventory Application::discover(const bool registry, const bool start_
     // Build the queue first so its size stays fixed while reading shortcuts and EXE metadata.
     if (progress)
         progress({-1, 0, 0, QCoreApplication::translate("Fora.Deck", "Preparing the application list…")});
-    if (start_menu) {
-        for (const auto *folder : {&FOLDERID_Programs, &FOLDERID_CommonPrograms}) {
+    if (sources.user) {
+        const auto roots = discovery_directories(sources);
+        if (roots.size() != 2) {
+            inventory.incomplete_sources.insert(discovery_source_kind::start_menu);
+            issues.append(discovery_issue{
+                "Start Menu", QCoreApplication::translate("Fora.Deck", "The Start menu folder is unavailable.")});
+        }
+        for (const auto &directory : roots) {
             if (cancelled.load())
                 return {};
-            PWSTR raw_path = nullptr;
-            if (FAILED(SHGetKnownFolderPath(*folder, 0, nullptr, &raw_path))) {
-                inventory.incomplete_sources.insert(discovery_source_kind::start_menu);
-                issues.append(discovery_issue{
-                    "Start Menu", QCoreApplication::translate("Fora.Deck", "The Start menu folder is unavailable.")});
-                continue;
-            }
-            const QString directory = QString::fromWCharArray(raw_path);
-            CoTaskMemFree(raw_path);
-            if (const QFileInfo folder_info(directory); folder_info.isDir() && !folder_info.isReadable()) {
+            if (const QFileInfo folder_info(directory); !folder_info.isDir() || !folder_info.isReadable()) {
                 inventory.incomplete_sources.insert(discovery_source_kind::start_menu);
                 issues.append(discovery_issue{
                     directory, QCoreApplication::translate("Fora.Deck", "The Start menu folder is unavailable.")});
@@ -661,6 +672,25 @@ discovery_inventory Application::discover(const bool registry, const bool start_
                     return {};
                 shortcuts.append(files.next());
             }
+        }
+    }
+    // Explicit program folders contain launchers. A downloaded EXE alone is not evidence of installation.
+    for (const auto &directory : sources.folders) {
+        const QFileInfo folder(directory);
+        if (!folder.isAbsolute() || !folder.isDir() || !folder.isReadable() || folder.isSymLink() ||
+            folder.isJunction()) {
+            inventory.incomplete_sources.insert(discovery_source_kind::programs);
+            issues.append(
+                {directory, QCoreApplication::translate("Fora.Deck", "Cannot access the application folder.")});
+            continue;
+        }
+        QDirIterator entries(directory, {"*.lnk"}, QDir::Files);
+        while (entries.hasNext()) {
+            if (cancelled.load())
+                return {};
+            const auto shortcut = entries.nextFileInfo();
+            if (!shortcut.isSymbolicLink())
+                shortcuts.append(shortcut.absoluteFilePath());
         }
     }
     qsizetype registry_count = 0;
@@ -695,6 +725,11 @@ discovery_inventory Application::discover(const bool registry, const bool start_
         for (const auto &issue : registry_issues) {
             if (!issue.missing_target)
                 inventory.incomplete_sources.insert(discovery_source_kind::windows_registry);
+            else if (!issue.target.empty()) {
+                const auto pending = QString::fromStdWString(issue.target);
+                inventory.missing_targets.insert(normalized_path(pending));
+                inventory.missing_targets.insert(QFileInfo(pending).fileName().toCaseFolded());
+            }
             const auto root = issue.source.scope == foradeck::registry_scope::current_user ? "HKCU" : "HKLM";
             issues.append(discovery_issue{
                 QString("%1\\%2 [%3]")
@@ -713,6 +748,11 @@ discovery_inventory Application::discover(const bool registry, const bool start_
         const auto &path = shortcuts[index];
         try {
             const auto record = read_windows_application(path, true);
+            if (!record.available) {
+                inventory.missing_targets.insert(normalized_path(path));
+                inventory.missing_targets.insert(normalized_path(record.path));
+                inventory.missing_targets.insert(QFileInfo(record.path).fileName().toCaseFolded());
+            }
             if (record.available && QFileInfo(record.path).suffix().compare("exe", Qt::CaseInsensitive) == 0 &&
                 should_import_application(record))
                 result.append(record);
@@ -769,7 +809,7 @@ discovery_inventory Application::discover(const bool registry, const bool start_
     };
     if (registry)
         collect(discovery_source_kind::windows_apps, discover_system);
-    if (registry || start_menu)
+    if (sources.steam)
         collect(discovery_source_kind::steam, [](auto &details, const auto &cancelled, const auto &report) {
             return discover_steam(details, cancelled, report);
         });

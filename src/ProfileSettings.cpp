@@ -31,7 +31,8 @@ bool local_grant(const QString &key) {
     return key.startsWith("ai/", Qt::CaseInsensitive) || key.startsWith("automation/", Qt::CaseInsensitive) ||
            key.startsWith("content/", Qt::CaseInsensitive) || key.startsWith("archive/", Qt::CaseInsensitive) ||
            key.startsWith("observations/", Qt::CaseInsensitive) || key.startsWith("organizer/", Qt::CaseInsensitive) ||
-           key.startsWith("storage/", Qt::CaseInsensitive);
+           key.startsWith("storage/", Qt::CaseInsensitive) || key.startsWith("discovery/", Qt::CaseInsensitive) ||
+           key.startsWith("service/", Qt::CaseInsensitive);
 }
 
 [[noreturn]] void invalid_setting() {

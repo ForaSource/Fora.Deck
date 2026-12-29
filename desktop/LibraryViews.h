@@ -5,6 +5,7 @@
 
 class DesktopService;
 class QMenu;
+class QPushButton;
 class QTreeView;
 
 struct library_icon_style {
@@ -18,6 +19,7 @@ struct library_icon_style {
 };
 
 QWidget *empty_card(const QString &title, const QString &hint, const QString &icon_name);
+QPushButton *task_button(const QSettings &settings, const QString &title, const QString &hint, const QString &icon);
 QString navigation_section(const QString &section);
 void setup_application_rows(QTreeView &view, DesktopService *running_service = nullptr);
 void register_library_views(UiRegistry &registry);

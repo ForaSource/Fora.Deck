@@ -29,6 +29,25 @@ settings below automatically. Once the commit starts, it cannot be cancelled.
 Startup checks do not show manual scan progress or scan-result notifications; actual catalog changes produce a brief count notification.
 The `--check-startup` maintenance command uses a temporary profile and does not scan the computer.
 
+## While Fora.Deck is open
+
+Fora.Deck watches the enabled sources in **Settings → Library**. On Windows this includes registered App Paths
+and Start menu shortcuts. Linux uses the system and user XDG application directories. Local Steam libraries
+are checked when either standard source is enabled. To include a folder of your own shortcuts, use
+**Additional shortcut folders → Add folder** and save. Only shortcuts directly in the folder are considered
+(`.lnk` on Windows and `.desktop` on Linux). Downloading an installer does not add it to the library.
+These folder choices apply only to application discovery and stay local to the profile.
+
+After an installation, open **Review changes** in the notification or choose **Library actions → Review application
+changes**. Fora.Deck checks the sources again before showing the list and verifies the selected launches before saving.
+Choose **Add** to create a card or **Ignore** to hide that launch configuration from future scans.
+For a group, check the entries you want and choose **Add selected** or **Ignore selected**.
+Unselected suggestions remain available. **Later** and closing the notification or review keep the list for later.
+When a source is temporarily unavailable, its unverified suggestions stay out of the list until they can be checked.
+While a Steam game or an application selected for pausing smart search is running, the notification waits until it ends.
+**Library actions → Undo removal** remains available during the game, even while the notification is deferred.
+The same installation can update multiple sources without creating multiple identical suggestions.
+
 ## Exclusions and missing applications
 
 **Hide unchecked applications from future scans after confirming** remembers unchecked launch configurations when you
@@ -82,9 +101,9 @@ discovery sources are retained. Workspaces and [older launch scenarios](profile.
 now reference the remaining card. A shortcut is transferred
 when only one of the cards has one. Two separate shortcuts or metadata that exceeds catalog limits keep the cards separate.
 
-Discovery prefers a matching Start menu shortcut over an App Paths record, preserving shortcut arguments. It offers at
-most one launch configuration per new target. If the target is already in the library, additional configurations can
-be added manually. Discovery can also consolidate equivalent same-name cards, preserves user metadata, and never
+Discovery prefers a matching Start menu shortcut over an App Paths record, preserving shortcut arguments.
+Distinct launch arguments and working directories appear separately in the desktop review.
+Discovery can also consolidate equivalent same-name cards, preserves user metadata, and never
 launches imported apps.
 Cancellation before transaction commit rolls back additions; cancellation is unavailable once commit starts.
 

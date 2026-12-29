@@ -18,12 +18,32 @@
 
 #include "CatalogTypes.h"
 #include "ContentIndex.h"
+#include "ProcessingBudget.h"
 #include "SearchQuery.h"
 
+namespace content_queue {
+class Requests;
+}
 class ContentModels;
 class ContentWorker;
 class FileWatch;
+class QFileInfo;
 struct sqlite3;
+namespace archive {
+struct report;
+}
+namespace search_query {
+struct file_expression;
+}
+
+namespace file_index {
+// A necessary condition only. Every surviving name still goes through the full matcher.
+struct name_lookup {
+    QByteArray predicate;
+    QStringList parameters;
+    name_lookup(const QString &text, const QString &mask, const std::optional<QString> &exact);
+};
+}
 
 struct file_match {
     QString path;
@@ -54,6 +74,9 @@ struct file_match {
     QString phrase{};
     qint64 revision = 0;
     qint64 recent_ms = 0;
+    qint64 created = 0;
+    bool directory = false;
+    std::optional<bool> empty_directory{};
     bool by_content() const { return image_score > 0 || !excerpt.isEmpty(); }
 };
 Q_DECLARE_METATYPE(QVector<file_match>)
@@ -69,6 +92,7 @@ struct content_settings {
     bool follow_files = false;
     content_features features{};
     bool manual = false;
+    bool operator==(const content_settings &) const = default;
 };
 
 struct content_scope {
@@ -80,6 +104,9 @@ struct content_scope {
     QHash<QString, int> depths{};
     content_features features{};
     QSet<QString> fresh{};
+    QSet<QString> retry{};
+    bool changed_only = false;
+    std::shared_ptr<content_queue::Requests> requests{};
     bool allows(const QString &path) const;
 };
 
@@ -92,6 +119,7 @@ struct file_index_source {
     qint64 completed = 0;
     QString state;
     QStringList unavailable_directories;
+    bool journaled = false;
 };
 
 struct file_save_result {
@@ -109,7 +137,14 @@ class FileManager : public QObject {
     static thread_local scan_provider scan_sources;
     scan_provider source_provider = scan_sources;
     std::function<void(const QString &)> inspect_index_path;
+    QString profile_directory;
     QString database_path;
+    bool moving = false;
+    QThreadPool migration_pool;
+    bool storage_offline = false;
+    bool offline_reported = false;
+    void initialize_index();
+    void change_location(const QString &folder, bool rebuild);
     QStringList custom_roots;
     QStringList excluded_paths;
     QStringList hidden_recent;
@@ -118,6 +153,13 @@ class FileManager : public QObject {
     FileWatch *watch = nullptr;
     std::shared_ptr<std::atomic<quint64>> watch_generation = std::make_shared<std::atomic<quint64>>(0);
     QSet<QString> fresh_paths;
+    QSet<QString> retry_paths;
+    bool refresh_pending = false;
+    bool full_refresh = true;
+    std::shared_ptr<content_queue::Requests> requests;
+    bool watch_limit = false;
+    QStringList waiting_files;
+    int writing_files = 0;
     void stop_watching();
     void watch_folders();
     content_settings content;
@@ -125,6 +167,15 @@ class FileManager : public QObject {
     QThreadPool content_pool;
     QThreadPool text_pool;
     std::shared_ptr<ContentWorker> language;
+    QTimer session_idle;
+    void release_sessions();
+    std::shared_ptr<processing_budget::Runtime> budget = std::make_shared<processing_budget::Runtime>();
+    processing_budget::Governor governor;
+    processing_budget::reading load;
+    processing_budget::preferences limits;
+    bool game_detected = false;
+    bool boosted = false;
+    void update_budget(bool was_paused, bool new_sample = false);
     std::atomic<quint64> content_generation{0};
     content_progress progress;
     QString analysis_error;
@@ -135,7 +186,8 @@ class FileManager : public QObject {
     bool clearing = false;
     void refresh_content();
     void reset_content(bool clear);
-    void search_names(const search_query::file_period &period, quint64 request, QObject *receiver,
+    std::shared_ptr<const archive::report> duplicate_check;
+    void search_names(const search_query::file_expression &expression, quint64 request, QObject *receiver,
                       file_search_callback completed, std::shared_ptr<std::atomic<quint64>> field_generation,
                       const QHash<QString, usage_record> &usage, const QStringList &tags, bool favorites_only,
                       int limit, int sort_mode, const file_collection &collection, bool recent,
@@ -181,7 +233,7 @@ class FileManager : public QObject {
     qint64 last_refresh = 0;
     QVector<file_index_source> source_states;
     void load_source_states();
-    void start_scan(const QStringList &only_roots = {}, bool allow_volume_change = false);
+    void start_scan(const QStringList &only_roots = {}, bool allow_volume_change = false, bool use_service = true);
     void check_sources();
     void verify_cached_links();
     void schedule_refresh();
@@ -198,6 +250,8 @@ public:
     content_scope analysis_scope() const;
     static QString content_volume(const QString &path);
     static QString content_phrase(const QString &query);
+    void remember_duplicates(const archive::report &report);
+    bool has_duplicate_check() const { return bool(duplicate_check); }
     static QVector<file_match> merge_content(QVector<file_match> names, QVector<file_match> contents, int limit,
                                              int sort_mode);
     ContentModels *models() const { return model_files; }
@@ -208,15 +262,35 @@ public:
     void set_recent_filter(const QStringList &hidden_folders, qint64 cleared_at_ms);
     static qint64 file_revision(const QString &path);
     bool content_paused() const { return content.paused || manual_pending; }
-    bool background_paused() const { return waiting_for_idle || game_running; }
-    void set_background_pause(bool game, bool waiting);
+    bool background_paused() const { return waiting_for_idle || game_running || governor.current().suspended; }
+    void set_background_pause(bool game, bool waiting, bool other_game = false);
+    void set_processing_limits(const processing_budget::preferences &value);
+    void sample_processing(processing_budget::reading sample);
+    const auto &processing_load() const { return load; }
+    const auto &processing_allocation() const { return governor.current(); }
+    const auto &processing_options() const { return limits; }
+    QSet<quint32> processing_children() const { return budget->children(); }
+    bool needs_sample() const;
+    bool accelerating() const { return boosted; }
+    void accelerate(bool enabled);
     content_progress analysis_progress() const { return progress; }
     QString content_status() const;
     void pause_content(bool paused);
     void clear_content_index();
-    bool is_enabled() const { return mode != file_search_mode::off; }
+    bool is_enabled() const { return mode != file_search_mode::off && !moving && !storage_offline; }
+    bool moving_indexes() const { return moving; }
+    QString index_database() const { return database_path; }
+    void move_indexes(const QString &folder);
+    void reconnect_indexes();
+    void rebuild_indexes();
     static file_search_mode mode_from_setting(const QString &value);
     void rescan();
+    void refresh_after_service_install();
+    void rescan_source(const QString &path);
+    void prioritize(const QString &path);
+    bool limited_watch() const { return watch_limit; }
+    QStringList settling_paths() const { return waiting_files; }
+    int settling_count() const { return writing_files; }
     void shutdown();
     QStringList persisted_saved_paths() const;
     const QSet<QString> &saved_path_keys() const { return saved_keys; }
@@ -238,6 +312,7 @@ public:
                          std::function<void(QHash<QString, qint64>)> completed);
     auto directory_date_reader() const
         -> std::function<QHash<QString, qint64>(const QStringList &, const std::function<bool()> &)>;
+    auto directory_name_reader() const -> std::function<QStringList(const QFileInfo &)>;
     static bool excludes_path(const QString &path, const QStringList &exclusions);
     void saved_files(QObject *receiver, std::function<void(QVector<file_match>)> completed,
                      const QHash<QString, usage_record> &usage = {});
@@ -259,7 +334,7 @@ public:
     void update_metadata(const QString &path, const QStringList &tags, bool favorite);
     QStringList tag_names() const;
     void rename_tag(const QString &old_name, const QString &new_name);
-    bool is_saving() const { return pending_saves > 0; }
+    bool is_saving() const { return moving || pending_saves > 0; }
     QString status() const { return state; }
     QString diagnostics_text() const;
     const QVector<file_index_source> &sources() const { return source_states; }
@@ -270,6 +345,7 @@ public:
                         qint64 size, qint64 modified, qint64 revision = 0) const;
     static QStringList volume_roots();
 signals:
+    void processing_changed();
     void content_status_changed();
     void content_index_changed();
     void content_pause_changed(bool paused);

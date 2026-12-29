@@ -21,6 +21,7 @@
 
 #include "ContentModels.h"
 #include "ContentWorker.h"
+#include "ProcessingBudget.h"
 
 namespace {
 constexpr int side = 224;
@@ -54,7 +55,8 @@ QString checked_path(const QString &folder, const QString &file) {
 std::unique_ptr<Ort::Session> session(const QString &path) {
     auto &env = environment();
     Ort::SessionOptions options;
-    options.SetIntraOpNumThreads(4);
+    // Keep the pool for the session's lifetime. Later budget changes pace work between inputs.
+    options.SetIntraOpNumThreads(processing_budget::threads(4));
     options.SetInterOpNumThreads(1);
     options.AddConfigEntry("session.intra_op.allow_spinning", "0");
 #ifdef Q_OS_WIN
@@ -176,6 +178,20 @@ bool ContentWorker::available() {
 #else
     return false;
 #endif
+}
+
+bool ContentWorker::runtime_ready() {
+#ifdef FORADECK_ORT_LIBRARY
+    if (available()) {
+        try {
+            environment();
+            return true;
+        } catch (const std::exception &) {
+            return false;
+        }
+    }
+#endif
+    return false;
 }
 
 bool ContentWorker::supports_image(const QString &format) {

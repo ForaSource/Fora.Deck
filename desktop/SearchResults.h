@@ -25,7 +25,17 @@ class SearchResultModel;
 class QMenu;
 class QDialog;
 struct search_entry {
-    enum class kind { application, file, working_file, directory, calculation, message, open_folder, workspace };
+    enum class kind {
+        application,
+        file,
+        working_file,
+        indexed_name,
+        directory,
+        calculation,
+        message,
+        open_folder,
+        workspace
+    };
     kind type = kind::file;
     QString title;
     QString path;
@@ -56,7 +66,13 @@ struct search_entry {
     QString context{};
     QVector<QPair<int, int>> highlights{};
     QString phrase{};
+    bool indexed_directory = false;
     bool is_file() const { return type == kind::file || type == kind::working_file; }
+    // A name can own the file search selection without granting any access to its contents.
+    bool reveal_only() const { return type == kind::indexed_name || indexed_directory; }
+    bool is_file_result() const {
+        return is_file() || type == kind::indexed_name || type == kind::directory || type == kind::open_folder;
+    }
     qint64 first_moment() const { return speech_ms >= 0 ? speech_ms : moments.value(0, -1); }
     bool operator==(const search_entry &) const = default;
 };
@@ -64,6 +80,8 @@ struct search_entry {
 namespace search_results {
 int layout_message(QPainter *painter, const QFont &font, const QRect &area, QString text);
 search_entry file_entry(const file_match &match, bool compact = false, bool similar = false);
+bool reveal_name(DesktopService &service, const search_entry &entry);
+QIcon decoration(const QModelIndex &index, bool selected, const QColor &text_color);
 bool paint_match(QPainter &painter, const QModelIndex &index, const QRect &area, const QPalette &palette,
                  const QColor &secondary);
 
@@ -80,7 +98,8 @@ inline QVector<search_entry> directory_entries(const QString &request,
                                                const bool working_files_only = false, const QVariantMap &metadata = {},
                                                const QStringList &required_tags = {}, const bool favorites_only = false,
                                                const QHash<QString, qint64> &added_dates = {}, const int sort_mode = 0,
-                                               const directory_date_callback &read_dates = {}) {
+                                               const directory_date_callback &read_dates = {},
+                                               const std::function<QStringList(const QFileInfo &)> &read_name = {}) {
     const auto cancelled = [&] { return generation->load() != expected; };
     if (cancelled())
         return {};
@@ -105,7 +124,8 @@ inline QVector<search_entry> directory_entries(const QString &request,
                                                          const bool rank_results) {
         if (rank_results && left.rank != right.rank)
             return left.rank < right.rank;
-        if (working_files_only && left.type != right.type)
+        if (working_files_only &&
+            (left.type == search_entry::kind::directory) != (right.type == search_entry::kind::directory))
             return left.type == search_entry::kind::directory;
         if (working_files_only) {
             if (const auto comparison = FileManager::compare_file_order(left.extension, left.added, right.extension,
@@ -133,7 +153,7 @@ inline QVector<search_entry> directory_entries(const QString &request,
             return left.use_count > right.use_count;
         if (left.last_used != right.last_used)
             return left.last_used > right.last_used;
-        if (left.type != right.type)
+        if ((left.type == search_entry::kind::directory) != (right.type == search_entry::kind::directory))
             return left.type == search_entry::kind::directory;
         const auto comparison = QString::compare(left.title, right.title, Qt::CaseInsensitive);
         return comparison == 0 ? left.title < right.title : comparison < 0;
@@ -183,10 +203,22 @@ inline QVector<search_entry> directory_entries(const QString &request,
                     : !name.startsWith(prefix, Qt::CaseInsensitive))
             continue;
         const auto file = iterator.fileInfo();
-        if (working_files_only && !file.isDir() && !FileManager::accepts_file(file.absoluteFilePath()))
-            continue;
         search_entry entry{file.isDir() ? search_entry::kind::directory : search_entry::kind::file, name,
                            file.absoluteFilePath(), 0};
+        if (working_files_only && !file.isDir()) {
+            if (FileManager::supports_file_extension(file.suffix())) {
+                if (!FileManager::accepts_file(entry.path))
+                    continue;
+            } else {
+                const auto volume = read_name ? read_name(file) : QStringList{};
+                if (volume.size() != 2)
+                    continue;
+                entry.type = search_entry::kind::indexed_name;
+                entry.volume_root = volume.first();
+                entry.volume_device = volume.last();
+                entry.match_detail = QCoreApplication::translate("Fora.Deck", "Show in folder");
+            }
+        }
         const auto key = normalized_path(entry.path);
         entry.modified = file.lastModified().toMSecsSinceEpoch();
         entry.size = file.size();
@@ -244,6 +276,8 @@ private:
     QString pending_path;
     quint64 active_generation = 0;
     bool special = false;
+    bool filter_issue = false;
+    bool source_query = false;
     bool files_enabled = false;
     std::optional<bool> mixed_override;
     struct quick_choice {
@@ -314,6 +348,7 @@ public:
     void show_preview();
     QWidget *action_bar(QWidget *parent);
     search_entry selected_file_entry() const;
+    bool reveals_selection() const;
     bool has_sample() const { return !sample.path.isEmpty(); }
     image_sample current_sample() const { return sample; }
     QString query_without_sample() const { return has_sample() ? previous_text : input.text(); }

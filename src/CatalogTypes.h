@@ -4,6 +4,7 @@
 #include <atomic>
 #include <optional>
 #include <QByteArray>
+#include <QFlags>
 #include <QHash>
 #include <QMetaType>
 #include <QSet>
@@ -95,12 +96,43 @@ struct discovery_issue {
     discovery_issue_kind kind = discovery_issue_kind::error;
 };
 
-enum class discovery_source_kind { windows_registry, start_menu, windows_apps, xdg_user, xdg_system, steam };
+enum class discovery_source_kind { windows_registry, start_menu, windows_apps, xdg_user, xdg_system, steam, programs };
+
+// App Paths and shortcuts (or XDG overrides) must be reconciled together. Steam is independent.
+enum class discovery_group { applications = 1, games = 2 };
+Q_DECLARE_FLAGS(discovery_groups, discovery_group)
+Q_DECLARE_OPERATORS_FOR_FLAGS(discovery_groups)
+
+struct discovery_sources {
+    bool system = false;
+    bool user = false;
+    QStringList folders{};
+    bool steam = false;
+
+    discovery_groups groups() const {
+        discovery_groups result;
+        if (system || user || !folders.isEmpty())
+            result |= discovery_group::applications;
+        if (steam)
+            result |= discovery_group::games;
+        return result;
+    }
+
+    discovery_sources restricted(discovery_groups groups) const {
+        const bool applications = groups.testFlag(discovery_group::applications);
+        return {applications && system, applications && user, applications ? folders : QStringList{},
+                steam && groups.testFlag(discovery_group::games)};
+    }
+
+    bool operator==(const discovery_sources &) const = default;
+};
 
 struct discovery_inventory {
     QVector<app_record> records;
     QVector<discovery_issue> issues;
     QSet<discovery_source_kind> incomplete_sources;
+    QSet<QString> missing_targets{};
+    bool unsettled(const app_record &record) const;
 };
 
 struct catalog_import_result {
@@ -138,6 +170,9 @@ struct discovery_control {
     std::atomic_bool requested = false;
     std::atomic<discovery_phase> phase = discovery_phase::running;
     bool additions_only = false;
+    bool separate_launches = false;
+    bool background = false;
+    discovery_groups checked = discovery_group::applications | discovery_group::games;
 };
 
 class DiscoveryCancelled : public std::runtime_error {
@@ -216,6 +251,7 @@ struct inventory_choices {
     QVector<app_record> confirmed_removals;
     QVector<app_record> cleanup_candidates;
     QVector<path_relocation> updates{};
+    QVector<app_record> verified_sources{};
 };
 
 Q_DECLARE_METATYPE(app_record)

@@ -15,8 +15,11 @@ struct file_collection {
     int sort_mode = 0;
     bool paused = false;
     bool pictures = false;
+    // Rules saved before expression filters used punctuation and operator names as ordinary text.
+    bool expressions = true;
 
     static bool valid_query(const QString &query);
+    bool accepts_query(const QString &query) const;
     bool accepts(const QString &path) const;
     bool operator==(const file_collection &) const = default;
     QString serialize() const;

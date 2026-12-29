@@ -4,6 +4,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "FileQuery.h"
 #include "SearchResults.h"
 
 class PathSearchTest : public QObject {
@@ -14,6 +15,20 @@ class PathSearchTest : public QObject {
             qFatal("Cannot create path fixture");
     }
 private slots:
+    void path_filters_do_not_trigger_direct_browsing() {
+        const auto filter = QStringLiteral(R"(path:"D:\My Games" ext:cpp;h)");
+        QVERIFY(!search_query::is_path(filter));
+        QVERIFY(search_query::parse_file_expression(filter).uses(search_query::file_field::path));
+        for (const auto &path :
+             QStringList{R"(D:\Games\report-??.txt)", R"("D:\My Games")", "/tmp/dm:today", "~/file"}) {
+            QVERIFY(search_query::is_path(path));
+            QVERIFY(search_query::parse_file_expression(path).filters.isEmpty());
+            QVERIFY(search_query::suggest_file_filter(path, path.size()).value.isEmpty());
+        }
+        QVERIFY(search_query::calculate("(3+8)*5").recognized);
+        QVERIFY(!search_query::calculate("size:>5GB").recognized);
+    }
+
     void working_files_apply_metadata_and_keep_directories_navigable() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());

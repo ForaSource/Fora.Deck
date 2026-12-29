@@ -227,10 +227,9 @@ void validate_columns(sqlite3 *const connection, const int version) {
         qint64 previous = 0;
         while (rules.next()) {
             if (rules.number(0) <= previous || rules.qtext(2) == "running" ||
-                !file_collection::valid_query(rules.qtext(3)))
+                !file_collection::parse(rules.qtext(1)).accepts_query(rules.qtext(3)))
                 throw std::runtime_error("Profile contains an invalid file collection");
             previous = rules.number(0);
-            file_collection::parse(rules.qtext(1));
         }
     }
     check_integrity(connection);

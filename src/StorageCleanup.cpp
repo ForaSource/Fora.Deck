@@ -377,9 +377,10 @@ bool sensitive(const QString &path, const QString &suffix) {
 }
 
 std::optional<reasons> classify(const archive::folder &root, const storage_survey::file &file, const protections &rules,
-                                const QSet<QString> &excluded, qint64 old_before) {
-    if (!file.counted || file.links != 1 || !file.revision.valid() || file.revision.times.isEmpty() ||
-        file.allocated < 0 || !ordinary_name(root.path, file.path, purpose::cleanup) ||
+                                const QSet<QString> &excluded, qint64 old_before, bool preview = false) {
+    const bool pending = preview && file.listed && !file.links;
+    if (!file.counted || (!pending && (file.listed || file.links != 1)) || !file.revision.valid() ||
+        file.revision.times.isEmpty() || file.allocated < 0 || !ordinary_name(root.path, file.path, purpose::cleanup) ||
         protected_path(excluded, file.path))
         return {};
     const QFileInfo info(file.path);
@@ -504,8 +505,8 @@ review inspect(const storage_survey::snapshot &measurement, const protections &r
     list.error = check_protections(list, list.exclusion_ids, job);
     if (list.error != issue::none)
         return list;
-    if (measurement.limited) {
-        list.skipped = measurement.files.size();
+    if (measurement.limited || measurement.compact) {
+        list.skipped = measurement.file_count();
         return list;
     }
     auto excluded = protected_paths(rules, job);
@@ -519,7 +520,7 @@ review inspect(const storage_survey::snapshot &measurement, const protections &r
     }
     QSet<QByteArray> ambiguous;
     for (const auto &file : measurement.files)
-        if (!file.counted || file.links != 1)
+        if (!file.counted || (!file.listed && file.links != 1))
             ambiguous.insert(file.revision.identity);
     const auto cutoff = measurement.measured.addDays(-unchanged_days).toMSecsSinceEpoch();
     QSet<QString> readable;
@@ -528,13 +529,16 @@ review inspect(const storage_survey::snapshot &measurement, const protections &r
             list.error = issue::cancelled;
             break;
         }
-        const auto why = classify(list.root, file, rules, excluded, cutoff);
+        const auto why = classify(list.root, file, rules, excluded, cutoff, true);
         if (!why || ambiguous.contains(file.revision.identity) ||
-            !readable_ancestors(list.root.path, file.path, &readable)) {
+            !readable_ancestors(list.root.path, file.path, &readable) || !file.single_link()) {
             ++list.skipped;
             continue;
         }
-        list.files.append({file, *why, rules.opened_seconds.value(normalized_path(file.path))});
+        auto checked = file;
+        checked.links = 1;
+        checked.listed = false;
+        list.files.append({std::move(checked), *why, rules.opened_seconds.value(normalized_path(file.path))});
     }
     if (list.error == issue::none)
         list.error = valid_group(list, rules, job);

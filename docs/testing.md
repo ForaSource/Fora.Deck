@@ -25,7 +25,7 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 
 | Test target | Behavior covered |
 | --- | --- |
-| `catalog_test` | JSON import preview, malformed records and limits, metadata transfer, skip/replace conflicts, bulk edits, undo after deletion or conflicting edits, and transactional recovery of moved applications. |
+| `catalog_test` | Discovery event coalescing, pending suggestions, source isolation, launch revalidation, JSON import preview, malformed records and limits, metadata transfer, skip/replace conflicts, bulk edits, undo after deletion or conflicting edits, and transactional recovery of moved applications. |
 | `file_manager_test` | File eligibility, names and masks with tags, exclusions, saved paths, batch skips and rollback, queued saves during shutdown, favorites and metadata, and added dates from an older index. |
 | `search_results_test` | Selection on late answers, combined results, recent items, clipboard formats, previews, PDF locations and video seeking. |
 | `organizer_test`, `document_review_test` | Overview thumbnails and drive cards, recent file filters, live rules, overlapping folders, exclusions, document evidence, competing candidates, periods, corrections and offline copies. |
@@ -37,7 +37,7 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 | `launch_test` | Argument parsing, scenario preflight, workspace launch dispatch and cancellation, history on success or failure, and process monitoring using the test process itself. |
 | `profile_settings_test` | Typed settings in backups, malformed values, retention of the destination's credential marker, and preservation of previous settings during restore. |
 | `library_model_test` and `path_search_test` | Application filters, ranking and sorting, CPU/RAM display, directory browsing with file metadata, bounded results, cancellation, and calculator queries. |
-| `notification_banner_test` | Action activation, replacement and dismissal, and the countdown when the parent window is hidden. |
+| `notification_banner_test` | Action activation, replacement and dismissal, deferring discovery during a game, retained suggestions and the countdown when the parent window is hidden. |
 | `update_checker_test` | Offline release selection, update errors and cancellation. |
 | `plugin_package_test`, `plugin_catalog_test`, `plugin_presentation_test`, `plugin_javascript_test`, and `plugin_runner_test` | Verified package bytes, catalog permissions and confirmations, scoped presentation, the JavaScript examples including Violet Mark in the library, isolation and protocol behavior. |
 | `plugin_native_test` | C++ approval and loading with a shared profile staging fixture, ignoring original UI modules, and rejecting an unsafe temporary directory on Linux. |
@@ -136,6 +136,56 @@ Before public distribution, use a clean Windows system without Qt or the compile
 Portable and installed profiles are separate. Back up and stop the application before manual profile moves or upgrade checks.
 Run the [Windows package workflow](ci.md#events-and-coverage) for automated upgrade coverage on a disposable runner.
 
+### Windows service checks
+
+`profile_settings_test` uses simulated service state, installer decisions and protocol replies.
+It covers the two offer orders, concurrent requests, repeated sign-in, refusal, cancellation,
+incompatible protocols, permission denial, missing replies, updates and removal without using SCM.
+For a client-only configuration, check that the application target has no service build or signing
+dependency and that no local package is installed. In a separate local build, check that the signed
+manifest covers the exact MSI and image for that configuration. A missing or mismatched package
+must leave ordinary scanning available without offering installation. Verify the status in
+**Settings → File search** without approving a machine-wide change.
+Check that a second client build with unchanged service inputs keeps the same MSI hash.
+Rebuild with changed service inputs and verify that the client rejects an earlier MSI with
+the same version. With the new build's own verified MSI, **Update Fora.Service** must be
+available for a different registered product at the same version. A timeout with a matching
+product, a missing or unverified package and a higher installed version must not enable an update.
+When installation finishes during a file scan, the follow-up refresh must preserve the
+original drive identity unless the user explicitly requested a full refresh.
+
+Both Windows package checks reject a loose service executable and verify any configured MSI.
+The [MSI layout check](../packaging/check_service_layout.ps1) reads the generated installer tables
+without running the installer. It checks the image, folder and service permissions, startup mode,
+first-install collision guard and upgrade sequence. Use `-LocalBuild` to check the inclusive
+upper version bound for local updates. The default check requires an exclusive upper bound
+for distribution. Both checks require a downgrade block. Distribution also requires a trusted Authenticode
+signature and matching SHA256. A successful layout check alone does not establish trust.
+
+The same suite uses synthetic NTFS records and a simulated transport for
+[`VolumeIndex`](../src/VolumeIndex.h). It covers truncated records, unsupported versions,
+parent cycles, lost rename records, removed ancestors, moves during enumeration, hard links,
+permission gaps and a restart between receiving and applying a change. It also checks that
+changing the profile, user, drive, journal, folder selection or request generation cannot
+publish stale results. These cases do not require a service, a volume handle or a real scan.
+
+On an authorized disposable Windows system, verify that starting in the tray, restoring a tab,
+and both startup checks never request administrator approval. Test a signed package and an ordinary
+build without a package. Exercise both entry points in both orders with two local accounts. Check that
+declining UAC keeps ordinary scans available and that a second profile can use an installed service.
+After the idle timeout, opening the settings page must report the stopped service without
+starting it. As a standard user, choose **Check status** and verify that the service returns
+to ready without UAC. The local pipe must allow reading attributes and checking its owner
+without granting clients the right to create a server instance. A denied connection must
+leave the service registered and ordinary scanning available.
+With two different local builds of the same version, install the first and choose **Update Fora.Service**
+in the second. Cancel the prompt and check that the original product remains registered. Confirm the
+update, then check that only the second product is registered, its image matches the second package,
+the service connects and the update action disappears. Verify that an interrupted upgrade restores
+the prior service. Confirm the service stops when the
+last client leaves, remains available during another user's request, and cannot be reconfigured by a
+standard user. Recheck a revoked folder permission during enumeration. Do not use personal folders.
+
 ## Linux packages and desktop
 
 Verify checksums from the package directory with `sha256sum --check SHA256SUMS.txt`. Test AppImage offscreen and through X11/Xvfb, then interactively in the intended desktop. Check normal launch/restart, profile persistence, moving the AppImage together with `<filename>.data`, and that `--check-startup` leaves existing data unchanged.
@@ -163,6 +213,12 @@ Use a disposable profile or copy. Catalog JSON format 1 contains applications an
    After an update removes the old EXE, reopen the library. Verify that the original card points to the
    installed version, the workspace can use it and capturing its window finds the existing card. Check a
    separate helper in the same package as well. A repeat scan should offer neither a duplicate nor removal.
+6. Under **Settings → Library**, add a temporary shortcut folder. With the window open, copy in two prepared
+   shortcuts to the same launch configuration. Check for one notification, choose **Later** and return through
+   **Library actions → Review application changes**. Change one shortcut's arguments and check both variants.
+   Ignore one, add the other and verify the choice after restart. A shortcut removed before confirmation
+   must never be added from the old preview. Repeat with a selected game running and check for the notification
+   after the game ends.
 
 ## Search and files
 
@@ -198,6 +254,16 @@ and smart folder checks with a screen reader active to exercise selection at win
 
 Verify that removing a sample restores the previous query, a manual pause survives game exit and
 resuming a partly indexed clip keeps earlier moments. Test a real multilingual Whisper model separately.
+The offline catalog tests use a substitute transport and small deterministic objects.
+They cover cancellation, interruption, a bad final digest, a rejected runtime and preserving the
+previous package. The format tests use synthetic GGML headers and tensor layouts. Hardware
+suitability and recommendations are evaluated using fixed resource and measurement data.
+Open [Manage models](usage.md#local-models) in a clean offline profile, inspect the PC and
+switch categories. Verify that no download starts. Cancel a confirmation and check that
+the active package and search permissions are unchanged. In a separate disposable profile,
+remove a managed package with an unrelated file in its directory and detach an external
+speech model. Both unrelated files must remain.
+
 The separate network check is opt-in.
 Set `FORADECK_TEST_MODEL_DOWNLOAD=1` and `QTEST_FUNCTION_TIMEOUT=1500000`, then run
 `content_search_test install_from_pinned_source` directly to allow time for the 1.43 GiB transfer.
@@ -258,7 +324,24 @@ leave the originals and existing destination files intact.
    zero-length files. Check that an absent empty directory or modified file prevents a complete result.
    Interrupt a separate backup after the description is written. Check the incomplete backup and use
    **Resume this backup**. Confirm that only missing files with unchanged originals are offered.
-4. Measure an isolated tree before and after controlled growth, a rename and a move. Compare allocated
+4. Open **My files → Drives** without choosing a drive. Check that the first drive stays idle.
+   Choose a disposable drive from the list and from **Overview**. Both actions should start a scan
+   without enabling file search or saving history. While the tree fills in, rapidly expand, select,
+   sort and open branches. Pause and check that the latest sizes appear with the same folder and
+   file selected. Switch drives mid-scan and verify that the previous tree cannot return.
+   Measure an isolated tree with files in the root and two subfolders. Compare **Size** and
+   **Allocated** for sparse data. Expand **[Files]** and check that each percentage uses the real
+   parent directory. Sort by each column, change units and navigate with **Enter** and **Up**.
+   Repeat with and without the service. On a fixed NTFS volume without an active journal,
+   verify that a current service completes the measurement and that an older or missing
+   service uses the local NTFS reader. Confirm that the journal state remains unchanged.
+   Compare the elapsed times on the same folder and account, separating first and repeated
+   runs and leaving history off. Check a saved comparison separately. A file with an
+   additional hard link or changed metadata must stay out of cleanup.
+   Stop during a preview and verify that no history or
+   cleanup action uses the partial tree. On a disposable NTFS drive, interrupt one service
+   request and check that completed branches remain and the local retry counts each file once.
+5. Measure the tree before and after controlled growth, a rename and a move. Compare allocated
    space with the operating system. Confirm that inaccessible data stays separate and that protected
    paths cannot enter the trash review. Use a disposable user and an isolated trash directory for any
    actual recycling. Check that cancelling or losing trash access leaves the files in place.

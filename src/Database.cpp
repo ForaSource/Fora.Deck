@@ -14,6 +14,7 @@
 
 #include "Application.h"
 #include "Database.h"
+#include "FileQuery.h"
 #include "LaunchIdentity.h"
 #include "PathHelpers.h"
 #include "ProfileSchema.h"
@@ -768,7 +769,7 @@ void Database::update_metadata(const QVector<qint64> &ids, const QStringList &ad
 
 void Database::save_filter(const saved_filter &record, const catalog_write_check &check) {
     if (record.id < 0 ||
-        (record.collection && (record.section == "running" || !file_collection::valid_query(record.query))) ||
+        (record.collection && (record.section == "running" || !record.collection->accepts_query(record.query))) ||
         record.name.trimmed().isEmpty() || record.name.size() > 128 || record.name.contains(QChar::Null) ||
         record.query.size() > catalog_limits::text_length || record.query.contains(QChar::Null) ||
         (record.section != "library" && record.section != "favorites" && record.section != "running") ||
@@ -823,14 +824,21 @@ void Database::remove_filter(const qint64 id, const catalog_write_check &check) 
 void Database::update_filter_tags(const QString &old_name, const QString &new_name) {
     if (old_name.isEmpty())
         return;
-    foradeck::SqliteStatement filters(get_connection(), "SELECT id,query,tag FROM saved_filter;");
+    foradeck::SqliteStatement filters(get_connection(), "SELECT f.id,f.query,f.tag,c.options FROM saved_filter f "
+                                                        "LEFT JOIN file_collection c ON c.filter_id=f.id;");
     while (filters.next()) {
-        const auto query = search_query::rewrite_tag(filters.qtext(1), old_name, new_name);
+        const auto options = filters.qtext(3);
+        const auto advanced = !options.isEmpty() && file_collection::parse(options).expressions;
+        const auto query = advanced ? search_query::rewrite_file_tag(filters.qtext(1), old_name, new_name)
+                                    : search_query::rewrite_tag(filters.qtext(1), old_name, new_name);
         if (query.size() > catalog_limits::text_length)
             throw std::invalid_argument(
                 QCoreApplication::translate("Fora.Deck", "Renaming this tag would make a saved filter query too long "
                                                          "(maximum 32768 characters).")
                     .toStdString());
+        if (advanced && !file_collection{}.accepts_query(query))
+            throw std::invalid_argument(
+                QCoreApplication::translate("Fora.Deck", "Invalid saved filter.").toStdString());
         const auto tag = tag_name_key(filters.qtext(2)) == tag_name_key(old_name) ? new_name : filters.qtext(2);
         foradeck::SqliteStatement update(get_connection(), "UPDATE saved_filter SET query=?,tag=? WHERE id=?;");
         update.bind(1, query);

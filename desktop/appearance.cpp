@@ -302,6 +302,13 @@ QIcon appearance::icon(const QString &name, const QColor &requested_color, const
     } else if (name == "tag") {
         painter.drawPolygon(QPolygonF{QPointF(3, 3), QPointF(11, 3), QPointF(21, 13), QPointF(13, 21), QPointF(3, 11)});
         painter.drawEllipse(QPointF(7, 7), 1, 1);
+    } else if (name == "filter") {
+        painter.drawLine(QPointF(3, 7), QPointF(7, 7));
+        painter.drawEllipse(QPointF(9, 7), 2, 2);
+        painter.drawLine(QPointF(11, 7), QPointF(21, 7));
+        painter.drawLine(QPointF(3, 17), QPointF(13, 17));
+        painter.drawEllipse(QPointF(15, 17), 2, 2);
+        painter.drawLine(QPointF(17, 17), QPointF(21, 17));
     } else if (name == "sort") {
         painter.drawLine(QPointF(4, 6), QPointF(20, 6));
         painter.drawLine(QPointF(4, 12), QPointF(15, 12));
@@ -528,6 +535,11 @@ void appearance::apply(const QSettings &settings) {
         QPushButton[primary="true"]:disabled { color: @disabled@; background: %5; }
         QPushButton:disabled, QToolButton:disabled { color: @disabled@; background: %3; border-color: transparent; }
         QPushButton[danger="true"]:enabled { color: %15; }
+        QPushButton[task_button="true"] { background: @inspector@; border: 1px solid %6; border-radius: 12px; padding: 0; }
+        QPushButton[task_button="true"]:hover:enabled { background: %17; border-color: %16; }
+        QPushButton[task_button="true"]:pressed:enabled { background: %7; }
+        QPushButton[task_button="true"][keyboard_focus="true"]:focus { border: 2px solid %16; }
+        QPushButton[task_button="true"] QLabel:disabled { color: @disabled@; }
         QPushButton[quiet="true"] { background: transparent; border-color: transparent; text-align: left; }
         QPushButton[quiet="true"]:hover:enabled { background: %17; }
         QPushButton[quiet="true"]:pressed:enabled { background: %6; }
@@ -602,9 +614,11 @@ void appearance::apply(const QSettings &settings) {
         QAbstractItemView::indicator:disabled { background: %3; border-color: %6; }
         QTreeView#application_list::item { padding: 0; background: transparent; border: none; }
         QTreeView#application_list::item:selected, QTreeView#application_list::item:hover { background: transparent; }
+        QTreeView#storage_folders::item { border-width: 0; border-radius: 0; padding: 4px 7px; }
         QTreeWidget#workspace_capture_tree::item { border-radius: 0; padding: 5px 8px; }
         QHeaderView::section { background: %2; color: %4; border: none; border-bottom: 1px solid %6; padding: 8px 12px; text-align: left; }
         QHeaderView::section:hover { color: %1; background: %3; }
+        QHeaderView#storage_header::section { padding-right: 20px; }
         QHeaderView#workspace_report_header::section { border-right: 1px solid %6; }
         QScrollArea { border: none; background: transparent; }
         QListWidget#plugin_list, QScrollArea#plugin_details { background: @inspector@; border: 1px solid %6; }
@@ -657,11 +671,11 @@ void appearance::apply(const QSettings &settings) {
         QListWidget#file_search_roots, QListWidget#file_search_exclusions { background: %3; border: 1px solid %6; border-radius: 8px; padding: 6px; }
         QFrame#settings_surface QPlainTextEdit[rounded_surface="true"]:focus, QFrame#ai_controls QPlainTextEdit:focus, QTextEdit#ai_result:focus,
         QListWidget#file_search_roots:focus, QListWidget#file_search_exclusions:focus { border-color: %16; }
-        QSlider#overlay_rows { min-height: %12px; }
-        QSlider#overlay_rows::groove:horizontal { height: 6px; border-radius: 3px; background: %6; }
-        QSlider#overlay_rows::sub-page:horizontal { background: %16; border-radius: 3px; }
-        QSlider#overlay_rows::handle:horizontal { width: 14px; margin: -6px 0; border-radius: 9px; border: 2px solid %16; background: %16; }
-        QSlider#overlay_rows::handle:horizontal:hover, QSlider#overlay_rows::handle:horizontal:focus { border-color: %1; }
+        QSlider[settings_slider="true"] { min-height: %12px; }
+        QSlider[settings_slider="true"]::groove:horizontal { height: 6px; border-radius: 3px; background: %6; }
+        QSlider[settings_slider="true"]::sub-page:horizontal { background: %16; border-radius: 3px; }
+        QSlider[settings_slider="true"]::handle:horizontal { width: 14px; margin: -6px 0; border-radius: 9px; border: 2px solid %16; background: %16; }
+        QSlider[settings_slider="true"]::handle:horizontal:hover, QSlider[settings_slider="true"]::handle:horizontal:focus { border-color: %1; }
         QDialogButtonBox#settings_buttons QPushButton { min-height: %10px; min-width: 5em; }
         QToolTip { background: %3; color: %1; border: 1px solid %6; padding: 6px 9px; }
         QStatusBar { background: %2; color: %4; }
@@ -674,8 +688,8 @@ void appearance::apply(const QSettings &settings) {
         QProgressBar#notification_progress::chunk { background: #F16647; border-radius: 2px; }
         QFrame#discovery_panel { background: %3; border: 1px solid %6; border-radius: 12px; }
         QLabel#discovery_percentage, QLabel#update_percentage { color: %1; font-weight: 600; }
-        QProgressBar#discovery_bar, QProgressBar#update_progress, QProgressBar#tutorial_progress { background: %5; border: none; border-radius: 4px; }
-        QProgressBar#discovery_bar::chunk, QProgressBar#update_progress::chunk, QProgressBar#tutorial_progress::chunk { background: #F16647; border-radius: 4px; }
+        QProgressBar#local_model_progress, QProgressBar#index_activity_progress, QProgressBar#discovery_bar, QProgressBar#update_progress, QProgressBar#tutorial_progress { background: %5; border: none; border-radius: 4px; }
+        QProgressBar#local_model_progress::chunk, QProgressBar#index_activity_progress::chunk, QProgressBar#discovery_bar::chunk, QProgressBar#update_progress::chunk, QProgressBar#tutorial_progress::chunk { background: #F16647; border-radius: 4px; }
         QSplitter::handle { background: %3; }
         QSplitter::handle:hover, QSplitter::handle:pressed { background: %16; }
         QSplitter#library_splitter::handle,

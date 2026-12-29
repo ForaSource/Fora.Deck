@@ -41,8 +41,9 @@ Check these paths after a rename, especially when another folder has taken the o
 
 The review omits files under directories that changed during enumeration or could only be
 read in part. This also applies when the skipped-path list has reached its display limit.
-When the measurement reaches the entry or path-size limit, measure a smaller folder before
-reviewing files. Every directory from the measured root to the file's parent must still allow
+For a stopped scan, a compact tree or a measurement that reaches a
+[survey limit](storage.md#read-the-breakdown), measure a smaller folder before reviewing files.
+Every directory from the measured root to the file's parent must still allow
 listing its contents when you review the selection and immediately before the move.
 
 ## Check a copy
