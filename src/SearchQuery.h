@@ -48,19 +48,22 @@ public:
 
 namespace search_query {
 struct file_period {
-    enum class source { modified, added, opened };
+    enum class source { modified, added, opened, created };
     QString terms;
     qint64 from_ms = 0;
     qint64 until_ms = 0;
     source field = source::modified;
     qsizetype start = 0;
     qsizetype length = 0;
+    QString label{};
     // A skipped calendar day has equal, nonzero boundaries and must match no files.
     bool active() const { return until_ms > from_ms || (from_ms && until_ms == from_ms); }
     bool set_calendar_range(QDate start, QDate end, const QDateTime &now);
-    bool contains(qint64 modified_ms, qint64 added_ms, qint64 opened_s) const;
+    bool contains(qint64 modified_ms, qint64 added_ms, qint64 opened_s, qint64 created_ms = 0) const;
 };
-file_period parse_file_period(const QString &text, const QDateTime &now = QDateTime::currentDateTime());
+file_period parse_file_period(const QString &text, const QDateTime &now = QDateTime::currentDateTime(),
+                              bool natural = true);
+std::optional<qint64> file_quantity(const QString &word);
 QString without_tags(const QString &text, QStringList *tags = nullptr);
 QString rewrite_tag(const QString &text, const QString &old_name, const QString &new_name);
 QString switch_layout(const QString &text);

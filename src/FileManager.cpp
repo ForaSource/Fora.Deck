@@ -223,24 +223,12 @@ bool matches_media(media_kind kind, const QString &extension) {
 media_kind take_media_hint(QString &phrase, bool dated = false) {
     // Keep a single word ("photo") and literal phrases searchable as typed.
     const auto kind = [dated](const QString &word) {
-        static const QSet<QString> photos = {"фото",   "фотография", "фотографии", "картинка", "картинки",
-                                             "снимок", "photo",      "photos",     "picture",  "image"};
-        static const QSet<QString> videos = {"видео", "видеоролик", "ролик", "video", "clip"};
-        const auto token = word.toCaseFolded();
-        if (dated) {
-            static const QSet<QString> images = {"скриншот",   "скриншоты",   "снимки", "изображения", "изображение",
-                                                 "screenshot", "screenshots", "images", "pictures"};
-            static const QSet<QString> documents = {"документ", "документы", "document", "documents"};
-            if (images.contains(token))
-                return media_kind::photo;
-            if (documents.contains(token))
-                return media_kind::document;
-            if (token == "videos")
-                return media_kind::video;
-        }
-        return photos.contains(token)   ? media_kind::photo
-               : videos.contains(token) ? media_kind::video
-                                        : media_kind::any;
+        using namespace search_query;
+        const auto field = file_type_word(word, dated ? type_context::dated : type_context::visual);
+        return field == file_field::picture    ? media_kind::photo
+               : field == file_field::video    ? media_kind::video
+               : field == file_field::document ? media_kind::document
+                                               : media_kind::any;
     };
     auto words = phrase.split(' ', Qt::SkipEmptyParts);
     if (words.isEmpty() || (!dated && (words.size() < 2 || phrase.contains('"'))))
@@ -364,7 +352,8 @@ struct file_terms {
         pattern = search_query::file_pattern(parts.first);
         if ((clause.uses(search_query::file_field::period) || clause.uses(search_query::file_field::created)) &&
             !pattern) {
-            media = take_media_hint(parts.first, true);
+            if (clause.original_syntax)
+                media = take_media_hint(parts.first, true);
             // Both "PDF вчера invoice" and "invoice PDF вчера" restrict the
             // same query. Never split an extension off a literal or a mask.
             auto words = parts.first.split(' ', Qt::SkipEmptyParts);
@@ -400,7 +389,9 @@ struct file_terms {
     };
     content_query for_content(bool similar = false) const {
         auto [phrase, tags] = split_file_query(text);
-        const auto hint = similar ? media_kind::photo : media != media_kind::any ? media : take_media_hint(phrase);
+        const auto hint = similar                                         ? media_kind::photo
+                          : media != media_kind::any || clause.has_type() ? media
+                                                                          : take_media_hint(phrase);
         return {std::move(phrase), SearchQuery(tags), hint, clause, extension, pattern};
     }
 };

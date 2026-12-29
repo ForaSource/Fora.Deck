@@ -114,6 +114,30 @@ The opening filter uses the latest recorded opening, without tracking a complete
 openings from other apps. In quoted document text, date words and characters such as `#`, `*` and `?`
 are literal. A filename mask such as `PDF report-??.txt` keeps its full pattern when you add a date.
 
+## Search in your own words
+
+The file search field understands common requests in English and Russian. A local
+parser shows the conditions below the field. Hover over one to see which words it
+came from, or select **×** to remove it. Quotes protect literal text, including
+dates and tags. For example, search for `"вчера"` to find the word in a name.
+A month name on its own, such as `май`, stays a search term.
+
+| Try typing | How the search works |
+| --- | --- |
+| `Найди все видео больше пяти гигабайт` | Videos larger than 5 GB, the same as `video: size:>5GB` |
+| `Документы, которые я изменял вчера` | Documents modified yesterday. The timestamp does not identify who edited them. |
+| `Фотографии за декабрь` | Images modified in the most recent December, including the current month in December |
+| `Все архивы старше года` | Archives modified before the start of the corresponding day a year ago |
+| `Видео за последний месяц, где мы обсуждали экзамены` | Videos from the past month, with `мы обсуждали экзамены` as the remaining search phrase |
+| `Videos larger than 5 GB from last week` | Videos over 5 GB from the previous Monday through Sunday |
+
+**Past month** (`за последний месяц`) runs from the same local time one month
+ago through now. **Last month** (`за прошлый месяц`) covers the previous calendar
+month. Smart folders keep the wording and recalculate relative dates when opened.
+File names are searched locally. Finding words spoken in a recording also requires
+[smart search](usage.md#smart-search) and a transcript for that recording.
+Recognizing a request needs no model download, account or network connection.
+
 ## Combine file filters
 
 Choose **Files → Filters** in the library or quick search. In quick search the same control

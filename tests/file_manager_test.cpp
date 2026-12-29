@@ -363,6 +363,75 @@ private slots:
         QVERIFY(duplicate.accepts(cpp, true));
     }
 
+    void natural_queries_match_the_same_local_names_as_explicit_filters() {
+        const auto entry = [](const QString &name, qint64 size) {
+            file_match item;
+            item.name = name;
+            item.path = "/files/" + name;
+            item.size = size;
+            return item;
+        };
+        const QVector<file_match> files{entry("Order #452.mp4", 5000000001LL),
+                                        entry("Order 452.mkv", 5000000000LL),
+                                        entry("Order #452.pdf", 5000000001LL),
+                                        entry("Order #452.webm", -1),
+                                        entry("вчера май.txt", 1),
+                                        entry("май вчера.txt", 2),
+                                        entry("photo larger than 5 GB 01.txt", 3)};
+        const auto names = [&](const QString &text) {
+            QStringList result;
+            for (const auto &match : FileManager::filter_matches(text, files))
+                result.append(match.name);
+            return result;
+        };
+        const auto large = names("video: size:>5GB");
+        QCOMPARE(large, QStringList{"Order #452.mp4"});
+        QCOMPARE(names("Найди все видео больше пяти гигабайт"), large);
+        QCOMPARE(names("Videos larger than 5 GB"), large);
+        QCOMPARE(names("Видео не больше пяти гигабайт"), QStringList{"Order 452.mkv"});
+        QCOMPARE(names("Videos over five GB \"Order #452\""), large);
+        QCOMPARE(names("\"вчера май\""), QStringList{"вчера май.txt"});
+        QCOMPARE(names("photo larger than 5 GB ??.txt"), QStringList{"photo larger than 5 GB 01.txt"});
+        QCOMPARE(FileManager::content_phrase("Видео за последний месяц, где мы обсуждали экзамены"),
+                 QString("мы обсуждали экзамены"));
+        QCOMPARE(FileManager::content_phrase("Видео за последний месяц, где мы не обсуждали экзамены #work"),
+                 QString("мы не обсуждали экзамены"));
+    }
+
+    void natural_dates_filter_the_requested_metadata_only() {
+        using namespace search_query;
+        const auto zone = QTimeZone::utc();
+        const QDateTime now(QDate(2024, 2, 29), QTime(12, 0), zone);
+        const auto older = parse_file_expression("Все архивы старше года", now);
+        QCOMPARE(older.branches.size(), 1);
+        const auto cutoff = QDate(2023, 2, 28).startOfDay(zone).toMSecsSinceEpoch();
+        file_match item;
+        item.modified = cutoff - 1;
+        item.added = now.toMSecsSinceEpoch();
+        for (const auto &extension : QStringList{"zip", "7z", "tar", "gz"}) {
+            item.extension = extension;
+            QVERIFY(older.branches.first().accepts(item));
+        }
+        item.modified = cutoff;
+        QVERIFY(!older.branches.first().accepts(item));
+        item.modified = cutoff - 1;
+        item.extension = "pdf";
+        QVERIFY(!older.branches.first().accepts(item));
+
+        const auto edited = parse_file_expression("Документы, которые я изменял вчера", now);
+        const auto created = parse_file_expression("Documents I created yesterday", now);
+        QCOMPARE(edited.branches.size(), 1);
+        QCOMPARE(created.branches.size(), 1);
+        item.added = now.addDays(-1).toMSecsSinceEpoch();
+        QVERIFY(!edited.branches.first().accepts(item));
+        QVERIFY(!created.branches.first().accepts(item));
+        item.created = item.added;
+        QVERIFY(created.branches.first().accepts(item));
+        QVERIFY(!edited.branches.first().accepts(item));
+        item.modified = item.added;
+        QVERIFY(edited.branches.first().accepts(item));
+    }
+
     void file_creation_date_is_distinct_from_index_time() {
         const QDateTime now(QDate(2024, 3, 1), QTime(12, 0), QTimeZone::utc());
         const auto today = now.date().startOfDay(QTimeZone::utc()).toMSecsSinceEpoch();

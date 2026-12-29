@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocale>
 #include <QLockFile>
 #include <QSaveFile>
 #include <QScopeGuard>
@@ -205,6 +206,117 @@ private slots:
         QFETCH(bool, matches);
         QCOMPARE(SearchQuery(query).rank(name, "code", {"work"}, aliases) >= 0, matches);
     }
+
+    void natural_file_requests_data() {
+        QTest::addColumn<QString>("locale");
+        QTest::newRow("Russian") << "ru_RU";
+        QTest::newRow("English") << "en_US";
+    }
+
+    void natural_file_requests() {
+        using namespace search_query;
+        QFETCH(QString, locale);
+        const QLocale previous;
+        const auto restore = qScopeGuard([&] { QLocale::setDefault(previous); });
+        QLocale::setDefault(QLocale(locale));
+        // Local March 1 is still February 29 in UTC.
+        const auto zone = QTimeZone::fromSecondsAheadOfUtc(3 * 3600);
+        const QDateTime now(QDate(2024, 3, 1), QTime(0, 30), zone);
+        const auto midnight = [&](QDate date) { return date.startOfDay(zone).toMSecsSinceEpoch(); };
+        const auto check = [&](const QString &text, const QString &formal, const QString &remainder = {}) {
+            const auto plan = parse_file_expression(text, now);
+            const auto expected = parse_file_expression(formal, now);
+            QVERIFY2(plan.valid(), qPrintable(text));
+            QVERIFY2(expected.valid(), qPrintable(formal));
+            QCOMPARE(plan.branches.size(), 1);
+            QCOMPARE(plan.branches.first().text, remainder);
+            QCOMPARE(plan.filters.size(), expected.filters.size());
+            for (qsizetype i = 0; i < plan.filters.size(); ++i) {
+                const auto &actual = plan.filters[i];
+                const auto &reference = expected.filters[i];
+                QCOMPARE(actual.field, reference.field);
+                QCOMPARE(actual.negated, reference.negated);
+                QCOMPARE(actual.minimum, reference.minimum);
+                QCOMPARE(actual.maximum, reference.maximum);
+                QCOMPARE(actual.period.field, reference.period.field);
+                QCOMPARE(actual.period.from_ms, reference.period.from_ms);
+                QCOMPARE(actual.period.until_ms, reference.period.until_ms);
+                if (actual.field == file_field::tag)
+                    QCOMPARE(actual.value, reference.value);
+            }
+        };
+        check("Найди все видео больше пяти гигабайт", "video: size:>5GB");
+        check("Документы, которые я изменял вчера", "document: dm:2024-02-29");
+        check("Фотографии за декабрь", "picture: in December 2023");
+        check("Все архивы старше года", "archive: older than one year");
+        check("Видео за последний месяц, где мы обсуждали экзамены", "video: past month", "мы обсуждали экзамены");
+        check("Videos larger than 5 GB from last week", "video: size:>5GB на прошлой неделе");
+        check("video: вчера \"Order #452\" #work", "video: dm:2024-02-29 #work", "\"Order #452\"");
+        check("Музыка не меньше трёх мегабайтов", "audio: size:>=3MB");
+        check("Photos at most 1.5 MiB", "picture: size:<=1.5MiB");
+        check("Documents I created yesterday", "document: dc:2024-02-29");
+        check("не видео вчера", "NOT video: dm:2024-02-29");
+        check("не вчера", "NOT dm:2024-02-29");
+
+        const auto december = parse_file_period("за декабрь", now);
+        QCOMPARE(december.from_ms, midnight(QDate(2023, 12, 1)));
+        QCOMPARE(december.until_ms, midnight(QDate(2024, 1, 1)));
+        const auto week = parse_file_period("from last week", now);
+        QCOMPARE(week.from_ms, midnight(QDate(2024, 2, 19)));
+        QCOMPARE(week.until_ms, midnight(QDate(2024, 2, 26)));
+        const auto older = parse_file_period("старше года", now);
+        const auto boundary = midnight(QDate(2023, 3, 1));
+        QVERIFY(older.contains(boundary - 1, 0, 0));
+        QVERIFY(!older.contains(boundary, 0, 0));
+        QVERIFY(!older.contains(0, boundary - 1, 0));
+    }
+
+    void natural_file_requests_preserve_protected_and_ambiguous_words() {
+        using namespace search_query;
+        const QDateTime now(QDate(2024, 3, 1), QTime(12, 0), QTimeZone::utc());
+        for (const auto &text :
+             QStringList{"вчера.txt", "май", "май 2024", "video", "audio files", "видео больше пяти",
+                         "больше 9223372036854775808 GB", "larger than five unknown", "photo larger than 5 GB *.txt",
+                         "\"вчера май #видео больше пяти гигабайт\"", "\"last week \\\"over 5 GB\\\" #work\"",
+                         "D:/архивы старше года", "/home/videos larger than 5 GB"}) {
+            const auto plan = parse_file_expression(text, now);
+            QVERIFY2(plan.valid(), qPrintable(text));
+            QVERIFY2(plan.filters.isEmpty(), qPrintable(text));
+            QCOMPARE(plan.branches.size(), 1);
+            QCOMPARE(plan.branches.first().text, text);
+        }
+        const QString path = "path:\"D:/видео вчера больше 5 GB\"";
+        const auto protected_terms = parse_file_expression(path + " #май -#вчера \"за последний месяц\"", now);
+        QCOMPARE(protected_terms.filters.size(), 3);
+        QCOMPARE(protected_terms.filters[0].field, file_field::path);
+        QCOMPARE(protected_terms.filters[1].value, QString("май"));
+        QCOMPARE(protected_terms.filters[2].value, QString("вчера"));
+        QVERIFY(protected_terms.filters[2].negated);
+        QCOMPARE(protected_terms.without_filters(), QString("\"за последний месяц\""));
+    }
+
+    void rolling_month_is_distinct_from_the_previous_calendar_month() {
+        using namespace search_query;
+        const auto zone = QTimeZone::utc();
+        const QDateTime now(QDate(2024, 3, 31), QTime(18, 30, 12, 123), zone);
+        const auto rolling = parse_file_period("за последний месяц", now);
+        const auto start = QDateTime(QDate(2024, 2, 29), now.time(), zone).toMSecsSinceEpoch();
+        QVERIFY(!rolling.contains(start - 1, 0, 0));
+        QVERIFY(rolling.contains(start, 0, 0));
+        QVERIFY(rolling.contains(now.toMSecsSinceEpoch(), 0, 0));
+        QVERIFY(!rolling.contains(now.toMSecsSinceEpoch() + 1, 0, 0));
+        const auto previous = parse_file_period("за прошлый месяц", now);
+        QCOMPARE(previous.from_ms, QDate(2024, 2, 1).startOfDay(zone).toMSecsSinceEpoch());
+        QCOMPARE(previous.until_ms, QDate(2024, 3, 1).startOfDay(zone).toMSecsSinceEpoch());
+        QCOMPARE(parse_file_period("last month", now).from_ms, previous.from_ms);
+        QCOMPARE(parse_file_period("in the past month", now).from_ms, rolling.from_ms);
+        const QTimeZone berlin("Europe/Berlin");
+        if (berlin.isValid()) {
+            const auto local = parse_file_period("за последний месяц", QDateTime(now.date(), now.time(), berlin));
+            QCOMPARE(local.from_ms, QDateTime(QDate(2024, 2, 29), now.time(), berlin).toMSecsSinceEpoch());
+        }
+    }
+
     void natural_file_dates() {
         using search_query::file_period;
         using search_query::parse_file_period;

@@ -24,6 +24,7 @@
 #include <QSemaphore>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QTimeZone>
 #include <QToolButton>
 #include <QTranslator>
 #include <QTreeWidget>
@@ -163,6 +164,55 @@ private slots:
         const auto size = search_query::suggest_file_filter("size:", 5);
         QVERIFY(size.value.startsWith("size:"));
         QVERIFY(size.description.contains("GiB"));
+    }
+
+    void removing_a_recognized_condition_preserves_the_remaining_filters() {
+        using namespace search_query;
+        const QDateTime now(QDate(2024, 3, 1), QTime(12, 0), QTimeZone::utc());
+        const QString query = "Videos  larger than  5 GB  \"Order #452\" #work";
+        const auto plan = parse_file_expression(query, now);
+        QCOMPARE(plan.filters.size(), 3);
+        QVERIFY(plan.filters[0].inferred && plan.filters[1].inferred);
+        QVERIFY(!plan.filters[2].inferred);
+        QCOMPARE(plan.filters[1].span.text(query), QString("larger than  5 GB"));
+        QCOMPARE(plan.filters[1].value, QString(">5GB"));
+        const auto smaller = parse_file_expression(plan.without_filter(plan.filters[1].span.start), now);
+        QCOMPARE(smaller.filters.size(), 2);
+        QCOMPARE(smaller.filters[0].field, file_field::video);
+        QCOMPARE(smaller.filters[1].value, QString("work"));
+        QCOMPARE(smaller.branches.first().text, QString("\"Order #452\""));
+        QCOMPARE(plan.without_filters(), QString("\"Order #452\""));
+
+        const QString spoken = "Видео за последний месяц, где мы обсуждали экзамены";
+        const auto dated = parse_file_expression(spoken, now);
+        QCOMPARE(dated.filters.size(), 2);
+        QCOMPARE(dated.filters[1].period.label, QString("за последний месяц"));
+        const auto undated = parse_file_expression(dated.without_filter(dated.filters[1].span.start), now);
+        QCOMPARE(undated.filters.size(), 1);
+        QCOMPARE(undated.filters[0].field, file_field::video);
+        QCOMPARE(undated.branches.first().text, QString("мы обсуждали экзамены"));
+        QVERIFY(undated.describes(file_field::video));
+        const auto conflict = parse_file_expression("audio: Videos larger than 5 GB", now);
+        QVERIFY(conflict.conflicting());
+        QCOMPARE(conflict.filters.size(), 3);
+        QVERIFY(!conflict.filters.first().inferred && conflict.filters[1].inferred);
+        const auto fixed = parse_file_expression(conflict.without_filter(conflict.filters[1].span.start), now);
+        QVERIFY(!fixed.conflicting());
+        QVERIFY(fixed.uses(file_field::audio) && fixed.uses(file_field::size));
+    }
+
+    void content_hints_require_a_description_in_the_same_branch() {
+        using namespace search_query;
+        const QDateTime now(QDate(2024, 3, 1), QTime(12, 0), QTimeZone::utc());
+        const auto spoken = parse_file_expression("Видео за последний месяц, где мы обсуждали экзамены", now);
+        QVERIFY(spoken.describes(file_field::video));
+        QVERIFY(!spoken.describes(file_field::document));
+        for (const auto &query : QStringList{"Videos larger than 5 GB", "video: вчера #work", "video: *.mp4",
+                                             "NOT video: exams", "video: OR document: exams", "\"video: exams\""}) {
+            const auto plan = parse_file_expression(query, now);
+            QVERIFY2(plan.valid(), qPrintable(query));
+            QVERIFY2(!plan.describes(file_field::video), qPrintable(query));
+        }
     }
 
     void initTestCase() {

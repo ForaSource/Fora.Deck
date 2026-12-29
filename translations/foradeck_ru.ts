@@ -2458,6 +2458,30 @@
         <source>No matches for this combination. Remove a filter or reset the filters.</source>
         <translation>По этим условиям совпадений нет. Снимите один фильтр или сбросьте все.</translation>
     </message>
+    <message>
+        <source>Opened %1</source>
+        <translation>Открыты %1</translation>
+    </message>
+    <message>
+        <source>Added %1</source>
+        <translation>Добавлены %1</translation>
+    </message>
+    <message>
+        <source>Recognized from “%1”</source>
+        <translation>Из запроса «%1»</translation>
+    </message>
+    <message>
+        <source>Spoken words have not been checked. Set up speech recognition in Smart search.</source>
+        <translation>Слова в записи ещё не проверены. Настройте распознавание речи в «Умном поиске».</translation>
+    </message>
+    <message>
+        <source>Photo descriptions are unavailable. Check the image model in Smart search.</source>
+        <translation>Поиск по описанию фото недоступен. Проверьте модель изображений в «Умном поиске».</translation>
+    </message>
+    <message>
+        <source>Only file names were checked. Choose folders in Smart search to include their contents.</source>
+        <translation>Поиск прошёл только по именам. Чтобы искать в содержимом, выберите папки в «Умном поиске».</translation>
+    </message>
 </context>
 <context>
     <name>FileQuery</name>

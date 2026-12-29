@@ -47,20 +47,25 @@ QString condition_name(const QString &source, const search_query::file_condition
             return translated("In %1").arg(leaf.isEmpty() ? condition.value : leaf);
         }
         case file_field::size:
-            return translated("Size %1").arg(raw.section(':', 1));
+            return translated("Size %1").arg(condition.inferred ? condition.value : raw.section(':', 1));
         case file_field::extension:
             return raw.section(':', 1).toUpper().replace(';', ", ");
         case file_field::created:
         case file_field::period: {
-            const auto day = condition.inferred ? raw : raw.section(':', 1);
+            const auto day = condition.inferred ? condition.period.label : raw.section(':', 1);
             const auto value = day.compare("today", Qt::CaseInsensitive) == 0       ? translated("today")
                                : day.compare("yesterday", Qt::CaseInsensitive) == 0 ? translated("yesterday")
                                                                                     : day;
             if (condition.field == file_field::created)
                 return translated("Created %1").arg(value);
-            if (condition.period.field == search_query::file_period::source::modified)
+            if (condition.period.field == search_query::file_period::source::modified) {
+                if (condition.inferred && value.contains(' '))
+                    return value.first(1).toUpper() + value.mid(1);
                 return translated("Modified %1").arg(value);
-            return value;
+            }
+            if (condition.period.field == search_query::file_period::source::opened)
+                return translated("Opened %1").arg(value);
+            return translated("Added %1").arg(value);
         }
         case file_field::tag:
             return '#' + condition.value;
@@ -75,7 +80,10 @@ QString condition_name(const QString &source, const search_query::file_condition
 void name_chip(QPushButton &chip, const QString &source, const search_query::file_condition &filter, int width) {
     const auto description = condition_name(source, filter);
     chip.setAccessibleName(translated("Remove %1").arg(description));
-    chip.setToolTip((chip.accessibleName() + "\n" + filter.span.text(source)).toHtmlEscaped());
+    const auto token = filter.span.text(source);
+    const auto detail = filter.inferred ? translated("Recognized from “%1”").arg(token) : token;
+    chip.setToolTip((chip.accessibleName() + "\n" + detail).toHtmlEscaped());
+    chip.setAccessibleDescription(detail);
     chip.setText(chip.fontMetrics().elidedText(description, Qt::ElideMiddle, width).replace('&', "&&") + "  ×");
     chip.setCursor(Qt::PointingHandCursor);
 }
@@ -132,7 +140,7 @@ class FileFilterDialog final : public QDialog {
         for (const auto &condition : expression.filters) {
             auto *chip = button({});
             chip->setAutoDefault(false);
-            name_chip(*chip, current, condition, appearance::scaled(service.settings, 195));
+            name_chip(*chip, current, condition, appearance::scaled(service.settings, 245));
             existing->addWidget(chip);
             connect(chip, &QPushButton::clicked, this, [this, start = condition.span.start] {
                 current = parse_file_expression(current).without_filter(start);
@@ -451,12 +459,12 @@ class FileFilterBar final : public QWidget {
         }
         expression = parse_file_expression(text);
         const auto count = expression.filters.size();
-        const auto shown = qMin<qsizetype>(count, quick ? 1 : 2);
+        const auto shown = qMin<qsizetype>(count, chips.size());
         for (qsizetype i = 0; i < static_cast<qsizetype>(chips.size()); ++i) {
             auto *chip = chips[i];
             chip->setVisible(i < shown);
             if (i < shown)
-                name_chip(*chip, text, expression.filters.at(i), appearance::scaled(service.settings, 145));
+                name_chip(*chip, text, expression.filters.at(i), appearance::scaled(service.settings, 220));
         }
         filters->setEnabled(expression.valid() && !service.profile_busy() && !service.restart_required());
         clear->setVisible(count > 0);

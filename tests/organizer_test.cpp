@@ -15,6 +15,7 @@
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimeZone>
 #include <QTranslator>
 #include <QTreeWidget>
 
@@ -101,6 +102,31 @@ private slots:
         const auto modern = search_query::parse_file_expression(query, {}, current.expressions);
         QCOMPARE(modern.branches.size(), 2);
         QCOMPARE(modern.with_filter("#work"), QString("(video: OR report) AND #work"));
+    }
+
+    void smart_folder_reevaluates_the_original_relative_period() {
+        using namespace search_query;
+        const QString query = "Видео за последний месяц, где мы обсуждали экзамены #work";
+        const auto rule = file_collection::parse(file_collection{}.serialize());
+        QVERIFY(rule.accepts_query(query));
+        const auto renamed = rewrite_file_tag(query, "work", "study");
+        QCOMPARE(renamed, QString("Видео за последний месяц, где мы обсуждали экзамены #study"));
+        const auto zone = QTimeZone::utc();
+        const QDateTime first(QDate(2024, 3, 31), QTime(12, 0), zone);
+        const QDateTime next(QDate(2024, 4, 1), QTime(12, 0), zone);
+        const auto saved = parse_file_expression(query, first, rule.expressions);
+        const auto reopened = parse_file_expression(renamed, next, rule.expressions);
+        QCOMPARE(saved.filters.size(), 3);
+        QCOMPARE(reopened.filters.size(), 3);
+        const auto at_noon = [&](QDate date) { return QDateTime(date, QTime(12, 0), zone).toMSecsSinceEpoch(); };
+        QCOMPARE(saved.filters[1].period.from_ms, at_noon(QDate(2024, 2, 29)));
+        QCOMPARE(reopened.filters[1].period.from_ms, at_noon(QDate(2024, 3, 1)));
+        QCOMPARE(reopened.filters[1].period.until_ms, next.toMSecsSinceEpoch() + 1);
+        QCOMPARE(reopened.without_filters(), QString("мы обсуждали экзамены"));
+        const auto old = parse_file_expression(query, next, false);
+        QCOMPARE(old.branches.size(), 1);
+        QVERIFY(old.branches.first().conditions.isEmpty());
+        QCOMPARE(old.branches.first().text, query);
     }
 
     void initTestCase() {

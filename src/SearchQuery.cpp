@@ -108,12 +108,66 @@ bool search_query::file_period::set_calendar_range(QDate start, QDate end, const
     return true;
 }
 
-bool search_query::file_period::contains(qint64 modified_ms, qint64 added_ms, qint64 opened_s) const {
+std::optional<qint64> search_query::file_quantity(const QString &word) {
+    static const auto values = [] {
+        QHash<QString, qint64> map;
+        const auto add = [&](qint64 value, const QString &names) {
+            for (const auto &name : names.split(' '))
+                map.insert(name, value);
+        };
+        add(0, "zero ноль нуля");
+        add(1, "a an one один одна одну одного одной");
+        add(2, "two два две двух");
+        add(3, "three три трех");
+        add(4, "four четыре четырех");
+        add(5, "five пять пяти");
+        add(6, "six шесть шести");
+        add(7, "seven семь семи");
+        add(8, "eight восемь восьми");
+        add(9, "nine девять девяти");
+        add(10, "ten десять десяти");
+        add(11, "eleven одиннадцать одиннадцати");
+        add(12, "twelve двенадцать двенадцати");
+        add(13, "thirteen тринадцать тринадцати");
+        add(14, "fourteen четырнадцать четырнадцати");
+        add(15, "fifteen пятнадцать пятнадцати");
+        add(16, "sixteen шестнадцать шестнадцати");
+        add(17, "seventeen семнадцать семнадцати");
+        add(18, "eighteen восемнадцать восемнадцати");
+        add(19, "nineteen девятнадцать девятнадцати");
+        add(20, "twenty двадцать двадцати");
+        add(30, "thirty тридцать тридцати");
+        add(40, "forty сорок сорока");
+        add(50, "fifty пятьдесят пятидесяти");
+        add(60, "sixty шестьдесят шестидесяти");
+        add(70, "seventy семьдесят семидесяти");
+        add(80, "eighty восемьдесят восьмидесяти");
+        add(90, "ninety девяносто девяноста");
+        add(100, "hundred сто ста");
+        add(200, "двести двухсот");
+        add(500, "пятьсот пятисот");
+        add(1000, "тысяча тысячи thousand");
+        return map;
+    }();
+    const auto key = word.toCaseFolded().replace(QChar(0x451), QChar(0x435));
+    if (const auto value = values.constFind(key); value != values.cend())
+        return value.value();
+    if (key.isEmpty() || !std::ranges::all_of(key, [](QChar c) { return c.isDigit(); }))
+        return {};
+    bool valid = false;
+    const auto number = key.toLongLong(&valid);
+    return valid ? std::optional<qint64>{number} : std::nullopt;
+}
+
+bool search_query::file_period::contains(qint64 modified_ms, qint64 added_ms, qint64 opened_s,
+                                         qint64 created_ms) const {
     if (!active())
         return true;
     qint64 value = modified_ms;
     if (field == source::added)
         value = added_ms;
+    else if (field == source::created)
+        value = created_ms;
     else if (field == source::opened) {
         if (opened_s <= 0 || opened_s > std::numeric_limits<qint64>::max() / 1000)
             return false;
@@ -122,7 +176,7 @@ bool search_query::file_period::contains(qint64 modified_ms, qint64 added_ms, qi
     return value != 0 && value >= from_ms && value < until_ms;
 }
 
-search_query::file_period search_query::parse_file_period(const QString &text, const QDateTime &now) {
+search_query::file_period search_query::parse_file_period(const QString &text, const QDateTime &now, bool natural) {
     file_period result{text.simplified()};
     if (result.terms.isEmpty() || !now.isValid() || is_path(result.terms))
         return result;
@@ -132,10 +186,12 @@ search_query::file_period search_query::parse_file_period(const QString &text, c
     static const QRegularExpression date(
         QStringLiteral(
             R"((?<!\S)(?:(?:(?:за|for) )?(?<day>вчера|сегодня|позавчера|today|yesterday|the day before yesterday))"
+            R"(|(?<rolling>за (?:последн(?:ий|юю)|прошедш(?:ий|ую)) (?:месяц|год|неделю)|(?:(?:in|for|over) )?(?:the )?past (?:month|year|week)))"
+            R"(|(?:старше|older than) (?:(?<age>[0-9]{1,4}|\p{L}+) )?(?<ageunit>год(?:а)?|лет|месяц(?:а|ев)?|недел(?:и|ь)|дн(?:я|ей)|years?|months?|weeks?|days?))"
             R"(|(?<week>на прошлой неделе|за прошлую неделю|на этой неделе|за эту неделю|(?:(?:in|for) )?(?:the )?(?:last|previous|this) week))"
             R"(|(?<previous>в прошлом месяце|за прошлый месяц|(?:(?:in|for) )?(?:the )?(?:last|previous) month))"
             R"(|(?:за(?: последние| последний| последнюю)?|последние|(?:(?:in|for) )?(?:the )?(?:last|past)) )"
-            R"((?<amount>[0-9]{1,6}) (?<unit>минут(?:у|ы)?|мин|час(?:а|ов)?|день|дня|дней|сутки|суток|minutes?|mins?|hours?|days?))"
+            R"((?<amount>[0-9]{1,6}|\p{L}+) (?<unit>минут(?:у|ы)?|мин|час(?:а|ов)?|день|дня|дней|сутки|суток|minutes?|mins?|hours?|days?))"
             R"(|(?:за|в|in|for) (?<month>\p{L}+)(?: (?<year>[0-9]{4})(?: года?)?)?)(?!\S))"),
         QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
     auto matches = date.globalMatch(visible);
@@ -148,6 +204,32 @@ search_query::file_period search_query::parse_file_period(const QString &text, c
             const auto days = day == "today" || day == "сегодня" ? 0 : day == "yesterday" || day == "вчера" ? 1 : 2;
             start = today.addDays(-days);
             end = start.addDays(1);
+        } else if (match.hasCaptured("rolling")) {
+            if (!natural)
+                continue;
+            const auto unit = match.captured("rolling").section(' ', -1).toCaseFolded();
+            const auto from = unit == "месяц" || unit == "month" ? now.addMonths(-1)
+                              : unit == "год" || unit == "year"  ? now.addYears(-1)
+                                                                 : now.addDays(-7);
+            if (!from.isValid() || now.toMSecsSinceEpoch() == std::numeric_limits<qint64>::max())
+                continue;
+            result.from_ms = from.toMSecsSinceEpoch();
+            result.until_ms = now.toMSecsSinceEpoch() + 1;
+        } else if (match.hasCaptured("ageunit")) {
+            if (!natural)
+                continue;
+            const auto amount = match.hasCaptured("age") ? file_quantity(match.captured("age")).value_or(0) : 1;
+            if (amount < 1 || amount > 9999)
+                continue;
+            const auto count = static_cast<int>(amount);
+            const auto unit = match.captured("ageunit").toCaseFolded();
+            start = unit.startsWith("год") || unit == "лет" || unit.startsWith("year") ? today.addYears(-count)
+                    : unit.startsWith("месяц") || unit.startsWith("month")             ? today.addMonths(-count)
+                    : unit.startsWith("недел") || unit.startsWith("week")              ? today.addDays(-7 * count)
+                                                                                       : today.addDays(-count);
+            if (!start.isValid())
+                continue;
+            end = start;
         } else if (match.hasCaptured("week")) {
             const auto week = match.captured("week").toCaseFolded();
             const bool previous = week.contains("last") || week.contains("previous") || week.contains("прошл");
@@ -157,7 +239,8 @@ search_query::file_period search_query::parse_file_period(const QString &text, c
             end = QDate(today.year(), today.month(), 1);
             start = end.addMonths(-1);
         } else if (match.hasCaptured("amount")) {
-            const auto amount = match.captured("amount").toLongLong();
+            const auto number = match.captured("amount");
+            const auto amount = natural ? file_quantity(number).value_or(0) : number.toLongLong();
             const auto unit = match.captured("unit").toCaseFolded();
             if (amount <= 0)
                 continue;
@@ -179,8 +262,13 @@ search_query::file_period search_query::parse_file_period(const QString &text, c
         }
         if (start.isValid() && !result.set_calendar_range(start, end, now))
             continue;
+        if (match.hasCaptured("ageunit"))
+            result.from_ms = std::numeric_limits<qint64>::min();
         auto first = match.capturedStart();
         auto last = match.capturedEnd();
+        if (natural && first >= 5 && visible.mid(first - 5, 5).compare("from ", Qt::CaseInsensitive) == 0 &&
+            (first == 5 || visible.at(first - 6).isSpace()))
+            first -= 5;
         const auto field = [&](const QString &word) {
             static const QRegularExpression modified(
                 R"(^(?:измен[её]н(?:о|а|ы|н(?:ые|ый|ое|ая))?|modified|updated|edited)$)");
@@ -188,20 +276,34 @@ search_query::file_period search_query::parse_file_period(const QString &text, c
                 R"(^(?:добавлен(?:о|а|ы|н(?:ые|ый|ое|ая))?|проиндексирован(?:о|а|ы|н(?:ые|ый|ое|ая))?|появились|добавил|added|indexed)$)");
             static const QRegularExpression opened(
                 R"(^(?:открыт(?:о|а|ы|ые|ый|ое|ая)?|открывал(?:а|и)?|открыл(?:а|и)?|opened)$)");
+            static const QRegularExpression created(
+                R"(^(?:созда(?:л(?:а|и)?|вал(?:а|и)?|н(?:о|а|ы|н(?:ые|ый|ое|ая))?)|created)$)");
+            static const QRegularExpression changes(R"(^(?:измен(?:ял|ил)|редактировал|обнов(?:лял|ил))(?:а|и)?$)");
             if (added.match(word).hasMatch())
                 result.field = file_period::source::added;
             else if (opened.match(word).hasMatch())
                 result.field = file_period::source::opened;
-            else if (!modified.match(word).hasMatch())
+            else if (natural && created.match(word).hasMatch())
+                result.field = file_period::source::created;
+            else if (!modified.match(word).hasMatch() && !(natural && changes.match(word).hasMatch()))
                 return false;
             return true;
         };
         const auto before = visible.left(first).trimmed().section(' ', -1);
         const auto after = visible.mid(last).trimmed().section(' ', 0, 0);
-        if (!before.isEmpty() && field(before.toCaseFolded()))
+        if (!before.isEmpty() && field(before.toCaseFolded())) {
             first -= before.size() + 1;
-        else if (!after.isEmpty() && field(after.toCaseFolded()))
+            if (natural) {
+                static const QRegularExpression relative(
+                    R"((?<!\S)(?:(?:которые|которую|который|которое|that|which) )?(?:я|i) $)",
+                    QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
+                const auto owner = relative.match(visible.left(first));
+                if (owner.hasMatch())
+                    first = owner.capturedStart();
+            }
+        } else if (!after.isEmpty() && field(after.toCaseFolded()))
             last += after.size() + 1;
+        result.label = match.captured();
         result.start = first;
         result.length = last - first;
         result.terms.remove(first, last - first);

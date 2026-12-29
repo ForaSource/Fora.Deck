@@ -26,6 +26,8 @@ enum class file_field {
     created,
     exclusion
 };
+enum class type_context { visual, dated, request };
+std::optional<file_field> file_type_word(const QString &word, type_context context);
 
 struct query_span {
     qsizetype start = 0;
@@ -55,6 +57,7 @@ struct file_clause {
     QString text;
     QVector<file_condition> conditions;
     bool original_syntax = false;
+    bool has_type() const;
     bool accepts(const file_match &match, std::optional<bool> duplicate = {}) const;
     bool uses(file_field field) const;
 };
@@ -70,6 +73,7 @@ struct file_expression {
     bool valid() const { return error.isEmpty(); }
     bool complex() const;
     bool conflicting() const;
+    bool describes(file_field type) const;
     bool uses(file_field field) const;
     QString without_filter(qsizetype position) const;
     QString without_filters() const;

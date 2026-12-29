@@ -866,7 +866,7 @@ QWidget *SearchResults::action_bar(QWidget *parent) {
                 SearchQuery(input.text()).tag_hint(service.files->tag_names()).isEmpty());
     };
     const auto offer_model = [this] {
-        return has_sample() && (!ContentWorker::available() || !service.files->models()->installed());
+        return source_query || (has_sample() && (!ContentWorker::available() || !service.files->models()->installed()));
     };
     auto *setup = add("setup_empty_search", QCoreApplication::translate("Fora.Deck", "Connect a folder"),
                       [this, offer_ocr, offer_model] {
@@ -936,21 +936,26 @@ QWidget *SearchResults::action_bar(QWidget *parent) {
 
 void SearchResults::replace_entries(QVector<search_entry> entries) {
     filter_issue = false;
+    source_query = false;
     if (entries.isEmpty() && (special || files_enabled || (compact && !input.text().trimmed().isEmpty()))) {
         QString hint;
         auto tag_query = input.text();
         if (!special && files_enabled && (compact || service.collection_options().expressions)) {
             const auto expression = search_query::parse_file_expression(input.text());
-            const bool duplicate = expression.uses(search_query::file_field::duplicate);
+            using enum search_query::file_field;
+            source_query = current_file_query().target != file_search_target::names &&
+                           (expression.describes(video) || expression.describes(audio) ||
+                            expression.describes(document) || expression.describes(picture));
+            const bool duplicates = expression.uses(duplicate);
             // The filter bar already explains the invalid token next to the input. Avoid repeating
             // it in the results or suggesting a new folder for an impossible intersection.
             if (!expression.valid() || expression.conflicting())
                 hint = QCoreApplication::translate("Fora.Deck", "No results");
-            else if (duplicate && !service.files->has_duplicate_check())
+            else if (duplicates && !service.files->has_duplicate_check())
                 hint = QCoreApplication::translate("FileFilters", "Check a connected folder for duplicates first.");
             else if (!search_query::suggest_file_filter(input.text(), input.cursorPosition()).value.isEmpty())
                 hint = QCoreApplication::translate("Fora.Deck", "No results");
-            filter_issue = duplicate || !hint.isEmpty();
+            filter_issue = duplicates || !hint.isEmpty();
             if (tag_query.contains('#')) {
                 QStringList tags;
                 for (const auto &condition : expression.filters)

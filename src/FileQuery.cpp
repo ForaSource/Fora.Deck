@@ -18,6 +18,42 @@ const QSet<QString> &document_extensions() {
     return types;
 }
 
+std::optional<file_field> file_type_word(const QString &word, type_context context) {
+    // Keep the established visual hints and the broader, dated vocabulary for existing rules.
+    static const QSet<QString> photos = {"фото",   "фотография", "фотографии", "картинка", "картинки",
+                                         "снимок", "photo",      "photos",     "picture",  "image"};
+    static const QSet<QString> videos = {"видео", "видеоролик", "ролик", "video", "clip"};
+    const auto token = word.toCaseFolded();
+    if (photos.contains(token))
+        return file_field::picture;
+    if (videos.contains(token))
+        return file_field::video;
+    if (context == type_context::visual)
+        return {};
+    static const QSet<QString> images = {"скриншот",   "скриншоты",   "снимки", "изображения", "изображение",
+                                         "screenshot", "screenshots", "images", "pictures"};
+    static const QSet<QString> documents = {"документ", "документы", "document", "documents"};
+    if (images.contains(token))
+        return file_field::picture;
+    if (documents.contains(token))
+        return file_field::document;
+    if (token == "videos")
+        return file_field::video;
+    if (context == type_context::dated)
+        return {};
+    static const QSet<QString> movies = {"видеоролики", "ролики", "видеофайлы", "видеозаписи", "clips", "movies"};
+    static const QSet<QString> sounds = {"аудио",  "аудиозаписи", "аудиофайлы", "музыка",
+                                         "музыку", "audio",       "music",      "songs"};
+    static const QSet<QString> archives = {"архив", "архивы", "archive", "archives"};
+    if (movies.contains(token))
+        return file_field::video;
+    if (sounds.contains(token))
+        return file_field::audio;
+    if (archives.contains(token))
+        return file_field::archive;
+    return {};
+}
+
 namespace {
 QString tr(const char *text) {
     return QCoreApplication::translate("FileQuery", text);
@@ -72,13 +108,13 @@ std::optional<bool> check_condition(const file_condition &condition, const file_
     case period:
     case created: {
         const auto &date = condition.period;
-        const auto time = condition.field == created ? match.created : match.modified;
-        if ((date.field == file_period::source::modified && !time) ||
+        if ((date.field == file_period::source::modified && !match.modified) ||
+            (date.field == file_period::source::created && !match.created) ||
             (date.field == file_period::source::added && !match.added) ||
             (date.field == file_period::source::opened &&
              (match.last_used <= 0 || match.last_used > std::numeric_limits<qint64>::max() / 1000)))
             return {};
-        return date.contains(time, match.added, match.last_used);
+        return date.contains(match.modified, match.added, match.last_used, match.created);
     }
     case exclusion:
         if (condition.pattern)
@@ -260,6 +296,8 @@ QString explicit_filter(token &item, const QString &raw, const QDateTime &now) {
         } else if (name == "dm" || name == "dc") {
             filter.field = name == "dm" ? file_field::period : file_field::created;
             filter.period = calendar_date(value, now);
+            if (filter.field == file_field::created)
+                filter.period.field = file_period::source::created;
             if (!filter.period.active())
                 return tr("Use today, yesterday or a date in YYYY-MM-DD format.");
         } else {
@@ -288,6 +326,10 @@ bool file_clause::accepts(const file_match &match, std::optional<bool> duplicate
 
 bool file_clause::uses(file_field field) const {
     return std::ranges::any_of(conditions, [&](const auto &condition) { return condition.field == field; });
+}
+
+bool file_clause::has_type() const {
+    return std::ranges::any_of(conditions, [](const auto &condition) { return is_file_type(condition.field); });
 }
 
 struct expression_tree {
@@ -376,9 +418,123 @@ class ExpressionParser {
         }
     }
 
+    // A word is eligible for inference only outside typed filters, tags, paths and quoted text.
+    QString word(qsizetype index) const {
+        if (index < 0 || index >= tokens.size() || tokens.at(index).type != token_type::word)
+            return {};
+        auto text = tokens.at(index).span.text(tree->text);
+        if (text.contains('"') || text.contains('/') || text.contains('\\') || text.contains(':') || is_path(text))
+            return {};
+        if (text.endsWith(','))
+            text.chop(1);
+        return text.toCaseFolded();
+    }
+
+    void inferred(qsizetype first, qsizetype end, file_condition filter) {
+        const auto start = tokens.at(first).span.start;
+        filter.span = {start, tokens.at(end - 1).span.end() - start};
+        filter.inferred = true;
+        tokens[first] = token{token_type::filter, filter.span, std::move(filter)};
+        if (end > first + 1)
+            tokens.remove(first + 1, end - first - 1);
+    }
+
+    static QString unit_name(QString word) {
+        if (word.endsWith("байтов"))
+            word.chop(2);
+        else if (word.endsWith("байта") || word.endsWith("bytes"))
+            word.chop(1);
+        static const auto units = [] {
+            QHash<QString, QString> names;
+            const auto add = [&](const QString &unit, const QString &spellings) {
+                names.insert(unit.toLower(), unit);
+                for (const auto &name : spellings.split(' '))
+                    names.insert(name, unit);
+            };
+            add("B", "б байт byte");
+            add("KB", "кб килобайт kilobyte");
+            add("MB", "мб мегабайт megabyte");
+            add("GB", "гб гигабайт gigabyte");
+            add("TB", "тб терабайт terabyte");
+            add("KiB", "киб кибибайт kibibyte");
+            add("MiB", "миб мебибайт mebibyte");
+            add("GiB", "гиб гибибайт gibibyte");
+            add("TiB", "тиб тебибайт tebibyte");
+            return names;
+        }();
+        return units.value(word);
+    }
+
+    void sizes() {
+        static const QHash<QString, QString> operators{
+            {"больше", ">"},    {"более", ">"},        {"крупнее", ">"},     {"свыше", ">"},     {"тяжелее", ">"},
+            {"меньше", "<"},    {"менее", "<"},        {"легче", "<"},       {"не более", "<="}, {"не больше", "<="},
+            {"не менее", ">="}, {"не меньше", ">="},   {"минимум", ">="},    {"максимум", "<="}, {"ровно", "="},
+            {"размером", "="},  {"larger than", ">"},  {"bigger than", ">"}, {"more than", ">"}, {"greater than", ">"},
+            {"over", ">"},      {"smaller than", "<"}, {"less than", "<"},   {"under", "<"},     {"at least", ">="},
+            {"at most", "<="},  {"up to", "<="},       {"exactly", "="}};
+        static const QRegularExpression digits(R"(^([0-9]+(?:[.,][0-9]{1,6})?)(\p{L}*)$)");
+        const auto mask_in_phrase = [&](qsizetype i) {
+            auto begin = i;
+            while (begin > 0 && tokens.at(begin - 1).type == token_type::word)
+                --begin;
+            while (begin < tokens.size() && tokens.at(begin).type == token_type::word) {
+                const auto part = word(begin++);
+                if (part.contains('*') || part.contains('?'))
+                    return true;
+            }
+            return false;
+        };
+        for (qsizetype i = 0; i < tokens.size(); ++i) {
+            const auto first = word(i);
+            if (first.isEmpty())
+                continue;
+            const auto pair = first + ' ' + word(i + 1);
+            const auto two = operators.contains(pair);
+            const auto op = operators.value(two ? pair : first);
+            if (op.isEmpty() || mask_in_phrase(i))
+                continue;
+            auto next = i + (two ? 2 : 1);
+            const auto amount = word(next++);
+            const auto literal = digits.match(amount);
+            auto number = literal.captured(1);
+            if (!literal.hasMatch()) {
+                const auto quantity = file_quantity(amount);
+                if (!quantity)
+                    continue;
+                number = QString::number(*quantity);
+            }
+            const auto suffix = literal.captured(2);
+            const auto unit = unit_name(suffix.isEmpty() ? word(next++) : suffix);
+            if (unit.isEmpty())
+                continue;
+            file_condition filter;
+            filter.field = file_field::size;
+            filter.value = op + number + unit;
+            if (!size_range(filter, filter.value.toLower()))
+                continue;
+            auto start = i;
+            if (word(start - 1) == "размером")
+                --start;
+            if (word(start - 1) == "не") {
+                --start;
+                filter.negated = true;
+            }
+            inferred(start, after_connector(next), std::move(filter));
+            i = start;
+        }
+    }
+
+    qsizetype after_connector(qsizetype end) const {
+        if (end + 1 >= tokens.size() || tokens.at(end + 1).type != token_type::word)
+            return end;
+        const auto connector = word(end);
+        return connector == "где" || connector == "where" ? end + 1 : end;
+    }
+
     void dates() {
-        // Keep natural dates in the corresponding branch. Parse offsets refer to simplified text,
-        // so map them back to the original tokens before offering an edit in the search bar.
+        // Keep natural dates in their own branch. Map simplified date spans to original tokens
+        // so a graphical edit never changes a quoted phrase or a neighboring filter.
         for (qsizetype i = 0; i < tokens.size();) {
             if (tokens.at(i).type != token_type::word) {
                 ++i;
@@ -387,8 +543,10 @@ class ExpressionParser {
             const auto begin = i;
             auto end = begin;
             QStringList words;
-            while (end < tokens.size() && tokens.at(end).type == token_type::word)
-                words.append(tokens.at(end++).span.text(tree->text).simplified());
+            while (end < tokens.size() && tokens.at(end).type == token_type::word) {
+                const auto value = word(end++);
+                words.append(value.isEmpty() ? QStringLiteral("_") : value);
+            }
             const auto period = parse_file_period(words.join(' '), now);
             if (!period.active()) {
                 i = end;
@@ -397,21 +555,72 @@ class ExpressionParser {
             qsizetype offset = 0;
             while (i < end && offset < period.start)
                 offset += words.at(i++ - begin).size() + 1;
-            const auto start = i;
+            auto start = i;
             while (i < end && offset < period.start + period.length)
                 offset += words.at(i++ - begin).size() + 1;
             if (start == i)
                 continue;
-            const auto first = tokens.at(start).span.start;
-            const auto last = tokens.at(i - 1).span.end();
-            token item{token_type::filter, {first, last - first}};
-            item.condition.field = file_field::period;
-            item.condition.span = item.span;
-            item.condition.period = period;
-            item.condition.inferred = true;
-            tokens[start] = std::move(item);
-            tokens.remove(start + 1, i - start - 1);
+            file_condition condition;
+            condition.field = period.field == file_period::source::created ? file_field::created : file_field::period;
+            condition.period = period;
+            if (word(start - 1) == "не") {
+                --start;
+                condition.negated = true;
+            }
+            inferred(start, after_connector(i), std::move(condition));
             i = start + 1;
+        }
+    }
+
+    void types() {
+        static const QSet<QString> requests{"найди",    "найти", "найдите", "покажи", "показать",
+                                            "покажите", "отыщи", "find",    "show",   "list"};
+        for (qsizetype i = 0; i < tokens.size(); ++i) {
+            const auto field = file_type_word(word(i), type_context::request);
+            if (!field)
+                continue;
+            auto start = i;
+            const bool negative = word(start - 1) == "не" || word(start - 1) == "кроме";
+            if (negative)
+                --start;
+            if (word(start - 1) == "мои" || word(start - 1) == "my")
+                --start;
+            if (word(start - 1) == "все" || word(start - 1) == "all")
+                --start;
+            if ((word(start - 1) == "мне" || word(start - 1) == "me") && requests.contains(word(start - 2)))
+                --start;
+            if (requests.contains(word(start - 1)))
+                --start;
+            auto next = after_connector(i + 1);
+            if (word(i + 1) == "of" && i + 2 < tokens.size() && tokens.at(i + 2).type == token_type::word)
+                next = i + 2;
+            const bool requested = start < i - (negative ? 1 : 0) || next > i + 1;
+            bool constraint = false, mask = false, before = false, after = false;
+            const auto inspect = [&](qsizetype index, bool &has_words) {
+                const auto &item = tokens.at(index);
+                if (item.type == token_type::filter) {
+                    const auto kind = item.condition.field;
+                    constraint |= kind == file_field::size || kind == file_field::period || kind == file_field::created;
+                } else if (item.type == token_type::word) {
+                    has_words = true;
+                    const auto value = word(index);
+                    mask |= value.contains('*') || value.contains('?');
+                } else
+                    return false;
+                return true;
+            };
+            for (auto k = start; k > 0 && inspect(k - 1, before); --k) {
+            }
+            for (auto k = next; k < tokens.size() && inspect(k, after); ++k) {
+            }
+            // Single words, ordinary names and multi-word filename masks remain literal.
+            if (mask || (before && after) || (!constraint && !requested && !negative))
+                continue;
+            file_condition filter;
+            filter.field = *field;
+            filter.negated = negative;
+            inferred(start, next, std::move(filter));
+            i = start;
         }
     }
 
@@ -559,7 +768,9 @@ public:
             result.branches.append(file_clause{});
             return result;
         }
+        sizes();
         dates();
+        types();
         tree->root = disjunction(0);
         if (!result.valid())
             return result;
@@ -576,7 +787,7 @@ public:
 file_expression parse_file_expression(const QString &text, const QDateTime &now, bool expressions) {
     if (expressions && !is_path(text))
         return ExpressionParser(text, now).parse();
-    const auto period = parse_file_period(text, now);
+    const auto period = parse_file_period(text, now, expressions);
     file_expression result;
     file_clause clause;
     clause.text = period.terms;
@@ -729,6 +940,15 @@ bool file_expression::conflicting() const {
     });
 }
 
+bool file_expression::describes(file_field type) const {
+    return std::ranges::any_of(branches, [type](const auto &branch) {
+        return !branch.text.trimmed().isEmpty() && !file_pattern(branch.text) &&
+               std::ranges::any_of(branch.conditions, [type](const auto &condition) {
+                   return condition.field == type && !condition.negated;
+               });
+    });
+}
+
 bool file_expression::uses(file_field field) const {
     return std::ranges::any_of(branches, [&](const auto &branch) { return branch.uses(field); });
 }
@@ -736,9 +956,41 @@ bool file_expression::uses(file_field field) const {
 QString file_expression::without_filter(qsizetype position) const {
     if (!tree || !valid())
         return {};
-    return tree->rewrite(tree->root, [&](const token &item) {
-        return position < 0 || position == item.span.start ? QString{} : item.span.text(tree->text);
-    });
+    const auto rewrite = [&](bool spell_types) {
+        return tree->rewrite(tree->root, [&](const token &item) {
+            if (position < 0 || position == item.span.start)
+                return QString{};
+            const auto &condition = item.condition;
+            if (spell_types && condition.inferred && is_file_type(condition.field)) {
+                using enum file_field;
+                const auto keyword = condition.field == video      ? "video:"
+                                     : condition.field == picture  ? "picture:"
+                                     : condition.field == document ? "document:"
+                                     : condition.field == audio    ? "audio:"
+                                                                   : "archive:";
+                return (condition.negated ? QStringLiteral("NOT ") : QString{}) + QLatin1String(keyword);
+            }
+            return item.span.text(tree->text);
+        });
+    };
+    const auto result = rewrite(false);
+    if (position < 0)
+        return result;
+    // Without its size or time qualifier, "videos" is also a perfectly valid filename.
+    // Keep an existing type constraint when the shortened query would lose that context.
+    const auto parsed = parse_file_expression(result);
+    for (const auto &filter : filters) {
+        if (filter.inferred && filter.span.start != position && is_file_type(filter.field)) {
+            const auto same = [&](const auto &other) {
+                return other.negated == filter.negated && other.field == filter.field;
+            };
+            const auto expected = std::ranges::count_if(
+                filters, [&](const auto &other) { return other.span.start != position && same(other); });
+            if (std::ranges::count_if(parsed.filters, same) != expected)
+                return rewrite(true);
+        }
+    }
+    return result;
 }
 
 QString rewrite_file_tag(const QString &text, const QString &old_name, const QString &new_name) {
