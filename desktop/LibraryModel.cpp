@@ -59,15 +59,38 @@ QImage read_icon_image(const QString &path, bool document, QSize *image_size = n
     // Keep Qt's format support, including ICO and SVG. Some plugins scale only after decoding.
     QImageReader reader(&file);
     reader.setAutoTransform(true);
+    int best = 0;
+    if (reader.format() == "ico") {
+        // Frame zero is often a 16 px toolbar icon. Compare directory entries before decoding a single frame.
+        const int count = qMin(reader.imageCount(), 256);
+        int best_side = 0;
+        for (int frame = 0; frame < count && reader.jumpToImage(frame); ++frame) {
+            const auto candidate = reader.size();
+            const int side = qMin(candidate.width(), candidate.height());
+            if (side > best_side || (side == best_side && reader.imageFormat() == QImage::Format_ARGB32)) {
+                best = frame;
+                best_side = side;
+            }
+        }
+        if (best_side > 0 && !reader.jumpToImage(best))
+            return {};
+    }
     const int side = document ? thumbnail_side : application_icon_side;
     const QSize target(side, side);
-    const auto size = reader.size();
+    auto size = reader.size();
     if (size.isEmpty() || qint64(size.width()) * size.height() > (document ? 40000000 : 16 * 1024 * 1024))
         return {};
     if (size.width() > target.width() || size.height() > target.height())
         reader.setScaledSize(size.scaled(target, Qt::KeepAspectRatio).expandedTo({1, 1}));
     const auto transpose = image_size && reader.transformation().testFlag(QImageIOHandler::TransformationRotate90);
     auto image = reader.read();
+    // A corrupt high-resolution frame must not hide an otherwise usable ICO.
+    if (image.isNull() && best != 0 && reader.jumpToImage(0)) {
+        reader.setScaledSize({});
+        size = reader.size();
+        if (!size.isEmpty() && size.width() <= 256 && size.height() <= 256)
+            image = reader.read();
+    }
     if (image_size && !image.isNull())
         *image_size = transpose ? size.transposed() : size;
     if (image.width() > target.width() || image.height() > target.height())

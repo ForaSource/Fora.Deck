@@ -33,6 +33,7 @@ struct desktop_environment {
     decltype(&Heartbeat::sample_processes) process_sampler = &Heartbeat::sample_processes;
     QStringList steam_roots{};
     decltype(&desktop_platform::default_file_application) file_handler = &desktop_platform::default_file_application;
+    std::function<QImage(QWidget *, const QRect &)> search_backdrop;
 };
 
 class DesktopService : public QObject {
@@ -188,6 +189,7 @@ private:
 
 public:
     const decltype(&desktop_platform::default_file_application) file_handler;
+    const decltype(desktop_environment::search_backdrop) search_backdrop;
     LibraryModel model;
     LibraryFilter filter;
     QSettings settings;

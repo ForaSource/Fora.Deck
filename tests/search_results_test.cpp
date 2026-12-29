@@ -716,7 +716,75 @@ private slots:
         QVERIFY(save->isEnabled());
     }
 
-    void quick_search_shows_scope_and_shortcuts_only_on_request() {
+    void quick_search_samples_the_backdrop_once_before_showing() {
+        int samples = 0;
+        bool sampled_while_visible = false;
+        QWidget *sampled_window = nullptr;
+        QRect sampled_area;
+        auto environment = fixture_environment();
+        environment.search_backdrop = [&](QWidget *window, const QRect &area) {
+            ++samples;
+            sampled_window = window;
+            sampled_area = area;
+            sampled_while_visible |= window && window->isVisible();
+            QImage grid(16, 8, QImage::Format_ARGB32_Premultiplied);
+            grid.fill(samples == 1 ? Qt::red : Qt::blue);
+            return grid;
+        };
+        SearchFixture fixture(100, std::move(environment));
+        auto &service = *fixture.service;
+        QTRY_VERIFY(service.is_ready());
+        service.settings.setValue("appearance/search_glass", true);
+        emit service.appearance_changed();
+        QCOMPARE(samples, 0);
+        auto *overlay = fixture.show_overlay();
+        QVERIFY(overlay && sampled_window == overlay && !sampled_area.isEmpty());
+        QVERIFY(overlay->rect().contains(sampled_area));
+        QCOMPARE(samples, 1);
+        QVERIFY(!sampled_while_visible);
+
+        // Render just the panel so the caret, icons and text cannot affect the sampled color.
+        const auto panel = [overlay] {
+            QImage image(overlay->size(), QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            overlay->render(&image, {}, {}, QWidget::RenderFlags{});
+            return image;
+        };
+        const auto first = panel();
+        QCOMPARE(first.pixelColor(0, 0).alpha(), 0);
+        QVERIFY(first.pixelColor(9, 9).alpha() < 128);
+        auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
+        QVERIFY(query);
+        query->setText("1 + 1");
+        overlay->resize(overlay->width() - 24, overlay->height());
+        QCoreApplication::processEvents();
+        query->clear();
+        overlay->show_search();
+        QCOMPARE(samples, 1);
+        QTest::keyClick(query, Qt::Key_Escape);
+        QTRY_VERIFY(!overlay->isVisible());
+        QCOMPARE(samples, 1);
+        const auto hidden = panel();
+        QCOMPARE(hidden.pixelColor(hidden.rect().center()), QApplication::palette().color(QPalette::Base));
+
+        QCOMPARE(fixture.show_overlay(), overlay);
+        QCOMPARE(samples, 2);
+        QVERIFY(!sampled_while_visible);
+        const auto second = panel();
+        const auto warm = first.pixelColor(first.rect().center());
+        const auto cool = second.pixelColor(second.rect().center());
+        QVERIFY(warm.red() > cool.red() && warm.blue() < cool.blue());
+        overlay->hide();
+        service.settings.setValue("appearance/search_glass", false);
+        emit service.appearance_changed();
+        QCOMPARE(fixture.show_overlay(), overlay);
+        const auto opaque = panel();
+        QCOMPARE(samples, 2);
+        QCOMPARE(opaque.pixelColor(opaque.rect().center()), QApplication::palette().color(QPalette::Base));
+        QCOMPARE(opaque.pixelColor(0, 0).alpha(), 0);
+    }
+
+    void quick_search_keeps_scope_in_the_options_menu() {
         SearchFixture fixture;
         auto &service = *fixture.service;
         QTRY_VERIFY(service.is_ready());
@@ -742,11 +810,6 @@ private slots:
         QTRY_COMPARE(quick->currentIndex().data().toString(), program.name);
         QVERIFY(quick->currentIndex().data(LibraryModel::running_role).toBool());
         QCOMPARE(quick->currentIndex().data(Qt::AccessibleDescriptionRole), service.model.index(0, 2).data());
-        QVERIFY(!quick->property("show_shortcuts").toBool());
-        QTest::keyPress(query, Qt::Key_Alt);
-        QVERIFY(quick->property("show_shortcuts").toBool());
-        QTest::keyRelease(query, Qt::Key_Alt);
-        QVERIFY(!quick->property("show_shortcuts").toBool());
         QTest::keyClick(query, Qt::Key_Tab);
         auto *actions = quick->findChild<QMenu *>("quick_actions");
         QVERIFY(actions && actions->isVisible());

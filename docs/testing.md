@@ -310,11 +310,14 @@ Use a disposable profile and a small folder of documents, images, unsupported ex
 4. Save a result to **My files → Saved**, restart, and check persistence. Removing it from Saved must keep the disk file.
    Open files to check usage ordering, then clear usage history. Restore a full profile backup and confirm saved paths and history return.
 5. Check keyboard result actions, calculator copying, and direct folder browsing separately from indexed search.
-   Hold and release **Alt** in quick search. Verify number hints appear only while held, including after
-   focus changes. Check **Tab**, right-click, **F3** and returning from a file preview. Try 3 and 10
+   Check that **Alt+1** through **Alt+0** stay visible beside the first ten results without pressing
+   a key. Check **Tab**, right-click, **F3** and returning from a file preview. Try 3 and 10
    visible rows on a narrow screen at increased text scale. Inspect both themes against light, dark and
    busy backgrounds. Check [blur and the opaque fallback](design.md#material-and-responsive-design-goals)
    for readable titles, secondary text and selection during resizing and with animations disabled.
+   On Windows, compare the colors after reopening over a different background. Confirm that there is
+   no rectangular fill beyond the rounded corners, and turn off the effect in Appearance. Check
+   application icon edges at 100%, 150% and 200% display scaling with a multi-size ICO.
    Exit while scanning and restart; verify shutdown and subsequent indexing without using the normal profile as a fixture.
 
 ## Folder comparisons and recovery

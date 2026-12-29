@@ -450,8 +450,10 @@ public:
         } else if (entry.is_file()) {
             icon = model->file_icon(entry, &image_size);
         }
-        if (entry.type != search_entry::kind::message)
+        if (entry.type != search_entry::kind::message) {
+            painter->setRenderHint(QPainter::SmoothPixmapTransform);
             icon.paint(painter, icon_rect);
+        }
         auto title_font = option.font;
         if (compact && entry.type != search_entry::kind::message) {
             title_font.setPixelSize(appearance::scaled(service.settings, 17));
@@ -464,8 +466,7 @@ public:
                                                                                   : QPalette::Text);
         painter->setPen(title_color);
         auto text_rect = area.adjusted(icon_size + 2 * gap, 0, -gap, 0);
-        if (compact && parent()->property("show_shortcuts").toBool() && index.row() < 10 &&
-            entry.type != search_entry::kind::message) {
+        if (compact && index.row() < 10 && entry.type != search_entry::kind::message) {
             const auto shortcut = QKeySequence(Qt::ALT | (index.row() == 9 ? Qt::Key_0 : Qt::Key_1 + index.row()))
                                       .toString(QKeySequence::NativeText);
             auto shortcut_font = option.font;

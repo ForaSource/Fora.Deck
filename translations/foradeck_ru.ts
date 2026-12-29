@@ -7226,6 +7226,18 @@ Qt: %4
         <translation>Использовать системный фон окна Windows 11</translation>
     </message>
     <message>
+        <source>Use a glass background in quick search</source>
+        <translation>Стеклянный фон быстрого поиска</translation>
+    </message>
+    <message>
+        <source>Samples a small grid of colors behind quick search when it opens. The grid stays in memory until you close it.</source>
+        <translation>При открытии поиска берётся небольшая сетка цветов под окном. Она хранится только в памяти до закрытия поиска.</translation>
+    </message>
+    <message>
+        <source>Requires desktop blur support.</source>
+        <translation>Требуется поддержка размытия в рабочем окружении.</translation>
+    </message>
+    <message>
         <source>If Wayland blocks global shortcuts, bind foradeck and foradeck --overlay in your system settings.</source>
         <translation>Если Wayland блокирует сочетания, назначьте их в настройках системы для команд foradeck и foradeck --overlay.</translation>
     </message>

@@ -1,6 +1,7 @@
 #ifndef FORADECK_SEARCH_OVERLAY_H
 #define FORADECK_SEARCH_OVERLAY_H
 
+#include <QImage>
 #include <QWidget>
 
 #include "ContentIndex.h"
@@ -31,9 +32,12 @@ class SearchOverlay : public QWidget {
     QTimer *activation_check;
     bool dismiss_on_deactivate = false;
     bool translucent_surface = true;
+    QImage backdrop;
     bool blurred = false;
+#ifdef Q_OS_LINUX
     QRect blur_area;
     int blur_radius = 0;
+#endif
     bool activation_notice = false;
     qreal progress = 1;
     qreal surface_height = 0;
@@ -46,7 +50,6 @@ class SearchOverlay : public QWidget {
     void update_surface();
     void update_height();
     void setup_options(QWidget *sources);
-    void show_shortcuts(bool enabled);
     void refresh_appearance();
     void position_on_screen();
     void focus_search();

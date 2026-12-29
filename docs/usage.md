@@ -131,7 +131,13 @@ Use **↑/↓** or scroll to reach more matches. Press **Enter** to open the sel
 In **Settings → Appearance**, set **Visible results in quick search** to 3–10 rows.
 The default is five, subject to available screen space.
 
-Hold **Alt** in the search field to see number shortcuts. **Alt+1** through **Alt+9** activate
+**Settings → Appearance → Use a glass background in quick search** is on by default.
+On Windows, opening the launcher samples a small grid of colors from the area behind it.
+The colors stay in memory until you close the launcher. They are never saved or sent.
+Turn the setting off to skip sampling and use an opaque panel. See
+[background effects](design.md#material-and-responsive-design-goals) for platform support.
+
+Number shortcuts appear beside the first ten results. **Alt+1** through **Alt+9** activate
 the first nine results and **Alt+0** activates the tenth. Hover over a file to see its full path.
 Right-click an application or file, or press **Tab** or **Shift+F10** in the search field to see
 actions for the selection. Use **↑/↓** and **Enter** inside the menu, and **Esc** to return.

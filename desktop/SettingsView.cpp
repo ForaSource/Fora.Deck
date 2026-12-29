@@ -275,6 +275,15 @@ QWidget *appearance_page(const ui_context &context, QWidget *) {
 #endif
     checkbox(widget, settings, "appearance/animations",
              QCoreApplication::translate("Fora.Deck", "Enable interface animations"), true);
+    auto *glass = checkbox(widget, settings, "appearance/search_glass",
+                           QCoreApplication::translate("Fora.Deck", "Use a glass background in quick search"), true);
+#ifdef Q_OS_WIN
+    glass->setToolTip(QCoreApplication::translate("Fora.Deck",
+                                                  "Samples a small grid of colors behind quick search when it opens. "
+                                                  "The grid stays in memory until you close it."));
+#else
+    glass->setToolTip(QCoreApplication::translate("Fora.Deck", "Requires desktop blur support."));
+#endif
     auto *slider = new SettingsSlider(3, 10);
     slider->setObjectName("overlay_rows");
     slider->setProperty("setting_key", "search/overlay_rows");

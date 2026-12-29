@@ -76,7 +76,7 @@ The [compact launcher](usage.md#quick-search-and-keyboard-shortcuts) opens with 
 search field, a three-dot menu and the results. With no query, favorites appear first.
 Rows use a second line for relevant details such as an application's running state, a file's
 size and parent folder, image dimensions when available or a workspace's contents.
-Hovering reveals the full path. Holding **Alt** shows number shortcuts on the first ten rows.
+Hovering reveals the full path. The first ten results show their **Alt** shortcuts on the right.
 **Tab** opens actions for the selected application or file. The panel height follows the
 configured row count and available space. More matches remain reachable by scrolling.
 
@@ -180,11 +180,17 @@ and icons remain sharp while the surrounding surface changes.
 
 ## Material and responsive design goals
 
-Quick search requests a blurred backdrop on Windows 11 build 22621 and later through
-Desktop Window Manager and on X11 when KWin advertises its blur effect. The panel uses
-a theme tint and a narrow highlight along the rounded edge. Text and icons stay sharp.
-The compositor controls the final appearance. When blur is unavailable, including on
-Wayland, the panel uses an opaque theme background.
+Quick search clips its tinted surface and edge highlights to its rounded outline. Only
+the shadow extends into the transparent margins. Text and icons stay sharp. The setting
+in [Appearance](usage.md#quick-search-and-keyboard-shortcuts) controls the effect.
+
+On Windows the launcher samples the area behind the panel once, just before opening.
+Windows scales the colors directly into a grid of at most 40 × 40 cells. The launcher
+averages these colors again and interpolates them inside the panel. Repainting, typing
+and resizing reuse the same colors. The grid stays in memory until the launcher closes.
+Remote sessions, high contrast, reduced transparency or a failed read use the opaque
+theme background. On X11 the launcher requests native blur if KWin advertises it.
+Wayland and desktops without a supported effect use the opaque background.
 
 Use a compact spacing rhythm, generally based on four and eight logical pixels.
 Additional window width should primarily benefit content rather than inflate

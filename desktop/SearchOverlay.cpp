@@ -7,7 +7,6 @@
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QHideEvent>
-#include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
 #include <QPainter>
@@ -61,7 +60,6 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
     input->setObjectName("overlay_search_input");
     input->setMaxLength(static_cast<int>(catalog_limits::text_length));
     input->setPlaceholderText(QCoreApplication::translate("Fora.Deck", "Search"));
-    input->installEventFilter(this);
     input->setAccessibleName(
         QCoreApplication::translate("Fora.Deck", "Search applications and files, calculate or enter a path"));
     input->setToolTip(
@@ -224,21 +222,13 @@ void SearchOverlay::setup_options(QWidget *sources) {
     connect(service.attachments, &AttachmentSet::changed, this, refresh);
     connect(&service, &DesktopService::profile_state_changed, this, refresh);
     connect(results, &SearchResults::height_changed, this, refresh);
-    connect(menu, &QMenu::aboutToShow, this, [this, refresh] {
-        show_shortcuts(false);
-        refresh();
-    });
+    connect(menu, &QMenu::aboutToShow, this, refresh);
     refresh();
 }
 
-void SearchOverlay::show_shortcuts(bool enabled) {
-    if (results->property("show_shortcuts").toBool() == enabled)
-        return;
-    results->setProperty("show_shortcuts", enabled);
-    results->viewport()->update();
-}
-
 void SearchOverlay::refresh_appearance() {
+    if (!service.settings.value("appearance/search_glass", true).toBool())
+        backdrop = {};
     setWindowIcon(QGuiApplication::windowIcon());
     notice->refresh_appearance();
     input->findChild<QAction *>("overlay_search_icon")->setIcon(appearance::icon("search"));
@@ -329,15 +319,19 @@ qreal SearchOverlay::surface_radius() const {
 }
 
 void SearchOverlay::clear_blur() {
+#ifdef Q_OS_LINUX
     if (blurred)
         desktop_platform::set_search_blur(this, {}, 0, false);
     blurred = false;
     blur_area = {};
+#endif
 }
 
 void SearchOverlay::update_blur() {
+#ifdef Q_OS_LINUX
     // Compositors update the native blur region synchronously. Never resize it on every animation frame.
-    if (!isVisible() || !translucent_surface || progress < 1 ||
+    if (!isVisible() || !translucent_surface || progress < 1 || service.search_backdrop ||
+        !service.settings.value("appearance/search_glass", true).toBool() ||
         height_animation->state() == QAbstractAnimation::Running)
         return;
     const auto area = surface_rect().toRect();
@@ -350,6 +344,7 @@ void SearchOverlay::update_blur() {
     blur_radius = radius;
     blurred = desktop_platform::set_search_blur(this, area, radius, true);
     update();
+#endif
 }
 
 void SearchOverlay::update_surface() {
@@ -379,43 +374,109 @@ void SearchOverlay::paintEvent(QPaintEvent *) {
     const auto surface = surface_rect();
     const auto radius = surface_radius();
     const bool dark = appearance::is_dark(service.settings);
+    // Composite the entire face through one antialiased path. The eight transparent pixels
+    // around it belong exclusively to the shadow, even when the background is bright.
+    QPainterPath panel;
+    panel.addRoundedRect(surface, radius, radius);
+    QPainterPath outside;
+    outside.addRect(rect());
+    outside.addPath(panel);
+    painter.save();
+    painter.setClipPath(outside);
+    painter.setPen(Qt::NoPen);
     for (int spread = 7; spread > 0; --spread) {
-        painter.setPen(Qt::NoPen);
         painter.setBrush(QColor(0, 0, 0, (dark ? 5 : 3) * spread / 2));
         painter.drawRoundedRect(surface.adjusted(-spread, -spread / 2.0, spread, spread), radius + spread,
                                 radius + spread);
     }
-    // The transparent widget stylesheet also clears its Base palette role.
-    // Paint from the application palette so only the rounded margins stay transparent.
+    painter.restore();
+
     auto colors = QApplication::palette();
     if (const auto *presentation = service.findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
         colors = presentation->popup_palette(colors);
-    auto surface_color = colors.color(QPalette::Base);
-    surface_color.setAlpha(blurred ? (dark ? 176 : 204) : 255);
-    painter.setBrush(surface_color);
     const auto border_color = colors.color(QPalette::Mid);
-    painter.setPen(QPen(border_color, 1));
-    painter.drawRoundedRect(surface, radius, radius);
-    if (blurred) {
-        // Keep the glints at the rim, clear of text and icons.
+    auto base = colors.color(QPalette::Base);
+    const bool glass = blurred || !backdrop.isNull();
+    painter.save();
+    painter.setClipPath(panel);
+    if (!backdrop.isNull()) {
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.drawImage(surface, backdrop);
+        // Bend the background toward the rim without distorting any foreground content.
+        // Each successively thinner band pulls more color from inside the same blurred grid.
+        const QRectF sample(backdrop.rect());
+        for (const qreal band : {6.0, 4.0, 2.0}) {
+            const auto displacement = (8 - band) * 0.018;
+            const auto dx = sample.width() * displacement;
+            const auto dy = sample.height() * displacement;
+            QPainterPath edge = panel;
+            edge.addRoundedRect(surface.adjusted(band, band, -band, -band), radius - band, radius - band);
+            painter.save();
+            painter.setClipPath(edge, Qt::IntersectClip);
+            painter.drawImage(surface, backdrop, sample.adjusted(dx, dy, -dx, -dy));
+            painter.restore();
+        }
+    }
+    if (glass) {
+        // The tint keeps secondary labels legible against light and dark surroundings.
+        const bool deep = base.lightness() < 128;
+        base.setAlpha(deep ? (blurred ? 195 : 150) : 185);
+        painter.fillRect(surface, base);
+
+        // Reflect the theme accent in one bevel and cool ambient light in the opposite one.
+        auto accent = colors.color(QPalette::Link);
+        const auto palette = PluginPresentation::widget_palette(*contents);
+        const QColor custom(palette.value("accent").toString());
+        if (custom.isValid())
+            accent = custom;
+        const auto glow = [&](QPointF center, QColor light, qreal span, int intensity) {
+            QRadialGradient halo(center, span);
+            light.setAlpha(intensity);
+            halo.setColorAt(0, light);
+            light.setAlpha(0);
+            halo.setColorAt(1, light);
+            painter.fillRect(surface, halo);
+        };
+        const auto span = surface.width();
+        glow(surface.topLeft(), accent, span * 0.48, deep ? 46 : 32);
+        glow(surface.bottomLeft(), accent, span * 0.27, deep ? 49 : 29);
+        glow(surface.bottomRight(), QColor(92, 161, 240), span * 0.47, deep ? 45 : 28);
+
+        QLinearGradient sheen(surface.topLeft(), surface.bottomRight());
+        sheen.setColorAt(0, QColor(255, 255, 255, 42));
+        sheen.setColorAt(0.35, QColor(255, 255, 255, 0));
+        sheen.setColorAt(0.76, QColor(0, 0, 0, 12));
+        sheen.setColorAt(1, QColor(205, 232, 255, 25));
+        painter.fillRect(surface, sheen);
         QLinearGradient rim(surface.topLeft(), surface.bottomRight());
-        auto reflection = colors.color(QPalette::Link);
-        reflection.setAlpha(132);
-        const QColor glint(255, 255, 255, dark ? 192 : 238);
-        rim.setColorAt(0, glint);
-        rim.setColorAt(0.09, reflection);
-        rim.setColorAt(0.30, QColor(255, 255, 255, 25));
-        rim.setColorAt(0.71, QColor(255, 255, 255, 48));
-        rim.setColorAt(1, glint);
+        accent.setAlpha(160);
+        rim.setColorAt(0, QColor(255, 255, 255, 245));
+        rim.setColorAt(0.12, accent);
+        rim.setColorAt(0.29, QColor(255, 255, 255, 55));
+        rim.setColorAt(0.62, QColor(224, 237, 255, 146));
+        rim.setColorAt(0.82, QColor(255, 255, 255, 26));
+        rim.setColorAt(1, QColor(187, 223, 255, 240));
         painter.setBrush(Qt::NoBrush);
-        painter.setPen(QPen(QBrush(rim), 1.3));
-        painter.drawRoundedRect(surface.adjusted(0.75, 0.75, -0.75, -0.75), radius - 0.75, radius - 0.75);
+        painter.setPen(QPen(QBrush(rim), 2.8));
+        painter.drawPath(panel);
+        painter.setPen(QPen(QColor(255, 255, 255, deep ? 23 : 55), 2));
+        painter.drawRoundedRect(surface.adjusted(2, 2, -2, -2), radius - 2, radius - 2);
+    } else {
+        base.setAlpha(255);
+        painter.fillRect(surface, base);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(border_color, 2));
+        painter.drawPath(panel);
     }
     if (results->isVisible() && progress == 1) {
-        painter.setPen(border_color);
+        auto separator = glass ? colors.color(QPalette::Text) : border_color;
+        if (glass)
+            separator.setAlpha(34);
+        painter.setPen(separator);
         const auto separator_y = input->mapTo(this, QPoint(0, header_height + 2)).y();
         painter.drawLine(QPointF(surface.left() + 1, separator_y), QPointF(surface.right() - 1, separator_y));
     }
+    painter.restore();
 }
 
 void SearchOverlay::toggle() {
@@ -467,6 +528,33 @@ void SearchOverlay::show_search() {
     input->clear();
     results->set_search_active(true);
     position_on_screen();
+    if (!isVisible() && service.search_backdrop && service.settings.value("appearance/search_glass", true).toBool()) {
+        // Inscribe the sample in the rounded face, excluding the transparent corners and shadow.
+        const int edge = 8 + qCeil(surface_radius() * 0.30) + 1;
+        const auto area = rect().adjusted(edge, edge, -edge, -edge);
+        const auto grid = service.search_backdrop(this, area);
+        if (!grid.isNull()) {
+            // A second averaging pass removes sharp transitions before smooth interpolation at paint time.
+            backdrop = grid.scaled(qMax(1, grid.width() / 2), qMax(1, grid.height() / 2), Qt::IgnoreAspectRatio,
+                                   Qt::SmoothTransformation);
+            // Limit the luminance behind small secondary text without flattening saturated colors.
+            const bool dark = appearance::is_dark(service.settings);
+            for (int y = 0; y < backdrop.height(); ++y) {
+                for (int x = 0; x < backdrop.width(); ++x) {
+                    auto color = backdrop.pixelColor(x, y);
+                    const auto light = qGray(color.rgb());
+                    if (dark && light > 100)
+                        color = color.darker(light);
+                    else if (!dark && light < 100) {
+                        const int lift = 100 - light;
+                        color.setRgb(qMin(255, color.red() + lift), qMin(255, color.green() + lift),
+                                     qMin(255, color.blue() + lift));
+                    }
+                    backdrop.setPixelColor(x, y, color);
+                }
+            }
+        }
+    }
     progress = desktop_platform::animations_enabled() ? 0 : 1;
     update_surface();
     show();
@@ -500,7 +588,6 @@ bool SearchOverlay::event(QEvent *const event) {
                 },
                 Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
     } else if (event->type() == QEvent::WindowDeactivate && isVisible() && dismiss_on_deactivate) {
-        show_shortcuts(false);
         // QWidget::isAncestorOf stops at window boundaries, including child dialogs and menus.
         const auto owned = [this](const QWidget *widget) {
             for (; widget; widget = widget->parentWidget())
@@ -522,22 +609,13 @@ bool SearchOverlay::event(QEvent *const event) {
 }
 
 bool SearchOverlay::eventFilter(QObject *const object, QEvent *const event) {
-    if (object == input) {
-        if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
-            const auto *key = static_cast<QKeyEvent *>(event);
-            if (key->key() == Qt::Key_Alt && !key->isAutoRepeat())
-                show_shortcuts(event->type() == QEvent::KeyPress);
-        } else if (event->type() == QEvent::FocusOut) {
-            show_shortcuts(false);
-        }
-    }
     if (object == contents && event->type() == QEvent::LayoutRequest)
         update_height();
     return QWidget::eventFilter(object, event);
 }
 
 void SearchOverlay::hideEvent(QHideEvent *const event) {
-    show_shortcuts(false);
+    backdrop = {};
     clear_blur();
     results->set_search_active(false);
     reveal->stop();

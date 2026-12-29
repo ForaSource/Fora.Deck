@@ -440,16 +440,25 @@ desktop_platform::file_association desktop_platform::default_file_application(co
 }
 
 QImage desktop_platform::application_icon(const QString &path) {
-    HICON large = nullptr;
-    const auto cleanup_large = qScopeGuard([&large] {
-        if (large)
-            DestroyIcon(large);
-    });
+    const auto resource_icon = [](LPCWSTR file) {
+        HICON icon = nullptr;
+        const auto cleanup = qScopeGuard([&icon] {
+            if (icon)
+                DestroyIcon(icon);
+        });
+        // ExtractIconEx chooses the system large-icon size, often just 32 px. Request the full resource
+        // and downsample on this worker to keep the catalog and process icon caches bounded.
+        SHDefExtractIconW(file, 0, 0, &icon, nullptr, 256);
+        if (!icon)
+            ExtractIconExW(file, 0, &icon, nullptr, 1);
+        auto image = icon ? QImage::fromHICON(icon) : QImage{};
+        if (image.width() > 128 || image.height() > 128)
+            image = image.scaled(128, 128, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        return image;
+    };
     const auto native_path = QDir::toNativeSeparators(path).toStdWString();
-    ExtractIconExW(native_path.c_str(), 0, &large, nullptr, 1);
-    if (large) {
-        return QImage::fromHICON(large);
-    }
+    if (auto image = resource_icon(native_path.c_str()); !image.isNull())
+        return image;
     // Shell providers and file associations are resolved on LibraryModel's icon worker.
     const auto initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const auto cleanup_com = qScopeGuard([initialized] {
@@ -483,10 +492,8 @@ QImage desktop_platform::application_icon(const QString &path) {
         std::vector<wchar_t> executable(length);
         if (SUCCEEDED(AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, association.c_str(), L"open",
                                         executable.data(), &length))) {
-            ExtractIconExW(executable.data(), 0, &large, nullptr, 1);
-            if (large) {
-                return QImage::fromHICON(large);
-            }
+            if (auto image = resource_icon(executable.data()); !image.isNull())
+                return image;
         }
     }
     // Packaged applications may not expose an executable; their Shell file icon still follows the association.
@@ -527,49 +534,56 @@ bool desktop_platform::translucent_windows_supported() {
     return true;
 }
 
-bool desktop_platform::set_search_blur(QWidget *window, const QRect &area, int radius, bool enabled) {
-    if (!window || !window->internalWinId() || QGuiApplication::platformName() != "windows")
-        return false;
-    const auto handle = reinterpret_cast<HWND>(window->internalWinId());
-    // DWMWA_SYSTEMBACKDROP_TYPE is only available on Windows 11 build 22621 and later.
-    constexpr DWORD backdrop_attribute = 38;
-    constexpr int acrylic = 3; // DWMSBT_TRANSIENTWINDOW
-    constexpr int none = 1;    // DWMSBT_NONE
-    const auto panel = area.intersected(window->rect());
+QImage desktop_platform::search_backdrop(QWidget *window, const QRect &area) {
+    // The DWM material covers a layered HWND's rectangular margins, including transparent pixels.
+    // Instead, downsample directly into a small color grid before the launcher becomes visible.
+    if (!window || window->isVisible() || !window->internalWinId() || QGuiApplication::platformName() != "windows")
+        return {};
     HIGHCONTRASTW contrast{sizeof(HIGHCONTRASTW), 0, nullptr};
     BOOL reduced_transparency = FALSE;
-    if (enabled && !panel.isEmpty() && !GetSystemMetrics(SM_REMOTESESSION) &&
-        SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
-        !(contrast.dwFlags & HCF_HIGHCONTRASTON) &&
-        SystemParametersInfoW(SPI_GETDISABLEOVERLAPPEDCONTENT, 0, &reduced_transparency, 0) && !reduced_transparency) {
-        if (FAILED(DwmSetWindowAttribute(handle, backdrop_attribute, &acrylic, sizeof(acrylic))))
-            return false;
-        const BOOL dark = QApplication::palette().color(QPalette::Base).lightness() < 128;
-        DwmSetWindowAttribute(handle, 20, &dark, sizeof(dark));
-        const MARGINS glass{-1, -1, -1, -1};
-        int current = 0;
-        if (SUCCEEDED(DwmExtendFrameIntoClientArea(handle, &glass)) &&
-            SUCCEEDED(DwmGetWindowAttribute(handle, backdrop_attribute, &current, sizeof(current))) &&
-            current == acrylic) {
-            // DWM fills the whole HWND, including the transparent margins of Qt's layered window.
-            const auto scale = window->devicePixelRatioF();
-            const auto bounds = QTransform::fromScale(scale, scale).mapRect(panel);
-            const int diameter = qRound(2.0 * scale * qBound(0, radius, qMin(panel.width(), panel.height()) / 2));
-            const auto region = CreateRoundRectRgn(bounds.left(), bounds.top(), bounds.right() + 1, bounds.bottom() + 1,
-                                                   diameter, diameter);
-            if (region) {
-                if (SetWindowRgn(handle, region, FALSE))
-                    return true; // Windows owns the region after a successful call.
-                DeleteObject(region);
-            }
-        }
-    }
+    if (GetSystemMetrics(SM_REMOTESESSION) ||
+        !SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) ||
+        (contrast.dwFlags & HCF_HIGHCONTRASTON) ||
+        !SystemParametersInfoW(SPI_GETDISABLEOVERLAPPEDCONTENT, 0, &reduced_transparency, 0) || reduced_transparency)
+        return {};
 
-    const MARGINS frame{};
-    DwmSetWindowAttribute(handle, backdrop_attribute, &none, sizeof(none));
-    DwmExtendFrameIntoClientArea(handle, &frame);
-    SetWindowRgn(handle, nullptr, FALSE);
-    return false;
+    const auto panel = area.intersected(window->rect());
+    if (panel.width() < 64 || panel.height() < 32)
+        return {};
+    const auto scale = window->devicePixelRatioF();
+    const auto bounds = QTransform::fromScale(scale, scale).mapRect(panel);
+    POINT origin{bounds.x(), bounds.y()};
+    if (!ClientToScreen(reinterpret_cast<HWND>(window->internalWinId()), &origin))
+        return {};
+    // Never allocate a screen-resolution surface. Each cell represents at least 16 logical pixels.
+    const int columns = qMin(40, panel.width() / 16);
+    const int rows = qMin(40, panel.height() / 16);
+    const auto screen_dc = GetDC(nullptr);
+    if (!screen_dc)
+        return {};
+    const auto release_screen = qScopeGuard([&] { ReleaseDC(nullptr, screen_dc); });
+    const auto target = CreateCompatibleDC(screen_dc);
+    if (!target)
+        return {};
+    const auto release_target = qScopeGuard([&] { DeleteDC(target); });
+    const auto bitmap = CreateCompatibleBitmap(screen_dc, columns, rows);
+    if (!bitmap)
+        return {};
+    const auto release_bitmap = qScopeGuard([&] { DeleteObject(bitmap); });
+    const auto previous = SelectObject(target, bitmap);
+    if (!previous || previous == HGDI_ERROR)
+        return {};
+    auto restore = qScopeGuard([&] { SelectObject(target, previous); });
+    if (!SetStretchBltMode(target, HALFTONE) || !SetBrushOrgEx(target, 0, 0, nullptr) ||
+        !StretchBlt(target, 0, 0, columns, rows, screen_dc, origin.x, origin.y, bounds.width(), bounds.height(),
+                    SRCCOPY))
+        return {};
+    SelectObject(target, previous);
+    restore.dismiss();
+    auto grid = QImage::fromHBITMAP(bitmap);
+    if (grid.isNull())
+        return {};
+    return grid.convertToFormat(QImage::Format_RGB32);
 }
 
 bool desktop_platform::idle_for_indexing() {

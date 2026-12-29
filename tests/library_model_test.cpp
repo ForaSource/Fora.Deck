@@ -38,6 +38,19 @@ class LibraryModelTest : public QObject {
     }
 
 private slots:
+    void application_ico_uses_the_largest_frame() {
+        auto program = application(1, "Studio");
+        // The bundled icon starts at 16 px and includes a 256 px PNG frame.
+        program.icon_path = QFINDTESTDATA("../assets/foradeck.ico");
+        QVERIFY(!program.icon_path.isEmpty());
+        LibraryModel model;
+        model.replace({program});
+        QSignalSpy ready(&model, &LibraryModel::icon_ready);
+        model.application_icon(program);
+        QTRY_COMPARE(ready.size(), 1);
+        QCOMPARE(model.application_icon(program).availableSizes(), QList<QSize>{QSize(256, 256)});
+    }
+
     void large_application_icons_keep_aspect_ratio_data() {
         QTest::addColumn<bool>("desktop_entry");
         QTest::newRow("imported-icon") << false;
