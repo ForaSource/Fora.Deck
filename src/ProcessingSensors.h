@@ -2,11 +2,23 @@
 #define FORADECK_PROCESSING_SENSORS_H
 
 #include <memory>
+#include <QStringList>
 
 #include "Heartbeat.h"
 #include "ProcessingBudget.h"
 
 namespace processing_budget {
+
+struct hardware {
+    QString processor;
+    QString architecture;
+    QStringList instructions;
+    int cores = -1;
+    reading load;
+};
+
+// One on-demand snapshot for a worker thread. Adapter memory does not imply an available compute backend.
+hardware inspect_hardware();
 
 // Called serially by the existing system monitor pool. Only the current aggregate is published.
 class Sampler {

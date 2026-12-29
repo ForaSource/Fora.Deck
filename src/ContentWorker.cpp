@@ -180,6 +180,20 @@ bool ContentWorker::available() {
 #endif
 }
 
+bool ContentWorker::runtime_ready() {
+#ifdef FORADECK_ORT_LIBRARY
+    if (available()) {
+        try {
+            environment();
+            return true;
+        } catch (const std::exception &) {
+            return false;
+        }
+    }
+#endif
+    return false;
+}
+
 bool ContentWorker::supports_image(const QString &format) {
     static const QStringList types = {"jpg", "jpeg", "jpe",  "png",  "webp", "bmp",
                                       "gif", "tif",  "tiff", "heic", "heif", "avif"};

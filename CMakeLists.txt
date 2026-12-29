@@ -154,7 +154,7 @@ add_library(foradeck_core STATIC
         src/IndexStorage.h src/IndexStorage.cpp
         src/FileManager.h src/FileManager.cpp src/FileWatch.h src/FileWatch.cpp
         src/JournalWatch.cpp
-        src/ContentModels.h src/ContentModels.cpp
+        src/ContentModels.h src/ContentModels.cpp src/ModelCatalog.cpp
         src/ContentIndex.h src/ContentIndex.cpp
         src/ContentQueue.cpp src/ContentQueue.h
         src/DocumentReview.h src/DocumentReview.cpp
@@ -275,6 +275,7 @@ add_library(foradeck_desktop STATIC
         desktop/editors.h desktop/editors.cpp
         desktop/LibraryViews.h desktop/LibraryViews.cpp
         desktop/SettingsView.h desktop/SettingsView.cpp
+        desktop/local_models.cpp desktop/local_models.h
         desktop/GithubTokenStore.h desktop/GithubTokenStore.cpp
         desktop/UpdateChecker.h desktop/UpdateChecker.cpp
         desktop/MainWindow.h desktop/MainWindow.cpp

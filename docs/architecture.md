@@ -110,7 +110,13 @@ parts in memory, and an optional FFmpeg process supplies sampled frames and time
 feeds overlapping audio blocks to an external local recognizer. These opt-in sources use the same
 FTS index as documents and can be removed without recomputing image vectors.
 [ContentModels](../src/ContentModels.cpp) checks pinned downloads and [ContentWorker](../src/ContentWorker.cpp)
-loads the CPU runtime on demand. The desktop requests visual results explicitly. Other callers of
+loads the CPU runtime on demand. [ModelCatalog](../src/ModelCatalog.cpp) lists immutable artifacts
+with their revision, size, format and digest. Downloads use HTTPS, verified redirect destinations,
+bounded reads and exact byte ranges. Continuation within a transfer requires a stable strong ETag.
+Completed files in staging are verified again on retry. A single atomic selection record points
+to the validated package. A barrier on the serial content and query queues releases active sessions
+before replacement or removal. External Whisper paths are kept separate from managed packages.
+The desktop requests visual results explicitly. Other callers of
 `FileManager::search` retain name-only behavior by default.
 
 [ProcessingBudget](../src/ProcessingBudget.h) regulates CPU workers, packet sizes and breaks

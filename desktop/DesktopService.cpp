@@ -98,6 +98,15 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
     connect(GithubTokenStore::for_profile(settings, *this), &GithubTokenStore::failed, this, &DesktopService::notify);
     files = new FileManager(QFileInfo(settings.fileName()).absolutePath(), settings.value("files/saved").toStringList(),
                             this, settings.value("files/saved_volumes").toMap());
+    connect(files->models(), &ContentModels::changed, this, [this] {
+        // Only a published selection supersedes the former settings entry.
+        if (settings.contains("content/speech_model") &&
+            settings.value("content/speech_model").toString() != files->models()->external_speech()) {
+            settings.remove("content/speech_model");
+            if (!profile_settings::sync(settings))
+                notify(QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
+        }
+    });
     attachments = new AttachmentSet(*this);
     files->restore_metadata(settings.value("files/metadata").toMap());
     connect(files, &FileManager::metadata_changed, this, [this] {
@@ -835,8 +844,9 @@ void DesktopService::apply_file_settings() {
     features.video = settings.value("content/video", true).toBool();
     features.documents = settings.value("content/documents", true).toBool();
     features.ocr = settings.value("content/ocr", false).toBool();
-    if (settings.value("content/speech", false).toBool())
-        features.speech_model = settings.value("content/speech_model").toString();
+    features.managed_speech = settings.value("content/speech", false).toBool();
+    if (features.managed_speech)
+        features.speech_model = files->models()->speech_model();
     features.quota_bytes = qBound(1, settings.value("content/quota", 4).toInt(), 256) * 1024LL * 1024 * 1024;
     const auto mode = FileManager::mode_from_setting(settings.value("files/mode", "off").toString());
     files->set_recent_filter(settings.value("files/hidden_recent").toStringList(), recent_cutoff());

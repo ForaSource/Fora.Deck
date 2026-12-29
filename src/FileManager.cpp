@@ -824,7 +824,22 @@ FileManager::FileManager(const QString &directory, const QStringList &saved_path
     connect(&session_idle, &QTimer::timeout, this, &FileManager::release_sessions);
     budget->apply(governor.current());
     model_files = new ContentModels(directory, this);
+    model_files->set_release_handler([this](std::function<void()> resume) {
+        ++*query_generation;
+        reset_content(false);
+        // Both queues are serial. A barrier behind each in-flight worker releases ONNX and the
+        // recognizer before the manager unlinks files, without waiting on the window thread.
+        auto pending = std::make_shared<std::atomic_int>(2);
+        const auto drained = [this, pending, resume = std::move(resume)] {
+            if (pending->fetch_sub(1) == 1)
+                QMetaObject::invokeMethod(this, resume, Qt::QueuedConnection);
+        };
+        text_pool.start(drained);
+        content_pool.start(drained);
+    });
     connect(model_files, &ContentModels::changed, this, [this] {
+        if (content.features.managed_speech)
+            content.features.speech_model = model_files->speech_model();
         ++*query_generation;
         reset_content(false);
         emit configuration_changed();
@@ -1490,10 +1505,13 @@ void FileManager::verify_cached_links() {
         }));
 }
 bool FileManager::content_available() const {
-    return content.enabled && is_enabled() && (content.follow_files || !content.roots.isEmpty()) && !clearing;
+    return content.enabled && is_enabled() && (content.follow_files || !content.roots.isEmpty()) && !clearing &&
+           !model_files->releasing();
 }
 
 QString FileManager::content_status() const {
+    if (model_files->releasing())
+        return model_files->status();
     if (clearing)
         return tr("Clearing the content index…");
     if (!analysis_error.isEmpty())
@@ -1781,12 +1799,32 @@ void FileManager::refresh_content() {
     const auto watched = watch && !content.manual
                              ? live_sources(mode, custom_roots, source_states, source_provider).keys()
                              : QStringList{};
-    content_pool.start([this, area = std::move(area), folder = model_files->directory(), revision,
+    std::optional<QString> speech_pack;
+    if (area.features.managed_speech && !area.features.speech_model.isEmpty() &&
+        model_files->external_speech().isEmpty())
+        speech_pack = model_files->selected(model_task::speech);
+    content_pool.start([this, area = std::move(area), folder = model_files->directory(), revision, speech_pack,
                         visual = ContentWorker::available() && model_files->installed(), watched] {
         const processing_budget::Scope workload(budget);
         const auto cancelled = [this, revision] { return content_generation.load() != revision; };
         if (cancelled())
             return;
+        if (speech_pack && !ContentModels::verify_speech(*speech_pack, area.features.speech_model, cancelled)) {
+            QMetaObject::invokeMethod(
+                this,
+                [this, revision] {
+                    if (content_generation.load() != revision)
+                        return;
+                    model_files->report_invalid(model_task::speech);
+                    content.features.speech_model.clear();
+                    ++*query_generation;
+                    reset_content(false);
+                    emit configuration_changed();
+                    emit changed();
+                },
+                Qt::QueuedConnection);
+            return;
+        }
         QElapsedTimer updates;
         updates.start();
         bool fresh_pending = !area.fresh.isEmpty();

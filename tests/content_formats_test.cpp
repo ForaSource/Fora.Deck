@@ -1,11 +1,15 @@
+#include <cstring>
 #include <initializer_list>
 #include <memory>
 #include <miniz.h>
+#include <QDataStream>
 #include <QDir>
 #include <QFile>
 #include <QFontDatabase>
+#include <QMap>
 #include <QPainter>
 #include <QTemporaryDir>
+#include <QtEndian>
 #include <QtTest>
 #include <stdexcept>
 #include <utility>
@@ -22,11 +26,34 @@
 #include "SqliteHelpers.h"
 
 namespace {
+// Store only GGML metadata. A validator that tries to read any tensor payload will fail.
+class ModelBytes : public QIODevice {
+public:
+    QMap<qint64, QByteArray> records;
+    qint64 length = 0;
+    qint64 size() const override { return length; }
+
+private:
+    qint64 readData(char *out, qint64 requested) override {
+        auto it = records.upperBound(pos());
+        if (it == records.begin())
+            return -1;
+        --it;
+        const auto offset = pos() - it.key();
+        if (offset >= it.value().size())
+            return -1;
+        const auto count = qMin<qint64>(requested, it.value().size() - offset);
+        std::memcpy(out, it.value().constData() + offset, count);
+        return count;
+    }
+    qint64 writeData(const char *, qint64) override { return -1; }
+};
+
 bool write_file(const QString &path, const QByteArray &data) {
     QFile file(path);
     return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
 }
-bool archive(const QString &path, std::initializer_list<QPair<const char *, QByteArray>> members) {
+bool write_archive_fixture(const QString &path, std::initializer_list<QPair<const char *, QByteArray>> members) {
     mz_zip_archive zip{};
     void *bytes = nullptr;
     size_t size = 0;
@@ -45,8 +72,8 @@ bool archive(const QString &path, std::initializer_list<QPair<const char *, QByt
     mz_free(bytes);
     return ok;
 }
-bool archive(const QString &path, const char *member, const QByteArray &text) {
-    return archive(path, {{member, text}});
+bool write_archive_fixture(const QString &path, const char *member, const QByteArray &text) {
+    return write_archive_fixture(path, {{member, text}});
 }
 QVector<file_match> find_files(FileManager &manager, const QString &text, int limit = 10,
                                file_search_target target = file_search_target::content) {
@@ -65,6 +92,118 @@ class ContentFormatsTest : public QObject {
     Q_OBJECT
     FileManagerFixture fixture_sources;
 private slots:
+    void whisper_model_format_data() {
+        QTest::addColumn<int>("state");
+        QTest::addColumn<int>("layers");
+        QTest::addColumn<bool>("quantized");
+        QTest::addColumn<qint64>("file_size");
+        QTest::newRow("tiny") << 384 << 4 << false << qint64(77691713);
+        QTest::newRow("tiny-q5_1") << 384 << 4 << true << qint64(32152673);
+        QTest::newRow("base") << 512 << 6 << false << qint64(147951465);
+        QTest::newRow("small") << 768 << 12 << false << qint64(487601967);
+        QTest::newRow("large-v3") << 1280 << 32 << false << qint64(3095033483);
+    }
+
+    void whisper_model_format() {
+        QFETCH(int, state);
+        QFETCH(int, layers);
+        QFETCH(bool, quantized);
+        QFETCH(qint64, file_size);
+        ModelBytes model;
+        QVERIFY(model.open(QIODevice::ReadOnly | QIODevice::Unbuffered));
+        const int vocab = layers == 32 ? 51866 : 51865;
+        const int mels = layers == 32 ? 128 : 80;
+        auto &header = model.records[0];
+        QDataStream out(&header, QIODevice::WriteOnly);
+        out.setByteOrder(QDataStream::LittleEndian);
+        out << 0x67676d6c << vocab << 1500 << state << state / 64 << layers << 448 << state << state / 64 << layers
+            << mels << (quantized ? 2009 : 1) << mels << 201;
+        QVERIFY(out.device()->seek(out.device()->pos() + 4 * mels * 201));
+        out << 50257;
+        const auto first_token = out.device()->pos();
+        // Match the multilingual tokenizer's serialized size with synthetic, distinct token bytes.
+        for (int i = 0; i < 50256; ++i) {
+            const auto token = QByteArray::number(i).rightJustified(i < 5521 ? 7 : 6, '0');
+            out << qint32(token.size());
+            out.writeRawData(token.constData(), token.size());
+        }
+        out << 0;
+        model.length = header.size();
+        const auto first_tensor = model.length;
+        const auto add = [&](const QByteArray &name, int type, std::initializer_list<int> dimensions) {
+            QDataStream record(&model.records[model.length], QIODevice::WriteOnly);
+            record.setByteOrder(QDataStream::LittleEndian);
+            record << qint32(dimensions.size()) << qint32(name.size()) << type;
+            qint64 count = 1;
+            for (int axis : dimensions) {
+                record << axis;
+                count *= axis;
+            }
+            record.writeRawData(name.constData(), name.size());
+            model.length += record.device()->pos() + count * (type == 7 ? 24 : type == 1 ? 64 : 128) / 32;
+        };
+        const int matrix = quantized ? 7 : 1;
+        add("encoder.positional_embedding", 0, {state, 1500});
+        add("encoder.conv1.weight", 1, {3, mels, state});
+        add("encoder.conv2.weight", 1, {3, state, state});
+        add("encoder.conv1.bias", 0, {1, state});
+        add("encoder.conv2.bias", 0, {1, state});
+        add("decoder.token_embedding.weight", matrix, {state, vocab});
+        add("decoder.positional_embedding", 0, {state, 448});
+        for (const auto &side : {QByteArray("encoder"), QByteArray("decoder")}) {
+            const bool decoder = side == "decoder";
+            for (const char *key : {"bias", "weight"})
+                add(side + (decoder ? ".ln." : ".ln_post.") + key, 0, {state});
+            for (int i = 0; i < layers; ++i) {
+                const auto block = side + ".blocks." + QByteArray::number(i) + '.';
+                add(block + "mlp.0.weight", matrix, {state, 4 * state});
+                add(block + "mlp.2.weight", matrix, {4 * state, state});
+                add(block + "mlp.0.bias", 0, {4 * state});
+                add(block + "mlp.2.bias", 0, {state});
+                for (const char *key : {"bias", "weight"})
+                    add(block + "mlp_ln." + key, 0, {state});
+                for (int j = 0; j < (decoder ? 2 : 1); ++j) {
+                    const auto attention = block + (j ? "cross_attn" : "attn");
+                    add(attention + "_ln.bias", 0, {state});
+                    add(attention + "_ln.weight", 0, {state});
+                    for (const char *key : {"query", "value", "key", "out"})
+                        add(attention + '.' + key + ".weight", matrix, {state, state});
+                    for (const char *key : {"query", "value", "out"})
+                        add(attention + '.' + key + ".bias", 0, {state});
+                }
+            }
+        }
+        QCOMPARE(model.length, file_size);
+        using content_speech::detail::valid_ggml;
+        QVERIFY(valid_ggml(model));
+        if (layers != 4 || quantized)
+            return;
+        const auto corrupt = [&](QByteArray &bytes, qint64 offset, qint32 value) {
+            const auto original = qFromLittleEndian<qint32>(bytes.constData() + offset);
+            qToLittleEndian(value, bytes.data() + offset);
+            QVERIFY(!valid_ggml(model));
+            qToLittleEndian(original, bytes.data() + offset);
+        };
+        corrupt(header, 0, 0x46554747); // GGUF
+        corrupt(header, 7 * 4, 512);    // mismatched decoder state
+        corrupt(header, 11 * 4, 99);    // unsupported ftype
+        corrupt(header, 13 * 4, -1);    // bad filter dimensions
+        corrupt(header, first_token, 0x7fffffff);
+        auto &record = model.records[first_tensor];
+        corrupt(record, 0, 5);
+        corrupt(record, 4, -1);
+        corrupt(record, 8, 1);
+        corrupt(record, 12, 0x7fffffff);
+        corrupt(record, 20, 0); // unknown tensor name
+        --model.length;
+        QVERIFY(!valid_ggml(model));
+        model.length += 2;
+        QVERIFY(!valid_ggml(model));
+        model.length = file_size;
+        model.records.remove(model.records.lastKey());
+        QVERIFY(!valid_ggml(model));
+    }
+
     void ocr_without_visual_model() {
         if (!qEnvironmentVariableIsSet("FORADECK_TEST_OCR"))
             QSKIP("Set FORADECK_TEST_OCR to exercise a local OCR engine.");
@@ -246,40 +385,44 @@ private slots:
         QVERIFY(write_file(root + "/003.csv", "town,value\nMadrid,750"));
         QVERIFY(write_file(root + "/004.srt", "1\n00:00:01,000 --> 00:00:04,000\nOpening credits\n"));
         QVERIFY(write_file(root + "/005.txt", QByteArray::fromHex("fffe10044004310443043704")));
-        QVERIFY(archive(root + "/006.docx", "word/document.xml",
-                        QStringLiteral("<w:document xmlns:w='urn:test'><w:body><w:p><w:r><w:t>Договор на"
-                                       "</w:t></w:r><w:r><w:t xml:space='preserve'> </w:t></w:r>"
-                                       "<w:r><w:t>поставку</w:t></w:r></w:p></w:body></w:document>")
-                            .toUtf8()));
-        QVERIFY(archive(root + "/007.odt", "content.xml", "<doc xmlns:t='urn:test'><t:p>Beach holiday</t:p></doc>"));
-        QVERIFY(archive(root + "/008.xlsx",
-                        {{"xl/sharedStrings.xml", "<sst><si><t>hiddenmarker</t></si>"
-                                                  "<si><r><t>Quarterly </t></r><r><t>revenue</t></r></si></sst>"},
-                         {"xl/worksheets/sheet1.xml", "<worksheet><sheetData><row><c t='inlineStr'><is><t>Budget</t>"
-                                                      "</is></c><c t='b'><v>1</v></c></row></sheetData></worksheet>"},
-                         {"xl/worksheets/sheet2.xml", "<worksheet><sheetData><row><c t='s'><v>1</v></c>"
-                                                      "<c><f>hiddenmarker</f><v>761</v></c><c t='s'><v>1</v></c>"
-                                                      "</row></sheetData></worksheet>"},
-                         {"xl/workbook.xml", "<workbook xmlns:r='urn:test'><sheets><sheet r:id='B'/>"
-                                             "<sheet r:id='A'/></sheets></workbook>"},
-                         {"xl/_rels/workbook.xml.rels", "<Relationships>"
-                                                        "<Relationship Id='A' Target='worksheets/sheet1.xml'/>"
-                                                        "<Relationship Id='B' Target='/xl/worksheets/sheet2.xml'/>"
-                                                        "</Relationships>"}}));
+        QVERIFY(write_archive_fixture(root + "/006.docx", "word/document.xml",
+                                      QStringLiteral("<w:document xmlns:w='urn:test'><w:body><w:p><w:r><w:t>Договор на"
+                                                     "</w:t></w:r><w:r><w:t xml:space='preserve'> </w:t></w:r>"
+                                                     "<w:r><w:t>поставку</w:t></w:r></w:p></w:body></w:document>")
+                                          .toUtf8()));
+        QVERIFY(write_archive_fixture(root + "/007.odt", "content.xml",
+                                      "<doc xmlns:t='urn:test'><t:p>Beach holiday</t:p></doc>"));
+        QVERIFY(write_archive_fixture(
+            root + "/008.xlsx",
+            {{"xl/sharedStrings.xml", "<sst><si><t>hiddenmarker</t></si>"
+                                      "<si><r><t>Quarterly </t></r><r><t>revenue</t></r></si></sst>"},
+             {"xl/worksheets/sheet1.xml", "<worksheet><sheetData><row><c t='inlineStr'><is><t>Budget</t>"
+                                          "</is></c><c t='b'><v>1</v></c></row></sheetData></worksheet>"},
+             {"xl/worksheets/sheet2.xml", "<worksheet><sheetData><row><c t='s'><v>1</v></c>"
+                                          "<c><f>hiddenmarker</f><v>761</v></c><c t='s'><v>1</v></c>"
+                                          "</row></sheetData></worksheet>"},
+             {"xl/workbook.xml", "<workbook xmlns:r='urn:test'><sheets><sheet r:id='B'/>"
+                                 "<sheet r:id='A'/></sheets></workbook>"},
+             {"xl/_rels/workbook.xml.rels", "<Relationships>"
+                                            "<Relationship Id='A' Target='worksheets/sheet1.xml'/>"
+                                            "<Relationship Id='B' Target='/xl/worksheets/sheet2.xml'/>"
+                                            "</Relationships>"}}));
         QCOMPARE(content_documents::extract(root + "/008.xlsx", [] { return false; }).trimmed(),
                  QString("Quarterly revenue\n761\nQuarterly revenue\nBudget\nTRUE"));
-        QVERIFY(archive(root + "/009.pptx", "ppt/slides/slide2.xml", "<s><p><r><t>Festival schedule</t></r></p></s>"));
+        QVERIFY(write_archive_fixture(root + "/009.pptx", "ppt/slides/slide2.xml",
+                                      "<s><p><r><t>Festival schedule</t></r></p></s>"));
         QVERIFY(write_file(root + "/010.pdf", search_test_pdf("(Infrared orchard) Tj")));
         QVERIFY(write_file(root + "/011.rtf",
                            R"({\rtf1\ansi\ansicpg1251 Green garden\par \uc1\u1042\'c2\u1077\'e5\u1095\'f7\u1077\'e5)"
                            R"(\u1088\'f0\par \'a8\'b8 \v hiddenmarker\v0 visible})"));
         QVERIFY(
             content_documents::extract(root + "/011.rtf", [] { return false; }).contains(QStringLiteral("Ёё visible")));
-        QVERIFY(
-            archive(root + "/012.epub", "OEBPS/chapter.xhtml",
-                    "<html><body><p><em>Chapter</em> <b>twelve</b></p><script>hiddenmarker</script></body></html>"));
-        QVERIFY(archive(root + "/013.xlsx", {{"xl/sharedStrings.xml", "<sst><si><t>previousparser</t></si></sst>"},
-                                             {"xl/worksheets/sheet1.xml", "<worksheet><sheetData/></worksheet>"}}));
+        QVERIFY(write_archive_fixture(
+            root + "/012.epub", "OEBPS/chapter.xhtml",
+            "<html><body><p><em>Chapter</em> <b>twelve</b></p><script>hiddenmarker</script></body></html>"));
+        QVERIFY(write_archive_fixture(root + "/013.xlsx",
+                                      {{"xl/sharedStrings.xml", "<sst><si><t>previousparser</t></si></sst>"},
+                                       {"xl/worksheets/sheet1.xml", "<worksheet><sheetData/></worksheet>"}}));
         QVERIFY(write_file(root + "/invalid.txt", QByteArray("hiddenmarker\0more", 17)));
         QVERIFY(write_file(root + "/bad.docx", "hiddenmarker"));
         QVERIFY(write_file(root + "/bad.pdf", "%PDF-1.6 hiddenmarker"));

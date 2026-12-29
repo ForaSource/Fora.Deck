@@ -230,6 +230,16 @@ and smart folder checks with a screen reader active to exercise selection at win
 
 Verify that removing a sample restores the previous query, a manual pause survives game exit and
 resuming a partly indexed clip keeps earlier moments. Test a real multilingual Whisper model separately.
+The offline catalog tests use a substitute transport and small deterministic objects.
+They cover cancellation, interruption, a bad final digest, a rejected runtime and preserving the
+previous package. The format tests use synthetic GGML headers and tensor layouts. Hardware
+suitability and recommendations are evaluated using fixed resource and measurement data.
+Open [Manage models](usage.md#local-models) in a clean offline profile, inspect the PC and
+switch categories. Verify that no download starts. Cancel a confirmation and check that
+the active package and search permissions are unchanged. In a separate disposable profile,
+remove a managed package with an unrelated file in its directory and detach an external
+speech model. Both unrelated files must remain.
+
 The separate network check is opt-in.
 Set `FORADECK_TEST_MODEL_DOWNLOAD=1` and `QTEST_FUNCTION_TIMEOUT=1500000`, then run
 `content_search_test install_from_pinned_source` directly to allow time for the 1.43 GiB transfer.

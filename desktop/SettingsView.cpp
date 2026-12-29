@@ -37,14 +37,12 @@
 #include "ApplicationPaths.h"
 #include "ContentModels.h"
 #include "ContentOcr.h"
-#include "ContentSpeech.h"
-#include "ContentVideo.h"
-#include "ContentWorker.h"
 #include "DesktopService.h"
 #include "file_search_setup.h"
 #include "GithubTokenStore.h"
 #include "index_activity.h"
 #include "IndexStorage.h"
+#include "local_models.h"
 #include "localization.h"
 #include "PlatformIntegration.h"
 #include "PluginManager.h"
@@ -1014,58 +1012,18 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
     auto *speech = checkbox(widget, *context.settings, "content/speech",
                             QCoreApplication::translate("Fora.Deck", "Speech in audio and video"), false);
     speech->setObjectName("smart_search_speech");
-    auto *speech_model = new QLineEdit(context.settings->value("content/speech_model").toString());
-    speech_model->setObjectName("speech_model");
-    speech_model->setReadOnly(true);
-    speech_model->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Local Whisper model"));
-    auto *choose_model = button(QCoreApplication::translate("Fora.Deck", "Choose Whisper model"));
-    auto *speech_note = label({}, "caption");
-    const auto refresh_speech = [=] {
-        speech_note->setText(
-            content_speech::available(speech_model->text())
-                ? QCoreApplication::translate("Fora.Deck", "Speech recognition is ready. Processing stays local.")
-                : QCoreApplication::translate("Fora.Deck",
-                                              "Requires FFmpeg, whisper-cli and a local multilingual model (.bin)."));
-    };
-    QObject::connect(choose_model, &QPushButton::clicked, widget, [=] {
-        const auto path = QFileDialog::getOpenFileName(widget, choose_model->text(), {}, "Whisper (*.bin)");
-        if (!path.isEmpty()) {
-            speech_model->setText(path);
-            refresh_speech();
-        }
-    });
-    layout->addWidget(speech_model);
-    settings_actions(layout, {choose_model});
-    layout->addWidget(speech_note);
-    refresh_speech();
-    auto *visual = new QWidget;
-    auto *visual_layout = new QVBoxLayout(visual);
-    visual_layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(visual);
-    settings_section(visual_layout, QCoreApplication::translate("Fora.Deck", "Photos and videos"));
-    const auto size = QLocale{}.formattedDataSize(model->download_bytes(), 2);
-    auto *description = label(QCoreApplication::translate("Fora.Deck", "SigLIP 2 Base 224 · CPU · %1").arg(size));
-    description->setToolTip(QDir::toNativeSeparators(model->directory()));
-    visual_layout->addWidget(description);
-    visual_layout->addWidget(label(
-        content_video::available()
-            ? QCoreApplication::translate(
-                  "Fora.Deck", "Videos are sampled every 5 seconds with FFmpeg. Document search needs no model.")
-            : QCoreApplication::translate(
-                  "Fora.Deck", "Add FFmpeg to PATH and restart to search videos. Document search needs no model."),
-        "caption"));
+    settings_section(layout, QCoreApplication::translate("ModelCatalog", "Local models"));
     auto *model_status = label({}, "caption");
     model_status->setObjectName("smart_search_model_status");
-    visual_layout->addWidget(model_status);
-    auto *bar = new QProgressBar;
-    bar->setRange(0, 100);
-    bar->setAccessibleName(QCoreApplication::translate("Fora.Deck", "Model download"));
-    visual_layout->addWidget(bar);
-    auto *download = button(QCoreApplication::translate("Fora.Deck", "Download model"), "primary");
-    download->setObjectName("smart_search_download");
-    auto *cancel = button(QCoreApplication::translate("Fora.Deck", "Cancel download"));
-    auto *remove = button(QCoreApplication::translate("Fora.Deck", "Remove model"));
-    settings_actions(visual_layout, {download, cancel, remove});
+    layout->addWidget(model_status);
+    auto *manage = button(QCoreApplication::translate("ModelCatalog", "Manage models…"), nullptr, "settings");
+    manage->setObjectName("manage_local_models");
+    settings_actions(layout, {manage});
+    QObject::connect(manage, &QPushButton::clicked, widget, [=] {
+        const auto initial =
+            speech->isChecked() && model->speech_model().isEmpty() ? model_task::speech : model_task::visuals;
+        local_models::open(*service, widget, initial);
+    });
     settings_section(layout, QCoreApplication::translate("Fora.Deck", "Content index"));
     QList<QPair<QString, QVariant>> policies{
         {QCoreApplication::translate("Fora.Deck", "In the background"), "background"},
@@ -1114,17 +1072,27 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
     processing_settings(widget, *service);
     layout->addStretch();
     const auto refresh = [=] {
-        const auto installing = model->downloading();
-        const auto installed = model->installed();
-        const bool runtime = ContentWorker::available();
         const bool writable = !service->restart_required() && !service->profile_busy();
-        const bool active = enabled->isChecked();
-        const bool visuals = active && (photos->isChecked() || video->isChecked());
-        const bool voice = active && speech->isChecked();
-        speech_model->setVisible(voice);
-        speech_note->setVisible(voice);
-        choose_model->setVisible(voice);
-        visual->setVisible(visuals || installing || model->has_files());
+        manage->setEnabled(writable);
+        QStringList selected;
+        for (auto task : {model_task::visuals, model_task::speech, model_task::text, model_task::speakers}) {
+            if (const auto *pack = model->find(model->selected(task)))
+                selected.append(pack->name);
+        }
+        if (!model->external_speech().isEmpty())
+            selected.append(QCoreApplication::translate("ModelCatalog", "Whisper from disk"));
+        auto summary = selected.isEmpty()
+                           ? QCoreApplication::translate("ModelCatalog",
+                                                         "No model selected. Names and document text need no download.")
+                           : QCoreApplication::translate("ModelCatalog", "In use · %1").arg(selected.join(", "));
+        if (speech->isChecked() && model->speech_model().isEmpty())
+            summary +=
+                '\n' + QCoreApplication::translate("ModelCatalog", "Choose a speech model to find spoken words.");
+        if (model->busy())
+            summary += '\n' + model->status();
+        else if (!model->error().isEmpty())
+            summary += '\n' + model->error();
+        model_status->setText(summary);
         if (!files->is_enabled())
             sources->setText(QCoreApplication::translate(
                 "Fora.Deck", "File search is off. Choose a folder below or enable File search to start indexing."));
@@ -1140,39 +1108,16 @@ QWidget *smart_search_settings(const ui_context &context, QWidget *) {
                              "\n" + files->content_status());
             sources->setToolTip(roots.join('\n'));
         }
-        bar->setVisible(installing);
-        bar->setValue(static_cast<int>(100 * model->received() / model->download_bytes()));
-        download->setVisible(visuals && !installed && !installing && runtime);
-        download->setEnabled(writable && enabled->isChecked());
-        cancel->setVisible(installing);
-        remove->setVisible(!installing && model->has_files());
-        remove->setEnabled(writable);
-        if (!model->error().isEmpty())
-            model_status->setText(model->error());
-        else if (!runtime)
-            model_status->setText(QCoreApplication::translate("Fora.Deck", "This build has no image search runtime."));
-        else if (installing)
-            model_status->setText(QCoreApplication::translate("Fora.Deck", "Downloading %1 of %2")
-                                      .arg(QLocale{}.formattedDataSize(model->received()), size));
-        else
-            model_status->setText(
-                installed
-                    ? QCoreApplication::translate("Fora.Deck", "Installed in this profile. Search works offline.")
-                    : QCoreApplication::translate(
-                          "Fora.Deck",
-                          "Download from Hugging Face to this profile. Allow 1.5 GiB of free space plus the index."));
         status->setText(files->content_status());
         storage->setText(
             QCoreApplication::translate("Fora.Deck", "Index on disk: %1")
-                .arg(QLocale{}.formattedDataSize(content_index::bytes_used(files->analysis_scope().database))));
+                .arg(QLocale(Localization::language(context.settings->value("interface/language", "system").toString()))
+                         .formattedDataSize(content_index::bytes_used(files->analysis_scope().database))));
         pause->setText(files->content_paused() ? QCoreApplication::translate("Fora.Deck", "Resume indexing")
                                                : QCoreApplication::translate("Fora.Deck", "Pause indexing"));
         pause->setEnabled(writable && files->content_available());
         clear->setEnabled(writable && content_index::has_files(files->analysis_scope().database));
     };
-    QObject::connect(download, &QPushButton::clicked, model, &ContentModels::install);
-    QObject::connect(cancel, &QPushButton::clicked, model, &ContentModels::cancel);
-    QObject::connect(remove, &QPushButton::clicked, model, &ContentModels::remove);
     QObject::connect(clear, &QPushButton::clicked, files, &FileManager::clear_content_index);
     QObject::connect(pause, &QPushButton::clicked, files, [files] { files->pause_content(!files->content_paused()); });
     QObject::connect(model, &ContentModels::progress, widget, refresh);
@@ -1902,8 +1847,6 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                 values.insert(key, paths);
             }
         }
-        if (const auto *model = dialog->findChild<QLineEdit *>("speech_model"))
-            values.insert("content/speech_model", model->text());
         // Basic and Full enable content indexing by default, even if Smart search was never opened.
         // Bind that default locally without approving roots carried over from a previous profile.
         const auto mode = FileManager::mode_from_setting(values.value("files/mode").toString());

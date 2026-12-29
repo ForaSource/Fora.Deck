@@ -2203,6 +2203,46 @@
         <source>Some model files could not be removed.</source>
         <translation>Часть файлов модели не удалось удалить.</translation>
     </message>
+    <message>
+        <source>Cannot read the model selection. Check the profile folder.</source>
+        <translation>Не удалось прочитать список выбранных моделей. Проверьте папку профиля.</translation>
+    </message>
+    <message>
+        <source>Waiting for active searches to finish…</source>
+        <translation>Ждём завершения активных задач…</translation>
+    </message>
+    <message>
+        <source>Checking this computer…</source>
+        <translation>Проверяем возможности компьютера…</translation>
+    </message>
+    <message>
+        <source>Checking %1…</source>
+        <translation>Проверяем %1…</translation>
+    </message>
+    <message>
+        <source>Downloading %1…</source>
+        <translation>Загружаем %1…</translation>
+    </message>
+    <message>
+        <source>The model source redirected to an untrusted address.</source>
+        <translation>Загрузка остановлена. Источник перенаправил запрос на неподтверждённый адрес.</translation>
+    </message>
+    <message>
+        <source>Checking compatibility…</source>
+        <translation>Проверяем совместимость…</translation>
+    </message>
+    <message>
+        <source>The model did not pass its local compatibility check. Your previous choice is unchanged.</source>
+        <translation>Модель не прошла проверку совместимости. Прежняя модель осталась активной.</translation>
+    </message>
+    <message>
+        <source>Choose a local Whisper model outside the managed model folder.</source>
+        <translation>Выберите локальный файл Whisper вне папки моделей Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>This is not a supported Whisper model.</source>
+        <translation>Не удалось прочитать модель Whisper. Задайте файл в поддерживаемом формате GGML.</translation>
+    </message>
 </context>
 <context>
     <name>FileFilters</name>
@@ -12458,6 +12498,390 @@ Last complete check: %2</source>
     <message>
         <source>Slow down during games or on battery and speed up when the computer is free.</source>
         <translation>Анализ замедляется в играх и при работе от батареи. Когда компьютер свободен, скорость растёт.</translation>
+    </message>
+</context>
+<context>
+    <name>LocalModels</name>
+    <message>
+        <source>Remove</source>
+        <translation>Удалить</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Обновить</translation>
+    </message>
+    <message>
+        <source>PC details</source>
+        <translation>О компьютере</translation>
+    </message>
+    <message>
+        <source>Choose file…</source>
+        <translation>Выбрать файл…</translation>
+    </message>
+    <message>
+        <source>Detach</source>
+        <translation>Отсоединить</translation>
+    </message>
+    <message>
+        <source>Cancel download</source>
+        <translation>Отменить загрузку</translation>
+    </message>
+    <message>
+        <source>Pictures and frames</source>
+        <translation>Картинки и кадры</translation>
+    </message>
+    <message>
+        <source>Speech in audio and video</source>
+        <translation>Речь в аудио и видео</translation>
+    </message>
+    <message>
+        <source>Text meaning</source>
+        <translation>Смысл текста</translation>
+    </message>
+    <message>
+        <source>Speakers</source>
+        <translation>Собеседники</translation>
+    </message>
+    <message>
+        <source>Names are searchable without a model. A model lets you find pictures and video scenes by description and look for similar images.</source>
+        <translation>Без модели доступен поиск по имени файла. Модель позволяет искать картинки и сцены из видео по описанию, а также находить похожие изображения.</translation>
+    </message>
+    <message>
+        <source>Search by file name without a model. Whisper turns speech into searchable text and links matches to the recording.</source>
+        <translation>Без модели доступен поиск по имени файла. Whisper расшифровывает речь, чтобы по словам из записи можно было найти нужный фрагмент.</translation>
+    </message>
+    <message>
+        <source>Find words in documents without a model. Matching passages with different wording would require a semantic search model.</source>
+        <translation>Для поиска слов в документах модель не нужна. Чтобы находить близкие по смыслу фрагменты с другими формулировками, нужна модель смыслового поиска.</translation>
+    </message>
+    <message>
+        <source>Search transcripts without speaker labels. A speaker model would separate the voices in a conversation.</source>
+        <translation>В расшифровке можно искать слова. Для разделения реплик по собеседникам нужна модель, которая различает голоса.</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Нет данных</translation>
+    </message>
+    <message>
+        <source>Checking this PC locally…</source>
+        <translation>Проверяем характеристики компьютера локально…</translation>
+    </message>
+    <message>
+        <source>Free RAM %1 of %2 · Free disk space %3</source>
+        <translation>Свободно ОЗУ %1 из %2 · На диске свободно %3</translation>
+    </message>
+    <message>
+        <source>%1 · Cores %2 · Threads %3
+Graphics %4 · Free video memory %5
+These models run on the CPU.</source>
+        <translation>%1 · Ядра %2 · Потоки %3
+Видеокарта %4 · Свободно видеопамяти %5
+Эти модели работают на процессоре.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Choose a multilingual Whisper model</source>
+        <translation>Выберите многоязычную модель Whisper</translation>
+    </message>
+    <message>
+        <source>Use an external model?</source>
+        <translation>Использовать внешнюю модель?</translation>
+    </message>
+    <message>
+        <source>Allow Fora.Deck to read this file and use it for speech recognition?
+
+%1
+
+The file format will be checked. The file is outside the verified catalog. Only continue if you trust its source.</source>
+        <translation>Разрешить Fora.Deck читать этот файл и использовать его для распознавания речи?
+
+%1
+
+Приложение проверит формат файла. Файл не входит в проверенный каталог. Продолжайте, только если доверяете источнику.</translation>
+    </message>
+    <message>
+        <source>Use</source>
+        <translation>Использовать</translation>
+    </message>
+    <message>
+        <source>Download and use this model?</source>
+        <translation>Скачать и использовать модель?</translation>
+    </message>
+    <message>
+        <source>Download %1 (%2) from %3? After verification it will become the active model for “%4”.</source>
+        <translation>Скачать %1 (%2) с %3? После проверки эта модель станет активной для задачи «%4».</translation>
+    </message>
+    <message>
+        <source>Download and use</source>
+        <translation>Скачать и использовать</translation>
+    </message>
+    <message>
+        <source>The current selection will stay the same.</source>
+        <translation>Выбранная модель останется прежней.</translation>
+    </message>
+    <message>
+        <source>Transcription will stop until you choose another speech model.</source>
+        <translation>Расшифровка остановится, пока вы не выберете другую модель речи.</translation>
+    </message>
+    <message>
+        <source>Visual search will stop until you choose another image model.</source>
+        <translation>Поиск по изображениям и кадрам остановится, пока вы не выберете другую модель.</translation>
+    </message>
+    <message>
+        <source>Remove model?</source>
+        <translation>Удалить модель?</translation>
+    </message>
+    <message>
+        <source>%1 · %2
+Free up %3 in this profile?
+
+%4</source>
+        <translation>%1 · %2
+Освободить %3 в этом профиле?
+
+%4</translation>
+    </message>
+    <message>
+        <source>%1 · %2 · %3 · Revision %4
+%5</source>
+        <translation>%1 · %2 · %3 · Версия %4
+%5</translation>
+    </message>
+    <message>
+        <source>Time per hour of audio</source>
+        <translation>Время разбора часа записи</translation>
+    </message>
+    <message>
+        <source>Images per second</source>
+        <translation>Изображений в секунду</translation>
+    </message>
+    <message>
+        <source>Texts per second</source>
+        <translation>Текстов в секунду</translation>
+    </message>
+    <message>
+        <source>Peak RAM — %1 · Peak VRAM — %2
+%3 — %4 · Quality — %5</source>
+        <translation>Пик ОЗУ — %1 · Пик видеопамяти — %2
+%3 — %4 · Качество — %5</translation>
+    </message>
+    <message>
+        <source>Not measured</source>
+        <translation>Нет замера</translation>
+    </message>
+    <message>
+        <source>In use</source>
+        <translation>Используется</translation>
+    </message>
+    <message>
+        <source>Installed</source>
+        <translation>Установлена</translation>
+    </message>
+    <message>
+        <source>Incomplete</source>
+        <translation>Неполный комплект</translation>
+    </message>
+    <message>
+        <source>Recommended for your PC</source>
+        <translation>Рекомендуется для вашего ПК</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Повторить</translation>
+    </message>
+    <message>
+        <source>Switch</source>
+        <translation>Сменить</translation>
+    </message>
+    <message>
+        <source>%1 of %2 · %3 left</source>
+        <translation>%1 из %2 · Осталось %3</translation>
+    </message>
+    <message>
+        <source>%1 bytes received · %2 bytes left</source>
+        <translation>Получено %1 байт · Осталось %2 байт</translation>
+    </message>
+    <message>
+        <source>This build has no engine or model packages for this task.</source>
+        <translation>В этой сборке для задачи нет движка и доступных моделей.</translation>
+    </message>
+    <message>
+        <source>Speech recognition needs whisper-cli and FFmpeg. Add them to PATH and restart.</source>
+        <translation>Для распознавания речи нужны whisper-cli и FFmpeg. Добавьте их в PATH и перезапустите Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>This build has no compatible ONNX Runtime for image search.</source>
+        <translation>В этой сборке нет совместимого движка ONNX Runtime для поиска по изображениям.</translation>
+    </message>
+    <message>
+        <source>Pictures are supported. Add FFmpeg to PATH and restart to search video frames.</source>
+        <translation>Можно искать картинки. Для поиска по кадрам видео добавьте FFmpeg в PATH и перезапустите Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>Local models</source>
+        <translation>Локальные модели</translation>
+    </message>
+    <message>
+        <source>Choices apply immediately. They do not enable analysis or change folder access.</source>
+        <translation>Выбор сохраняется сразу. Анализ и доступ к папкам настраиваются отдельно.</translation>
+    </message>
+    <message>
+        <source>External Whisper file · Outside the verified catalog</source>
+        <translation>Внешняя модель Whisper · Файл вне проверенного каталога</translation>
+    </message>
+    <message>
+        <source>Active external model</source>
+        <translation>Активная внешняя модель</translation>
+    </message>
+    <message>
+        <source>Detach this model?</source>
+        <translation>Отсоединить модель?</translation>
+    </message>
+    <message>
+        <source>Transcription will stop. This file will stay on disk.
+
+%1</source>
+        <translation>Расшифровка остановится. Файл останется на диске.
+
+%1</translation>
+    </message>
+    <message>
+        <source>Model download</source>
+        <translation>Загрузка модели</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>%1 min</source>
+        <translation>%1 мин</translation>
+    </message>
+    <message>
+        <source>%1 · %2 · %3 threads</source>
+        <translation>%1 · %2 · Потоков %3</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>Загрузка</translation>
+    </message>
+    <message>
+        <source>Installed size</source>
+        <translation>После установки</translation>
+    </message>
+    <message>
+        <source>RAM budget</source>
+        <translation>Оценка ОЗУ</translation>
+    </message>
+    <message>
+        <source>Free space needed</source>
+        <translation>Нужно на диске</translation>
+    </message>
+    <message>
+        <source>Measurements</source>
+        <translation>Замеры</translation>
+    </message>
+    <message>
+        <source>%1 B</source>
+        <translation>%1 Б</translation>
+    </message>
+    <message>
+        <source>Downloaded %1 · Reused %2 · %3 left</source>
+        <translation>Получено %1 · С диска %2 · Осталось %3</translation>
+    </message>
+</context>
+<context>
+    <name>ModelCatalog</name>
+    <message>
+        <source>Multilingual, including English and Russian</source>
+        <translation>Несколько языков, включая русский и английский</translation>
+    </message>
+    <message>
+        <source>Looks for the scene as a whole. Very brief moments can be missed.</source>
+        <translation>Оценивает сцену целиком. Очень короткие моменты могут не попасть в результаты.</translation>
+    </message>
+    <message>
+        <source>Smallest download. Background noise and overlapping voices can reduce accuracy.</source>
+        <translation>Самая компактная модель. На шумной записи или при одновременной речи возможны ошибки.</translation>
+    </message>
+    <message>
+        <source>An intermediate option for everyday recordings. Check names and numbers against the audio.</source>
+        <translation>Средняя по размеру модель для повседневных записей. Имена и числа стоит сверять с оригиналом.</translation>
+    </message>
+    <message>
+        <source>The largest speech model here. Allow more memory and time for long recordings.</source>
+        <translation>Самая крупная из доступных моделей речи. Для длинных записей потребуется больше памяти и времени.</translation>
+    </message>
+    <message>
+        <source>This package has an invalid size.</source>
+        <translation>Размер комплекта указан неверно.</translation>
+    </message>
+    <message>
+        <source>Install FFmpeg and whisper-cli, then restart Fora.Deck.</source>
+        <translation>Установите FFmpeg и whisper-cli, затем перезапустите Fora.Deck.</translation>
+    </message>
+    <message>
+        <source>This build needs a working ONNX Runtime for the CPU.</source>
+        <translation>Для этой модели требуется ONNX Runtime с поддержкой процессора.</translation>
+    </message>
+    <message>
+        <source>This package requires a 64-bit x86 processor with SSE2.</source>
+        <translation>Требуется 64-разрядный процессор x86 с поддержкой SSE2.</translation>
+    </message>
+    <message>
+        <source>Could not check free disk space.</source>
+        <translation>Не удалось определить свободное место на диске.</translation>
+    </message>
+    <message>
+        <source>Not enough disk space to keep the current version during installation.</source>
+        <translation>Недостаточно места для сохранения текущей версии на время установки.</translation>
+    </message>
+    <message>
+        <source>Not enough free memory with space reserved for the system.</source>
+        <translation>Недостаточно свободной памяти с учётом резерва для системы.</translation>
+    </message>
+    <message>
+        <source>CPU supported. Available memory could not be measured.</source>
+        <translation>Процессор подходит. Объём доступной памяти определить не удалось.</translation>
+    </message>
+    <message>
+        <source>Fits the available memory. No comparable benchmark is available for a recommendation.</source>
+        <translation>Памяти достаточно. Для рекомендации пока нет сопоставимых замеров.</translation>
+    </message>
+    <message>
+        <source>Local models</source>
+        <translation>Локальные модели</translation>
+    </message>
+    <message>
+        <source>Manage models…</source>
+        <translation>Управление моделями…</translation>
+    </message>
+    <message>
+        <source>Whisper from disk</source>
+        <translation>Whisper с диска</translation>
+    </message>
+    <message>
+        <source>No model selected. Names and document text need no download.</source>
+        <translation>Модели не выбраны. Поиск по именам и тексту документов работает без загрузки моделей.</translation>
+    </message>
+    <message>
+        <source>In use · %1</source>
+        <translation>Используются · %1</translation>
+    </message>
+    <message>
+        <source>Choose a speech model to find spoken words.</source>
+        <translation>Для поиска по словам в записи выберите модель речи.</translation>
+    </message>
+    <message>
+        <source>Best measured quality and speed for this processor.</source>
+        <translation>Лучшие показатели качества и скорости на этом процессоре.</translation>
+    </message>
+    <message>
+        <source>Fits this PC. Compare speed and quality for your task.</source>
+        <translation>Комплект подходит. Сравните скорость и качество для вашей задачи.</translation>
     </message>
 </context>
 </TS>

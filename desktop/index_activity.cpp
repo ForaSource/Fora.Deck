@@ -385,7 +385,7 @@ class IndexActivity final : public QDialog {
         const auto model = models->downloading()
                                ? QCoreApplication::translate("IndexActivity", "Downloading model · %1 of %2")
                                      .arg(locale.formattedDataSize(models->received()),
-                                          locale.formattedDataSize(models->download_bytes()))
+                                          locale.formattedDataSize(models->transfer_size()))
                            : !models->error().isEmpty()
                                ? models->error()
                                : QCoreApplication::translate("IndexActivity", "No model download in progress");

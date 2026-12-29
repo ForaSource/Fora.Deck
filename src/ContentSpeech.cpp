@@ -1,10 +1,14 @@
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <QByteArrayView>
+#include <QCache>
 #include <QDataStream>
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -13,6 +17,7 @@
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtEndian>
+#include <tuple>
 #include <utility>
 
 #include "ContentSpeech.h"
@@ -28,6 +33,85 @@ constexpr int block_ms = 120000;
 constexpr int overlap_ms = 4000;
 constexpr int max_json_bytes = 1024 * 1024;
 constexpr int max_characters = 2 * 1024 * 1024;
+
+// whisper.cpp uses different IDs for the model's ftype and an individual GGML tensor's type.
+struct weight_format {
+    int file_type;
+    int tensor_type;
+    int bytes_per_32;
+};
+constexpr std::array formats{weight_format{0, 0, 128}, weight_format{1, 1, 64}, weight_format{2, 2, 18},
+                             weight_format{3, 3, 20},  weight_format{7, 8, 34}, weight_format{8, 6, 22},
+                             weight_format{9, 7, 24}};
+struct tensor {
+    int type;
+    int columns;
+    int rows = 1;
+    int channels = 1;
+    bool operator==(const tensor &) const = default;
+};
+
+// Match whisper_model_load in whisper.cpp. GGML records can appear in any order.
+QHash<QByteArray, tensor> whisper_tensors(int state, int encoder, int decoder, int mels, int vocab, int type) {
+    const int conv = type == 0 ? 0 : 1;
+    QHash<QByteArray, tensor> tensors = {{"encoder.positional_embedding", {0, state, 1500}},
+                                         {"encoder.conv1.weight", {conv, 3, mels, state}},
+                                         {"encoder.conv2.weight", {conv, 3, state, state}},
+                                         {"encoder.conv1.bias", {0, 1, state}},
+                                         {"encoder.conv2.bias", {0, 1, state}},
+                                         {"decoder.positional_embedding", {0, state, 448}},
+                                         {"decoder.token_embedding.weight", {type, state, vocab}}};
+    const auto norm = [&](const QByteArray &name) {
+        tensors.insert(name + ".weight", {0, state});
+        tensors.insert(name + ".bias", {0, state});
+    };
+    const auto attention = [&](const QByteArray &name) {
+        norm(name + "_ln");
+        tensors.insert(name + ".key.weight", {type, state, state});
+        for (const auto *part : {".query", ".value", ".out"}) {
+            tensors.insert(name + part + ".weight", {type, state, state});
+            tensors.insert(name + part + ".bias", {0, state});
+        }
+    };
+    norm("encoder.ln_post");
+    norm("decoder.ln");
+    for (int i = 0; i < encoder + decoder; ++i) {
+        const auto block = i < encoder ? "encoder.blocks." + QByteArray::number(i) + '.'
+                                       : "decoder.blocks." + QByteArray::number(i - encoder) + '.';
+        norm(block + "mlp_ln");
+        tensors.insert(block + "mlp.0.weight", {type, state, 4 * state});
+        tensors.insert(block + "mlp.0.bias", {0, 4 * state});
+        tensors.insert(block + "mlp.2.weight", {type, 4 * state, state});
+        tensors.insert(block + "mlp.2.bias", {0, state});
+        attention(block + "attn");
+        if (i >= encoder)
+            attention(block + "cross_attn");
+    }
+    return tensors;
+}
+
+bool valid_weights(const QString &path) {
+    if (path.isEmpty())
+        return false;
+    // Search previews can ask repeatedly. Don't scan tensor headers for each keystroke.
+    const auto stamp = [&] {
+        const QFileInfo file(path);
+        return std::tuple{file.size(), file.lastModified(), file.metadataChangeTime()};
+    };
+    const auto before = stamp();
+    using result = std::pair<decltype(stamp()), bool>;
+    static thread_local QCache<QString, result> cache(8);
+    if (const auto *item = cache.object(path); item && item->first == before)
+        return item->second;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    const bool valid = content_speech::detail::valid_ggml(file);
+    if (before != stamp())
+        return false;
+    cache.insert(path, new result(before, valid));
+    return valid;
+}
 
 void stop(QProcess &process) {
     if (process.state() != QProcess::NotRunning) {
@@ -160,13 +244,80 @@ bool transcribe(const QByteArray &pcm, qint64 offset, const QString &program, co
 }
 }
 
+bool content_speech::detail::valid_ggml(QIODevice &input) {
+    if (!input.isReadable() || input.isSequential() || !input.seek(0))
+        return false;
+    const auto size = input.size();
+    QDataStream stream(&input);
+    stream.setByteOrder(QDataStream::LittleEndian);
+    std::array<qint32, 14> header{};
+    for (auto &value : header)
+        stream >> value;
+    const auto [magic, vocab, audio_ctx, state, heads, encoder, text_ctx, text_state, text_heads, decoder, mels,
+                precision, filter_rows, filter_cols] = header;
+    if (stream.status() != QDataStream::Ok || magic != 0x67676d6c || audio_ctx != 1500 || text_ctx != 448 ||
+        text_state != state || heads != state / 64 || text_heads != heads || decoder < 1 || decoder > encoder ||
+        filter_rows != mels || filter_cols != 201)
+        return false;
+    // Keep local English and distilled models usable alongside the multilingual packages.
+    if (!((state == 384 && encoder == 4) || (state == 512 && encoder == 6) || (state == 768 && encoder == 12) ||
+          (state == 1024 && encoder == 24) || (state == 1280 && encoder == 32)) ||
+        !(((vocab == 51864 || vocab == 51865) && mels == 80) || (vocab == 51866 && mels == 128 && encoder == 32)))
+        return false;
+    // GGML encodes quantization version 2 as a 2000 offset in the model header.
+    const auto format =
+        std::ranges::find(formats, precision >= 2000 ? precision - 2000 : precision, &weight_format::file_type);
+    if (format == formats.end() || !input.seek(input.pos() + mels * filter_cols * 4))
+        return false;
+    qint32 tokens = 0;
+    stream >> tokens;
+    if (tokens < (vocab == 51864 ? 50256 : 50257) || tokens > vocab)
+        return false;
+    for (int i = 0; i < tokens; ++i) {
+        qint32 length = 0;
+        stream >> length;
+        // The multilingual tokenizer has an empty token at index 50256.
+        if (length < 0 || length > 128 || (length == 0 && i != 50256) || stream.skipRawData(length) != length)
+            return false;
+    }
+    auto expected = whisper_tensors(state, encoder, decoder, mels, vocab, format->tensor_type);
+    while (!expected.isEmpty()) {
+        qint32 dimensions = 0, length = 0, type = 0;
+        stream >> dimensions >> length >> type;
+        if (dimensions < 1 || dimensions > 3 || length < 1 || length > 64)
+            return false;
+        std::array<qint32, 3> shape{1, 1, 1};
+        for (int i = 0; i < dimensions; ++i)
+            stream >> shape[i];
+        const auto name = input.read(length);
+        const auto entry = expected.find(name);
+        if (stream.status() != QDataStream::Ok || name.size() != length || entry == expected.end() ||
+            entry.value() != tensor{type, shape[0], shape[1], shape[2]})
+            return false;
+        expected.erase(entry);
+        // Only multiply dimensions already matched to a known tensor, then seek past the weights.
+        const qint64 elements = qint64(shape[0]) * shape[1] * shape[2];
+        const auto bytes = type == 0 ? 4 * elements : type == 1 ? 2 * elements : elements / 32 * format->bytes_per_32;
+        if (bytes > size - input.pos() || !input.seek(input.pos() + bytes))
+            return false;
+    }
+    return input.pos() == size;
+}
+
 bool content_speech::supported(const QString &extension) {
     return !content_video::media_demuxer(extension).isEmpty();
 }
 
+bool content_speech::valid_model(const QString &path) {
+    return valid_weights(content_video::local_file(path));
+}
+
+bool content_speech::runtime_available() {
+    return content_video::available() && !content_video::executable("whisper-cli").isEmpty();
+}
+
 bool content_speech::available(const QString &model) {
-    return !content_video::local_file(model).isEmpty() && content_video::available() &&
-           !content_video::executable("whisper-cli").isEmpty();
+    return !model.isEmpty() && runtime_available() && valid_model(model);
 }
 
 bool content_speech::extract(const QString &path, const QString &model, const std::function<bool()> &cancelled,
@@ -177,7 +328,7 @@ bool content_speech::extract(const QString &path, const QString &model, const st
         return false;
     const auto input = content_video::local_file(path);
     const auto weights = content_video::local_file(model);
-    if (input.isEmpty() || weights.isEmpty())
+    if (input.isEmpty() || !valid_weights(weights))
         return false;
     const auto decoder = content_video::executable("ffmpeg");
     const auto recognizer = content_video::executable("whisper-cli");

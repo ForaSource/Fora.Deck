@@ -7,7 +7,7 @@ for your first search. If you already use a release candidate, see [upgrading to
 
 | Guide | Contents |
 | --- | --- |
-| [User guide](usage.md) | Search, [smart search for document text and visual scenes](usage.md#smart-search), file indexing, shortcuts, Linux setup and [workspaces](usage.md#workspaces). |
+| [User guide](usage.md) | Search, [smart search for document text and visual scenes](usage.md#smart-search), [local models](usage.md#local-models), file indexing, shortcuts, Linux setup and [workspaces](usage.md#workspaces). |
 | [File search](file-search.md) | Connect folders, follow new files, search by date and hide recent items. |
 | [Results and previews](search-results.md) | Combined quick search, context, PDF pages, video frames and distinct copy actions. |
 | [Attachments](attachments.md) | Find a screenshot, prepare clipboard images and share a set as files, a folder or a ZIP. |

@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "ContentModels.h"
 #include "Database.h"
 #include "MetadataService.h"
 #include "NtfsRecords.h"
@@ -95,6 +96,105 @@ auto response(const volume_index::request &scope, std::initializer_list<bytes> p
 class ProfileSettingsTest : public QObject {
     Q_OBJECT
 private slots:
+    void model_installation_requires_a_compatible_engine_and_room_for_the_download() {
+        using namespace model_catalog;
+        const auto catalog = packages();
+        const auto visual = std::ranges::find(catalog, model_task::visuals, &pack::task);
+        QVERIFY(visual != catalog.end());
+        constexpr qint64 gib = 1024LL * 1024 * 1024;
+        machine pc;
+        pc.architecture = "x86_64";
+        pc.instructions = {"SSE2", "AVX", "AVX2"};
+        pc.cores = 8;
+        pc.threads = 16;
+        pc.total_ram = 32 * gib;
+        pc.free_ram = 16 * gib;
+        pc.free_disk = 32 * gib;
+        pc.onnx = true;
+        const auto available = assess(*visual, pc);
+        QVERIFY2(available.compatible, qPrintable(available.explanation));
+        QVERIFY(available.disk_required >= visual->bytes());
+
+        auto limited = pc;
+        // Even when the model alone just fits, the OS still needs free memory.
+        limited.free_ram = visual->memory_bytes;
+        const auto low_memory = assess(*visual, limited);
+        QVERIFY(!low_memory.compatible);
+        QVERIFY(!low_memory.recommended);
+        QVERIFY(!low_memory.explanation.isEmpty());
+        limited.free_ram = -1;
+        QVERIFY(!assess(*visual, limited).recommended);
+
+        limited = pc;
+        limited.adapter = "Discrete GPU";
+        limited.free_vram = 24 * gib;
+        limited.onnx = false;
+        const auto no_engine = assess(*visual, limited);
+        QVERIFY(!no_engine.compatible);
+        QVERIFY(!no_engine.recommended);
+        QVERIFY(!no_engine.explanation.isEmpty());
+
+        limited = pc;
+        limited.instructions.clear();
+        QVERIFY(!assess(*visual, limited).compatible);
+
+        limited = pc;
+        limited.free_disk = available.disk_required - 1;
+        const auto low_disk = assess(*visual, limited);
+        QVERIFY(!low_disk.compatible);
+        QVERIFY(!low_disk.recommended);
+        QVERIFY(!low_disk.explanation.isEmpty());
+        QVERIFY(assess(*visual, limited, true).compatible);
+        limited.free_disk = available.disk_required;
+        QVERIFY(assess(*visual, limited).compatible);
+    }
+
+    void recommendations_require_comparable_quality_and_speed() {
+        using namespace model_catalog;
+        constexpr qint64 gib = 1024LL * 1024 * 1024;
+        machine pc;
+        pc.processor = "Fixture CPU";
+        pc.threads = 8;
+        pc.total_ram = pc.free_ram = pc.free_disk = 16 * gib;
+        pc.whisper = pc.video = true;
+        auto all = packages();
+        all.removeIf([](const pack &model) { return model.task != model_task::speech; });
+        QVERIFY(all.size() >= 2);
+        all.resize(2);
+        const auto recommended = [&](int i) {
+            return compare(all, model_task::speech, pc, {}).value(all.at(i).id).recommended;
+        };
+        QVERIFY(!recommended(0));
+        all[0].observed = {"fixture", pc.processor, pc.threads, "accuracy", 1.3, 0.8, gib, 0};
+        QVERIFY(!recommended(0));
+        all[1].observed = {"fixture", pc.processor, pc.threads, "accuracy", 1.4, 0.9, gib, 0};
+        QVERIFY(recommended(1));
+        QVERIFY(!recommended(0));
+        all[1].observed.throughput = 1.1;
+        QVERIFY(!recommended(0));
+        QVERIFY(!recommended(1));
+        all[1].observed.throughput = 1.4;
+        all[1].observed.workload = "unrelated";
+        QVERIFY(!recommended(1));
+    }
+
+    void model_download_requires_an_approved_origin_and_exact_range() {
+        using namespace model_catalog;
+        QVERIFY(allowed_url(QUrl("https://huggingface.co/example/model/resolve/revision/model.bin")));
+        QVERIFY(allowed_url(QUrl("https://cas-bridge.xethub.hf.co/model.bin?download=true")));
+        for (const auto *url : {"http://huggingface.co/model.bin", "https://huggingface.co.invalid/model.bin",
+                                "https://user@huggingface.co/model.bin", "https://huggingface.co/model.bin#part",
+                                "https://huggingface.co:8443/model.bin", "file:///model.bin"})
+            QVERIFY2(!allowed_url(QUrl(url)), url);
+
+        QVERIFY(valid_range("bytes 8-15/16", 8, 15, 16));
+        QVERIFY(!valid_range("bytes 8-16/16", 8, 16, 16));
+        QVERIFY(!valid_range("bytes 9-8/16", 9, 8, 16));
+        for (const auto *range : {"bytes 0-15/16", "bytes 8-14/16", "bytes 8-15/17", "bytes 8-15/*",
+                                  "bytes 8-15/16, 0-1/16", "bytes 8-15/18446744073709551616", ""})
+            QVERIFY2(!valid_range(range, 8, 15, 16), range);
+    }
+
     void processing_profile_keeps_custom_limits_local_and_validates_each_metric() {
         using namespace processing_budget;
         QTemporaryDir directory;

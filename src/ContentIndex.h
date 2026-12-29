@@ -24,6 +24,8 @@ struct content_features {
     bool ocr = false;
     QString speech_model{};
     qint64 quota_bytes = 4LL * 1024 * 1024 * 1024;
+    // A profile may enable speech before a local model has been selected.
+    bool managed_speech = false;
     bool operator==(const content_features &) const = default;
 };
 

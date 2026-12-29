@@ -269,11 +269,8 @@ Use **Settings → Smart search** to check recognition languages, current source
    Saving a link in **My files** alone does not grant content access.
    If a second window changes folder permissions, review the updated settings before saving again.
    After [moving a portable profile](profile.md), review its content permissions in the new location.
-2. Documents are indexed immediately after the filename scan. For photos and videos, choose **Download model**
-   on the same settings page. This downloads [SigLIP 2 Base 224](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX)
-   from Hugging Face into the current profile (1.43 GiB). You can cancel and retry. Completed files
-   are verified and reused. For video, install [FFmpeg](https://ffmpeg.org/download.html) on the system
-   PATH and restart Fora.Deck. The model and FFmpeg are optional for text searches.
+2. Documents are indexed after the filename scan. For descriptions or transcripts, open
+   [Manage models](#local-models) and choose a package. Searching document text needs no model.
 3. Check **Content index** for progress. To request a full scan, use **Settings → File search → Refresh file index**.
    Select **Files** in the library or quick search. Try `lemon orchard .pdf`,
    `dog with a balloon .mp4`, `самолет фото` or `собака с воздушным шариком .jpg #party`.
@@ -327,8 +324,39 @@ journals can temporarily exceed it. The model is accounted for separately.
 Turning off a source hides its matches. Document text and visual vectors can remain on disk for reuse.
 **Clear content index** deletes the derived text and vectors and pauses indexing until you resume.
 Uncheck **Search file contents** and save to stop analysis and hide content matches. The selected folders
-are still available for filename searches. **Remove model** frees space separately. These actions leave
+are still available for filename searches. **Manage models → Remove** frees space separately. These actions leave
 original files, tags and favorites intact. See [profile storage](profile.md#storage-modes).
+
+### Local models
+
+Open **Settings → Smart search → Manage models**. Inspecting this PC and enabling file search
+do not download weights. Choosing a model takes effect immediately. Enabling a source and
+giving it access to folders are separate settings.
+
+- **Pictures and frames** uses [SigLIP 2 Base 224](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX)
+  for descriptions and visual similarity. The download includes the tokenizer and both CPU
+  encoders. Add [FFmpeg](https://ffmpeg.org/download.html) to PATH for video frames.
+- **Speech in audio and video** offers multilingual [Whisper](https://huggingface.co/ggerganov/whisper.cpp)
+  Tiny, Base and Small when FFmpeg and [whisper-cli](https://github.com/ggml-org/whisper.cpp) are available.
+  Restart after installing the tools. You can also use **Choose file…** to attach a local GGML
+  model. Fora.Deck checks its structure. Only choose an external file from a source you trust.
+- **Text meaning** and **Speakers** explain the unavailable capabilities in this build.
+  Document text search and speech transcription work independently of these categories.
+
+**PC details** shows the available CPU and graphics information. Current packages use the CPU.
+The RAM budget is a planning estimate with a separate system reserve. **Measurements** shows
+whether a comparable speed, quality or peak memory measurement exists. The app only recommends
+a compatible model when comparable measurements support the choice. **Refresh** repeats the
+local resource check.
+
+Review the required disk space and confirm **Download and use**. Follow progress here or in
+**Indexing activity**. A retry rechecks completed files and starts any interrupted file again.
+The previous selection stays active until the entire package passes verification and a local
+compatibility check. **Use** or **Switch** selects a previously installed package.
+
+**Remove** shows the affected capability and the space used by managed files. The app waits
+for active sessions before removing them. **Detach** forgets an external model and leaves
+the original file in place. These actions do not delete the media you searched.
 
 ## Calculator and folder browsing
 
