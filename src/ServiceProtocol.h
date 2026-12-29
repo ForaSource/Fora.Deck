@@ -15,7 +15,8 @@ inline constexpr std::uint32_t magic = 0x46444D53;
 inline constexpr std::uint32_t version = 2;
 inline constexpr std::uint32_t metadata = 1;
 inline constexpr std::uint32_t journal = 2;
-inline constexpr std::uint32_t capabilities = metadata | journal;
+inline constexpr std::uint32_t measurements = 4;
+inline constexpr std::uint32_t capabilities = metadata | journal | measurements;
 inline constexpr std::uint32_t frame_limit = 64 * 1024;
 inline constexpr std::uint32_t transfer_limit = 320 * 1024 * 1024;
 inline constexpr std::uint32_t path_limit = 32700;
@@ -32,14 +33,27 @@ constexpr bool fits_snapshot(std::uint64_t files, std::uint64_t children) {
 }
 
 // A connection carries exactly one request. Closing it cancels that request.
-enum class operation : std::uint32_t { hello = 1, snapshot, changes };
-enum class status : std::uint32_t { ready = 1, batch, complete, denied, retry, incompatible, dirty, gap };
+// Additive v2 operation. Older services reject it without interpreting it as an index request.
+enum class operation : std::uint32_t { hello = 1, snapshot, changes, measure };
+enum class status : std::uint32_t {
+    ready = 1,
+    batch,
+    complete,
+    denied,
+    retry,
+    incompatible,
+    dirty,
+    gap,
+    packed,
+    measured
+};
 enum class purpose : std::uint32_t { names = 1, space };
 
 class Writer {
     bytes data;
 
 public:
+    void clear() { data.clear(); }
     void number(std::uint32_t value) {
         for (int i = 0; i != 4; ++i) {
             data.push_back(static_cast<std::uint8_t>(value));

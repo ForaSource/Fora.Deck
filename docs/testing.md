@@ -319,7 +319,13 @@ leave the originals and existing destination files intact.
 4. Measure an isolated tree with files in the root and two subfolders. Compare **Size** and
    **Allocated** for sparse data. Expand **[Files]** and check that each percentage uses the real
    parent directory. Sort by each column, change units and navigate with **Enter** and **Up**.
-   Repeat with and without the service. Stop during a preview and verify that no history or
+   Repeat with and without the service. On a fixed NTFS volume without an active journal,
+   verify that a current service completes the measurement and that an older or missing
+   service uses the local NTFS reader. Confirm that the journal state remains unchanged.
+   Compare the elapsed times on the same folder and account, separating first and repeated
+   runs and leaving history off. Check a saved comparison separately. A file with an
+   additional hard link or changed metadata must stay out of cleanup.
+   Stop during a preview and verify that no history or
    cleanup action uses the partial tree. On a disposable NTFS drive, interrupt one service
    request and check that completed branches remain and the local retry counts each file once.
 5. Measure the tree before and after controlled growth, a rename and a move. Compare allocated

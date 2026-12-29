@@ -187,6 +187,7 @@ if(WIN32)
             src/Windows/Application.cpp
             src/Windows/Database.cpp
             src/Windows/Heartbeat.cpp
+            src/Windows/NtfsListing.cpp src/Windows/NtfsListing.h
             src/Windows/RegistryScan.cpp src/Windows/RegistryScan.h
     )
     # Expose the Windows 10 APIs required by the application, including AUMID activation.

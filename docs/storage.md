@@ -29,16 +29,24 @@ the search index. [**Review files**](storage-cleanup.md) opens a separate review
 ## Follow a measurement
 
 The status shows the current operation and folder. If file indexing is scanning the same area,
-the measurement waits for it. On a local NTFS drive, Fora.Deck can ask **Fora.Service** to measure
-each top-level folder independently. If a request cannot finish, the app checks that branch locally.
-The final status identifies the method used. A running service can still decline a scan, for example
-when the volume's change journal is inactive. Fora.Deck does not create or enable the journal.
+the measurement waits for it. The result shows the method used and the elapsed time, including
+any wait for indexing, preparing the tree and comparing or saving history.
+
+On fixed NTFS drives, a one-time measurement can use **Fora.Service** even when the change
+journal is inactive. It reads names, file IDs, lengths, dates and allocated space in directory
+batches. Sparse and compressed files may require additional checks. When the service is absent
+or too old for this operation, **Local NTFS scan** uses the same reader with your account's access.
+Fora.Deck never creates or enables a journal.
+
+For a whole drive the app measures the top-level folders independently. A large branch can be
+split into smaller requests. If a branch cannot be measured this way, the app can retry it with
+a regular scan. A failed transfer does not contribute to the final totals.
 
 The tree fills in while the scan runs. Use **Hide controls** for more room and **Show controls**
 to return to the drive and folder pickers. An ellipsis marks a folder still in the queue. The preview
 keeps a limited number of rows near the top. Deeper files contribute to the totals even when
 their names are not yet shown. Totals can change when the app checks file identities, hard links,
-compressed files and journal updates. **Stop** interrupts the scan. A visible preview stays
+compressed files and skipped locations. **Stop** interrupts the scan. A visible preview stays
 available for browsing until you leave the page or change the selection. It cannot be used for
 cleanup or saved as a comparison.
 
@@ -77,7 +85,9 @@ large queue can reach a limit earlier. If the app reports a partial result, meas
 ## Compare measurements
 
 Select **Save this measurement for comparison** before starting a measurement to keep a local
-baseline. The choice applies to one run. The profile keeps up to 32 measurements across all folders
+baseline. Saving can take longer. On NTFS, the app can use a journal snapshot for this run
+and checks hard-link counts for later rename comparisons. An inactive journal still allows
+a fresh measurement. The choice applies to one run. The profile keeps up to 32 measurements across all folders
 in a separate local history database. This includes paths, file and directory identifiers, sizes
 and timestamps. When the database reaches its size limit, older measurements make room for a new
 one. If the new measurement alone is too large, the previous history stays intact.

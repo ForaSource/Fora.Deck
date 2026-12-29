@@ -23,6 +23,10 @@ struct file {
     qint64 links = 0;
     bool counted = true;
     qint64 created = 0;
+    // The directory entry supplies an ID but no link count. Verify before acting on the name.
+    bool listed = false;
+
+    bool single_link() const;
 };
 
 // Display data needs neither a full path for every leaf nor a revision usable for file operations.
@@ -96,6 +100,7 @@ struct snapshot {
     QVector<file_entry> entries{};
     bool used_service = false;
     bool fallback = false;
+    bool one_shot = false;
 
     qsizetype file_count() const { return compact ? entries.size() : files.size(); }
     file_entry file_at(qsizetype index) const;
@@ -119,7 +124,9 @@ struct progress {
 using progress_handler = std::function<void(progress)>;
 
 // Only paths and filesystem metadata are examined. The caller grants one directory per run.
-snapshot measure(const archive::folder &root, const archive::control &job = {}, const progress_handler &report = {});
+enum class measurement_mode { verified, browse };
+snapshot measure(const archive::folder &root, const archive::control &job = {}, const progress_handler &report = {},
+                 measurement_mode mode = measurement_mode::verified);
 bool current_scope(const archive::folder &root, qint64 created);
 
 struct summary {
@@ -155,6 +162,7 @@ bool clear_history(const QString &settings_file);
 bool recover_history(const QString &settings_file, const archive::revision &expected);
 
 namespace detail {
+bool confirmed_single(const file &item, const archive::storage::space_info &current);
 #ifdef Q_OS_WIN
 std::optional<QHash<QString, file>> system_entries(const archive::folder &root, QByteArrayView page);
 #endif

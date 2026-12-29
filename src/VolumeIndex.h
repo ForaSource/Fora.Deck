@@ -32,6 +32,8 @@ struct request {
     std::function<void()> connected{};
     // The service asked for a local scan before sending even the root listing.
     std::function<void()> on_retry{};
+    // A one-time space measurement has no USN dependency or resumable position.
+    bool quick_measure = false;
 };
 
 struct file {
@@ -60,6 +62,8 @@ struct directory {
     quint32 skipped = 0;
     QVector<file> files;
     QStringList children;
+    QByteArray identity{};
+    qint64 allocated = -1;
 };
 
 struct delta {
@@ -75,10 +79,13 @@ struct snapshot {
     QMap<QString, directory> directories;
     // Changes up to completion.cursor are already folded into the returned directories.
     delta completion;
+    bool one_shot = false;
+    bool local = false;
 };
 
 // A cursor is a position, never a grant. Consumers persist it only with their corresponding data.
 std::optional<snapshot> enumerate(const request &scope);
+std::optional<snapshot> measure_locally(const request &scope);
 std::optional<delta> changes(const request &scope, const QByteArray &cursor);
 std::optional<delta> changes(const QString &root, const QByteArray &cursor, const cancellation &cancelled = {});
 

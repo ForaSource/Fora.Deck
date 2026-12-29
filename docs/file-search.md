@@ -185,7 +185,8 @@ Fora.Deck watches the selected folders and their subfolders. **Basic** also watc
 standard Desktop, Documents and Downloads folders. Whole drives retain their scheduled
 scans. On supported local NTFS drives, a compatible **Fora.Service** also follows
 changes between scans. File search and disk measurements have independent access
-scopes and positions in the journal. If Windows has discarded earlier records,
+scopes. [One-time measurements](storage.md#follow-a-measurement) work without an active journal
+and never advance a file search position. If Windows has discarded earlier records,
 the journal changes or the service stops responding, Fora.Deck checks the affected
 location with the regular scanner. It never creates or reconfigures a system journal.
 

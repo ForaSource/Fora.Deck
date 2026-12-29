@@ -39,38 +39,6 @@ bool volume_guid(view name) {
 }
 }
 
-std::wstring native(view value) {
-    return {value.begin(), value.end()};
-}
-
-text final_path(HANDLE file) {
-    const auto needed = GetFinalPathNameByHandleW(file, nullptr, 0, VOLUME_NAME_GUID);
-    if (!needed || needed > service_protocol::path_limit + 64)
-        return {};
-    std::wstring path(needed, 0);
-    const auto written = GetFinalPathNameByHandleW(file, path.data(), needed, VOLUME_NAME_GUID);
-    if (!written || written >= needed)
-        return {};
-    return {path.begin(), path.begin() + written};
-}
-
-id file_number(HANDLE file) {
-    BY_HANDLE_FILE_INFORMATION info{};
-    if (!GetFileInformationByHandle(file, &info) || !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
-        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
-        return 0;
-    return (id(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
-}
-
-bool same(view left, view right) {
-    if (left == right)
-        return true;
-    if (left.size() != right.size() || left.size() > service_protocol::path_limit + 64)
-        return false;
-    return CompareStringOrdinal(native(left).c_str(), static_cast<int>(left.size()), native(right).c_str(),
-                                static_cast<int>(right.size()), TRUE) == CSTR_EQUAL;
-}
-
 bool Volume::open(const text &guid) {
     HANDLE client = nullptr;
     if (!volume_guid(guid) || !OpenThreadToken(GetCurrentThread(), TOKEN_QUERY | TOKEN_IMPERSONATE, TRUE, &client))

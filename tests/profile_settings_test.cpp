@@ -46,6 +46,14 @@ bytes directory_packet(const volume_index::request &scope, ntfs_records::view pa
     out.number(ntfs_records::directory);
     out.wide(epoch + 10000);
     out.wide(epoch + 50000);
+    if (scope.quick_measure) {
+        Writer directory_id;
+        directory_id.wide(70);
+        directory_id.wide(object);
+        directory_id.wide(0);
+        out.binary(directory_id.buffer());
+        out.wide(512);
+    }
     out.number(0);
     out.number(0);
     Writer entries;
@@ -57,7 +65,10 @@ bytes directory_packet(const volume_index::request &scope, ntfs_records::view pa
         entries.wide(epoch + 10000);
         entries.wide(epoch + 30000);
         entries.wide(epoch + 40000);
-        if (scope.selection == volume_index::purpose::space) {
+        if (scope.quick_measure) {
+            entries.wide(0);
+            entries.wide(4096);
+        } else if (scope.selection == volume_index::purpose::space) {
             Writer identity;
             identity.wide(70);
             identity.wide(link.number);
@@ -412,6 +423,8 @@ private slots:
         reply.number(metadata | journal);
         auto bytes = reply.buffer();
         QCOMPARE(handshake(bytes), state::ready);
+        bytes[12] = capabilities;
+        QCOMPARE(handshake(bytes), state::ready);
         bytes[12] = metadata;
         QCOMPARE(handshake(bytes), state::incompatible);
         bytes[4] = version + 1;
@@ -550,6 +563,75 @@ private slots:
         QVERIFY(!missing.include({1, 4, 2, renamed_to, 0, {}}));
         Changes links;
         QVERIFY(!links.include({3, 2, 100, hard_link, 0, {}}));
+    }
+
+    void one_shot_measurement_cannot_supply_a_journal_position() {
+        using namespace volume_index;
+        request q{"F:/sample", purpose::space, -1, {}, 42, {}};
+        q.quick_measure = true;
+        auto block = packet(q, packet_code::packed);
+        block.binary(directory_packet(q, u"", 1, 0, {{u"one", 3}}));
+        block.binary(directory_packet(q, u"sub", 2, 1, {{u"alias", 3}, {u"second", 4}}));
+        auto finish = packet(q, packet_code::measured);
+        finish.wide(2);
+        finish.wide(3);
+        finish.wide(50);
+        finish.wide(60);
+        finish.wide(0);
+        const auto data = response(q, {block.buffer(), finish.buffer()});
+        QVERIFY(data && data->one_shot);
+        QVERIFY(data->completion.cursor.isEmpty());
+        QCOMPARE(data->completion.listing_ms, 50u);
+        QCOMPARE(data->directories.size(), 2);
+        const auto &folder = data->directories.first();
+        QCOMPARE(folder.children, QStringList{"F:/sample/sub"});
+        QCOMPARE(folder.allocated, 512);
+        QCOMPARE(folder.identity.size(), 24);
+        QCOMPARE(folder.files.size(), 1);
+        QCOMPARE(folder.files.first().allocated, 4096);
+        QCOMPARE(folder.files.first().links, 0);
+        QCOMPARE(folder.files.first().identity, data->directories.last().files.first().identity);
+        QVERIFY(!response(q, {block.buffer()}));
+        QVERIFY(!response(q, {finish.buffer()}));
+        QVERIFY(!response(q, {block.buffer(), complete_packet(q)}));
+        QVERIFY(!response(q, {block.buffer(), changed_parent(q, u"", true), finish.buffer()}));
+        QVERIFY(!response(q, {block.buffer(), finish.buffer(), finish.buffer()}));
+        auto short_block = block.buffer();
+        short_block.pop_back();
+        QVERIFY(!response(q, {short_block, finish.buffer()}));
+        auto wrong_count = finish.buffer();
+        // Header, generation and folder count precede the file count.
+        wrong_count[12 + 8 + 8] = 4;
+        QVERIFY(!response(q, {block.buffer(), wrong_count}));
+        auto wrong_generation = q;
+        ++wrong_generation.generation;
+        QVERIFY(!response(wrong_generation, {block.buffer(), finish.buffer()}));
+        q.selection = purpose::names;
+        QVERIFY(!response(q, {block.buffer(), finish.buffer()}));
+        q.selection = purpose::space;
+        q.quick_measure = false;
+        const auto regular = directory_packet(q, u"", 1, 0, {{u"one", 3}});
+        const auto journal = response(q, {regular, complete_packet(q)});
+        QVERIFY(journal && !journal->one_shot && !journal->completion.cursor.isEmpty());
+        QVERIFY(!response(q, {block.buffer(), finish.buffer()}));
+        QVERIFY(!response(q, {finish.buffer()}, journal->completion.cursor));
+        q.quick_measure = true;
+        QVERIFY(!response(q, {block.buffer(), finish.buffer()}, journal->completion.cursor));
+        int retries = 0;
+        q.on_retry = [&] { ++retries; };
+        Writer unsupported;
+        unsupported.header(static_cast<std::uint32_t>(packet_code::incompatible));
+        Writer unavailable_branch;
+        unavailable_branch.header(static_cast<std::uint32_t>(packet_code::retry));
+        QVERIFY(!response(q, {unavailable_branch.buffer()}));
+        QCOMPARE(retries, 0);
+        QVERIFY(!response(q, {unsupported.buffer()}));
+        QCOMPARE(retries, 1);
+        q.exclusions = {"F:/sample/private"};
+        QVERIFY(!response(q, {block.buffer(), finish.buffer()}));
+        q.exclusions.clear();
+        q.depth = 1;
+        QVERIFY(!response(q, {block.buffer(), finish.buffer()}));
     }
 
     void space_progress_reports_only_new_rows_before_journal_replacements() {

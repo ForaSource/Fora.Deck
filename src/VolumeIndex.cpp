@@ -6,6 +6,7 @@
 #include <QCryptographicHash>
 #include <QHash>
 #include <QStorageInfo>
+#include <QtEndian>
 
 #include "MetadataService.h"
 #include "NtfsRecords.h"
@@ -14,6 +15,7 @@
 #include "VolumeIndex.h"
 
 #ifdef Q_OS_WIN
+#include "Windows/NtfsListing.h"
 #include "Windows/ServicePipe.h"
 #endif
 
@@ -53,6 +55,9 @@ QByteArray fingerprint(const request &scope) {
 }
 
 std::optional<bytes> encode(const request &scope, const QByteArray &position) {
+    if (scope.quick_measure &&
+        (scope.selection != purpose::space || !position.isEmpty() || scope.depth != -1 || !scope.exclusions.isEmpty()))
+        return {};
     if (scope.root.size() < 3 || scope.root.at(1) != ':' || scope.root.at(2) != '/' ||
         !ntfs_records::valid_relative(native(scope.root.mid(3)).toStdU16String()) || scope.depth < -1 ||
         scope.depth > 512 || scope.exclusions.size() > 256)
@@ -67,7 +72,10 @@ std::optional<bytes> encode(const request &scope, const QByteArray &position) {
             relative.append(native(key.mid(root.size() + !root.endsWith('/'))));
     }
     Writer output;
-    output.header(static_cast<std::uint32_t>(position.isEmpty() ? operation::snapshot : operation::changes));
+    const auto command = scope.quick_measure  ? operation::measure
+                         : position.isEmpty() ? operation::snapshot
+                                              : operation::changes;
+    output.header(static_cast<std::uint32_t>(command));
     output.number(static_cast<std::uint32_t>(scope.selection));
     output.wide(scope.generation);
     output.number(scope.depth < 0 ? recursive : static_cast<std::uint32_t>(scope.depth));
@@ -163,7 +171,8 @@ class Receiver {
         if (!object || !(attributes & ntfs_records::directory) || (attributes & ntfs_records::reparse) ||
             (folder.object && (folder.object != object || folder.parent != parent || folder.path != path)))
             return false;
-        if (!folder.object) {
+        const bool first_batch = !folder.object;
+        if (first_batch) {
             replacements.remove(key);
             remaining -= 256 + path.size() * 4;
             if (!fits_snapshot(file_count, result.directories.size() - 1) || remaining < 0)
@@ -175,6 +184,18 @@ class Receiver {
         folder.attributes = attributes;
         folder.created = timestamp(input.wide());
         folder.modified = timestamp(input.wide());
+        if (scope.quick_measure) {
+            const auto identity = input.binary(24);
+            const auto allocation = input.wide();
+            if (identity.size() != 24 || ntfs_records::field<quint64>(identity, 8) != object ||
+                allocation > std::numeric_limits<qint64>::max())
+                return false;
+            const QByteArray id(reinterpret_cast<const char *>(identity.data()), 24);
+            if (!folder.identity.isEmpty() && folder.identity != id)
+                return false;
+            folder.identity = id;
+            folder.allocated = static_cast<qint64>(allocation);
+        }
         const auto empty = input.number();
         const auto skipped = input.number();
         if (empty > 1 || skipped > examined_limit - folder.skipped)
@@ -198,7 +219,16 @@ class Receiver {
             const auto write_time = files.wide();
             item.modified = timestamp(write_time);
             const auto change = files.wide();
-            if (scope.selection == purpose::space) {
+            if (scope.quick_measure) {
+                const auto upper_id = files.wide();
+                const auto allocation = files.wide();
+                if (allocation > std::numeric_limits<qint64>::max())
+                    return false;
+                item.identity = folder.identity;
+                qToLittleEndian(item.object, item.identity.data() + 8);
+                qToLittleEndian(upper_id, item.identity.data() + 16);
+                item.allocated = static_cast<qint64>(allocation);
+            } else if (scope.selection == purpose::space) {
                 const auto identity = files.binary(24);
                 if (!identity.empty()) {
                     if (identity.size() != 24 || ntfs_records::field<quint64>(identity, 8) != item.object)
@@ -226,34 +256,73 @@ class Receiver {
         if (folder.empty && (!folder.files.isEmpty() || folder.skipped))
             return false;
         // Catch-up replaces earlier listings. Only the completed snapshot can account for those changes.
-        if (scope.listed && scope.selection == purpose::space && result.completion.folders.isEmpty()) {
+        if ((scope.quick_measure || scope.listed) && scope.selection == purpose::space &&
+            result.completion.folders.isEmpty()) {
             // Initial listings are parent-first. Do not expose an orphan even provisionally.
             if (path != scope.root) {
                 const auto upper = QFileInfo(path).path();
-                const auto known = result.directories.constFind(normalized_path(upper));
-                if (known == result.directories.cend() || known->empty || known->path != upper ||
+                const auto known = result.directories.find(normalized_path(upper));
+                if (known == result.directories.end() || known->empty || known->path != upper ||
                     known->object != folder.parent)
                     return false;
+                if (scope.quick_measure) {
+                    if (!folder.identity.startsWith(known->identity.first(8)))
+                        return false;
+                    if (first_batch)
+                        known->children.append(path);
+                }
+            } else if (scope.quick_measure && folder.parent) {
+                return false;
             }
-            scope.listed(folder, first);
+            if (scope.listed)
+                scope.listed(folder, first);
         }
         return true;
     }
 
-    bool read(const bytes &message) {
-        if (message.size() > frame_limit || stopped(scope) || !result.completion.cursor.isEmpty())
+    bool read(ntfs_records::block message, bool packed = false) {
+        if (message.size() > frame_limit || stopped(scope) || !result.completion.cursor.isEmpty() || result.one_shot)
             return false;
         Reader input(message);
         if (!input.header())
             return false;
         const auto code = static_cast<status>(input.number());
-        if (code == status::retry && input.done()) {
-            if (scope.on_retry && !refresh && scope.selection == purpose::space && result.directories.isEmpty())
+        if (!packed && (code == status::retry || code == status::incompatible) && input.done()) {
+            // A one-shot retry may only concern a single inaccessible branch. It does not mean
+            // the volume lacks journal support or that the remaining branches should go local.
+            if (scope.on_retry && !refresh && scope.selection == purpose::space && result.directories.isEmpty() &&
+                (!scope.quick_measure || code == status::incompatible))
                 scope.on_retry();
             return false;
         }
         if (input.wide() != scope.generation)
             return false;
+        if (scope.quick_measure) {
+            if (!packed && code == status::packed) {
+                if (input.done())
+                    return false;
+                while (!input.done()) {
+                    const auto record = input.binary(frame_limit);
+                    if (record.empty() || !read(record, true))
+                        return false;
+                }
+                return true;
+            }
+            if (!packed && code == status::measured) {
+                const auto folders = input.wide();
+                const auto files = input.wide();
+                result.completion.listing_ms = input.wide();
+                result.completion.access_ms = input.wide();
+                result.completion.refinement_ms = input.wide();
+                if (!input.done() || folders != static_cast<quint64>(result.directories.size()) ||
+                    files != static_cast<quint64>(file_count))
+                    return false;
+                result.one_shot = true;
+                return true;
+            }
+            if (!packed || (code != status::batch && code != status::gap))
+                return false;
+        }
         if (code == status::complete) {
             const auto cursor = input.binary(cursor_limit);
             result.completion.listing_ms = input.wide();
@@ -299,12 +368,16 @@ public:
     }
 
     std::optional<snapshot> finish() {
-        if (failed || stopped(scope) || result.completion.cursor.isEmpty() || !replacements.isEmpty())
+        if (failed || stopped(scope) || (scope.quick_measure ? !result.one_shot : result.completion.cursor.isEmpty()) ||
+            !replacements.isEmpty())
             return {};
         if (!refresh) {
             const auto root = normalized_path(scope.root);
             if (!result.directories.contains(root))
                 return {};
+            // A one-shot transfer is strictly parent-first and has no journal replacements.
+            if (scope.quick_measure)
+                return std::move(result);
             for (auto it = result.directories.begin(); it != result.directories.end(); ++it) {
                 if (stopped(scope))
                     return {};
@@ -350,7 +423,8 @@ std::optional<snapshot> exchange(const request &scope, const QByteArray &cursor)
             if (!processing_budget::ready(scope.cancelled) || !accept(message))
                 return false;
             Reader input(message);
-            if (input.header() && input.number() == static_cast<std::uint32_t>(status::complete))
+            const auto terminal = scope.quick_measure ? status::measured : status::complete;
+            if (input.header() && input.number() == static_cast<std::uint32_t>(terminal))
                 return QStorageInfo(scope.root).device() == mounted.device();
         }
         return false;
@@ -375,6 +449,23 @@ std::optional<snapshot> detail::receive(const request &scope, const QByteArray &
 
 std::optional<snapshot> enumerate(const request &scope) {
     return exchange(scope, {});
+}
+
+std::optional<snapshot> measure_locally(const request &scope) {
+#ifdef Q_OS_WIN
+    if (!scope.quick_measure || stopped(scope))
+        return {};
+    auto listing = detail::receive(scope, {}, [&](const bytes &, const auto &accept) {
+        return ntfs_listing::measure(
+            native(scope.root).toStdU16String(), scope.generation, frame_limit, [&] { return stopped(scope); }, accept);
+    });
+    if (listing)
+        listing->local = true;
+    return listing;
+#else
+    Q_UNUSED(scope)
+    return {};
+#endif
 }
 
 std::optional<delta> changes(const request &scope, const QByteArray &cursor) {

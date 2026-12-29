@@ -167,6 +167,23 @@ Reparse points are never traversed. A skipped directory contributes a gap to its
 parent without exposing the restricted path. Measurements request allocation and link counts
 separately. Sparse, compressed or uncertain files require a local `inspect_space` check.
 
+### One-time measurements
+
+The optional `measure` operation in protocol v2 accepts a fresh recursive space request only.
+The [NTFS reader](../src/Windows/NtfsListing.cpp) is shared by the service and the local
+fallback. It runs with the caller's directory access throughout and opens no raw volume handle.
+It keeps the active ancestor handles, checks directory IDs and paths and rechecks access if
+an ancestor changes. A [directory listing](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_extd_dir_info)
+supplies lengths and ordinary allocations without opening each file. The client verifies
+the selected root and refines sparse, compressed or uncertain entries. Cleanup requires a
+fresh matching file revision and a single hard link before accepting any listing-only candidate.
+
+Multiple records share a bounded packet. A matching terminal record must confirm the directory
+and file counts. This result carries no cursor. Journal updates, incomplete transfers and
+responses from other generations cannot complete a one-time measurement.
+
+### Journal snapshots and updates
+
 The service records the [journal identity](https://learn.microsoft.com/en-us/windows/win32/fileio/using-the-change-journal-identifier)
 and start position before enumeration. It reads a bounded range of
 [change records](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_read_usn_journal)

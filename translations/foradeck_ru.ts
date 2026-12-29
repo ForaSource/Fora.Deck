@@ -11791,8 +11791,24 @@ References · %2   %3</source>
         <translation>Локальный обход</translation>
     </message>
     <message>
-        <source>%1 on disk · %2 files · %3 folders · %4</source>
-        <translation>Занято %1 · Файлов %2 · Папок %3 · %4</translation>
+        <source>%1 on disk · %2 files · %3 folders · %4 · %5</source>
+        <translation>Занято %1 · Файлов %2 · Папок %3 · %4 · %5</translation>
+    </message>
+    <message>
+        <source>Local NTFS scan</source>
+        <translation>Локальный замер NTFS</translation>
+    </message>
+    <message>
+        <source>%1 ms</source>
+        <translation>%1 мс</translation>
+    </message>
+    <message>
+        <source>%1 s</source>
+        <translation>%1 с</translation>
+    </message>
+    <message>
+        <source>Read NTFS directory entries without using the change journal.</source>
+        <translation>Замер выполнен по каталогам NTFS без журнала изменений.</translation>
     </message>
     <message>
         <source>Unaccounted space · %1</source>
@@ -12197,8 +12213,8 @@ References · %2   %3</source>
         <translation>Ускорить поиск файлов и анализ дисков?</translation>
     </message>
     <message>
-        <source>Fora.Service reads changes on local NTFS drives so Fora.Deck can update the folders you choose without scanning them all again.</source>
-        <translation>Fora.Service отслеживает изменения на локальных дисках NTFS. Так Fora.Deck может обновлять данные о выбранных папках без повторного обхода всего диска.</translation>
+        <source>Fora.Service reads NTFS folders in batches to measure disk space. File search can also follow changes when a journal is available.</source>
+        <translation>Для замера места Fora.Service получает данные из каталогов NTFS порциями. Если доступен журнал изменений, поиск может следить за обновлениями файлов.</translation>
     </message>
     <message>
         <source>This stops and removes the service for everyone on this computer. Each profile can still search files and measure drives using a regular scan.</source>
@@ -12241,8 +12257,8 @@ References · %2   %3</source>
         <translation>Удаляем Fora.Service…</translation>
     </message>
     <message>
-        <source>Optional. Update file names and drive measurements using the NTFS change journal.</source>
-        <translation>Служба помогает обновлять список файлов и результаты анализа дисков по журналу изменений NTFS.</translation>
+        <source>Optional. Measure NTFS folders without a journal and use it for search updates when available.</source>
+        <translation>Служба измеряет папки NTFS даже без журнала изменений. Если журнал доступен, он ускоряет обновление поиска.</translation>
     </message>
     <message>
         <source>Regular scans are active. Installing Fora.Service requires a verified package for this version.</source>

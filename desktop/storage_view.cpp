@@ -3,6 +3,7 @@
 #include <mutex>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFutureWatcher>
 #include <QHeaderView>
@@ -208,6 +209,7 @@ struct observation {
     snapshot result;
     comparison change;
     storage_tree::layout tree;
+    qint64 elapsed_ms = 0;
 };
 
 struct measurement_state {
@@ -479,11 +481,16 @@ class StorageView final : public QWidget {
         }
         const auto method = result.used_service
                                 ? (result.fallback ? tr("Fora.Service and local scan") : tr("Fora.Service"))
-                                : tr("Local scan");
-        status->setText(tr("%1 on disk · %2 files · %3 folders · %4")
+                                : (result.one_shot ? tr("Local NTFS scan") : tr("Local scan"));
+        const auto elapsed = current.elapsed_ms;
+        const auto duration = elapsed < 1000 ? tr("%1 ms").arg(locale().toString(elapsed))
+                                             : tr("%1 s").arg(locale().toString(double(elapsed) / 1000., 'f', 1));
+        status->setText(tr("%1 on disk · %2 files · %3 folders · %4 · %5")
                             .arg(bytes(result.allocated), locale().toString(result.file_count() - result.linked),
-                                 locale().toString(result.folders.size() - 1), method));
-        status->setToolTip(when(result.measured));
+                                 locale().toString(result.folders.size() - 1), method, duration));
+        status->setToolTip(result.one_shot ? when(result.measured) + '\n' +
+                                                 tr("Read NTFS directory entries without using the change journal.")
+                                           : when(result.measured));
         QStringList details;
         if (result.unchecked() && drive >= 0 &&
             normalized_path(choices.at(drive).path) == normalized_path(result.root.path))
@@ -574,6 +581,8 @@ class StorageView final : public QWidget {
     }
 
     void run(const archive::folder &root, bool remember, bool after_cleanup = false) {
+        QElapsedTimer elapsed;
+        elapsed.start();
         const auto before = current.result.free;
         busy = true;
         stopped_by_user = false;
@@ -585,13 +594,14 @@ class StorageView final : public QWidget {
         tick.start();
         status->setText(tr("Measuring…"));
         auto *watcher = new QFutureWatcher<observation>(this);
-        connect(watcher, &QFutureWatcher<observation>::finished, this, [this, watcher, before, after_cleanup] {
+        connect(watcher, &QFutureWatcher<observation>::finished, this, [this, watcher, before, after_cleanup, elapsed] {
             watcher->deleteLater();
             tick.stop();
             busy = false;
             state.reset();
             breakdown->setToolTip({});
             current = watcher->result();
+            current.elapsed_ms = elapsed.elapsed();
             if (stopped_by_user && current.result.cancelled && available() && !tabs->isHidden()) {
                 // A stopped preview remains browsable, but it can never be saved or used for cleanup.
                 status->setText(tr("Stopped. These results are partial."));
@@ -620,7 +630,9 @@ class StorageView final : public QWidget {
         watcher->setFuture(QtConcurrent::run([root, remember, token = state, path = service.settings.fileName()] {
             observation result;
             const archive::control job{[token] { return token->cancelled.load(); }};
-            result.result = measure(root, job, [token](progress value) { token->publish(std::move(value)); });
+            result.result = measure(
+                root, job, [token](progress value) { token->publish(std::move(value)); },
+                remember ? measurement_mode::verified : measurement_mode::browse);
             if (!result.result.ready())
                 return result;
             token->publish({phase::comparing, root.path, 0, {}});

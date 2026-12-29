@@ -89,7 +89,7 @@ bool dispatch(HANDLE pipe, const bytes &request) {
         response.number(capabilities);
         return channel.send(response.buffer());
     }
-    if (command == operation::snapshot || command == operation::changes)
+    if (command == operation::snapshot || command == operation::changes || command == operation::measure)
         return ntfs_provider::process(command, input, channel);
     return channel.reply(status::incompatible);
 }

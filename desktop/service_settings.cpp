@@ -157,8 +157,8 @@ class ServiceSettings final : public QObject {
         auto *content =
             settings_layout(body, offer ? tr("Speed up file search and drive measurements?") : title(operation));
         if (operation == action::install)
-            content->addWidget(label(tr("Fora.Service reads changes on local NTFS drives so Fora.Deck can update "
-                                        "the folders you choose without scanning them all again.")));
+            content->addWidget(label(tr("Fora.Service reads NTFS folders in batches to measure disk space. "
+                                        "File search can also follow changes when a journal is available.")));
         else
             content->addWidget(label(
                 operation == action::remove
@@ -229,7 +229,8 @@ class ServiceSettings final : public QObject {
             if (current.local_build && current.verified_package)
                 return tr("Local package verified. Install Fora.Service to speed up updates on NTFS drives.");
             return current.verified_package
-                       ? tr("Optional. Update file names and drive measurements using the NTFS change journal.")
+                       ? tr("Optional. Measure NTFS folders without a journal and use it for search updates when "
+                            "available.")
                        : tr("Regular scans are active. Installing Fora.Service requires a verified package for this "
                             "version.");
         case state::stopped:

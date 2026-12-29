@@ -29,6 +29,8 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+
+#include "Windows/NtfsListing.h"
 #else
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -39,6 +41,16 @@
 #endif
 
 namespace storage_survey {
+bool detail::confirmed_single(const file &item, const archive::storage::space_info &current) {
+    return item.listed && item.counted && !item.links && item.revision.valid() && !item.revision.times.isEmpty() &&
+           current.links == 1 && current.revision == item.revision && current.created == item.created &&
+           current.modified == item.modified && current.allocated >= 0 && current.allocated == item.allocated;
+}
+
+bool file::single_link() const {
+    return listed ? detail::confirmed_single(*this, archive::storage::inspect_space(path, false)) : links == 1;
+}
+
 file_entry snapshot::file_at(qsizetype index) const {
     if (compact)
         return entries.at(index);
@@ -55,7 +67,7 @@ constexpr auto maximum_tree_bytes = 2 * maximum_path_bytes;
 constexpr auto maximum_examined = 8 * maximum_paths;
 constexpr int maximum_skips = 256;
 
-QString category(const QString &path) {
+QString category(QStringView name) {
     // File extensions are sufficient for this estimate. A survey must never sniff file contents.
     static const QHash<QString, QString> groups = [] {
         QHash<QString, QString> result;
@@ -71,7 +83,10 @@ QString category(const QString &path) {
         add("installers", "exe msi msix cab deb rpm pkg appimage apk dmg");
         return result;
     }();
-    return groups.value(QFileInfo(path).suffix().toLower(), QStringLiteral("other"));
+    const auto dot = name.lastIndexOf('.');
+    if (dot < 0 || name.size() - dot > 10)
+        return QStringLiteral("other");
+    return groups.value(name.sliced(dot + 1).toString().toLower(), QStringLiteral("other"));
 }
 
 volume volume_info(const QString &path) {
@@ -166,7 +181,8 @@ class Preview {
                 return;
             }
             row.pending = false;
-            row.own_bytes = own;
+            if (first)
+                row.own_bytes = own;
             if (!row.file_count)
                 row.first_file = start;
             if (row.first_file + row.file_count == start)
@@ -234,8 +250,8 @@ public:
     void hold(bool value) { publishing = !value; }
 
     void batch(const volume_index::directory &folder, qsizetype first) {
-        observe(folder.path, folder.modified, 0, !first, folder.files.size() - first,
-                [&](qsizetype i, bool keep) -> file_entry {
+        observe(folder.path, folder.modified, first ? 0 : qMax<qint64>(0, folder.allocated), !first,
+                folder.files.size() - first, [&](qsizetype i, bool keep) -> file_entry {
                     const auto &row = folder.files.at(first + i);
                     return {keep ? row.name : QString{}, row.size, qMax<qint64>(0, row.allocated), row.modified,
                             unique(row.identity, row.links)};
@@ -257,6 +273,7 @@ public:
 class Inventory {
     snapshot &out;
     const archive::control &job;
+    detail::metadata_reader read;
     detail::retention limits;
     Preview *preview;
     qint64 path_bytes = 0;
@@ -266,6 +283,37 @@ class Inventory {
         int index;
     };
     QHash<QByteArray, owner> seen;
+
+    void reconcile_link(file &item, int previous) {
+        if (!item.listed && (out.compact || !out.files.at(previous).listed))
+            return;
+        const auto first = out.file_at(previous);
+        if (first.logical == item.revision.size && first.allocated == item.allocated)
+            return;
+        // A write through one NTFS hard link need not update the cached size of every other name.
+        // Resolve the disagreement once, before choosing which name owns the allocation.
+        const auto current = read(item.path, false);
+        ++out.cost.refined_files;
+        if (!current.revision.valid() || current.revision.identity != item.revision.identity || current.allocated < 0 ||
+            current.links < 2 || (item.created && item.created != current.created)) {
+            skip(out, item.path);
+            out.folders.last().incomplete = true;
+            return;
+        }
+        item.revision = current.revision;
+        item.allocated = current.allocated;
+        item.modified = current.modified;
+        item.created = current.created;
+        item.links = current.links;
+        item.listed = false;
+        if (out.compact) {
+            out.entries[previous] = {first.name, item.revision.size, item.allocated, item.modified, true};
+        } else {
+            const auto path = out.files.at(previous).path;
+            out.files[previous] = item;
+            out.files[previous].path = path;
+        }
+    }
 
     bool make_compact() {
         out.entries.reserve(out.files.size());
@@ -301,6 +349,7 @@ class Inventory {
             // The first lexical name owns the allocation even when branches finish in a different order.
             ++out.linked;
             const auto first = prior->index;
+            reconcile_link(item, first);
             const auto previous = out.compact
                                       ? QDir(out.folders.at(prior->folder).name).filePath(out.entries.at(first).name)
                                       : out.files.at(first).path;
@@ -323,8 +372,9 @@ class Inventory {
     }
 
 public:
-    Inventory(snapshot &result, const archive::control &control, detail::retention budget = {}, Preview *live = nullptr)
-        : out(result), job(control), limits(budget), preview(live) {}
+    Inventory(snapshot &result, const archive::control &control, detail::metadata_reader inspect,
+              detail::retention budget = {}, Preview *live = nullptr)
+        : out(result), job(control), read(std::move(inspect)), limits(budget), preview(live) {}
 
     bool append(bucket folder, std::span<file> files) {
         const auto length = folder.name.size() * qint64(sizeof(QChar));
@@ -374,23 +424,35 @@ public:
                 return false;
             auto &parent = out.folders[i];
             parents.insert(parent.name, i);
+            const auto summarize = [&](QStringView path, qint64 logical, qint64 allocated, qint64 modified,
+                                       bool counted) {
+                parent.modified = qMax(parent.modified, modified);
+                if (!counted)
+                    return true;
+                if (!add(out.allocated, allocated) || !add(out.logical, logical))
+                    return false;
+                ++parent.files;
+                parent.allocated += allocated;
+                parent.logical += logical;
+                const auto type = category(path);
+                auto &group = types[type];
+                group.name = type;
+                ++group.files;
+                group.allocated += allocated;
+                return true;
+            };
             for (auto j = parent.first_file; j < parent.first_file + parent.file_count; ++j) {
                 if (job.stopped())
                     return false;
-                const auto item = out.file_at(j);
-                parent.modified = qMax(parent.modified, item.modified);
-                if (!item.counted)
-                    continue;
-                if (!add(out.allocated, item.allocated) || !add(out.logical, item.logical))
-                    return false;
-                ++parent.files;
-                parent.allocated += item.allocated;
-                parent.logical += item.logical;
-                const auto name = category(item.name);
-                auto &group = types[name];
-                group.name = name;
-                ++group.files;
-                group.allocated += item.allocated;
+                if (out.compact) {
+                    const auto &item = out.entries.at(j);
+                    if (!summarize(item.name, item.logical, item.allocated, item.modified, item.counted))
+                        return false;
+                } else {
+                    const auto &item = out.files.at(j);
+                    if (!summarize(item.path, item.revision.size, item.allocated, item.modified, item.counted))
+                        return false;
+                }
             }
         }
         // Directories are discovered parent-first, so every directory is complete on the reverse pass.
@@ -439,31 +501,17 @@ bool current_scope(const archive::folder &root, qint64 created) {
 std::optional<QHash<QString, file>> detail::system_entries(const archive::folder &root, QByteArrayView page) {
     if (root.identity.size() != sizeof(FILE_ID_INFO))
         return {};
-    constexpr auto header = offsetof(FILE_ID_EXTD_DIR_INFO, FileName);
     constexpr DWORD excluded = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_SPARSE_FILE |
                                FILE_ATTRIBUTE_COMPRESSED;
     QHash<QString, file> entries;
-    for (;;) {
-        if (page.size() < static_cast<qsizetype>(header))
-            return {};
-        FILE_ID_EXTD_DIR_INFO info{};
-        std::memcpy(&info, page.data(), header);
-        const auto next = info.NextEntryOffset;
-        const auto length = next ? qsizetype(next) : page.size();
-        if (length > page.size() || length < static_cast<qsizetype>(header) || (next & 7) || !info.FileNameLength ||
-            (info.FileNameLength & 1) || info.FileNameLength > 510 ||
-            info.FileNameLength > length - static_cast<qsizetype>(header))
-            return {};
+    const auto accept = [&](const FILE_ID_EXTD_DIR_INFO &info, const std::u16string &name) {
         if ((info.FileAttributes & FILE_ATTRIBUTE_SYSTEM) && !(info.FileAttributes & excluded) &&
-            !info.ReparsePointTag && info.AllocationSize.QuadPart >= 0 && info.EndOfFile.QuadPart >= 0) {
-            std::u16string name(info.FileNameLength / 2, 0);
-            std::memcpy(name.data(), page.data() + header, info.FileNameLength);
+            info.AllocationSize.QuadPart >= 0 && info.EndOfFile.QuadPart >= 0) {
             const auto id = QByteArray(reinterpret_cast<const char *>(info.FileId.Identifier), sizeof(info.FileId));
             if (ntfs_records::valid_name(name) && id != QByteArray(16, 0)) {
                 file item;
                 item.path = QDir(root.path).filePath(QString::fromStdU16String(name));
-                // A directory listing does not prove the link count or a handle revision. Keep both
-                // unknown so a locked system file can contribute to usage but never to cleanup.
+                // No handle revision or link count. These system files never enter cleanup.
                 item.revision = {root.identity.first(8) + id, {}, info.EndOfFile.QuadPart};
                 item.allocated = info.AllocationSize.QuadPart;
                 item.modified = info.LastWriteTime.QuadPart / 10000 - 11644473600000LL;
@@ -471,10 +519,12 @@ std::optional<QHash<QString, file>> detail::system_entries(const archive::folder
                 entries.insert(item.path, item);
             }
         }
-        if (!next)
-            return entries;
-        page = page.sliced(next);
-    }
+        return true;
+    };
+    if (!ntfs_listing::parse_page(
+            {reinterpret_cast<const std::uint8_t *>(page.data()), static_cast<std::size_t>(page.size())}, accept))
+        return {};
+    return entries;
 }
 #endif
 
@@ -517,11 +567,11 @@ bool matches_object(const QByteArray &identity, const QByteArray &device, quint6
            qFromLittleEndian<quint64>(identity.constData() + 8) == number;
 }
 
-bool direct_metadata(const volume_index::file &row) {
+bool direct_metadata(const volume_index::file &row, bool listing) {
     constexpr quint32 sparse_or_compressed = 0x200 | 0x800;
-    return !(row.attributes & sparse_or_compressed) && row.size >= 0 && row.allocated >= 0 && row.links > 0 &&
-           row.created > 0 && row.modified > 0 && row.revision > 0 && row.write_time > 0 &&
-           row.write_time / 10000 - 11644473600000LL == row.modified && !row.identity.isEmpty();
+    return !(row.attributes & sparse_or_compressed) && row.size >= 0 && row.allocated >= 0 &&
+           (listing ? row.links == 0 : row.links > 0) && row.created > 0 && row.modified > 0 && row.revision > 0 &&
+           row.write_time > 0 && row.write_time / 10000 - 11644473600000LL == row.modified && !row.identity.isEmpty();
 }
 
 std::optional<snapshot> read_index(const archive::folder &root, const archive::storage::space_info &source,
@@ -529,12 +579,15 @@ std::optional<snapshot> read_index(const archive::folder &root, const archive::s
                                    const archive::control &job, const detail::metadata_reader &read) {
     const auto key = normalized_path(root.path);
     if (!read || job.stopped() || !root.valid() || source.revision.identity != root.identity ||
-        !index.directories.contains(key) || index.completion.cursor.isEmpty())
+        !index.directories.contains(key) || index.completion.cursor.isEmpty() != index.one_shot ||
+        (index.one_shot && (!index.completion.folders.isEmpty() || !index.completion.recursive.isEmpty())))
         return {};
     snapshot result;
     result.root = root;
     result.root_created = source.created;
-    result.indexed = true;
+    result.indexed = !index.one_shot;
+    result.one_shot = index.one_shot;
+    result.used_service = !index.local;
     result.cost = {index.completion.listing_ms, index.completion.access_ms, index.completion.refinement_ms, 0};
     qint64 path_bytes = 0;
     qsizetype examined = 0;
@@ -553,9 +606,11 @@ std::optional<snapshot> read_index(const archive::folder &root, const archive::s
                 result.skipped.append(parent);
         }
     };
+    const auto entry_limit = index.one_shot ? qsizetype(service_protocol::examined_limit) : maximum_paths;
+    const auto text_limit = index.one_shot ? maximum_tree_bytes : maximum_path_bytes;
     const auto account = [&](const QString &path, const QString &parent) {
         path_bytes += path.size() * qint64(sizeof(QChar));
-        if (++examined > maximum_paths || path_bytes > maximum_path_bytes)
+        if (++examined > entry_limit || path_bytes > text_limit)
             return false;
         if (job.progress && (examined == 1 || examined % 128 == 0))
             job.progress(parent, examined);
@@ -606,7 +661,18 @@ std::optional<snapshot> read_index(const archive::folder &root, const archive::s
                 continue;
             }
         }
-        const auto stamp = inspect(path, true);
+        // The one-shot walker opened every directory with list access under the caller's token.
+        // Recheck the selected root, without a second path walk for every verified descendant.
+        archive::storage::space_info stamp;
+        if (index.one_shot) {
+            if (!matches_object(folder.identity, source.device, folder.object) || folder.allocated < 0 ||
+                (at_root && folder.identity != root.identity))
+                return {};
+            if (!at_root)
+                stamp = {{folder.identity, {}, 0}, source.device, folder.allocated, 0, folder.modified, folder.created};
+        }
+        if (!index.one_shot || at_root)
+            stamp = inspect(path, true);
         if (!stamp.revision.valid() || stamp.device != source.device || stamp.allocated < 0 ||
             !matches_object(stamp.revision.identity, source.device, folder.object) ||
             (folder.created > 0 && stamp.created != folder.created) || objects.contains(folder.object)) {
@@ -633,6 +699,7 @@ std::optional<snapshot> read_index(const archive::folder &root, const archive::s
         }
         QSet<QString> names;
         names.reserve(files.size());
+        const auto prefix_path = path.endsWith('/') ? path : path + '/';
         for (const auto &row : files) {
             const QStringView name(row.name);
             if (job.stopped() || !row.object ||
@@ -640,16 +707,16 @@ std::optional<snapshot> read_index(const archive::folder &root, const archive::s
                 names.contains(row.name) || (row.attributes & (ntfs_records::directory | ntfs_records::reparse)))
                 return {};
             names.insert(row.name);
-            const auto child = QDir(path).filePath(row.name);
+            const auto child = prefix_path + row.name;
             if (!account(child, path))
                 return {};
-            if (mounts.contains(normalized_path(child))) {
+            if (!index.one_shot && mounts.contains(normalized_path(child))) {
                 gap(path);
                 continue;
             }
             file item;
             item.path = child;
-            if (direct_metadata(row)) {
+            if (direct_metadata(row, index.one_shot)) {
                 if (!matches_object(row.identity, source.device, row.object))
                     return {};
                 item.revision = {row.identity,
@@ -658,6 +725,7 @@ std::optional<snapshot> read_index(const archive::folder &root, const archive::s
                 item.modified = row.modified;
                 item.created = row.created;
                 item.links = row.links;
+                item.listed = index.one_shot;
             } else {
                 // Allocation, link count and file time are not derivable from
                 // the USN record. Use the same handle checks as a local walk.
@@ -701,9 +769,10 @@ std::optional<snapshot> read_index(const archive::folder &root, const archive::s
 }
 
 bool import_branch(Inventory &inventory, snapshot &out, snapshot branch) {
-    out.used_service = true;
+    out.used_service |= branch.used_service;
+    out.one_shot |= branch.one_shot;
     if (branch.root.path == out.root.path) {
-        out.indexed = true;
+        out.indexed = branch.indexed;
         out.journal_cursor = branch.journal_cursor;
     }
     out.skipped_count += branch.skipped_count;
@@ -738,13 +807,14 @@ std::optional<snapshot> detail::index_snapshot(const archive::folder &root, cons
     snapshot result;
     result.root = root;
     result.root_created = source.created;
-    Inventory inventory(result, job, limits);
+    Inventory inventory(result, job, read, limits);
     if (!branch || !import_branch(inventory, result, std::move(*branch)) || !inventory.finish())
         return {};
     return result;
 }
 
-snapshot measure(const archive::folder &root, const archive::control &job, const progress_handler &report) {
+snapshot measure(const archive::folder &root, const archive::control &job, const progress_handler &report,
+                 measurement_mode mode) {
     snapshot result;
     result.root = root;
     const auto fail = [&](const QString &message) {
@@ -783,17 +853,22 @@ snapshot measure(const archive::folder &root, const archive::control &job, const
         QByteArray identity;
         qint64 created;
         bool request_service;
+        int splits = 0;
     };
     // A drive can easily exceed the transport or journal window. List its root first, then request
     // independent snapshots for its children. A failed branch must not restart the entire drive.
     const bool drive = mounts.contains(normalized_path(root.path));
     QVector<directory> pending{{root.path, root.identity, source.created, !drive}};
     QSet<QByteArray> visited;
-    Inventory inventory(result, job, {}, &live);
+    Inventory inventory(result, job, read, {}, &live);
     qsizetype examined = 0;
     qint64 pending_bytes = 0;
     bool service_available = true;
+    bool quick = mode == measurement_mode::browse;
+    bool totaled = false;
+    bool local_ntfs = false;
 #ifdef Q_OS_WIN
+    local_ntfs = QStorageInfo(root.path).fileSystemType().toUpper() == "NTFS";
     std::optional<QHash<QString, file>> locked;
 #endif
     while (!pending.isEmpty() && !job.stopped() && !result.limited) {
@@ -811,8 +886,8 @@ snapshot measure(const archive::folder &root, const archive::control &job, const
             continue;
         }
         visited.insert(location.identity);
-        bool retry = false;
-        if (location.request_service && service_available) {
+        bool retry = false, subdivide = false;
+        if (location.request_service && (service_available || (quick && local_ntfs))) {
             volume_index::request scope{path,
                                         volume_index::purpose::space,
                                         -1,
@@ -828,15 +903,35 @@ snapshot measure(const archive::folder &root, const archive::control &job, const
             };
             scope.on_retry = [&] { declined = true; };
             bool verified_root = false;
-            if (report)
+            qsizetype received = 0;
+            if (report || quick)
                 scope.listed = [&](const volume_index::directory &folder, qsizetype first) {
+                    received += folder.files.size() - first + (first == 0);
                     if (folder.path == path)
                         verified_root = matches_object(location.identity, source.device, folder.object) &&
                                         (!folder.created || folder.created == location.created);
-                    if (verified_root)
+                    if (report && verified_root)
                         incoming.batch(folder, first);
                 };
-            if (auto index = volume_index::enumerate(scope)) {
+            scope.quick_measure = quick;
+            auto index = service_available ? volume_index::enumerate(scope) : std::optional<volume_index::snapshot>{};
+            // A saved comparison normally keeps a journal checkpoint. If the service cannot
+            // start the journal, retry this folder as a fresh measurement, never with a fake cursor.
+            if (!index && !quick && declined && !job.stopped()) {
+                quick = scope.quick_measure = true;
+                declined = false;
+                index = volume_index::enumerate(scope);
+            }
+            if (!index && quick && local_ntfs && !job.stopped() && (!connected || declined)) {
+                // Old services do not understand the one-shot operation. The same reader can
+                // run directly with the user's token, without installing or starting anything else.
+                service_available = false;
+                result.fallback |= connected || result.used_service;
+                incoming.stage(phase::scanning, path);
+                verified_root = false;
+                index = volume_index::measure_locally(scope);
+            }
+            if (index) {
                 incoming.stage(phase::verifying, path);
                 const archive::control checking{job.cancelled, [&](const QString &folder, qint64 count) {
                                                     if (job.progress)
@@ -846,8 +941,10 @@ snapshot measure(const archive::folder &root, const archive::control &job, const
                 if (at_root) {
                     auto prepared = detail::index_snapshot(root, source, mounts, std::move(*index), checking, read);
                     if (prepared) {
+                        prepared->fallback = result.fallback;
                         result = std::move(*prepared);
                         examined = result.file_count() + result.folders.size() - 1;
+                        totaled = true;
                         break;
                     }
                 } else {
@@ -868,7 +965,10 @@ snapshot measure(const archive::folder &root, const archive::control &job, const
             }
             if (job.stopped() || !current_scope(root, source.created))
                 return fail(unavailable);
-            service_available = connected && !declined;
+            service_available = service_available && connected && !declined;
+            // A large branch can outgrow a single bounded transfer. Only walk its own level
+            // conventionally, then let its children use smaller independent requests.
+            subdivide = quick && received >= 4096 && location.splits < 3;
             retry = connected || result.used_service;
             result.fallback |= retry;
             // Do not enumerate a replacement directory after a failed or stale service response.
@@ -955,7 +1055,8 @@ snapshot measure(const archive::folder &root, const archive::control &job, const
             }
             if (folder) {
                 pending_bytes += length;
-                pending.append({child, properties.revision.identity, properties.created, at_root && drive});
+                pending.append({child, properties.revision.identity, properties.created,
+                                (at_root && drive) || subdivide, location.splits + int(subdivide)});
                 continue;
             }
             files.append({child, properties.revision, properties.modified, properties.allocated, properties.links, true,
@@ -991,7 +1092,7 @@ snapshot measure(const archive::folder &root, const archive::control &job, const
     }
     if (job.stopped() || !archive::available(root))
         return fail(unavailable);
-    if (!result.indexed) {
+    if (!totaled) {
         live.stage(phase::totaling, root.path, true);
         if (!inventory.finish())
             return fail(failed_total);
@@ -1099,7 +1200,7 @@ comparison compare(const snapshot &previous, const snapshot &current, const arch
         const auto *old = before.value(item.revision.identity);
         if (old && same_object(*old, item)) {
             before.remove(item.revision.identity);
-            if (old->path != item.path && old->links == 1 && item.links == 1) {
+            if (old->path != item.path && old->links == 1 && item.single_link()) {
                 ++result.moved;
                 result.moved_bytes += qMin(old->allocated, item.allocated);
             }
@@ -1491,7 +1592,8 @@ bool insert_measurement(sqlite3 *db, const snapshot &current, const comparison &
         entry.bind_blob(2, item.revision.identity);
         entry.bind(3, item.path);
         entry.bind(4, item.allocated);
-        entry.bind(5, item.links);
+        // History is opt-in. Confirm a unique name only when a future rename comparison needs it.
+        entry.bind(5, item.listed && item.single_link() ? 1 : item.links);
         entry.bind(6, item.modified);
         entry.bind(7, item.created);
         insert(entry);

@@ -3,20 +3,18 @@
 
 #include <windows.h>
 
-#include "NtfsRecords.h"
-#include "ServicePipe.h"
+#include "NtfsListing.h"
 
 namespace volume_journal {
+using ntfs_listing::directory_flags;
+using ntfs_listing::file_number;
+using ntfs_listing::final_path;
+using ntfs_listing::native;
+using ntfs_listing::same;
+using ntfs_listing::sharing;
 using ntfs_records::id;
 using ntfs_records::text;
 using service_pipe::handle;
-inline constexpr DWORD sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-inline constexpr DWORD directory_flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
-
-std::wstring native(ntfs_records::view value);
-text final_path(HANDLE file);
-id file_number(HANDLE file);
-bool same(ntfs_records::view left, ntfs_records::view right);
 
 class Volume {
     handle token;

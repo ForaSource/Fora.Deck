@@ -50,6 +50,8 @@ private slots:
         record.FileId.Identifier[0] = 77;
         record.FileNameLength = static_cast<ULONG>(name.size() * sizeof(wchar_t));
         record.FileAttributes = FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_HIDDEN;
+        // Windows only defines this tag if the reparse-point attribute is present.
+        record.ReparsePointTag = 1234;
         record.EndOfFile.QuadPart = 8193;
         record.AllocationSize.QuadPart = 12288;
         record.LastWriteTime.QuadPart = 116444736030000000LL;
@@ -198,6 +200,67 @@ private slots:
         QCOMPARE(first->revision.times, QByteArray("116444736030000000/116444736020000000"));
         QCOMPARE(small->allocated, 512);
         QCOMPARE(small->revision.size, 1000000);
+
+        // A bulk listing supplies directory IDs and allocations, but no verified link counts.
+        // Only the root and sparse file should require extra reads.
+        auto bulk = source;
+        bulk.completion = {};
+        bulk.one_shot = true;
+        for (auto &directory : bulk.directories) {
+            directory.identity = id(directory.object);
+            directory.allocated = directory.object == 1 ? 32 : 64;
+            directory.modified = 2000;
+            for (auto &item : directory.files)
+                item.links = 0;
+        }
+        reads.clear();
+        const auto quick = detail::index_snapshot(root, stamp(1, 32), {}, bulk, {}, read);
+        QVERIFY(quick);
+        QCOMPARE(reads, QStringList({root.path, child.path + "/sparse.bin"}));
+        QCOMPARE(quick->allocated, result->allocated);
+        QCOMPARE(quick->logical, result->logical);
+        QCOMPARE(quick->linked, 1);
+        QCOMPARE(quick->cost.refined_files, 1);
+        QVERIFY(quick->journal_cursor.isEmpty() && !quick->indexed);
+        const auto *listed = find_file(*quick, child.path + "/a.bin");
+        QVERIFY(listed && listed->listed && listed->links == 0 && listed->counted);
+        auto current = stamp(3, listed->allocated);
+        current.revision = listed->revision;
+        QVERIFY(detail::confirmed_single(*listed, current));
+        current.links = 2;
+        QVERIFY(!detail::confirmed_single(*listed, current));
+        current.links = 1;
+        ++current.allocated;
+        QVERIFY(!detail::confirmed_single(*listed, current));
+        --current.allocated;
+        current.revision.identity = id(7);
+        QVERIFY(!detail::confirmed_single(*listed, current));
+        // NTFS can cache different sizes under two names of the same file. Resolve only that object.
+        auto stale = bulk;
+        stale.directories.first().files.first().allocated = 4096;
+        reads.clear();
+        const auto refreshed =
+            detail::index_snapshot(root, stamp(1, 32), {}, stale, {}, [&](const QString &path, bool is_folder) {
+                if (!is_folder && path == child.path + "/a.bin") {
+                    reads.append(path);
+                    auto info = stamp(3, 16384);
+                    info.revision.size = 13500;
+                    info.links = 2;
+                    return info;
+                }
+                return read(path, is_folder);
+            });
+        QVERIFY(refreshed);
+        QCOMPARE(refreshed->allocated, 32 + 64 + 16384 + 512);
+        QCOMPARE(refreshed->logical, 13500 + 1000000);
+        QCOMPARE(refreshed->linked, 1);
+        QCOMPARE(reads.count(child.path + "/a.bin"), 1);
+        auto unbound = bulk;
+        unbound.directories.last().identity = id(2, 44);
+        QVERIFY(!detail::index_snapshot(root, stamp(1, 32), {}, unbound, {}, read));
+        unbound = bulk;
+        unbound.completion.cursor = "unexpected position";
+        QVERIFY(!detail::index_snapshot(root, stamp(1, 32), {}, unbound, {}, read));
 
         child.files.first().modified = 6000;
         child.files.first().write_time += 40000000;

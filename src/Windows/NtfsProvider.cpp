@@ -11,6 +11,7 @@ namespace {
 using namespace service_protocol;
 using namespace volume_journal;
 using namespace ntfs_records;
+using ntfs_listing::join;
 
 constexpr std::size_t maximum_path_units = 128 * 1024 * 1024;
 
@@ -75,110 +76,24 @@ struct task {
     bool from_mft = false;
 };
 
-struct directory_info {
-    handle file;
-    id number = 0;
-    FILE_BASIC_INFO basic{};
-};
-
-text join(view path, view name) {
-    text result(path);
-    if (!name.empty() && !result.empty() && result.back() != u'\\')
-        result += u'\\';
-    result += name;
-    return result;
-}
-
-class Request {
+class Request : private ntfs_listing::Root {
     const query &scope;
     service_pipe::Connection &channel;
     Volume volume;
-    text guid;
-    text base;
-    id root_id = 0;
-    id root_created = 0;
-    id serial = 0;
     bytes sid;
     std::size_t examined = 0;
     std::size_t files = 0;
     std::size_t children = 0;
     std::size_t path_units = 0;
     bytes buffer = bytes(64 * 1024);
-    using timer = service_pipe::clock_type;
     timer::duration listing_time{};
-    timer::duration access_time{};
     timer::duration refinement_time{};
 
-    // The thread impersonates the connected client. Check all ancestors rather than relying
-    // on traverse privilege, and never cross a reparse point or a substituted volume.
-    directory_info directory_at(view relative, id expected, bool *denied) const {
-        const auto path = join(base, relative);
-        if (path.size() > path_limit || !path.starts_with(guid) || !valid_relative(relative))
-            return {};
-        auto length = guid.size();
-        for (;;) {
-            const auto part = path.substr(0, length);
-            handle folder(CreateFileW(native(part).c_str(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, sharing,
-                                      nullptr, OPEN_EXISTING, directory_flags, nullptr));
-            if (folder.get() == INVALID_HANDLE_VALUE) {
-                if (denied)
-                    *denied = GetLastError() == ERROR_ACCESS_DENIED;
-                return {};
-            }
-            const auto number = file_number(folder.get());
-            if (!number || !same(final_path(folder.get()), part))
-                return {};
-            if (root_id && length == base.size() && number != root_id)
-                return {};
-            if (length == path.size()) {
-                FILE_BASIC_INFO basic{};
-                if ((expected && expected != number) ||
-                    !GetFileInformationByHandleEx(folder.get(), FileBasicInfo, &basic, sizeof(basic)))
-                    return {};
-                return {std::move(folder), number, basic};
-            }
-            const auto next = path.find(u'\\', length + 1);
-            length = next == text::npos ? path.size() : next;
-        }
-    }
-
-    directory_info check(view path, id expected, bool *denied = nullptr) {
-        const auto start = timer::now();
-        auto result = directory_at(path, expected, denied);
-        access_time += timer::now() - start;
-        return result;
-    }
-
-    bool bind() {
-        const auto drive = native(view(scope.root).substr(0, 3));
-        wchar_t name[MAX_PATH]{};
-        wchar_t type[32]{};
-        if (GetDriveTypeW(drive.c_str()) != DRIVE_FIXED ||
-            !GetVolumeNameForVolumeMountPointW(drive.c_str(), name, MAX_PATH) ||
-            !GetVolumeInformationW(name, nullptr, 0, nullptr, nullptr, nullptr, type, std::size(type)) ||
-            _wcsicmp(type, L"NTFS") != 0)
+    bool bind_journal() {
+        if (!bind(scope.root) || !volume.open(guid))
             return false;
-        guid.assign(name, name + std::wcslen(name));
-        base = guid + scope.root.substr(3);
-        auto root = check({}, 0);
-        FILE_ID_INFO info{};
-        if (!root.file || !GetFileInformationByHandleEx(root.file.get(), FileIdInfo, &info, sizeof(info)) ||
-            !volume.open(guid))
-            return false;
-        root_id = root.number;
-        root_created = root.basic.CreationTime.QuadPart;
-        serial = info.VolumeSerialNumber;
         sid = volume.client_sid();
         return !sid.empty();
-    }
-
-    bool still_bound() {
-        wchar_t name[MAX_PATH]{};
-        const auto drive = native(view(scope.root).substr(0, 3));
-        auto root = check({}, root_id);
-        return root.file && static_cast<id>(root.basic.CreationTime.QuadPart) == root_created &&
-               GetVolumeNameForVolumeMountPointW(drive.c_str(), name, MAX_PATH) &&
-               same(guid, text(name, name + std::wcslen(name)));
     }
 
     Writer header(status state) const {
@@ -468,7 +383,7 @@ public:
         : scope(request), channel(connection), volume(connection) {}
 
     bool execute(operation command) {
-        if (!bind())
+        if (!bind_journal())
             return channel.reply(status::denied);
         const auto snapshot = command == operation::snapshot;
         // Bound memory when several local clients request the same volume at once.
@@ -517,6 +432,14 @@ bool process(operation command, Reader &input, service_pipe::Connection &channel
     query scope;
     if (!scope.read(command, input))
         return channel.reply(status::denied);
+    if (command == operation::measure) {
+        if (scope.selection != purpose::space || scope.depth != recursive || !scope.exclusions.empty())
+            return channel.reply(status::denied);
+        const auto completed = ntfs_listing::measure(
+            scope.root, scope.generation, scope.packet_size, [&] { return channel.disconnected(); },
+            [&](const bytes &packet) { return channel.send(packet); });
+        return completed || (!channel.disconnected() && channel.reply(status::retry));
+    }
     Request request(scope, channel);
     return request.execute(command) || (!channel.disconnected() && channel.reply(status::retry));
 }
