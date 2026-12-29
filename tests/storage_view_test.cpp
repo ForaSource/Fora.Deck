@@ -95,6 +95,39 @@ private slots:
         QCOMPARE(model->rowCount(), 0);
     }
 
+    void live_tree_keeps_the_clicked_branch_and_applies_only_the_latest_preview() {
+        storage_survey::snapshot view;
+        view.root.path = "C:/sample";
+        view.compact = true;
+        view.folders = {{view.root.path}, {"C:/sample/docs"}, {"C:/sample/docs/notes"}};
+        StorageTree pane;
+        pane.display(view, storage_tree::prepare(view));
+        auto *tree = pane.findChild<QTreeView *>("storage_folders");
+        QVERIFY(tree);
+        auto *model = tree->model();
+        const auto top = model->index(0, 0);
+        tree->setCurrentIndex(model->index(0, 0, top));
+        QTest::keyClick(tree, Qt::Key_Return);
+        QCOMPARE(tree->rootIndex().data().toString(), QString("docs"));
+        QSignalSpy resets(model, &QAbstractItemModel::modelReset);
+        view.folders.prepend({"C:/sample/other"});
+        for (int i = 1; i <= 20; ++i) {
+            QTest::keyClick(tree, Qt::Key_Home);
+            view.folders.last().allocated = i;
+            pane.display(view, storage_tree::prepare(view));
+        }
+        QCOMPARE(resets.size(), 0);
+        QTRY_COMPARE(resets.size(), 1);
+        QCOMPARE(tree->rootIndex().data().toString(), QString("docs"));
+        QCOMPARE(tree->currentIndex().data().toString(), QString("notes"));
+        QCOMPARE(tree->currentIndex().siblingAtColumn(2).data(Qt::UserRole).toLongLong(), 20);
+        QTest::keyClick(tree, Qt::Key_Home);
+        pane.display(view, storage_tree::prepare(view));
+        pane.clear();
+        QVERIFY(!tree->rootIndex().isValid());
+        QCOMPARE(model->rowCount(), 0);
+    }
+
     void refresh_validates_the_measured_folder_and_drive() {
         QTemporaryDir directory(QDir::current().filePath("storage-refresh-XXXXXX"));
         QVERIFY(directory.isValid());
@@ -243,7 +276,7 @@ private slots:
         QVERIFY(!QFileInfo::exists(directory.filePath("storage-history.sqlite")));
     }
 
-    void storage_is_independent_and_requires_explicit_consent() {
+    void opening_a_drive_selects_its_root_and_history_still_requires_consent() {
         QTranslator translator;
         if (qEnvironmentVariableIsSet("FORADECK_TEST_TRANSLATION")) {
             QVERIFY(translator.load(qEnvironmentVariable("FORADECK_TEST_TRANSLATION")));
@@ -284,20 +317,27 @@ private slots:
         window.show();
         QTRY_VERIFY(service.is_ready());
         QVERIFY(!service.files->is_enabled());
+        service.navigate("storage");
+        auto *page = window.findChild<QWidget *>("storage_view");
+        QVERIFY(page);
+        auto *scope = page->findChild<QLineEdit *>("storage_folder");
+        auto *drives = page->findChild<QComboBox *>("storage_volumes");
+        QVERIFY(scope && drives);
+        QTRY_VERIFY(drives->count() > 0 && drives->isEnabled());
+        QVERIFY(scope->text().isEmpty());
         service.navigate("overview");
         QTRY_VERIFY(window.findChild<QAbstractButton *>("storage_volume_card"));
         auto *card = window.findChildren<QAbstractButton *>("storage_volume_card").last();
         const auto selected_drive = card->text();
         QVERIFY(!selected_drive.isEmpty());
         QVERIFY(has_usage(card));
+        // Stop at the profile guard before the automatic request can inspect a real drive.
+        connect(
+            scope, &QLineEdit::textChanged, page, [&] { service.settings.setProperty("profile_locked", true); },
+            Qt::SingleShotConnection);
         QTest::keyClick(card, Qt::Key_Return);
         QCOMPARE(service.section(), QString("storage"));
-        auto *page = window.findChild<QWidget *>("storage_view");
-        QVERIFY(page);
-        QTRY_VERIFY(page->isVisible());
-        auto *drives = page->findChild<QComboBox *>("storage_volumes");
         auto *usage = page->findChild<QAbstractButton *>("storage_usage");
-        auto *scope = page->findChild<QLineEdit *>("storage_folder");
         auto *start = page->findChild<QPushButton *>("measure_storage");
         auto *stop = page->findChild<QPushButton *>("cancel_measurement");
         auto *whole = page->findChild<QPushButton *>("measure_volume");
@@ -315,14 +355,21 @@ private slots:
         auto *skipped = page->findChild<QPlainTextEdit *>("storage_skipped");
         QVERIFY(drives && usage && scope && start && stop && whole && save && clear && cleanup && toggle);
         QVERIFY(tabs && folders && types && growth && comparison && status && uncertainty && skipped);
+        QTRY_VERIFY(page->isVisible());
+        QTRY_VERIFY(service.settings.property("profile_locked").toBool());
+        QVERIFY(QDir::isAbsolutePath(scope->text()));
+        QVERIFY(!stop->isVisible());
+        service.settings.setProperty("profile_locked", false);
+        emit service.profile_state_changed();
         QTRY_VERIFY(drives->count() > 0 && drives->isEnabled());
         QCOMPARE(drives->currentText(), selected_drive);
         QVERIFY(usage->isVisible() && usage->isEnabled());
         QCOMPARE(usage->text(), selected_drive);
         QVERIFY(has_usage(usage));
-        QTRY_VERIFY(status->y() - save->geometry().bottom() < save->height() + 10);
+        QTRY_VERIFY(status->mapTo(page, QPoint{}).y() - save->mapTo(page, save->rect().bottomLeft()).y() <
+                    save->height() + 10);
         capture(window, "storage-initial.png");
-        QVERIFY(scope->text().isEmpty() && !start->isEnabled());
+        QVERIFY(start->isEnabled());
         QVERIFY(!save->isChecked() && !clear->isVisible());
         QVERIFY(!tabs->isVisible() && !cleanup->isVisible());
         const auto history_path = directory.filePath("storage-history.sqlite");

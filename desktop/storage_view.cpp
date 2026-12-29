@@ -82,7 +82,7 @@ public:
     }
 
     QSize sizeHint() const override {
-        return {appearance::scaled(service.settings, 328), appearance::scaled(service.settings, 132)};
+        return {appearance::scaled(service.settings, 304), appearance::scaled(service.settings, 132)};
     }
     QSize minimumSizeHint() const override { return {appearance::scaled(service.settings, 275), sizeHint().height()}; }
 
@@ -213,16 +213,26 @@ struct observation {
 };
 
 struct measurement_state {
+    struct update {
+        progress value;
+        storage_tree::layout tree;
+    };
+
     std::atomic_bool cancelled{false};
     std::mutex mutex;
-    std::optional<progress> latest;
+    std::optional<update> latest;
 
     void publish(progress value) {
+        // Build and sort the preview on the survey worker. Never hold the UI's lock during a sort.
+        std::optional<update> next(std::in_place);
+        if (!value.preview.folders.isEmpty() && !value.preview.folders.constFirst().pending)
+            next->tree = storage_tree::prepare(value.preview);
+        next->value = std::move(value);
         const std::lock_guard lock(mutex);
-        latest = std::move(value);
+        latest.swap(next);
     }
 
-    std::optional<progress> take() {
+    std::optional<update> take() {
         const std::lock_guard lock(mutex);
         return std::exchange(latest, {});
     }
@@ -236,14 +246,14 @@ class StorageView final : public QWidget {
     QPushButton *toggle_panel = button(tr("Hide controls"), "quiet", "chevron_up");
     QComboBox *drives = new QComboBox;
     QPushButton *refresh = button(tr("Refresh"), "quiet", "refresh");
-    QPushButton *whole = button(tr("Measure drive…"), "primary");
+    QPushButton *whole = button(tr("Scan drive"), "primary", "drive");
     DriveCard *chart = new DriveCard(service, this);
     QBoxLayout *header = new QBoxLayout(QBoxLayout::TopToBottom);
     QLabel *capacity = label({}, "muted");
     QLineEdit *scope = new QLineEdit;
     QPushButton *choose = button(tr("Browse…"), "quiet", "folder");
     QPushButton *start = button(tr("Measure"));
-    QPushButton *stop = button(tr("Stop"), "quiet");
+    QPushButton *stop = button(tr("Stop"), nullptr, "stop");
     QCheckBox *save = new QCheckBox(tr("Save this measurement for comparison"));
     QPushButton *clear = button(tr("Clear history"), "quiet");
     QPushButton *cleanup = button(tr("Review files"), "quiet");
@@ -262,7 +272,7 @@ class StorageView final : public QWidget {
     summary last;
     std::shared_ptr<measurement_state> state;
     QString requested_device;
-    bool loading_drives = false;
+    QString active_device;
     bool pending = false;
     bool busy = false;
     bool stopped_by_user = false;
@@ -282,8 +292,10 @@ class StorageView final : public QWidget {
 
     void actions() {
         const bool ready = !busy && !pending && available();
-        drives->setEnabled(ready && !choices.isEmpty());
+        drives->setEnabled((ready || (busy && available() && !stopped_by_user)) && !choices.isEmpty());
+        refresh->setVisible(!busy);
         refresh->setEnabled(ready);
+        whole->setVisible(!busy);
         whole->setEnabled(ready && drives->currentIndex() >= 0);
         chart->setEnabled(whole->isEnabled());
         choose->setEnabled(ready);
@@ -317,11 +329,10 @@ class StorageView final : public QWidget {
         if (const auto warning = history_warning(); !warning.isEmpty())
             status->setText(warning);
         else
-            status->setText(
-                last.measured.isValid()
-                    ? tr("Last saved on %1 · %2 in %3")
-                          .arg(when(last.measured), bytes(last.allocated), QDir::toNativeSeparators(last.root))
-                    : tr("Choose a folder to see which files and folders take up space."));
+            status->setText(last.measured.isValid() ? tr("Last saved on %1 · %2 in %3")
+                                                          .arg(when(last.measured), bytes(last.allocated),
+                                                               QDir::toNativeSeparators(last.root))
+                                                    : tr("Select a drive or folder to see what takes up space."));
         actions();
     }
 
@@ -350,14 +361,12 @@ class StorageView final : public QWidget {
     void load_drives() {
         if (pending || busy || !available())
             return;
-        loading_drives = true;
         pending = true;
         actions();
         auto *watcher = new QFutureWatcher<inventory>(this);
         connect(watcher, &QFutureWatcher<inventory>::finished, this, [this, watcher] {
             watcher->deleteLater();
             pending = false;
-            loading_drives = false;
             const auto requested = std::exchange(requested_device, {});
             if (!available()) {
                 actions();
@@ -392,6 +401,8 @@ class StorageView final : public QWidget {
             else if (const auto warning = history_warning(); !warning.isEmpty())
                 service.notify(warning);
             actions();
+            if (!requested.isEmpty() && drives->currentIndex() >= 0 && isVisible())
+                scan_drive(false);
         });
         watcher->setFuture(QtConcurrent::run(
             [path = service.settings.fileName(), root = current.result.root, created = current.result.root_created] {
@@ -485,12 +496,12 @@ class StorageView final : public QWidget {
         const auto elapsed = current.elapsed_ms;
         const auto duration = elapsed < 1000 ? tr("%1 ms").arg(locale().toString(elapsed))
                                              : tr("%1 s").arg(locale().toString(double(elapsed) / 1000., 'f', 1));
-        status->setText(tr("%1 on disk · %2 files · %3 folders · %4 · %5")
+        status->setText(tr("%1 on disk · %2 files · %3 folders")
                             .arg(bytes(result.allocated), locale().toString(result.file_count() - result.linked),
-                                 locale().toString(result.folders.size() - 1), method, duration));
-        status->setToolTip(result.one_shot ? when(result.measured) + '\n' +
-                                                 tr("Read NTFS directory entries without using the change journal.")
-                                           : when(result.measured));
+                                 locale().toString(result.folders.size() - 1)));
+        auto detail = when(result.measured) + " · " + method + " · " + duration;
+        if (result.one_shot)
+            detail += '\n' + tr("Read NTFS directory entries without using the change journal.");
         QStringList details;
         if (result.unchecked() && drive >= 0 &&
             normalized_path(choices.at(drive).path) == normalized_path(result.root.path))
@@ -498,7 +509,8 @@ class StorageView final : public QWidget {
         if (result.skipped_count)
             details.append(tr("Skipped · %1").arg(locale().toString(result.skipped_count)));
         if (result.linked)
-            details.append(tr("Extra hard links · %1").arg(locale().toString(result.linked)));
+            detail += '\n' + tr("Extra hard links · %1").arg(locale().toString(result.linked));
+        status->setToolTip(detail);
         if (result.fallback && !result.used_service)
             details.append(tr("Fora.Service could not finish this scan. Local results are shown."));
         if (result.limited)
@@ -509,7 +521,8 @@ class StorageView final : public QWidget {
             details.append(tr("Saved locally."));
         breakdown->setText(details.join("   ·   "));
         breakdown->setVisible(!details.isEmpty());
-        folders->display(result, current.tree);
+        if (current.tree.root >= 0)
+            folders->display(result, std::exchange(current.tree, {}));
         tabs->setTabVisible(1, true);
         tabs->setTabVisible(2, true);
         types->clear();
@@ -534,12 +547,13 @@ class StorageView final : public QWidget {
             status->setText(tr("Cancelling…"));
             return;
         }
-        const auto update = state->take();
-        if (!update)
+        auto frame = state->take();
+        if (!frame)
             return;
-        const auto &preview = update->preview;
+        const auto &update = frame->value;
+        const auto &preview = update.preview;
         QString message;
-        switch (update->stage) {
+        switch (update.stage) {
         case phase::waiting:
             message = tr("Waiting for another scan to finish…");
             break;
@@ -547,16 +561,14 @@ class StorageView final : public QWidget {
             message = tr("Preparing measurement…");
             break;
         case phase::service:
-            message = tr("Measuring with Fora.Service…");
+        case phase::scanning:
+            message = tr("Scanning files and folders…");
             break;
         case phase::verifying:
-            message = tr("Checking NTFS results…");
+            message = tr("Checking results…");
             break;
         case phase::retrying:
             message = tr("Rechecking this folder locally…");
-            break;
-        case phase::scanning:
-            message = tr("Scanning locally…");
             break;
         case phase::totaling:
             message = tr("Calculating totals…");
@@ -565,17 +577,17 @@ class StorageView final : public QWidget {
             message = tr("Preparing results…");
             break;
         }
-        if (update->examined)
+        if (update.examined)
             message +=
-                "  " + tr("%1 entries · %2 on disk").arg(locale().toString(update->examined), bytes(preview.allocated));
+                "  " + tr("%1 entries · %2 on disk").arg(locale().toString(update.examined), bytes(preview.allocated));
         status->setText(message);
-        const auto path = QDir::toNativeSeparators(update->path);
+        const auto path = QDir::toNativeSeparators(update.path);
         breakdown->setText(breakdown->fontMetrics().elidedText(path, Qt::ElideMiddle, qMax(100, width() - 12)));
         breakdown->setToolTip(path.toHtmlEscaped());
         breakdown->show();
-        if (preview.folders.isEmpty() || preview.folders.constFirst().pending)
+        if (frame->tree.root < 0)
             return;
-        folders->display(preview, storage_tree::prepare(preview));
+        folders->display(preview, std::move(frame->tree));
         column->setStretch(column->count() - 1, 0);
         tabs->show();
     }
@@ -587,6 +599,7 @@ class StorageView final : public QWidget {
         busy = true;
         stopped_by_user = false;
         reset();
+        toggle_panel->setChecked(!active_device.isEmpty());
         tabs->setCurrentIndex(0);
         for (int i = 1; i < tabs->count(); ++i)
             tabs->setTabVisible(i, false);
@@ -598,10 +611,16 @@ class StorageView final : public QWidget {
             watcher->deleteLater();
             tick.stop();
             busy = false;
+            active_device.clear();
             state.reset();
             breakdown->setToolTip({});
             current = watcher->result();
             current.elapsed_ms = elapsed.elapsed();
+            if (!requested_device.isEmpty()) {
+                reset();
+                load_drives();
+                return;
+            }
             if (stopped_by_user && current.result.cancelled && available() && !tabs->isHidden()) {
                 // A stopped preview remains browsable, but it can never be saved or used for cleanup.
                 status->setText(tr("Stopped. These results are partial."));
@@ -646,6 +665,22 @@ class StorageView final : public QWidget {
         }));
     }
 
+    void scan_drive(bool keep_history_choice) {
+        const auto row = drives->currentIndex();
+        const auto device = drives->currentData().toString();
+        if (row < 0 || device.isEmpty() || !available())
+            return;
+        if (busy) {
+            select_drive(device);
+            return;
+        }
+        const bool remember = keep_history_choice && save->isChecked();
+        scope->setText(QDir::toNativeSeparators(choices.at(row).path));
+        save->setChecked(remember);
+        show_capacity();
+        begin(scope->text(), device);
+    }
+
     void begin(const QString &path, const QString &selected_volume = {}) {
         if (busy || pending || !available() || !QDir::isAbsolutePath(path))
             return;
@@ -661,6 +696,10 @@ class StorageView final : public QWidget {
             const auto choice = check->result();
             pending = false;
             actions();
+            if (!requested_device.isEmpty()) {
+                load_drives();
+                return;
+            }
             if (!available() || !isVisible())
                 return;
             if (!choice.root.valid() ||
@@ -671,7 +710,9 @@ class StorageView final : public QWidget {
                     service.notify(tr("Choose an available local folder."));
                 return;
             }
-            if (choice.entire_volume &&
+            // Opening a known drive grants a one-time metadata scan. A typed root or
+            // saving a drive-wide history still requires separate confirmation.
+            if (choice.entire_volume && (selected_volume.isEmpty() || save->isChecked()) &&
                 !confirm(
                     this, tr("Measure this drive?"),
                     tr("Measure all accessible folders on %1, including hidden files and files excluded from search? "
@@ -682,6 +723,8 @@ class StorageView final : public QWidget {
             if (!available() || !isVisible())
                 return;
             const auto remember = save->isChecked();
+            if (choice.entire_volume)
+                active_device = choice.root.volume;
             run(choice.root, remember);
         });
         check->setFuture(QtConcurrent::run([path] {
@@ -729,6 +772,8 @@ class StorageView final : public QWidget {
                 service.notify(recover ? tr("Could not recover measurement history.")
                                        : tr("Could not clear measurement history."));
             actions();
+            if (!requested_device.isEmpty())
+                load_drives();
         });
         watcher->setFuture(QtConcurrent::run([path = service.settings.fileName(), expected] {
             return expected.valid() ? recover_history(path, expected) : clear_history(path);
@@ -753,12 +798,19 @@ protected:
 
 public:
     void select_drive(const QString &device) {
-        if (busy || (pending && !loading_drives) || !available())
+        if (device.isEmpty() || !available())
             return;
         // Showing the page starts the inventory before the overview click handler resumes.
         // Match a device, never an old row number or a drive letter which could have been reused.
+        if (busy && !state->cancelled && active_device == device)
+            return;
         requested_device = device;
-        if (!loading_drives)
+        if (busy) {
+            state->cancelled = true;
+            stopped_by_user = true;
+            status->setText(tr("Switching drives…"));
+            actions();
+        } else if (!pending)
             load_drives();
     }
 
@@ -769,7 +821,6 @@ public:
         auto *form = new QVBoxLayout(panel);
         form->setContentsMargins(0, 0, 0, 0);
         form->setSpacing(10);
-        column->addWidget(panel);
         form->addLayout(header);
         header->setSpacing(16);
         chart->setObjectName("storage_usage");
@@ -788,7 +839,10 @@ public:
         whole->setObjectName("measure_volume");
         drive_row->addWidget(refresh);
         drive_row->addWidget(whole);
-        controls->addLayout(drive_row);
+        drive_row->addWidget(stop);
+        drive_row->addWidget(toggle_panel);
+        column->addLayout(drive_row);
+        column->addWidget(panel);
         capacity->setObjectName("storage_capacity");
         capacity->hide();
         controls->addWidget(capacity);
@@ -803,15 +857,14 @@ public:
         path_row->addWidget(choose);
         path_row->addWidget(start);
         controls->addLayout(path_row);
-        controls->addWidget(label(tr("Counts space on disk, including hidden files and items excluded from search. "
-                                     "File contents stay unread. Links and inaccessible paths can leave gaps."),
-                                  "caption"));
+        controls->addWidget(
+            label(tr("Includes hidden files and items excluded from search. File contents stay unread."), "caption"));
         auto *consent = new AdaptiveToolbar;
         save->setObjectName("storage_history_opt_in");
         clear->setObjectName("clear_storage_history");
         consent->addWidget(save, 1);
         consent->addWidget(clear);
-        form->addLayout(consent);
+        controls->addLayout(consent);
         auto *retention =
             label(tr("Saved measurements keep paths, sizes, timestamps and IDs for files and folders locally. "
                      "The 32 most recent measurements are retained."),
@@ -826,15 +879,14 @@ public:
         status->setMinimumWidth(1);
         auto *summary_row = new QHBoxLayout;
         summary_row->addWidget(status, 1);
-        summary_row->addWidget(stop);
         cleanup->setObjectName("storage_cleanup");
         summary_row->addWidget(cleanup);
         toggle_panel->setObjectName("storage_toggle_controls");
         toggle_panel->setCheckable(true);
-        summary_row->addWidget(toggle_panel);
         connect(toggle_panel, &QPushButton::toggled, this, [this](bool hidden) {
             panel->setVisible(!hidden);
             toggle_panel->setText(hidden ? tr("Show controls") : tr("Hide controls"));
+            toggle_panel->setProperty("appearance_icon", hidden ? "chevron_down" : "chevron_up");
             toggle_panel->setIcon(appearance::icon(hidden ? "chevron_down" : "chevron_up"));
         });
         column->addLayout(summary_row);
@@ -893,23 +945,10 @@ public:
         column->addWidget(tabs, 1);
         // Keep the form compact until the results take over the free space.
         column->addStretch(1);
-        connect(drives, &QComboBox::activated, this, [this] {
-            scope->clear();
-            reset();
-            show_capacity();
-        });
+        connect(drives, &QComboBox::activated, this, [this] { scan_drive(false); });
         connect(refresh, &QPushButton::clicked, this, &StorageView::load_drives);
         connect(chart, &QAbstractButton::clicked, whole, &QPushButton::click);
-        connect(whole, &QPushButton::clicked, this, [this] {
-            const int index = drives->currentIndex();
-            const auto selected_volume = drives->currentData().toString();
-            if (index >= 0 && !selected_volume.isEmpty()) {
-                const bool remember = save->isChecked();
-                scope->setText(QDir::toNativeSeparators(choices.at(index).path));
-                save->setChecked(remember);
-                begin(scope->text(), selected_volume);
-            }
-        });
+        connect(whole, &QPushButton::clicked, this, [this] { scan_drive(true); });
         connect(scope, &QLineEdit::textChanged, this, &StorageView::reset);
         connect(choose, &QPushButton::clicked, this, [this] {
             const auto selected = QFileDialog::getExistingDirectory(
@@ -939,6 +978,8 @@ public:
         tick.setInterval(150);
         connect(&tick, &QTimer::timeout, this, &StorageView::show_progress);
         connect(&service, &DesktopService::profile_state_changed, this, [this] {
+            if (!available())
+                requested_device.clear();
             if (!available() && state) {
                 stopped_by_user = false;
                 state->cancelled = true;
@@ -964,7 +1005,7 @@ public:
 QAbstractButton *storage_volume_card(DesktopService &service, const storage_survey::volume &drive, QWidget *parent) {
     auto *card = new DriveCard(service, parent);
     card->setObjectName("storage_volume_card");
-    card->display(drive, QCoreApplication::translate("StorageView", "Open in Drives"));
+    card->display(drive, QCoreApplication::translate("StorageView", "Scan drive"));
     QObject::connect(card, &QAbstractButton::clicked, &service, [&service, card, device = drive.device] {
         auto *window = card->window();
         service.navigate_from_ui("storage", window);

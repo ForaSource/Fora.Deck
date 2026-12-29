@@ -613,6 +613,7 @@ void appearance::apply(const QSettings &settings) {
         QTreeWidget#workspace_capture_tree::item { border-radius: 0; padding: 5px 8px; }
         QHeaderView::section { background: %2; color: %4; border: none; border-bottom: 1px solid %6; padding: 8px 12px; text-align: left; }
         QHeaderView::section:hover { color: %1; background: %3; }
+        QHeaderView#storage_header::section { padding-right: 20px; }
         QHeaderView#workspace_report_header::section { border-right: 1px solid %6; }
         QScrollArea { border: none; background: transparent; }
         QListWidget#plugin_list, QScrollArea#plugin_details { background: @inspector@; border: 1px solid %6; }

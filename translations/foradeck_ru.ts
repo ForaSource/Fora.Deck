@@ -11791,8 +11791,8 @@ References · %2   %3</source>
         <translation>Локальный обход</translation>
     </message>
     <message>
-        <source>%1 on disk · %2 files · %3 folders · %4 · %5</source>
-        <translation>Занято %1 · Файлов %2 · Папок %3 · %4 · %5</translation>
+        <source>%1 on disk · %2 files · %3 folders</source>
+        <translation>Занято %1 · Файлов %2 · Папок %3</translation>
     </message>
     <message>
         <source>Local NTFS scan</source>
@@ -11839,20 +11839,16 @@ References · %2   %3</source>
         <translation>Подготовка к замеру…</translation>
     </message>
     <message>
-        <source>Measuring with Fora.Service…</source>
-        <translation>Идёт замер через Fora.Service…</translation>
+        <source>Scanning files and folders…</source>
+        <translation>Сканируем файлы и папки…</translation>
     </message>
     <message>
-        <source>Checking NTFS results…</source>
-        <translation>Проверяем данные NTFS…</translation>
+        <source>Checking results…</source>
+        <translation>Проверяем результаты…</translation>
     </message>
     <message>
         <source>Rechecking this folder locally…</source>
         <translation>Повторно измеряем папку локально…</translation>
-    </message>
-    <message>
-        <source>Scanning locally…</source>
-        <translation>Идёт локальный обход…</translation>
     </message>
     <message>
         <source>Calculating totals…</source>
@@ -11875,8 +11871,8 @@ References · %2   %3</source>
         <translation>Обновить</translation>
     </message>
     <message>
-        <source>Measure drive…</source>
-        <translation>Измерить весь диск…</translation>
+        <source>Scan drive</source>
+        <translation>Сканировать диск</translation>
     </message>
     <message>
         <source>Browse…</source>
@@ -11907,8 +11903,8 @@ References · %2   %3</source>
         <translation>Последний замер %1 · %2 в %3</translation>
     </message>
     <message>
-        <source>Choose a folder to see which files and folders take up space.</source>
-        <translation>Выберите папку, чтобы узнать, какие файлы и каталоги занимают место.</translation>
+        <source>Select a drive or folder to see what takes up space.</source>
+        <translation>Выберите диск или папку, чтобы увидеть, что занимает место.</translation>
     </message>
     <message>
         <source>No local drive is available.</source>
@@ -12039,8 +12035,8 @@ References · %2   %3</source>
         <translation>Измерить папку</translation>
     </message>
     <message>
-        <source>Counts space on disk, including hidden files and items excluded from search. File contents stay unread. Links and inaccessible paths can leave gaps.</source>
-        <translation>Замер учитывает скрытые и исключённые из поиска файлы без чтения их содержимого. Ссылки и недоступные пути могут привести к пропускам.</translation>
+        <source>Includes hidden files and items excluded from search. File contents stay unread.</source>
+        <translation>Учитываются скрытые и исключённые из поиска файлы. Содержимое не читается.</translation>
     </message>
     <message>
         <source>Choose a local folder</source>
@@ -12127,8 +12123,8 @@ References · %2   %3</source>
         <translation>На уровень выше</translation>
     </message>
     <message>
-        <source>Open in Drives</source>
-        <translation>Открыть в разделе «Диски»</translation>
+        <source>Switching drives…</source>
+        <translation>Переключаем диск…</translation>
     </message>
     <message>
         <source>%1 available to this account</source>
@@ -12157,6 +12153,10 @@ References · %2   %3</source>
     <message>
         <source>Measurement history is unavailable. Check the profile folder and try again.</source>
         <translation>История замеров недоступна. Проверьте папку профиля и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>The contents of this folder are only shown after a full scan.</source>
+        <translation>Содержимое этой папки появится после полного сканирования.</translation>
     </message>
 </context>
 <context>

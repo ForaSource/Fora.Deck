@@ -1,11 +1,13 @@
 #include <algorithm>
 #include <QAbstractItemModel>
+#include <QApplication>
 #include <QComboBox>
 #include <QFutureWatcher>
 #include <QHeaderView>
 #include <QScrollBar>
 #include <QStyledItemDelegate>
 #include <QtConcurrentRun>
+#include <QThreadPool>
 #include <QTreeView>
 #include <utility>
 
@@ -101,7 +103,8 @@ void sort_rows(const snapshot &view, layout &nodes, int field, Qt::SortOrder ord
         return name(view, a) < name(view, b);
     };
     for (auto &level : nodes.children) {
-        std::sort(level.begin(), level.end(), before);
+        if (level.size() > 1)
+            std::sort(level.begin(), level.end(), before);
         for (int i = 0; i < level.size(); ++i)
             nodes.row[level.at(i)] = i;
     }
@@ -280,6 +283,10 @@ public:
 
     void replace(const snapshot &result, layout index) {
         beginResetModel();
+        // A whole drive may own millions of strings and child lists. Releasing the last
+        // references synchronously can block the next navigation even after a scan is over.
+        if (nodes.row.size() > 32768)
+            QThreadPool::globalInstance()->start([old_view = std::move(view), old_nodes = std::move(nodes)] {});
         view = result;
         nodes = std::move(index);
         ++generation;
@@ -298,7 +305,7 @@ public:
         if (nodes.root < 0)
             return;
         const auto key = column == share_column ? metric : column;
-        if (nodes.row.size() <= 32768) {
+        if (nodes.row.size() <= 2048) {
             auto result = nodes;
             sort_rows(view, result, key, order);
             reorder(std::move(result));
@@ -434,7 +441,8 @@ public:
 
 StorageTree::StorageTree()
     : tree(new QTreeView), model(new StorageModel(*tree)), up(button(tr("Up"), "quiet", "chevron_up")),
-      location(label({}, "muted")) {
+      location(label({}, "muted")),
+      preview_note(label(tr("The contents of this folder are only shown after a full scan."), "caption")) {
     auto *column = new QVBoxLayout(this);
     column->setContentsMargins(0, 6, 0, 0);
     column->setSpacing(6);
@@ -464,10 +472,12 @@ StorageTree::StorageTree()
     collapse->setObjectName("storage_collapse");
     toolbar->addWidget(collapse);
     column->addLayout(toolbar);
+    column->addWidget(preview_note);
 
     tree->setObjectName("storage_folders");
     tree->setAccessibleName(tr("Files and folders"));
     tree->setUniformRowHeights(true);
+    tree->setAnimated(false);
     tree->setAllColumnsShowFocus(true);
     tree->setExpandsOnDoubleClick(false);
     tree->setSelectionBehavior(QTreeView::SelectRows);
@@ -475,13 +485,34 @@ StorageTree::StorageTree()
     tree->setHorizontalScrollMode(QTreeView::ScrollPerPixel);
     tree->setTextElideMode(Qt::ElideMiddle);
     tree->setModel(model);
+    tree->header()->setObjectName("storage_header");
     tree->header()->setStretchLastSection(false);
     tree->header()->setSectionResizeMode(QHeaderView::Interactive);
+    // Keep the main measure and its share beside the name even when other columns need scrolling.
+    tree->header()->moveSection(tree->header()->visualIndex(allocated_column), 1);
+    tree->header()->moveSection(tree->header()->visualIndex(share_column), 2);
     tree->sortByColumn(allocated_column, Qt::DescendingOrder);
     tree->setSortingEnabled(true);
     tree->setItemDelegateForColumn(name_column, new NameBar(tree));
     install_share_bar(*tree, share_column);
     column->addWidget(tree, 1);
+
+    // Keep the row under the pointer stable through a double-click, dragging or key repeat.
+    // A long survey needs only its newest pending tree, even if the user never pauses.
+    for (auto *target : std::initializer_list<QWidget *>{tree, tree->viewport(), tree->header()->viewport(),
+                                                         tree->verticalScrollBar(), tree->horizontalScrollBar()})
+        target->installEventFilter(this);
+    settle.setSingleShot(true);
+    connect(&settle, &QTimer::timeout, this, [this] {
+        if (!deferred)
+            return;
+        if (QApplication::mouseButtons() != Qt::NoButton) {
+            settle.start();
+            return;
+        }
+        auto latest = std::exchange(deferred, {});
+        display(latest->first, std::move(latest->second));
+    });
 
     connect(tree, &QTreeView::expanded, this, [this](const QModelIndex &item) { expanded.insert(model->id(item)); });
     connect(tree, &QTreeView::collapsed, this, [this](const QModelIndex &item) { expanded.remove(model->id(item)); });
@@ -499,6 +530,7 @@ StorageTree::StorageTree()
     });
     connect(collapse, &QPushButton::clicked, this, [this] {
         tree->collapseAll();
+        expanded.clear();
         if (!tree->rootIndex().isValid())
             tree->expand(model->node(model->nodes.root));
     });
@@ -527,12 +559,18 @@ void StorageTree::apply_scale(const QSettings &settings) {
 
 void StorageTree::fit_name() {
     const auto rest = tree->header()->length() - tree->columnWidth(0);
-    tree->setColumnWidth(0, qMax(minimum_name, tree->viewport()->width() - rest));
+    const int width = qMax(minimum_name, tree->viewport()->width() - rest);
+    if (tree->columnWidth(0) != width)
+        tree->setColumnWidth(0, width);
 }
 
 bool StorageTree::eventFilter(QObject *watched, QEvent *event) {
     if (watched == location && event->type() == QEvent::Resize)
         show_location();
+    if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick ||
+        event->type() == QEvent::MouseButtonRelease || event->type() == QEvent::Wheel ||
+        event->type() == QEvent::KeyPress)
+        settle.start(QApplication::doubleClickInterval());
     return QWidget::eventFilter(watched, event);
 }
 
@@ -544,6 +582,13 @@ void StorageTree::resizeEvent(QResizeEvent *event) {
 void StorageTree::show_location() {
     const auto scope = tree->rootIndex();
     up->setVisible(scope.isValid());
+    bool limited = false;
+    if (scope.isValid() && !model->view.measured.isValid()) {
+        const auto &folder = model->view.folders.at(model->id(scope));
+        limited = (folder.pending || folder.files || folder.directories) &&
+                  model->rowCount(scope) <= (folder.own_bytes ? 1 : 0);
+    }
+    preview_note->setVisible(limited);
     const auto text = scope.isValid() ? QDir::toNativeSeparators(model->path(model->id(scope)))
                                       : tr("Open a folder with Enter or a double-click.");
     location->setToolTip(text.toHtmlEscaped());
@@ -557,13 +602,18 @@ void StorageTree::explore(int folder, int selected) {
     const auto root = folder == model->nodes.root ? QModelIndex{} : item;
     tree->setRootIndex(root);
     show_location();
-    tree->expand(item);
+    if (!root.isValid())
+        tree->expand(item);
     const auto next = selected >= 0 ? model->node(selected) : model->index(0, 0, item);
     tree->setCurrentIndex(next);
     tree->setFocus();
 }
 
 void StorageTree::display(const snapshot &result, storage_tree::layout index) {
+    if (settle.isActive() && model->nodes.root >= 0) {
+        deferred.emplace(result, std::move(index));
+        return;
+    }
     // Restore by folder name across previews. IDs change as entries arrive and directories are sorted.
     const auto n = count(model->view);
     const auto next = count(result);
@@ -610,8 +660,11 @@ void StorageTree::display(const snapshot &result, storage_tree::layout index) {
 }
 
 void StorageTree::clear() {
+    settle.stop();
+    deferred.reset();
     expanded.clear();
     model->replace({}, {});
     up->hide();
+    preview_note->hide();
     location->clear();
 }

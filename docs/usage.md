@@ -22,8 +22,8 @@ with English as the fallback. Appearance settings control the theme, text size, 
 ## Overview
 
 The library opens first. Choose **Overview** for a chart of used and free space on each local drive.
-Select a chart to open **My files → Drives** with that drive selected. Confirm **Measure drive…** to
-[explore folder sizes](storage.md#read-the-breakdown).
+Select a chart to start a one-time scan in **My files → Drives** and
+[explore folder sizes](storage.md#read-the-breakdown). This leaves your file search settings unchanged.
 
 Up to five recent files appear with thumbnails or file icons. Select a file to preview it or add it
 to [Attachments](attachments.md). Overview also shows changes from saved measurements and the last

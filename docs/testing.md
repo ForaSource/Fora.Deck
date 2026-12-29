@@ -324,7 +324,12 @@ leave the originals and existing destination files intact.
    zero-length files. Check that an absent empty directory or modified file prevents a complete result.
    Interrupt a separate backup after the description is written. Check the incomplete backup and use
    **Resume this backup**. Confirm that only missing files with unchanged originals are offered.
-4. Measure an isolated tree with files in the root and two subfolders. Compare **Size** and
+4. Open **My files → Drives** without choosing a drive. Check that the first drive stays idle.
+   Choose a disposable drive from the list and from **Overview**. Both actions should start a scan
+   without enabling file search or saving history. While the tree fills in, rapidly expand, select,
+   sort and open branches. Pause and check that the latest sizes appear with the same folder and
+   file selected. Switch drives mid-scan and verify that the previous tree cannot return.
+   Measure an isolated tree with files in the root and two subfolders. Compare **Size** and
    **Allocated** for sparse data. Expand **[Files]** and check that each percentage uses the real
    parent directory. Sort by each column, change units and navigate with **Enter** and **Up**.
    Repeat with and without the service. On a fixed NTFS volume without an active journal,

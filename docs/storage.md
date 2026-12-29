@@ -16,11 +16,15 @@ due to quotas or reserved blocks. The [Running charts](monitoring.md) measure me
 has moved, been replaced or become unavailable, refreshing clears its results. Measure again to
 update the file list and folder sizes.
 
-To find the largest folders on a drive, choose **Measure drive…** or select the ring in **Drives**
-and confirm the measurement. To measure just one folder, use **Browse…** or enter its absolute path
-and press **Measure**. Opening **Drives** refreshes
-the list of drives and their capacities, loads the last saved summary and checks whether any
-previously measured folder is still accessible. It does not start a scan.
+Selecting a chart in **Overview**, choosing a drive from the list, clicking its ring or pressing
+**Scan drive** starts a one-time scan. Selecting another drive stops the current scan first.
+Simply opening the **Drives** tab refreshes the list and the last saved summary without scanning
+the first drive automatically.
+
+To measure just one folder, use **Browse…** or enter its absolute path and press **Measure**.
+Fora.Deck asks for confirmation if that path covers a whole drive. To save a drive measurement,
+select the drive, stop any current scan, enable **Save this measurement for comparison**, press
+**Scan drive** and confirm. Choosing a drive from the list or Overview never enables saving.
 
 A measurement reads filesystem metadata for this run. It includes hidden files and locations excluded
 from search. It leaves file contents unread and does not change search permissions or add items to
@@ -29,7 +33,7 @@ the search index. [**Review files**](storage-cleanup.md) opens a separate review
 ## Follow a measurement
 
 The status shows the current operation and folder. If file indexing is scanning the same area,
-the measurement waits for it. The result shows the method used and the elapsed time, including
+the measurement waits for it. Hover over the result summary to see the method and elapsed time, including
 any wait for indexing, preparing the tree and comparing or saving history.
 
 On fixed NTFS drives, a one-time measurement can use **Fora.Service** even when the change
@@ -42,8 +46,10 @@ For a whole drive the app measures the top-level folders independently. A large 
 split into smaller requests. If a branch cannot be measured this way, the app can retry it with
 a regular scan. A failed transfer does not contribute to the final totals.
 
-The tree fills in while the scan runs. Use **Hide controls** for more room and **Show controls**
-to return to the drive and folder pickers. An ellipsis marks a folder still in the queue. The preview
+The tree fills in while the scan runs. While you click, scroll or navigate with the keyboard,
+the rows stay in place until you pause. A drive scan collapses the folder controls to leave more room
+for results. The drive list stays visible. Use **Show controls** to choose a folder or change the history
+option, then **Hide controls** to return to the compact view. An ellipsis marks a folder still in the queue. The preview
 keeps a limited number of rows near the top. Deeper files contribute to the totals even when
 their names are not yet shown. Totals can change when the app checks file identities, hard links,
 compressed files and skipped locations. **Stop** interrupts the scan. A visible preview stays

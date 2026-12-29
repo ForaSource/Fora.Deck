@@ -1,9 +1,12 @@
 #ifndef FORADECK_STORAGE_TREE_H
 #define FORADECK_STORAGE_TREE_H
 
+#include <optional>
 #include <QCoreApplication>
 #include <QHash>
+#include <QTimer>
 #include <QWidget>
+#include <utility>
 
 #include "StorageSurvey.h"
 
@@ -40,8 +43,11 @@ class StorageTree final : public QWidget {
     StorageModel *model;
     QPushButton *up;
     QLabel *location;
+    QLabel *preview_note;
     QSet<int> expanded;
     int minimum_name = 0;
+    QTimer settle;
+    std::optional<std::pair<storage_survey::snapshot, storage_tree::layout>> deferred;
 
     void explore(int folder, int selected = -1);
     void show_location();
