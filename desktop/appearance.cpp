@@ -535,6 +535,11 @@ void appearance::apply(const QSettings &settings) {
         QPushButton[primary="true"]:disabled { color: @disabled@; background: %5; }
         QPushButton:disabled, QToolButton:disabled { color: @disabled@; background: %3; border-color: transparent; }
         QPushButton[danger="true"]:enabled { color: %15; }
+        QPushButton[task_button="true"] { background: @inspector@; border: 1px solid %6; border-radius: 12px; padding: 0; }
+        QPushButton[task_button="true"]:hover:enabled { background: %17; border-color: %16; }
+        QPushButton[task_button="true"]:pressed:enabled { background: %7; }
+        QPushButton[task_button="true"][keyboard_focus="true"]:focus { border: 2px solid %16; }
+        QPushButton[task_button="true"] QLabel:disabled { color: @disabled@; }
         QPushButton[quiet="true"] { background: transparent; border-color: transparent; text-align: left; }
         QPushButton[quiet="true"]:hover:enabled { background: %17; }
         QPushButton[quiet="true"]:pressed:enabled { background: %6; }

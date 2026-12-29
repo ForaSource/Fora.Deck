@@ -22,6 +22,7 @@
 #include "archive_view.h"
 #include "ArchiveStorage.h"
 #include "DesktopService.h"
+#include "LibraryViews.h"
 #include "PathHelpers.h"
 #include "photo_albums.h"
 #include "PhotoAlbums.h"
@@ -703,28 +704,8 @@ void ArchiveView::build_tasks() {
     };
     const auto add = [&](task kind, const QString &id, const QString &icon) {
         const auto info = describe(kind);
-        auto *choice = button({});
+        auto *choice = task_button(service.settings, info.name, info.purpose, icon);
         choice->setObjectName("archive_task_" + id);
-        choice->setAccessibleName(info.name);
-        choice->setAccessibleDescription(info.purpose);
-        choice->setCursor(Qt::PointingHandCursor);
-        choice->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Minimum);
-        auto *line = new QHBoxLayout(choice);
-        line->setContentsMargins(16, 14, 14, 14);
-        line->setSpacing(12);
-        line->addWidget(icon_badge(icon, appearance::scaled(service.settings, 40)));
-        auto *text = new QVBoxLayout;
-        text->setSpacing(4);
-        text->addWidget(label(info.name, "subheading"));
-        text->addWidget(label(info.purpose, "muted"));
-        line->addLayout(text, 1);
-        auto *arrow = new QLabel;
-        const int size = appearance::scaled(service.settings, 18);
-        arrow->setProperty("accent_icon", "chevron_right");
-        arrow->setPixmap(appearance::icon("chevron_right", palette().color(QPalette::Link)).pixmap(size, size));
-        line->addWidget(arrow);
-        for (auto *part : choice->findChildren<QLabel *>())
-            part->setAttribute(Qt::WA_TransparentForMouseEvents);
         task_rows.last()->addWidget(choice, 1);
         choices.insert(kind, choice);
         connect(choice, &QPushButton::clicked, this, [this, kind] { open_task(kind); });

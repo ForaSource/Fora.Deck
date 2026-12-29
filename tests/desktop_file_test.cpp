@@ -872,6 +872,18 @@ private slots:
 
         QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, position);
         QCOMPARE(service.selected_file(), FileManager::saved_path_identity(path));
+        auto *filter = desktop.window->findChild<QLineEdit *>("saved_files_filter");
+        QVERIFY(filter && filter->isVisible());
+        filter->setText("INVOICE");
+        QVERIFY(!list->topLevelItem(0)->isHidden());
+        filter->setText("missing-record");
+        QVERIFY(list->topLevelItem(0)->isHidden());
+        QVERIFY(service.selected_file().isEmpty());
+        QVERIFY(!(*remove)->isEnabled());
+        filter->clear();
+        QVERIFY(!list->topLevelItem(0)->isHidden());
+        list->setCurrentItem(list->topLevelItem(0));
+        QVERIFY((*remove)->isEnabled());
         (*remove)->click();
         QTRY_COMPARE(list->topLevelItemCount(), 0);
         QVERIFY(!(*remove)->isEnabled());
@@ -1824,15 +1836,19 @@ private slots:
         QVERIFY(pages);
         auto *page = qobject_cast<QScrollArea *>(pages->currentWidget());
         QVERIFY(page);
-        QTRY_VERIFY(details->isVisible());
+        auto *toggle = dialog->findChild<QPushButton *>("show_index_diagnostics");
+        QVERIFY(toggle && toggle->isVisible());
+        QVERIFY(!details->isVisible());
         section->setFocus(Qt::TabFocusReason);
         QTRY_VERIFY_WITH_TIMEOUT(section->hasFocus(), 2000);
-        for (int i = 0; i < 20 && !details->hasFocus(); ++i) {
+        for (int i = 0; i < 20 && !toggle->hasFocus(); ++i) {
             QVERIFY(dialog->focusWidget());
             QTest::keyClick(dialog->focusWidget(), Qt::Key_Tab);
             QCoreApplication::processEvents();
         }
-        QVERIFY(details->hasFocus());
+        QVERIFY(toggle->hasFocus());
+        QTest::keyClick(toggle, Qt::Key_Space);
+        QTRY_VERIFY(details->isVisible() && details->hasFocus());
         auto *viewport = page->viewport();
         const auto visible_height = [=] {
             const QRect rect(details->mapTo(viewport, QPoint{}), details->size());

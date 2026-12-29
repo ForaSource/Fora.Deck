@@ -18,6 +18,8 @@ from **Settings → General**.
 
 Choose the interface language in **Settings → General**, then restart. The system language is used by default when supported,
 with English as the fallback. Appearance settings control the theme, text size, and interface animations.
+In the full Settings sidebar, type a topic such as `language`, `theme` or `backup` in **Find a setting**.
+Press **Enter** to open the first matching section or **Esc** to clear the filter.
 
 ## Overview
 
@@ -194,6 +196,8 @@ Click a file's star or use its context menu to change its favorite status. **Edi
 `#tag` includes a tag and `-#tag` excludes it, including alongside filename masks and extension filters.
 File favorites and tags are saved in the profile and included in complete profile backups.
 **Save to My files** remains a separate action; removing a favorite does not remove a saved file.
+Use the filter in **My files → Saved** to find a link by file name or folder. It only filters the
+saved list and works even when file indexing is off.
 
 If a saved link has no recorded drive, Fora.Deck asks before opening it. Confirm only when the file and
 drive match the original. A different drive at a known location cannot replace the saved one automatically.
@@ -225,7 +229,7 @@ in the background and reuses unchanged content. Missing files are removed only w
 can be checked on the same volume. Offline drives retain their cached records. A [folder watcher](file-search.md#how-updates-work) checks new
 and changed files in selected folders between full scans. A scheduled scan runs roughly every six hours. Changing scope builds the newly selected index.
 **Refresh file index** bypasses the interval manually. Apply settings before using it.
-The diagnostics below the status show each source's last attempt, last complete scan and unavailable folders
+Expand **File index diagnostics** under **Search updates** to see each source's last attempt, last complete scan and unavailable folders
 (up to 200 paths displayed per source). These records survive restart. A partial or interrupted scan does not
 advance the last complete scan time; a refresh warning means an empty result is not proof that a file is absent.
 While file search is enabled, a background check runs about every 30 seconds when no scan is active.
@@ -435,7 +439,7 @@ To request a fresh launch, edit the application resource, open **Launch and wind
 **Reuse existing window when identity is verified**. A browser set always requests a fresh launch, even
 when the browser is running. Disable the set before running if you want to avoid reopening its tabs.
 
-**Last run across workspaces** shows the percentage of enabled resources launched. Each browser set
+**Last run** shows the latest launch across all workspaces and the percentage of enabled resources launched. Each browser set
 counts as one resource. With two of four resources launched, the bar shows 50% even if the run has ended.
 
 - **Launched** counts successful launch requests and reused windows. Reviewing the position of an
@@ -458,7 +462,7 @@ For a regular browser set, **Checking tabs** waits in the background for a fresh
 the third address before the snapshot is written. **Tabs not verified** means there was insufficient evidence.
 **Position not verified** concerns the saved window position. Private tabs are not checked.
 
-Select a row in **Last run across workspaces** to **Edit resource** in its original workspace. **Retry resource**
+Select a row in **Last run** to **Edit resource** in its original workspace. **Retry resource**
 runs just that step when it is safe to do so. The step must be unchanged, skipped, refused or cancelled without
 an outstanding launch. Workspaces with readiness conditions require a full run. If a session snapshot timed out,
 **Verify tabs again** checks the same launch without opening or moving windows.

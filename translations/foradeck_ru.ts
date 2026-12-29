@@ -3220,8 +3220,8 @@
         <translation>Не удалось добавить файлы в «Мои файлы».</translation>
     </message>
     <message>
-        <source>Use Add or save a file from the search result menu. Removing a saved file keeps it on disk.</source>
-        <translation>Нажмите «Добавить» или сохраните файл из меню результата поиска. При удалении из коллекции файл остаётся на диске.</translation>
+        <source>Keep links here without moving the originals.</source>
+        <translation>Добавьте ссылки на файлы. Оригиналы останутся на месте.</translation>
     </message>
     <message>
         <source>↑↓ Select</source>
@@ -9067,6 +9067,78 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <source>Reconnect the drive and choose Retry, or rebuild the indexes here.</source>
         <translation>Подключите диск и нажмите «Повторить» или создайте индексы на этом компьютере.</translation>
     </message>
+    <message>
+        <source>Language, startup, tray, launch, memory, CPU, reset</source>
+        <translation>Язык, запуск, автозагрузка, трей, память, процессор, сброс</translation>
+    </message>
+    <message>
+        <source>Theme, colors, text size, animations, quick search</source>
+        <translation>Тема, цвет, размер текста, шрифт, анимация, быстрый поиск</translation>
+    </message>
+    <message>
+        <source>Hotkeys, navigation, quick search</source>
+        <translation>Горячие клавиши, сочетания, навигация, быстрый поиск</translation>
+    </message>
+    <message>
+        <source>Apps, folders, discovery, import, export, cleanup</source>
+        <translation>Приложения, папки, сканирование, импорт, экспорт, очистка</translation>
+    </message>
+    <message>
+        <source>Backup, restore, diagnostics</source>
+        <translation>Резервная копия, восстановление, диагностика</translation>
+    </message>
+    <message>
+        <source>Disk space, index location, move indexes</source>
+        <translation>Место на диске, хранилище, расположение и перенос индексов</translation>
+    </message>
+    <message>
+        <source>Folders, exclusions, recent files, indexing, diagnostics, Fora.Service</source>
+        <translation>Папки, исключения, недавние файлы, индексация, диагностика, служба Fora.Service</translation>
+    </message>
+    <message>
+        <source>Documents, photos, video, text, voice, models, background load</source>
+        <translation>Документы, фото, видео, текст, речь, модели, нагрузка</translation>
+    </message>
+    <message>
+        <source>Version, channel, downloads, GitHub</source>
+        <translation>Версия, канал, загрузки, GitHub</translation>
+    </message>
+    <message>
+        <source>Guide, tour, getting started</source>
+        <translation>Справка, знакомство, обучение, начало работы</translation>
+    </message>
+    <message>
+        <source>Version, support, licenses</source>
+        <translation>Версия, поддержка, лицензии</translation>
+    </message>
+    <message>
+        <source>Add files</source>
+        <translation>Добавить файлы</translation>
+    </message>
+    <message>
+        <source>Search a folder and save files from the results.</source>
+        <translation>Найдите файл в папке и сохраните его из результатов поиска.</translation>
+    </message>
+    <message>
+        <source>Filter saved files by name or folder</source>
+        <translation>Поиск по имени файла или папке</translation>
+    </message>
+    <message>
+        <source>No saved files match this search.</source>
+        <translation>Среди сохранённых файлов совпадений нет.</translation>
+    </message>
+    <message>
+        <source>Search updates</source>
+        <translation>Обновление поиска</translation>
+    </message>
+    <message>
+        <source>Find a setting</source>
+        <translation>Найти настройку</translation>
+    </message>
+    <message>
+        <source>No matching sections</source>
+        <translation>Разделы не найдены</translation>
+    </message>
 </context>
 <context>
     <name>MarketDescriptions</name>
@@ -10495,6 +10567,34 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <source>Use the new name to save your changes to the resources.</source>
         <translation>Чтобы сохранить изменения ресурсов, используйте новое имя.</translation>
     </message>
+    <message>
+        <source>Create your first workspace</source>
+        <translation>Создайте первое пространство</translation>
+    </message>
+    <message>
+        <source>Choose apps, files and links and set the order they open in.</source>
+        <translation>Выберите приложения, файлы и ссылки. Задайте порядок запуска.</translation>
+    </message>
+    <message>
+        <source>Choose which open windows to save and reuse their layout.</source>
+        <translation>Сохраните открытые окна и их расположение на экране.</translation>
+    </message>
+    <message>
+        <source>Wait for a connection before opening the next app.</source>
+        <translation>Настройте запуск приложения после подключения к сети.</translation>
+    </message>
+    <message>
+        <source>Items</source>
+        <translation>Элементы</translation>
+    </message>
+    <message>
+        <source>Workspace contents</source>
+        <translation>Состав пространства</translation>
+    </message>
+    <message>
+        <source>Last run</source>
+        <translation>Последний запуск</translation>
+    </message>
 </context>
   <context>
     <name>PluginRunner</name>
@@ -11439,6 +11539,38 @@ References · %2   %3</source>
     <message>
         <source>Backup and restore</source>
         <translation>Копии и восстановление</translation>
+    </message>
+    <message>
+        <source>All drives</source>
+        <translation>Все диски</translation>
+    </message>
+    <message>
+        <source>Select a drive to see which folders use the most space.</source>
+        <translation>Нажмите на диск, чтобы увидеть самые большие папки.</translation>
+    </message>
+    <message>
+        <source>Quick access</source>
+        <translation>Быстрый доступ</translation>
+    </message>
+    <message>
+        <source>Saved files</source>
+        <translation>Сохранённые файлы</translation>
+    </message>
+    <message>
+        <source>Keep your most used files in one place.</source>
+        <translation>Соберите нужные файлы в одном месте.</translation>
+    </message>
+    <message>
+        <source>Open apps and files together.</source>
+        <translation>Откройте приложения и файлы вместе.</translation>
+    </message>
+    <message>
+        <source>Backups</source>
+        <translation>Резервные копии</translation>
+    </message>
+    <message>
+        <source>Compare folders or restore a copy.</source>
+        <translation>Сравните папки или восстановите копию.</translation>
     </message>
 </context>
 <context>

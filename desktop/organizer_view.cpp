@@ -21,11 +21,11 @@ class OrganizerView final : public QWidget {
     QPushButton *checklist = button(tr("Check a list"), "quiet", "search");
     QPushButton *setup = button(tr("Connect a folder"), "primary", "folder");
     QPushButton *create = button(tr("New smart folder"), "primary", "add");
-    QPushButton *album = button(tr("Photo album"), "quiet", "folder");
-    QPushButton *downloads = button(tr("Sort downloads"), "quiet", "file");
+    QPushButton *album = button(tr("Photo album"), "quiet", "image");
+    QPushButton *downloads = button(tr("Sort downloads"), "quiet", "download");
     QPushButton *attachments = button({}, "quiet", "copy");
-    QPushButton *open = button(tr("Open"), "primary");
-    QPushButton *edit = button(tr("Edit"));
+    QPushButton *open = button(tr("Open"), nullptr, "folder");
+    QPushButton *edit = button(tr("Edit"), "quiet", "edit");
     QPushButton *pause = button({});
     QPushButton *remove = button(tr("Remove"), "quiet", "trash");
     QLabel *empty = label(tr("Save a search such as “Order 452” to find new matches here."), "muted");
@@ -51,9 +51,11 @@ class OrganizerView final : public QWidget {
         reports->setEnabled(enabled && available);
         setup->setVisible(!enabled);
         setup->setEnabled(available);
+        create->setVisible(enabled);
+        album->setVisible(enabled);
         create->setEnabled(enabled && available);
         album->setEnabled(enabled && available);
-        downloads->setVisible(!downloads_folder.isEmpty());
+        downloads->setVisible(enabled && !downloads_folder.isEmpty());
         downloads->setEnabled(enabled && available);
         attachments->setEnabled(available);
         attachments->setText(tr("Attachments · %1").arg(service.attachments->size()));
@@ -63,7 +65,7 @@ class OrganizerView final : public QWidget {
         pause->setEnabled(edit->isEnabled());
         pause->setText(active || !record ? tr("Pause") : tr("Resume"));
         const bool any = folders->topLevelItemCount() > 0;
-        empty->setVisible(!any);
+        empty->setVisible(enabled && !any);
         folders->setVisible(any);
         for (auto *action : {open, edit, pause, remove})
             action->setVisible(any);

@@ -935,6 +935,7 @@ public:
         const auto scale = [this] {
             arrange_header();
             chart->setMaximumWidth(appearance::scaled(service.settings, 368));
+            stop->setMinimumHeight(whole->sizeHint().height());
             folders->apply_scale(service.settings);
             types->setColumnWidth(3, appearance::scaled(service.settings, 174));
             tabs->setMinimumHeight(appearance::scaled(service.settings, 255));

@@ -14,6 +14,7 @@
 #include <QFutureWatcher>
 #include <QGridLayout>
 #include <QHeaderView>
+#include <QKeyEvent>
 #include <QKeySequenceEdit>
 #include <QLineEdit>
 #include <QListWidget>
@@ -31,6 +32,7 @@
 #include <QTabBar>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QTextEdit>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QUrl>
 
@@ -69,7 +71,7 @@ void setting_field(QVBoxLayout *layout, const QString &name, QWidget *control) {
     caption->setBuddy(control);
     if (control->accessibleName().isEmpty())
         control->setAccessibleName(name);
-    caption->setFixedWidth(caption->fontMetrics().horizontalAdvance("M") * 16);
+    caption->setFixedWidth(caption->fontMetrics().horizontalAdvance("M") * 13);
     auto *row = new QFormLayout;
     row->setContentsMargins(0, 0, 0, 0);
     row->setHorizontalSpacing(12);
@@ -178,27 +180,38 @@ QWidget *general(const ui_context &context, QWidget *) {
     QObject::connect(
         language, &QComboBox::currentIndexChanged, restart_hint,
         [restart_hint, initial = language->currentIndex()](int index) { restart_hint->setVisible(index != initial); });
-    settings_section(layout, QCoreApplication::translate("Fora.Deck", "Startup and closing"));
-    choices(widget, settings, "behavior/startup", QCoreApplication::translate("Fora.Deck", "At startup"),
+    const auto group = [layout](const QString &heading) {
+        auto *panel = new QFrame;
+        panel->setProperty("card", true);
+        auto *fields = new QVBoxLayout(panel);
+        fields->setContentsMargins(14, 12, 14, 12);
+        fields->setSpacing(6);
+        fields->addWidget(label(heading, "subheading"));
+        layout->addWidget(panel);
+        return panel;
+    };
+    auto *startup = group(QCoreApplication::translate("Fora.Deck", "Startup and closing"));
+    choices(startup, settings, "behavior/startup", QCoreApplication::translate("Fora.Deck", "At startup"),
             {{QCoreApplication::translate("Fora.Deck", "Show the library"), "show"},
              {QCoreApplication::translate("Fora.Deck", "Start in the tray"), "tray"}},
             "show");
-    checkbox(widget, settings, "behavior/autostart", QCoreApplication::translate("Fora.Deck", "Start at login"), false);
-    checkbox(widget, settings, "behavior/close_to_tray",
+    checkbox(startup, settings, "behavior/autostart", QCoreApplication::translate("Fora.Deck", "Start at login"),
+             false);
+    checkbox(startup, settings, "behavior/close_to_tray",
              QCoreApplication::translate("Fora.Deck", "Minimize to tray on close"), true);
-    settings_section(layout, QCoreApplication::translate("Fora.Deck", "Launching applications"));
-    choices(widget, settings, "behavior/after_launch", QCoreApplication::translate("Fora.Deck", "After launch"),
+    auto *launch = group(QCoreApplication::translate("Fora.Deck", "Launching applications"));
+    choices(launch, settings, "behavior/after_launch", QCoreApplication::translate("Fora.Deck", "After launch"),
             {{QCoreApplication::translate("Fora.Deck", "Keep window in background"), "keep"},
              {QCoreApplication::translate("Fora.Deck", "Minimize the window"), "minimize"}},
             "keep");
-    choices(widget, settings, "behavior/relaunch", QCoreApplication::translate("Fora.Deck", "Launch again"),
+    choices(launch, settings, "behavior/relaunch", QCoreApplication::translate("Fora.Deck", "Launch again"),
             {{QCoreApplication::translate("Fora.Deck", "Switch to the open window"), "activate"},
              {QCoreApplication::translate("Fora.Deck", "Open a new instance"), "new"}},
             "activate");
-    settings_section(layout, QCoreApplication::translate("Fora.Deck", "Running applications"));
-    checkbox(widget, settings, "monitoring/memory", QCoreApplication::translate("Fora.Deck", "Show memory usage"),
+    auto *running = group(QCoreApplication::translate("Fora.Deck", "Running applications"));
+    checkbox(running, settings, "monitoring/memory", QCoreApplication::translate("Fora.Deck", "Show memory usage"),
              true);
-    checkbox(widget, settings, "monitoring/cpu", QCoreApplication::translate("Fora.Deck", "Show CPU usage"), true);
+    checkbox(running, settings, "monitoring/cpu", QCoreApplication::translate("Fora.Deck", "Show CPU usage"), true);
     auto *reset = button(QCoreApplication::translate("Fora.Deck", "Reset settings…"), "danger");
     layout->addSpacing(8);
     settings_actions(layout, {action_button(context.actions.value("welcome")), reset});
@@ -808,17 +821,34 @@ QWidget *file_settings(const ui_context &context, QWidget *) {
         QCoreApplication::translate("Fora.Deck", "Exclusions override additional folders and apply to all subfolders."),
         "caption"));
     settings_section(static_cast<QVBoxLayout *>(widget->layout()),
-                     QCoreApplication::translate("Fora.Deck", "File index diagnostics"));
-    auto *diagnostics = new QPlainTextEdit(service->files->diagnostics_text());
+                     QCoreApplication::translate("Fora.Deck", "Search updates"));
+    auto *details = button(QCoreApplication::translate("Fora.Deck", "File index diagnostics"), "quiet", "chevron_down");
+    details->setObjectName("show_index_diagnostics");
+    details->setCheckable(true);
+    auto *diagnostics = new QPlainTextEdit;
     diagnostics->setObjectName("file_index_diagnostics");
     diagnostics->setReadOnly(true);
     diagnostics->setProperty("rounded_surface", true);
     diagnostics->setAccessibleName(QCoreApplication::translate("Fora.Deck", "File index diagnostics"));
-    widget->layout()->addWidget(diagnostics);
-    QObject::connect(service->files, &FileManager::status_changed, diagnostics,
-                     [=] { diagnostics->setPlainText(service->files->diagnostics_text()); });
+    diagnostics->hide();
+    const auto update_details = [=] {
+        if (details->isChecked())
+            diagnostics->setPlainText(service->files->diagnostics_text());
+    };
+    QObject::connect(service->files, &FileManager::status_changed, diagnostics, update_details);
+    QObject::connect(details, &QPushButton::toggled, diagnostics, [=](bool visible) {
+        const QString icon = visible ? "chevron_up" : "chevron_down";
+        details->setProperty("appearance_icon", icon);
+        details->setIcon(appearance::icon(icon));
+        diagnostics->setVisible(visible);
+        update_details();
+        if (visible)
+            diagnostics->setFocus(Qt::TabFocusReason);
+    });
     auto *scan = button(QCoreApplication::translate("Fora.Deck", "Refresh file index"), nullptr, "refresh");
-    settings_actions(static_cast<QVBoxLayout *>(widget->layout()), {scan, index_activity::action(*service, widget)});
+    settings_actions(static_cast<QVBoxLayout *>(widget->layout()),
+                     {scan, index_activity::action(*service, widget), details});
+    widget->layout()->addWidget(diagnostics);
     QObject::connect(scan, &QPushButton::clicked, service->files, &FileManager::rescan);
     auto *scan_hint =
         label(QCoreApplication::translate(
@@ -1499,10 +1529,27 @@ QWidget *update_page(const ui_context &context, QWidget *) {
     return widget;
 }
 
+class SettingsFilter final : public QLineEdit {
+protected:
+    void keyPressEvent(QKeyEvent *event) override {
+        // Enter should navigate, never activate the dialog's default Save button.
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+            emit returnPressed();
+            return;
+        }
+        if (event->key() == Qt::Key_Escape && !text().isEmpty()) {
+            clear();
+            return;
+        }
+        QLineEdit::keyPressEvent(event);
+    }
+};
+
 class SettingsBody final : public QWidget {
 public:
     using QWidget::QWidget;
     QScrollArea *navigation = nullptr;
+    SettingsFilter *filter = new SettingsFilter;
     int expanded_width = 0;
     int compact_width = 0;
     int content_width = 0;
@@ -1514,6 +1561,9 @@ protected:
         const int target = compact ? compact_width : expanded_width;
         if (navigation->minimumWidth() == target)
             return;
+        if (compact)
+            filter->clear();
+        filter->setVisible(!compact);
         for (auto *item : navigation->widget()->findChildren<QPushButton *>())
             item->setText(compact ? QString{} : item->accessibleName());
         navigation->setFixedWidth(target);
@@ -1565,26 +1615,56 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
     auto *navigation_layout = new QVBoxLayout(navigation);
     navigation_layout->setContentsMargins(6, 8, 6, 8);
     navigation_layout->setSpacing(4);
+    auto *filter = body_widget->filter;
+    filter->setObjectName("settings_filter");
+    filter->setPlaceholderText(QCoreApplication::translate("Fora.Deck", "Find a setting"));
+    filter->setAccessibleName(filter->placeholderText());
+    filter->addAction(appearance::icon("search"), QLineEdit::LeadingPosition);
+    filter->setClearButtonEnabled(true);
+    filter->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    navigation_layout->addWidget(filter);
+    auto *no_match = label(QCoreApplication::translate("Fora.Deck", "No matching sections"), "muted");
+    navigation_layout->addWidget(no_match);
+    no_match->hide();
+    QList<QFrame *> dividers;
     auto *pages = new QStackedWidget;
-    const QList<QPair<QString, QString>> sections{
-        {QCoreApplication::translate("Fora.Deck", "General"), "settings_general"},
-        {QCoreApplication::translate("Fora.Deck", "Appearance"), "settings_appearance"},
-        {QCoreApplication::translate("Fora.Deck", "Keyboard shortcuts"), "settings_hotkeys"},
-        {QCoreApplication::translate("Fora.Deck", "Library"), "settings_library"},
-        {QCoreApplication::translate("Fora.Deck", "Profile"), "settings_profile"},
-        {QCoreApplication::translate("Fora.Deck", "Local data"), "settings_storage"},
-        {QCoreApplication::translate("Fora.Deck", "File search"), "settings_files"},
-        {QCoreApplication::translate("Fora.Deck", "Smart search"), "settings_smart_search"},
-        {QCoreApplication::translate("Fora.Deck", "Update"), "settings_update"},
-        {QCoreApplication::translate("Fora.Deck", "Quick help"), "settings_help"},
-        {QCoreApplication::translate("Fora.Deck", "About"), "settings_about"}};
+    struct section_info {
+        QString name;
+        QString id;
+        QString icon;
+        QString topics;
+    };
+    const QList<section_info> sections{
+        {QCoreApplication::translate("Fora.Deck", "General"), "settings_general", "settings",
+         QCoreApplication::translate("Fora.Deck", "Language, startup, tray, launch, memory, CPU, reset")},
+        {QCoreApplication::translate("Fora.Deck", "Appearance"), "settings_appearance", "palette",
+         QCoreApplication::translate("Fora.Deck", "Theme, colors, text size, animations, quick search")},
+        {QCoreApplication::translate("Fora.Deck", "Keyboard shortcuts"), "settings_hotkeys", "keyboard",
+         QCoreApplication::translate("Fora.Deck", "Hotkeys, navigation, quick search")},
+        {QCoreApplication::translate("Fora.Deck", "Library"), "settings_library", "library",
+         QCoreApplication::translate("Fora.Deck", "Apps, folders, discovery, import, export, cleanup")},
+        {QCoreApplication::translate("Fora.Deck", "Profile"), "settings_profile", "profile",
+         QCoreApplication::translate("Fora.Deck", "Backup, restore, diagnostics")},
+        {QCoreApplication::translate("Fora.Deck", "Local data"), "settings_storage", "database",
+         QCoreApplication::translate("Fora.Deck", "Disk space, index location, move indexes")},
+        {QCoreApplication::translate("Fora.Deck", "File search"), "settings_files", "file",
+         QCoreApplication::translate("Fora.Deck",
+                                     "Folders, exclusions, recent files, indexing, diagnostics, Fora.Service")},
+        {QCoreApplication::translate("Fora.Deck", "Smart search"), "settings_smart_search", "search",
+         QCoreApplication::translate("Fora.Deck", "Documents, photos, video, text, voice, models, background load")},
+        {QCoreApplication::translate("Fora.Deck", "Update"), "settings_update", "refresh",
+         QCoreApplication::translate("Fora.Deck", "Version, channel, downloads, GitHub")},
+        {QCoreApplication::translate("Fora.Deck", "Quick help"), "settings_help", "help",
+         QCoreApplication::translate("Fora.Deck", "Guide, tour, getting started")},
+        {QCoreApplication::translate("Fora.Deck", "About"), "settings_about", "info",
+         QCoreApplication::translate("Fora.Deck", "Version, support, licenses")}};
     const auto search_permissions = std::make_shared<QVariantMap>();
     const auto search_page = [](const QString &id) { return id == "settings_files" || id == "settings_smart_search"; };
     const auto load_page = [=](const int index) {
         auto *page = static_cast<QScrollArea *>(pages->widget(index));
         if (page->widget())
             return;
-        const auto &id = sections.at(index).second;
+        const auto &id = sections.at(index).id;
         page->setWidget(context.registry->create(id, context, pages));
         if (search_page(id)) {
             scroll_search_form(page->widget());
@@ -1618,9 +1698,14 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             QObject::connect(qApp, &QApplication::focusChanged, details, [page, details](QWidget *, QWidget *now) {
                 if (now != details)
                     return;
-                const auto center = details->mapTo(page->widget(), details->rect().center());
-                page->ensureVisible(center.x(), center.y(), 0,
-                                    qMin(details->height() / 2 + 4, page->viewport()->height() / 2));
+                // Expanding the panel schedules a layout pass. Scroll once its new position is known.
+                QTimer::singleShot(0, details, [page, details] {
+                    if (!details->hasFocus() || !details->isVisible())
+                        return;
+                    const auto center = details->mapTo(page->widget(), details->rect().center());
+                    page->ensureVisible(center.x(), center.y(), 0,
+                                        qMin(details->height() / 2 + 6, page->viewport()->height() / 2));
+                });
             });
         }
         // Lazy pages join the settings region. Sensitive pages keep host typography and layout.
@@ -1636,20 +1721,24 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
     const auto icon_size = appearance::scaled(*context.settings, 20);
     for (const auto &section : sections) {
         const auto index = pages->count();
-        auto *item = new SelectionButton(section.first);
-        const QHash<QString, QString> icons{
-            {"settings_general", "settings"}, {"settings_appearance", "palette"},  {"settings_hotkeys", "keyboard"},
-            {"settings_library", "library"},  {"settings_profile", "profile"},     {"settings_storage", "database"},
-            {"settings_files", "file"},       {"settings_smart_search", "search"}, {"settings_update", "refresh"},
-            {"settings_help", "help"},        {"settings_about", "info"}};
-        item->setIcon(appearance::icon(icons.value(section.second), item->palette().color(QPalette::ButtonText)));
-        item->setProperty("appearance_icon", icons.value(section.second));
+        if (section.id == "settings_library" || section.id == "settings_files" || section.id == "settings_update") {
+            auto *divider = new QFrame;
+            divider->setObjectName("settings_divider");
+            divider->setFixedHeight(1);
+            navigation_layout->addWidget(divider);
+            dividers.append(divider);
+        }
+        auto *item = new SelectionButton(section.name);
+        item->setIcon(appearance::icon(section.icon, item->palette().color(QPalette::ButtonText)));
+        item->setProperty("appearance_icon", section.icon);
         item->setIconSize({icon_size, icon_size});
-        item->setObjectName(section.second + "_category");
-        item->setAccessibleName(section.first);
+        item->setObjectName(section.id + "_category");
+        item->setAccessibleName(section.name);
+        item->setAccessibleDescription(section.topics);
+        item->setToolTip(section.name + '\n' + section.topics);
         item->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         body_widget->expanded_width =
-            qMax(body_widget->expanded_width, item->fontMetrics().horizontalAdvance(section.first) + icon_size + 48);
+            qMax(body_widget->expanded_width, item->fontMetrics().horizontalAdvance(section.name) + icon_size + 48);
         categories->addButton(item, index);
         navigation_layout->addWidget(item);
         auto *page = new QScrollArea;
@@ -1657,6 +1746,30 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
         page->setProperty("rounded_surface", true);
         pages->addWidget(page);
     }
+    // Match topics without constructing the pages or reading their settings.
+    QObject::connect(filter, &QLineEdit::textChanged, navigation, [=](const QString &text) {
+        const auto terms = text.simplified().split(' ', Qt::SkipEmptyParts);
+        bool any = false;
+        for (auto *item : categories->buttons()) {
+            const auto topics = item->accessibleName() + ' ' + item->accessibleDescription();
+            const bool match = std::ranges::all_of(
+                terms, [&](const QString &term) { return topics.contains(term, Qt::CaseInsensitive); });
+            item->setVisible(match);
+            any |= match;
+        }
+        no_match->setVisible(!any);
+        for (auto *divider : dividers)
+            divider->setVisible(terms.isEmpty());
+    });
+    QObject::connect(filter, &QLineEdit::returnPressed, navigation, [=] {
+        for (auto *item : categories->buttons())
+            if (!item->isHidden()) {
+                item->click();
+                item->setFocus(Qt::TabFocusReason);
+                return;
+            }
+    });
+    QObject::connect(categories, &QButtonGroup::idClicked, filter, &QLineEdit::clear);
     load_page(0);
     navigation_layout->addStretch();
     auto *navigation_scroll = scroll(navigation);
@@ -1696,7 +1809,7 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
     categories->button(0)->setChecked(true);
     const auto initial_section = context.parameters.value("settings_section").toString();
     for (qsizetype index = 0; index < sections.size(); ++index)
-        if (sections[index].second == initial_section)
+        if (sections[index].id == initial_section)
             categories->button(static_cast<int>(index))->click();
     auto *error = label("", "error");
     error->setObjectName("settings_error");
@@ -1739,9 +1852,9 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
             // Reload the two linked pages together, keeping unsaved changes in other sections.
             search_permissions->clear();
             for (int index = 0; index < pages->count(); ++index)
-                if (search_page(sections.at(index).second))
+                if (search_page(sections.at(index).id))
                     delete static_cast<QScrollArea *>(pages->widget(index))->takeWidget();
-            if (search_page(sections.at(pages->currentIndex()).second))
+            if (search_page(sections.at(pages->currentIndex()).id))
                 load_page(pages->currentIndex());
             else if (auto *files = dialog->findChild<QPushButton *>("settings_files_category"))
                 files->click();

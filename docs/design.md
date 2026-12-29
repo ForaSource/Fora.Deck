@@ -47,11 +47,15 @@ the displayed frame; resizing cancels the transition. Disabled interface or syst
 
 The built-in sidebar links are **Overview**, **Library** (the default), **Running**, **My files**,
 **Workspaces** and **Plugins**. Overview shows used and free space in a ring for each drive.
+Quick access links to saved files, workspaces and backups are available even without recent activity.
 Up to five recent previews switch from a single row of cards to a vertical list when space is tight.
 **My files** keeps the **Saved**, **Smart folders**, **Drives** and **Backup and restore** tabs above a centered content column.
 **Backup and restore** starts with a choice of tasks. Each task shows the folders and options it needs.
 **All tasks** returns to the list. **Folder protection** is separate from one-time checks.
-Direct links select the matching tab. **Workspaces** opens the saved workspace list directly.
+Direct links select the matching tab. **Saved** offers shortcuts to add or find a file when empty.
+The **Add** button moves beside the title when the tabs need the full row. Once files are saved,
+a local filter sits above the names and containing folders. **Workspaces** offers three ways to get
+started. With a saved workspace, its name and run controls share a panel above the contents and run report.
 The library menu offers **Favorites only** independently of the favorites-first sorting shortcut.
 Tag search appears once there are tags. Settings and help sit at the bottom.
 **Running** keeps the system charts above the list. Its search field filters the active view.
@@ -84,7 +88,8 @@ provide hierarchy without introducing large decorative cards. The workspace run 
 the status of each resource. Confirmations use dialogs.
 
 Settings opens at 980 × 700 logical pixels before text scaling and screen limits, and remembers the last window size.
-The category list reserves space for the longest label and switches to icons with tooltips on narrow windows.
+The category list filters by section name and topic without loading unvisited pages. It reserves space
+for the longest label and switches to icons with tooltips on narrow windows.
 Fields can move below their labels and action rows wrap. Each section scrolls independently while Save and Cancel
 stay visible. The Update section puts the installed version and update actions first. During a download, the
 transferred size, percentage and cancellation control appear above a thin progress bar.

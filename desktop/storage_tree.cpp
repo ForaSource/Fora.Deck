@@ -472,7 +472,6 @@ StorageTree::StorageTree()
     collapse->setObjectName("storage_collapse");
     toolbar->addWidget(collapse);
     column->addLayout(toolbar);
-    column->addWidget(preview_note);
 
     tree->setObjectName("storage_folders");
     tree->setAccessibleName(tr("Files and folders"));
@@ -496,6 +495,8 @@ StorageTree::StorageTree()
     tree->setItemDelegateForColumn(name_column, new NameBar(tree));
     install_share_bar(*tree, share_column);
     column->addWidget(tree, 1);
+    // Keep the header out of the click path when drilling into a partial branch.
+    column->addWidget(preview_note);
 
     // Keep the row under the pointer stable through a double-click, dragging or key repeat.
     // A long survey needs only its newest pending tree, even if the user never pauses.
@@ -543,7 +544,6 @@ StorageTree::StorageTree()
         model->unit = value;
         tree->viewport()->update();
     });
-    connect(tree->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this] { fit_name(); });
     clear();
 }
 
@@ -567,16 +567,15 @@ void StorageTree::fit_name() {
 bool StorageTree::eventFilter(QObject *watched, QEvent *event) {
     if (watched == location && event->type() == QEvent::Resize)
         show_location();
+    // The scrollbar range changes before Qt gives the viewport its final width.
+    // Changing the header inside that layout pass can trigger another scrollbar update.
+    if (event->type() == QEvent::Resize && watched == tree->viewport())
+        QTimer::singleShot(0, this, &StorageTree::fit_name);
     if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick ||
         event->type() == QEvent::MouseButtonRelease || event->type() == QEvent::Wheel ||
         event->type() == QEvent::KeyPress)
         settle.start(QApplication::doubleClickInterval());
     return QWidget::eventFilter(watched, event);
-}
-
-void StorageTree::resizeEvent(QResizeEvent *event) {
-    QWidget::resizeEvent(event);
-    fit_name();
 }
 
 void StorageTree::show_location() {

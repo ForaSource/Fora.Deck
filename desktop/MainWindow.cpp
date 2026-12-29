@@ -52,7 +52,7 @@ bool shows_applications(const DesktopService &service) {
     return !service.file_search_active() && navigation_section(section) == "library";
 }
 
-QVBoxLayout *page_column(QWidget *page, DesktopService &service, const QString &title) {
+QVBoxLayout *page_column(QWidget *page, DesktopService &service, const QString &title, QHBoxLayout *heading = nullptr) {
     auto *column = new QWidget;
     auto *outer = new QHBoxLayout(page);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -60,7 +60,11 @@ QVBoxLayout *page_column(QWidget *page, DesktopService &service, const QString &
     auto *layout = new QVBoxLayout(column);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(12);
-    layout->addWidget(label(title, "heading"));
+    if (heading) {
+        heading->addWidget(label(title, "heading"), 1);
+        layout->addLayout(heading);
+    } else
+        layout->addWidget(label(title, "heading"));
     const auto fit = [column, &service] { column->setMaximumWidth(appearance::scaled(service.settings, 1250)); };
     fit();
     QObject::connect(&service, &DesktopService::appearance_changed, column, fit);
@@ -81,6 +85,8 @@ class MyFilesPage final : public QWidget {
     MyFilesTabs *tabs = new MyFilesTabs;
     int archive_tab = -1;
     QPushButton *add_files;
+    QHBoxLayout *heading = new QHBoxLayout;
+    QHBoxLayout *toolbar = new QHBoxLayout;
     QStackedWidget *content = new QStackedWidget;
     QHash<QString, QWidget *> pages;
     QStringList icons;
@@ -88,11 +94,19 @@ class MyFilesPage final : public QWidget {
     void fit_icons() {
         const int size = std::clamp(width() / 40, appearance::scaled(settings, 16), appearance::scaled(settings, 20));
         tabs->setIconSize({size, size});
-        // Keep all four tabs in reach beside the Saved toolbar on smaller windows.
-        if (archive_tab >= 0)
-            tabs->setTabText(archive_tab, width() < appearance::scaled(settings, 820)
-                                              ? QCoreApplication::translate("Fora.Deck", "Backups")
-                                              : tabs->tabToolTip(archive_tab));
+        if (archive_tab < 0)
+            return;
+        const int room = qMin(width(), appearance::scaled(settings, 1250));
+        tabs->setTabText(archive_tab, room < appearance::scaled(settings, 820)
+                                          ? QCoreApplication::translate("Fora.Deck", "Backups")
+                                          : tabs->tabToolTip(archive_tab));
+        // Give the tabs the full row before resorting to scroll arrows.
+        const int required = tabs->sizeHint().width() + 8 + toolbar->spacing() + add_files->sizeHint().width();
+        auto *target = room < required ? heading : toolbar;
+        if (target->indexOf(add_files) < 0) {
+            (target == heading ? toolbar : heading)->removeWidget(add_files);
+            target->addWidget(add_files);
+        }
     }
 
     void resizeEvent(QResizeEvent *event) override {
@@ -117,8 +131,7 @@ public:
     MyFilesPage(DesktopService &service, QAction *add_items)
         : settings(service.settings), add_files(action_button(add_items, false, {}, true)) {
         const auto title = QCoreApplication::translate("Fora.Deck", "My files");
-        auto *layout = page_column(this, service, title);
-        auto *toolbar = new QHBoxLayout;
+        auto *layout = page_column(this, service, title, heading);
         toolbar->setSpacing(12);
         auto *strip = new QFrame;
         strip->setObjectName("my_files_sections");
@@ -160,8 +173,8 @@ public:
             connect(presentation, &PluginPresentation::changed, this, &MyFilesPage::refresh_icons);
         }
         const auto refresh = [this] {
-            fit_icons();
             refresh_icons();
+            fit_icons();
         };
         refresh();
         connect(&service, &DesktopService::appearance_changed, this, refresh, Qt::QueuedConnection);

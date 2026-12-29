@@ -9,6 +9,7 @@
 #include "Archive.h"
 #include "DesktopService.h"
 #include "index_activity.h"
+#include "LibraryViews.h"
 #include "overview.h"
 #include "PluginPresentation.h"
 #include "search_preview.h"
@@ -164,13 +165,27 @@ class Overview final : public QWidget {
     quint64 visit = 0;
     std::shared_ptr<std::atomic<quint64>> generation = std::make_shared<std::atomic<quint64>>(0);
 
+    void fit_drives() {
+        if (!capacity->count())
+            return;
+        const int room = qMin(width(), appearance::scaled(service.settings, 1250));
+        const int gap = capacity->spacing();
+        const int card_width = capacity->itemAt(0)->widget()->sizeHint().width();
+        const int columns = qBound(1, (room + gap) / (card_width + gap), capacity->count());
+        // Keep the last row aligned even when it contains a single drive.
+        const int limit = qMin(appearance::scaled(service.settings, 540), (room + gap) / columns - gap);
+        for (int i = 0; i < capacity->count(); ++i)
+            capacity->itemAt(i)->widget()->setMaximumWidth(limit);
+    }
+
     QVBoxLayout *section(QWidget *container, const QString &title, const QString &action, const QString &destination) {
         auto *layout = new QVBoxLayout(container);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(8);
         auto *row = new AdaptiveToolbar;
-        row->addWidget(label(title, "subheading"));
-        auto *navigate = button(action, "quiet", "external");
+        row->addWidget(label(title, "subheading"), 1);
+        auto *navigate = button(action, "quiet", "chevron_right");
+        navigate->setLayoutDirection(Qt::RightToLeft);
         navigate->setObjectName("overview_" + destination);
         connect(navigate, &QPushButton::clicked, this,
                 [this, destination] { service.navigate_from_ui(destination, this); });
@@ -252,9 +267,9 @@ class Overview final : public QWidget {
                 if (drive.total <= 0)
                     continue;
                 auto *card = storage_volume_card(service, drive, storage);
-                card->setMaximumWidth(appearance::scaled(service.settings, 410));
                 capacity->addWidget(card, 1);
             }
+            fit_drives();
             const auto &last = data.last;
             changes->setVisible(last.measured.isValid());
             if (last.measured.isValid()) {
@@ -335,6 +350,11 @@ class Overview final : public QWidget {
     }
 
 protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        fit_drives();
+    }
+
     void showEvent(QShowEvent *event) override {
         QWidget::showEvent(event);
         ++visit;
@@ -364,6 +384,7 @@ public:
         page->addWidget(content);
         const auto fit = [this, content] {
             content->setMaximumWidth(appearance::scaled(service.settings, 1250));
+            fit_drives();
             files->arrange();
             refresh_previews();
         };
@@ -371,13 +392,14 @@ public:
         connect(&owner, &DesktopService::appearance_changed, this, fit);
         auto *body = settings_layout(content, tr("Overview"));
         body->setContentsMargins(0, 0, 0, 0);
-        body->setSpacing(14);
-        auto *info = section(storage, tr("Disk space"), QCoreApplication::translate("Fora.Deck", "Drives"), "storage");
+        body->setSpacing(16);
+        auto *info = section(storage, tr("Disk space"), tr("All drives"), "storage");
         changes->setObjectName("overview_growth");
         for (auto *value : {changes, checks})
             value->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         capacity->setSpacing(12);
         info->addLayout(capacity);
+        info->addWidget(label(tr("Select a drive to see which folders use the most space."), "caption"));
         info->addWidget(changes);
         body->addWidget(storage);
         auto *top =
@@ -391,23 +413,11 @@ public:
         add->setObjectName("overview_attach");
         auto *activity = index_activity::action(service, this);
         settings_actions(top, {preview, add, activity});
-        auto *search_status = label({}, "caption");
-        search_status->setObjectName("overview_index_status");
-        const auto update_activity = [this, search_status] {
-            auto *index = service.files;
-            search_status->setVisible(index->is_enabled());
-            search_status->setText(index->indexing_names() || !index->content_available() ? index->status()
-                                                                                          : index->content_status());
-        };
-        connect(service.files, &FileManager::status_changed, this, update_activity);
-        connect(service.files, &FileManager::content_status_changed, this, update_activity);
-        update_activity();
-        top->addWidget(search_status);
         const auto current = [this] { return matches.value(files->currentRow()); };
         connect(files, &QListWidget::currentRowChanged, this, [preview, add, current] {
             const auto item = current();
             preview->setText(item.reveal_only() ? QCoreApplication::translate("Fora.Deck", "Show in folder")
-                                                : tr("Preview"));
+                                                : QCoreApplication::translate("Overview", "Preview"));
             const QString icon = item.reveal_only() ? "folder" : "image";
             preview->setProperty("appearance_icon", icon);
             preview->setIcon(appearance::icon(icon));
@@ -432,6 +442,22 @@ public:
         checks->setObjectName("overview_copies");
         safety->addWidget(checks);
         body->addWidget(archives);
+        auto *quick = new AdaptiveToolbar;
+        quick->setSpacing(12);
+        const auto shortcut = [this, quick](const QString &destination, const QString &name, const QString &hint,
+                                            const QString &icon) {
+            auto *item = task_button(service.settings, name, hint, icon);
+            item->setObjectName("overview_go_" + destination);
+            connect(item, &QPushButton::clicked, this,
+                    [this, destination] { service.navigate_from_ui(destination, this); });
+            quick->addWidget(item, 1);
+        };
+        body->addWidget(label(tr("Quick access"), "subheading"));
+        shortcut("files", tr("Saved files"), tr("Keep your most used files in one place."), "saved_file");
+        shortcut("workspaces", QCoreApplication::translate("Workspaces", "Workspaces"),
+                 QCoreApplication::translate("Overview", "Open apps and files together."), "workspaces");
+        shortcut("archive", tr("Backups"), tr("Compare folders or restore a copy."), "archive");
+        body->addLayout(quick);
         body->addStretch(1);
         verify.setInterval(3000);
         verify.setSingleShot(true);

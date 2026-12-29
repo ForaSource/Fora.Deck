@@ -55,7 +55,6 @@ class StorageTree final : public QWidget {
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
-    void resizeEvent(QResizeEvent *event) override;
 
 public:
     StorageTree();
