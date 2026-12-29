@@ -1341,7 +1341,7 @@ QWidget *discovery_status(const ui_context &context, QWidget *const parent) {
     QObject::connect(service, &DesktopService::appearance_changed, details_notice,
                      &NotificationBanner::refresh_appearance);
     const auto update_details = [=] {
-        if (service->is_startup_scan()) {
+        if (service->is_startup_scan() || service->is_invitation_review()) {
             details_notice->dismiss();
             return;
         }
@@ -1390,7 +1390,8 @@ QWidget *discovery_status(const ui_context &context, QWidget *const parent) {
     layout->addWidget(counter);
     const auto update = [=] {
         const auto &progress = service->discovery_status();
-        const bool active = service->is_discovering() && !service->is_startup_scan();
+        const bool active =
+            service->is_discovering() && !service->is_startup_scan() && !service->is_invitation_review();
         if (!active) {
             panel_reveal->set_expanded(false);
             return;
@@ -1747,6 +1748,23 @@ QWidget *library(const ui_context &context, QWidget *const parent) {
     QObject::connect(service, &DesktopService::navigation_changed, widget,
                      [=] { favorites_only->setChecked(service->section() == "favorites"); });
     library_menu->addSeparator();
+    auto *pending_changes = library_menu->addAction(QString{});
+    pending_changes->setObjectName("review_application_changes");
+    QObject::connect(pending_changes, &QAction::triggered, service, &DesktopService::review_discovery_inbox);
+    const auto refresh_pending = [=] {
+        const auto count = service->discovery_inbox_size();
+        pending_changes->setVisible(count > 0);
+        pending_changes->setIcon(appearance::icon("app", library_menu->palette().color(QPalette::Text)));
+        pending_changes->setEnabled(!service->profile_busy() && !service->restart_required() &&
+                                    !service->is_discovering());
+        pending_changes->setText(
+            QCoreApplication::translate("Fora.Deck", "Review application changes (%1)").arg(count));
+    };
+    QObject::connect(library_menu, &QMenu::aboutToShow, widget, refresh_pending);
+    QObject::connect(service, &DesktopService::discovery_inbox_changed, widget, refresh_pending);
+    QObject::connect(service, &DesktopService::discovery_changed, widget, refresh_pending);
+    QObject::connect(service, &DesktopService::profile_state_changed, widget, refresh_pending);
+    refresh_pending();
     for (const auto &id : {"library_health", "refresh_availability", "discover", "undo_removal"})
         library_menu->addAction(context.actions.value(id));
     auto *report = library_menu->addAction(QCoreApplication::translate("Fora.Deck", "Scan report"));

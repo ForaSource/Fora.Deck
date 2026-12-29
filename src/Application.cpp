@@ -151,6 +151,20 @@ void Application::validate_stored_launch_target(const app_record &record) {
     }
 }
 
+bool discovery_inventory::unsettled(const app_record &record) const {
+    // A replacement installer may publish the launcher before its new target.
+    // Scope the hold to this program so stale shortcuts do not block unrelated removals.
+    if (missing_targets.isEmpty() || Application::target_kind(record) == "steam")
+        return false;
+    if (missing_targets.contains(normalized_path(record.path)) ||
+        missing_targets.contains(QFileInfo(record.path).fileName().toCaseFolded()))
+        return true;
+    const auto waiting = [&](const QString &source) {
+        return !source.isEmpty() && missing_targets.contains(normalized_path(source));
+    };
+    return waiting(record.discovery_source) || std::ranges::any_of(record.discovery_sources, waiting);
+}
+
 QString Application::launch_key(const app_record &record) {
     const auto kind = target_kind(record);
     return kind + ':' +
@@ -717,10 +731,8 @@ QStringList steam_roots() {
     return roots;
 }
 
-QVector<app_record> discover_steam_records(const QStringList &roots, QVector<discovery_issue> &issues,
-                                           const std::atomic_bool &cancelled,
-                                           const std::function<void(const discovery_progress &)> &progress,
-                                           const QString &requested_id) {
+QStringList steam_libraries(const QStringList &roots, QVector<discovery_issue> &issues,
+                            const std::atomic_bool &cancelled) {
     QStringList libraries;
     QSet<QString> library_keys;
     const auto add_library = [&](const QString &path) {
@@ -759,6 +771,14 @@ QVector<app_record> discover_steam_records(const QStringList &roots, QVector<dis
             issues.append({folders, QString::fromUtf8(error.what())});
         }
     }
+    return libraries;
+}
+
+QVector<app_record> discover_steam_records(const QStringList &roots, QVector<discovery_issue> &issues,
+                                           const std::atomic_bool &cancelled,
+                                           const std::function<void(const discovery_progress &)> &progress,
+                                           const QString &requested_id) {
+    const auto libraries = steam_libraries(roots, issues, cancelled);
     QStringList manifests;
     for (const auto &library : libraries) {
         const QDir directory(QDir(library).filePath("steamapps"));
@@ -876,6 +896,19 @@ QVector<app_record> discover_steam_records(const QStringList &roots, QVector<dis
     return cancelled.load() ? QVector<app_record>{} : records;
 }
 } // namespace
+
+discovery_inventory Application::discover(const bool system, const bool user, const std::atomic_bool &cancelled,
+                                          const std::function<void(const discovery_progress &)> &progress) {
+    return discover({system, user, {}, system || user}, cancelled, progress);
+}
+
+QStringList Application::steam_directories(const std::atomic_bool &cancelled) {
+    QVector<discovery_issue> issues;
+    auto libraries = steam_libraries(steam_roots(), issues, cancelled);
+    for (auto &library : libraries)
+        library = QDir(library).filePath("steamapps");
+    return libraries;
+}
 
 QVector<app_record> Application::discover_steam(QVector<discovery_issue> &issues, const std::atomic_bool &cancelled,
                                                 const std::function<void(const discovery_progress &)> &progress) {

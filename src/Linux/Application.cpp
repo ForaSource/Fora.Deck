@@ -170,9 +170,11 @@ QByteArray desktop_contents(const QString &path) {
     return bytes;
 }
 
-desktop_entry read_entry(const QString &path, const QByteArray &approved_digest = {}) {
+desktop_entry read_entry(const QString &path, const QByteArray &approved_digest = {}, QByteArray *digest = nullptr) {
     // Validate the same snapshot that supplies Exec, Path and Terminal.
     const auto bytes = desktop_contents(path);
+    if (digest)
+        *digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
     if (!approved_digest.isEmpty() && QCryptographicHash::hash(bytes, QCryptographicHash::Sha256) != approved_digest)
         throw std::runtime_error(
             QCoreApplication::translate("Workspaces", "Application configuration changed. Run preflight again.")
@@ -400,6 +402,14 @@ void validate_entry(const desktop_entry &entry) {
                 QCoreApplication::translate("Fora.Deck", "Invalid D-Bus service name in .desktop.").toStdString());
     } else
         validate_entry_command(entry);
+}
+
+void resolve_entry(app_record &result, const desktop_entry &entry) {
+    validate_entry(entry);
+    result.name = localized_value(entry, "Name");
+    // Path belongs to the desktop entry. An explicit override disables D-Bus activation.
+    if (!entry.values.value("Exec").isEmpty())
+        result.executable_path = executable_path(entry_command(entry).front());
 }
 
 bool activate_dbus(const desktop_entry &entry) {
@@ -1220,12 +1230,7 @@ app_record Application::resolve_application(const QString &path) {
         throw std::invalid_argument(
             QCoreApplication::translate("Fora.Deck", "The application file is unavailable.").toStdString());
     if (info.suffix() == "desktop") {
-        const auto entry = read_entry(result.path);
-        validate_entry(entry);
-        result.name = localized_value(entry, "Name");
-        // Path belongs to the desktop entry. An explicit override disables D-Bus activation.
-        if (!entry.values.value("Exec").isEmpty())
-            result.executable_path = executable_path(entry_command(entry).front());
+        resolve_entry(result, read_entry(result.path));
     } else {
         if (!info.isExecutable())
             throw std::invalid_argument(
@@ -1238,9 +1243,17 @@ app_record Application::resolve_application(const QString &path) {
     return result;
 }
 
-discovery_inventory Application::discover(const bool system_applications, const bool user_applications,
-                                          const std::atomic_bool &cancelled,
+QStringList Application::discovery_directories(const discovery_sources &sources) {
+    // System entries also depend on user desktop IDs which can mask them.
+    if (sources.system)
+        return application_directories();
+    return sources.user ? QStringList{application_directories().front()} : QStringList{};
+}
+
+discovery_inventory Application::discover(const discovery_sources &sources, const std::atomic_bool &cancelled,
                                           const std::function<void(const discovery_progress &)> &progress) {
+    const bool system_applications = sources.system;
+    const bool user_applications = sources.user;
     if (progress)
         progress({-1, 0, 0, QCoreApplication::translate("Fora.Deck", "Preparing the XDG application list…")});
     QStringList entries;
@@ -1248,7 +1261,7 @@ discovery_inventory Application::discover(const bool system_applications, const 
     QHash<QString, discovery_source_kind> entry_sources;
     discovery_inventory inventory;
     auto &issues = inventory.issues;
-    const auto directories = application_directories();
+    const auto directories = discovery_directories(sources);
     for (qsizetype index = 0; index < directories.size(); ++index) {
         const auto &directory = directories[index];
         const QFileInfo directory_info(directory);
@@ -1283,6 +1296,25 @@ discovery_inventory Application::discover(const bool system_applications, const 
             }
         }
     }
+    for (const auto &directory : sources.folders) {
+        const QFileInfo folder(directory);
+        if (!folder.isAbsolute() || !folder.isDir() || !folder.isReadable() || folder.isSymLink()) {
+            inventory.incomplete_sources.insert(discovery_source_kind::programs);
+            issues.append(
+                {directory, QCoreApplication::translate("Fora.Deck", "Cannot access the application folder.")});
+            continue;
+        }
+        QDirIterator files(directory, {"*.desktop"}, QDir::Files | QDir::NoSymLinks);
+        while (files.hasNext()) {
+            if (cancelled.load())
+                return {};
+            const auto path = files.next();
+            if (!entry_sources.contains(path)) {
+                entries.append(path);
+                entry_sources.insert(path, discovery_source_kind::programs);
+            }
+        }
+    }
     for (qsizetype index = 0; index < entries.size(); ++index) {
         if (cancelled.load())
             return {};
@@ -1290,7 +1322,8 @@ discovery_inventory Application::discover(const bool system_applications, const 
             progress({static_cast<int>(90.0 * index / entries.size()), index, entries.size(),
                       QCoreApplication::translate("Fora.Deck", "Checking .desktop entries")});
         try {
-            const auto entry = read_entry(entries[index]);
+            app_record record;
+            const auto entry = read_entry(entries[index], {}, &record.approved_desktop_digest);
             if (!visible_entry(entry)) {
                 issues.append(discovery_issue{
                     entry.path,
@@ -1300,7 +1333,9 @@ discovery_inventory Application::discover(const bool system_applications, const 
                     discovery_issue_kind::skipped});
                 continue;
             }
-            inventory.records.append(resolve_application(entry.path));
+            record.path = record.discovery_source = entry.path;
+            resolve_entry(record, entry);
+            inventory.records.append(std::move(record));
         } catch (const std::exception &error) {
             inventory.incomplete_sources.insert(entry_sources.value(entries[index]));
             issues.append(discovery_issue{entries[index], QString::fromUtf8(error.what())});
@@ -1309,7 +1344,7 @@ discovery_inventory Application::discover(const bool system_applications, const 
     if (progress)
         progress({90, entries.size(), entries.size(),
                   QCoreApplication::translate("Fora.Deck", "Application checks complete")});
-    if (system_applications || user_applications) {
+    if (sources.steam) {
         const auto first_issue = issues.size();
         inventory.records += discover_steam(issues, cancelled, progress);
         if (std::any_of(issues.cbegin() + first_issue, issues.cend(),

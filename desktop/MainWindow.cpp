@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <memory>
 #include <QAbstractButton>
 #include <QApplication>
 #include <QClipboard>
@@ -311,20 +312,62 @@ QWidget *shell(const ui_context &context, QWidget *const parent) {
     auto *notice = new NotificationBanner(*context.settings, 20);
     QObject::connect(service, &DesktopService::appearance_changed, notice, &NotificationBanner::refresh_appearance);
     body->addWidget(notice);
-    const auto show_notice = [=](const QString &text) { notice->show_message(text); };
+    const auto shown = std::make_shared<DiscoveryInbox::notification>();
+    const auto show_notice = [=](const QString &text) {
+        *shown = {};
+        notice->show_message(text);
+    };
     QObject::connect(service, &DesktopService::message, notice, show_notice);
+    QObject::connect(service, &DesktopService::discovery_inbox_changed, notice, [=] {
+        if (shown->pending && shown->pending != service->discovery_inbox_size())
+            notice->dismiss();
+    });
+    QObject::connect(service, &DesktopService::undo_removal_changed, notice, [=] {
+        if (shown->undo && !shown->pending)
+            notice->dismiss();
+    });
+    QObject::connect(
+        service, &DesktopService::discovery_notice, notice, [=](qsizetype pending, qsizetype updated, bool undo) {
+            *shown = {pending, updated, undo};
+            auto applied = updated
+                               ? QCoreApplication::translate("Fora.Deck", "Library entries updated: %1").arg(updated)
+                               : QString{};
+            if (undo && !pending) {
+                notice->activated = [=] {
+                    notice->dismiss();
+                    if (service->can_undo_removal())
+                        service->undo_removal();
+                };
+                notice->show_message(QCoreApplication::translate("Fora.Deck", "Applications removed from the library."),
+                                     applied, QCoreApplication::translate("Fora.Deck", "Undo"));
+                return;
+            }
+            if (!pending) {
+                notice->show_message(applied);
+                return;
+            }
+            if (undo) {
+                if (!applied.isEmpty())
+                    applied += '\n';
+                applied += QCoreApplication::translate(
+                    "Fora.Deck", "To restore removed entries, choose Undo removal in Library actions.");
+            }
+            notice->activated = [=] {
+                notice->dismiss();
+                service->review_discovery_inbox();
+            };
+            const auto title = service->discovery_has_removals()
+                                   ? QCoreApplication::translate("Fora.Deck", "Application changes: %1")
+                                   : QCoreApplication::translate("Fora.Deck", "New applications: %1");
+            notice->show_message(title.arg(pending), applied,
+                                 QCoreApplication::translate("Fora.Deck", "Review changes"));
+        });
     QObject::connect(service, &DesktopService::saved_files_notice, notice, [=](const QString &text, bool link) {
+        *shown = {};
         notice->activated = [=] { service->navigate("files"); };
         notice->show_message(text, {}, link ? QCoreApplication::translate("Fora.Deck", "My files") : QString{});
     });
     QObject::connect(service, &DesktopService::scenario_changed, notice, show_notice);
-    QObject::connect(service, &DesktopService::undo_removal_changed, notice, [=] {
-        if (service->can_undo_removal()) {
-            notice->activated = [=] { service->undo_removal(); };
-            notice->show_message(QCoreApplication::translate("Fora.Deck", "Applications removed from the library."), {},
-                                 QCoreApplication::translate("Fora.Deck", "Undo"));
-        }
-    });
     auto *update_notice = new NotificationBanner(*context.settings, 20);
     body->addWidget(update_notice);
     QObject::connect(service, &DesktopService::appearance_changed, update_notice,

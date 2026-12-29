@@ -63,6 +63,10 @@ applies observed location updates, additions, and revalidated removals in the sa
 is checked before commit; once commit begins, cancellation is no longer accepted.
 Startup inventory checks reuse discovery and the same review/write path, with
 quieter presentation than a manual scan.
+[DiscoveryWatch](../src/DiscoveryWatch.h) observes active application sources on a separate event loop.
+It coalesces changes and signals the desktop to reconcile the affected source group using the discovery pool.
+The profile keeps fingerprints of pending choices. Reopening a suggestion reads the current source,
+and confirming it checks the selected launch data again before import.
 
 Scenario scheduling and per-step state live in `DesktopService`. Validation and
 launching reuse `Manager` and `Application`, including launch profiles and native

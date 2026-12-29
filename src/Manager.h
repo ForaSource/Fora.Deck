@@ -69,7 +69,7 @@ signals:
     void inventory_ready(quint64 request_id, const QVector<app_record> &records, const QVector<app_record> &removed,
                          const QVector<app_record> &cleanup, const QVector<discovery_issue> &issues,
                          const QVector<path_relocation> &updates);
-    void undo_changed(bool available);
+    void undo_changed(bool available, bool background = false);
     void volumes_observed(const QStringList &roots);
     void locations_observed(const QVariantMap &locations);
     void location_changed(const QString &path);
@@ -90,6 +90,7 @@ signals:
     void notification(const QString &message);
     void discovery_report_ready(const QString &report);
     void applications_discovered(const QVector<qint64> &ids);
+    void background_discovery_applied(qsizetype updated, qsizetype removed);
     void discovery_dismissed(const QStringList &targets);
 
 private:

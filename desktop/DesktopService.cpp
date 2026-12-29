@@ -33,6 +33,14 @@
 #include "workspace_automation.h"
 
 namespace {
+bool automatic_removals(const QSettings &settings) {
+    const auto value = settings.value("sources/confirm_removal", true);
+    if (!value.isValid() || value.isNull())
+        return false;
+    const auto flag = value.toString().trimmed();
+    return flag == "0" || flag.compare("false", Qt::CaseInsensitive) == 0;
+}
+
 bool same_filter(const saved_filter &left, const saved_filter &right) {
     return std::tie(left.id, left.name, left.query, left.section, left.tag, left.sort_mode, left.sort_order,
                     left.collection) == std::tie(right.id, right.name, right.query, right.section, right.tag,
@@ -140,20 +148,23 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
         else if (!monitor)
             activity->stop();
         bool running = false;
-        if (monitor)
-            for (const auto &id : games)
-                if (const auto *app = model.find(id.toLongLong()); app && app->running) {
-                    running = true;
-                    break;
-                }
+        for (const auto &id : games)
+            if (const auto *app = model.find(id.toLongLong()); app && app->running) {
+                running = true;
+                break;
+            }
+        set_discovery_game_active(running || std::ranges::any_of(snapshot.applications, [](const auto &app) {
+                                      return app.running && Application::target_kind(app) == "steam";
+                                  }));
 #ifdef Q_OS_WIN
-        files->set_background_pause(running, monitor && idle_only && !desktop_platform::idle_for_indexing());
+        files->set_background_pause(monitor && running, monitor && idle_only && !desktop_platform::idle_for_indexing());
 #else
-        files->set_background_pause(running, false);
+        files->set_background_pause(monitor && running, false);
 #endif
     };
     connect(activity, &QTimer::timeout, this, refresh_activity);
     connect(files, &FileManager::configuration_changed, this, refresh_activity);
+    connect(this, &DesktopService::processes_sampled, this, refresh_activity);
     QTimer::singleShot(0, this, &DesktopService::apply_file_settings);
     startup_inventory_pending = settings.value("onboarding/completed", false).toBool();
     updates.set_channel(settings.value("updates/channel", "stable").toString());
@@ -318,6 +329,8 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
             notify(QCoreApplication::translate("Fora.Deck", "Could not save discovery exclusions."));
     });
     connect(worker, &Manager::applications_discovered, this, &DesktopService::applications_discovered);
+    connect(worker, &Manager::background_discovery_applied, this,
+            [this](qsizetype updated, qsizetype removed) { discovery_inbox.library_changed(updated, removed); });
     connect(worker, &Manager::discovery_report_ready, this, [this](const QString &report) {
         scan_report = report;
         emit discovery_report_changed();
@@ -355,9 +368,14 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
                 }
                 present_catalog_preview(records, issues);
             });
-    connect(worker, &Manager::undo_changed, this, [this](const bool available) {
+    connect(worker, &Manager::undo_changed, this, [this](const bool available, const bool background) {
         undo_available = available;
+        // Keep the command available immediately, even when its banner must wait for the game to finish.
+        const bool deferred = background || (game_active && discovery_watch);
+        discovery_inbox.defer_undo(available && deferred);
         emit undo_removal_changed();
+        if (available && !deferred)
+            emit discovery_notice(0, 0, true);
     });
     connect(worker, &Manager::resolved, this, &DesktopService::application_resolved);
     connect(worker, &Manager::application_saved, this, &DesktopService::application_saved);
@@ -538,6 +556,9 @@ DesktopService::DesktopService(QObject *const parent, const QString &profile_pat
 }
 
 DesktopService::~DesktopService() {
+    watch_stop->store(true);
+    discovery_thread.quit();
+    discovery_thread.wait();
     worker_thread.requestInterruption();
     ++*catalog_profile_revision;
     // Drain committed saves via saved_paths_changed. A failed initialization may leave the old index on disk.
@@ -565,6 +586,7 @@ void DesktopService::complete_onboarding() {
         return;
     settings.setValue("onboarding/completed", true);
     settings.sync();
+    refresh_discovery_watch();
 }
 
 void DesktopService::complete_first_run() {
@@ -630,14 +652,19 @@ void DesktopService::publish_result(const operation_result &result) {
         pending_exclusions.clear();
         pending_exclusions_request_id = 0;
         if (result.state == operation_state::completed) {
-            exclusions.append(settings.value("sources/excluded_configurations").toStringList());
+            const auto previous = settings.value("sources/excluded_configurations").toStringList();
+            exclusions.append(previous);
             exclusions.removeDuplicates();
             settings.setValue("sources/excluded_configurations", exclusions);
             if (!profile_settings::sync(settings)) {
+                settings.setValue("sources/excluded_configurations", previous);
+                resolved_invitations.clear();
                 last_failure = {QCoreApplication::translate(
                                     "Fora.Deck", "Import completed, but discovery exclusions could not be saved."),
                                 "QSettings sync failed for discovery exclusions", operation_error_source::filesystem};
                 emit message(last_failure.user_message);
+            } else if (is_invitation_review()) {
+                notify(QCoreApplication::translate("Fora.Deck", "Selected items hidden from future scans."));
             }
         }
     }
@@ -675,6 +702,11 @@ void DesktopService::publish_result(const operation_result &result) {
     if (result.id == discovery_request_id) {
         discovery_state = result.state;
         if (result.state != operation_state::loading) {
+            if (result.state == operation_state::completed && !resolved_invitations.isEmpty()) {
+                discovery_inbox.resolved(resolved_invitations);
+                save_discovery_inbox();
+            }
+            resolved_invitations.clear();
             reviewing = false;
             reviewing_missing = false;
             missing_records.clear();
@@ -1432,6 +1464,8 @@ bool DesktopService::begin_catalog_preview(const QString &operation, const bool 
     if (is_discovering() || !is_ready() || profile_busy() || restart_pending)
         return false;
     preview_operation = operation;
+    current_scan = scan_origin::regular;
+    incomplete_sources.clear();
     reviewing = false;
     preview_records.clear();
     preview_issues.clear();
@@ -1485,18 +1519,83 @@ void DesktopService::present_catalog_preview(QVector<app_record> records, QVecto
             return known.contains(Application::launch_key(record)) || excluded_by_user(record);
         });
     }
+    const bool automatic_removal = scan_auto_remove && automatic_removals(settings);
+    if (is_scan_preview() && discovery_watch && !discovery_cancelled->additions_only) {
+        const bool background = discovery_cancelled->background;
+        const auto previous = discovery_inbox.pending();
+        const auto previous_reviewable = discovery_inbox.reviewable();
+        discovery_inbox.reconcile(scan_sources.groups(), incomplete_sources, records,
+                                  automatic_removal ? QVector<app_record>{} : missing_records,
+                                  current_scan == scan_origin::background || is_invitation_review());
+        if (previous != discovery_inbox.pending())
+            save_discovery_inbox();
+        else if (previous_reviewable != discovery_inbox.reviewable())
+            emit discovery_inbox_changed();
+        if (background) {
+            // End the scan while the user is deciding. Keep imports, settings and future checks available.
+            records.clear();
+            if (!automatic_removal)
+                missing_records.clear();
+            auto &known = pending_inventory->records;
+            QHash<QString, const app_record *> installed;
+            for (const auto &saved : snapshot.applications)
+                installed.insert(Application::launch_key(saved), &saved);
+            known.removeIf([&](const app_record &record) {
+                const auto *saved = installed.value(Application::launch_key(record));
+                if (!saved)
+                    return true;
+                const auto recorded = [&](const QString &source) {
+                    return source.isEmpty() || source == saved->discovery_source ||
+                           saved->discovery_sources.contains(source);
+                };
+                return (record.installation_directory.isEmpty() ||
+                        record.installation_directory == saved->installation_directory) &&
+                       (record.executable_path.isEmpty() || record.executable_path == saved->executable_path) &&
+                       (record.icon_path.isEmpty() || record.icon_path == saved->icon_path) &&
+                       recorded(record.discovery_source) && std::ranges::all_of(record.discovery_sources, recorded);
+            });
+            if (missing_records.isEmpty() && known.isEmpty() && pending_inventory->updates.isEmpty()) {
+                publish_result({discovery_request_id, preview_operation, operation_state::completed, {}});
+                return;
+            }
+        } else if (is_invitation_review() || startup_scan) {
+            if (is_invitation_review()) {
+                // A delayed approval only covers the choices being reviewed now.
+                pending_inventory->records.clear();
+                pending_inventory->updates.clear();
+                pending_inventory->cleanup_candidates.clear();
+                if (automatic_removal)
+                    missing_records.clear();
+            }
+            const auto skip = [&](const app_record &record, bool removal) {
+                return discovery_inbox.reviewable().contains(DiscoveryInbox::key(record, removal)) !=
+                       is_invitation_review();
+            };
+            records.removeIf([&](const app_record &record) { return skip(record, false); });
+            if (!automatic_removal)
+                missing_records.removeIf([&](const app_record &record) { return skip(record, true); });
+            if (is_invitation_review() && records.isEmpty() && missing_records.isEmpty()) {
+                notify(QCoreApplication::translate("Fora.Deck", "No changes are available to review."));
+                publish_result({discovery_request_id, preview_operation, operation_state::completed, {}});
+                return;
+            }
+        }
+    }
     preview_records = std::move(records);
     preview_issues = std::move(issues);
     reviewing = true;
     if (!missing_records.isEmpty()) {
         reviewing_missing = true;
         // A missing or invalid value from an older failed save must keep confirmation enabled.
-        const auto confirmation = settings.value("sources/confirm_removal", true);
-        if (confirmation.isValid() && !confirmation.isNull() && !confirmation.toBool()) {
+        if (automatic_removal) {
             // Let an uninstaller/updater finish before the independent check at commit time.
             QTimer::singleShot(1500, this, [this, cancelled = discovery_cancelled] {
                 if (cancelled != discovery_cancelled || cancelled->requested.load() || !reviewing_missing)
                     return;
+                if (!automatic_removals(settings)) {
+                    cancel_discovery();
+                    return;
+                }
                 QVector<int> rows;
                 for (int row = 0; row < missing_records.size(); ++row)
                     rows.append(row);
@@ -1526,6 +1625,11 @@ void DesktopService::keep_missing_applications() {
     if (!reviewing_missing)
         return;
     reviewing_missing = false;
+    for (const auto &record : std::as_const(missing_records)) {
+        const auto token = DiscoveryInbox::key(record, true);
+        if (discovery_inbox.pending().contains(token))
+            resolved_invitations.insert(token);
+    }
     missing_records.clear();
     // Open the next dialog after the current dialog has processed rejection.
     QTimer::singleShot(0, this, [this] {
@@ -1558,6 +1662,22 @@ void DesktopService::apply_catalog_preview(const QVector<int> &rows, const bool 
                                            import_conflict_policy policy) {
     if (!reviewing || !is_discovering())
         return;
+    if (is_scan_preview() && !reviewing_missing && pending_inventory &&
+        (!rows.isEmpty() || !pending_inventory->confirmed_removals.isEmpty() ||
+         !pending_inventory->cleanup_candidates.isEmpty())) {
+        recheck_discovery(rows, remember_exclusions);
+        return;
+    }
+    commit_catalog_preview(rows, remember_exclusions, policy, false);
+}
+
+void DesktopService::ignore_discovery_rows(const QVector<int> &rows) {
+    if (is_invitation_review() && !reviewing_missing && reviewing && is_discovering() && !rows.isEmpty())
+        commit_catalog_preview(rows, true, import_conflict_policy::skip, true);
+}
+
+void DesktopService::commit_catalog_preview(const QVector<int> &rows, const bool remember_exclusions,
+                                            import_conflict_policy policy, const bool ignore) {
     const QSet<int> selected_rows(rows.cbegin(), rows.cend());
     if (reviewing_missing) {
         if (is_scenario_active()) {
@@ -1580,13 +1700,19 @@ void DesktopService::apply_catalog_preview(const QVector<int> &rows, const bool 
         const auto &record = preview_records[row];
         if (is_scan_preview() && dismissed.contains(Application::target_key(record)))
             continue;
-        if (selected_rows.contains(row)) {
+        const bool selected = selected_rows.contains(row);
+        if (is_scan_preview() && (selected || (remember_exclusions && !ignore))) {
+            const auto token = DiscoveryInbox::key(record);
+            if (discovery_inbox.pending().contains(token))
+                resolved_invitations.insert(token);
+        }
+        if (selected && !ignore) {
             applications.append(record);
         } else {
             issues.append({record.discovery_source.isEmpty() ? record.path : record.discovery_source,
                            QCoreApplication::translate("Fora.Deck", "Not selected for import."),
                            discovery_issue_kind::skipped});
-            if (remember_exclusions && is_scan_preview())
+            if (remember_exclusions && is_scan_preview() && (!ignore || selected))
                 exclusions.append(launch_configuration_key(record.path, record.arguments, record.working_directory));
         }
     }
@@ -1597,7 +1723,8 @@ void DesktopService::apply_catalog_preview(const QVector<int> &rows, const bool 
     }
     reviewing = false;
     preview_records.clear();
-    scan_progress.stage = QCoreApplication::translate("Fora.Deck", "Adding applications to the library");
+    scan_progress.stage = ignore ? QCoreApplication::translate("Fora.Deck", "Saving discovery exclusions…")
+                                 : QCoreApplication::translate("Fora.Deck", "Adding applications to the library");
     emit discovery_progress_changed();
     if (!is_json_preview())
         policy = import_conflict_policy::skip;
@@ -1626,7 +1753,8 @@ void DesktopService::apply_catalog_preview(const QVector<int> &rows, const bool 
     enqueue(
         preview_operation,
         [applications = std::move(applications), issues = std::move(issues), cancelled = discovery_cancelled, policy,
-         report_progress, quiet = startup_scan, inventory = std::move(pending_inventory)](Manager &worker) mutable {
+         report_progress, quiet = startup_scan || ignore,
+         inventory = std::move(pending_inventory)](Manager &worker) mutable {
             worker.apply_catalog_preview(applications, std::move(issues), cancelled, policy, report_progress, quiet,
                                          inventory);
         },
@@ -1641,22 +1769,201 @@ void DesktopService::preview_files(const QStringList &paths) {
         operation_error_source::platform, discovery_request_id);
 }
 
-void DesktopService::discover(const bool at_startup) {
-    begin_discovery(at_startup, false);
+discovery_sources DesktopService::enabled_sources() const {
+    const bool system = settings.value("sources/registry", true).toBool();
+    const bool user = settings.value("sources/start_menu", true).toBool();
+    return {system, user, settings.value("discovery/folders").toStringList(), system || user};
 }
 
-void DesktopService::begin_discovery(const bool at_startup, const bool additions_only) {
+void DesktopService::start_discovery_watch() {
+    if (discovery_watch || application_paths::startup_check())
+        return;
+    qRegisterMetaType<discovery_groups>();
+    discovery_watch = new DiscoveryWatch(watch_stop);
+    discovery_watch->moveToThread(&discovery_thread);
+    connect(&discovery_thread, &QThread::finished, discovery_watch, &QObject::deleteLater);
+    connect(discovery_watch, &DiscoveryWatch::changed, this, [this](quint64 revision, discovery_groups groups) {
+        discovery_inbox.changed(revision, groups);
+        discovery_resume.start();
+    });
+    discovery_resume.setSingleShot(true);
+    discovery_resume.setInterval(0);
+    connect(&discovery_resume, &QTimer::timeout, this, &DesktopService::resume_discovery_watch);
+    const auto resume = [this] { discovery_resume.start(); };
+    connect(this, &DesktopService::catalog_write_finished, this, resume);
+    connect(this, &DesktopService::discovery_changed, this, resume);
+    connect(this, &DesktopService::profile_state_changed, this, &DesktopService::refresh_discovery_watch);
+    connect(this, &DesktopService::catalog_changed, this, &DesktopService::refresh_discovery_watch);
+    connect(this, &DesktopService::appearance_changed, this, &DesktopService::refresh_discovery_watch);
+    discovery_thread.setObjectName("application_sources");
+    discovery_thread.start(QThread::LowPriority);
+    refresh_discovery_watch();
+}
+
+void DesktopService::refresh_discovery_watch() {
+    if (!discovery_watch || watch_stop->load())
+        return;
+    if (is_discovering() && is_scan_preview() &&
+        ((scan_auto_remove && !automatic_removals(settings)) ||
+         (scan_cleanup && !settings.value("sources/remove_unavailable_without_icons", true).toBool()))) {
+        discovery_inbox.changed(discovery_inbox.revision(), scan_sources.groups());
+        cancel_discovery();
+    }
+    const bool active = is_ready() && !restart_pending && settings.value("onboarding/completed", false).toBool();
+    const auto sources = active ? enabled_sources() : discovery_sources{};
+    if (sources != watched_sources || watch_initialized != active) {
+        const bool changed = watch_initialized;
+        watch_initialized = active;
+        if (changed && is_discovering() && is_scan_preview() && !discovery_cancelled->additions_only)
+            cancel_discovery();
+        watched_sources = sources;
+        auto saved = active ? settings.value("discovery/deferred").toStringList() : QStringList{};
+        saved.removeIf([&](const QString &token) {
+            return !sources.groups().testFlag(token.startsWith('g') ? discovery_group::games
+                                                                    : discovery_group::applications);
+        });
+        const auto revision = discovery_inbox.reset(saved, changed && active);
+        emit discovery_inbox_changed();
+        if (!active)
+            request_invitations = false;
+        QMetaObject::invokeMethod(
+            discovery_watch, [watch = discovery_watch, revision, sources] { watch->configure(revision, sources); },
+            Qt::QueuedConnection);
+        if (active && !startup_inventory_pending) {
+            baseline_pending = !changed;
+            discovery_inbox.changed(revision, sources.groups());
+        }
+    }
+    discovery_resume.start();
+}
+
+void DesktopService::set_discovery_game_active(const bool running) {
+    if (game_active == running)
+        return;
+    game_active = running;
+    discovery_inbox.set_playing(running);
+    if (discovery_watch)
+        discovery_resume.start();
+}
+
+void DesktopService::save_discovery_inbox() {
+    if (restart_pending || !discovery_watch)
+        return;
+    settings.setValue("discovery/deferred", discovery_inbox.pending().values());
+    if (!profile_settings::sync(settings))
+        notify(QCoreApplication::translate("Fora.Deck", "Could not save the settings file."));
+    emit discovery_inbox_changed();
+}
+
+void DesktopService::review_discovery_inbox() {
+    if (!discovery_inbox.reviewable().isEmpty() && !restart_pending) {
+        request_invitations = true;
+        discovery_resume.start();
+    }
+}
+
+void DesktopService::resume_discovery_watch() {
+    const bool busy = !is_ready() || profile_busy() || restart_pending || saving_catalog() || is_discovering() ||
+                      startup_inventory_pending;
+    const auto groups = discovery_inbox.take_changes(busy);
+    if (busy)
+        return;
+    if (groups && watched_sources.groups()) {
+        const auto origin = std::exchange(baseline_pending, false) ? scan_origin::baseline : scan_origin::background;
+        begin_discovery(true, false, origin, groups);
+        return;
+    }
+    if (std::exchange(request_invitations, false) && !discovery_inbox.reviewable().isEmpty()) {
+        begin_discovery(false, false, scan_origin::invitations, discovery_inbox.pending_groups());
+        return;
+    }
+    if (const auto notice = discovery_inbox.take_notice())
+        emit discovery_notice(notice.pending, notice.updated, notice.undo);
+}
+
+void DesktopService::recheck_discovery(const QVector<int> &rows, bool remember_exclusions) {
+    reviewing = false;
+    scan_progress.stage = QCoreApplication::translate("Fora.Deck", "Checking the selected applications…");
+    emit discovery_progress_changed();
+    auto *watcher = new QFutureWatcher<discovery_inventory>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this,
+            [this, watcher, rows, remember_exclusions, control = discovery_cancelled] {
+                watcher->deleteLater();
+                if (control != discovery_cancelled || !is_discovering())
+                    return;
+                if (control->requested.load()) {
+                    publish_result({discovery_request_id, preview_operation, operation_state::cancelled, {}});
+                    return;
+                }
+                QVector<app_record> approved;
+                for (const int row : rows)
+                    if (row >= 0 && row < preview_records.size())
+                        approved.append(preview_records.at(row));
+                bool valid = false;
+                try {
+                    const auto fresh = watcher->result();
+                    valid = approved.size() == rows.size() && DiscoveryInbox::revalidate(approved, fresh);
+                    if (valid && pending_inventory) {
+                        // A fresh shortcut can point to the successor of a versioned executable.
+                        // Keep those records for verification only, never as new approvals.
+                        pending_inventory->verified_sources = fresh.records;
+                        const auto uncertain = [&](const app_record &record) {
+                            return fresh.unsettled(record) ||
+                                   fresh.incomplete_sources.contains(discovery_source_kind::programs) ||
+                                   Application::discovery_incomplete_for(record, fresh.incomplete_sources);
+                        };
+                        pending_inventory->confirmed_removals.removeIf(uncertain);
+                        pending_inventory->cleanup_candidates.removeIf(uncertain);
+                        if (scan_auto_remove && !automatic_removals(settings))
+                            pending_inventory->confirmed_removals.clear();
+                        if (!settings.value("sources/remove_unavailable_without_icons", true).toBool())
+                            pending_inventory->cleanup_candidates.clear();
+                    }
+                } catch (const std::exception &) {
+                    // A failed refresh never authorizes an old command.
+                }
+                if (!valid) {
+                    discovery_inbox.changed(discovery_inbox.revision(), scan_sources.groups());
+                    publish_result({discovery_request_id, preview_operation, operation_state::cancelled, {}});
+                    notify(QCoreApplication::translate(
+                        "Fora.Deck", "The applications changed or became unavailable. Review them again."));
+                    return;
+                }
+                for (qsizetype i = 0; i < rows.size(); ++i)
+                    preview_records[rows.at(i)] = approved.at(i);
+                commit_catalog_preview(rows, remember_exclusions, import_conflict_policy::skip, false);
+            });
+    watcher->setFuture(QtConcurrent::run(&discovery_pool, [sources = scan_sources, control = discovery_cancelled] {
+        return Application::discover(sources, control->requested);
+    }));
+}
+
+void DesktopService::discover(const bool at_startup) {
+    begin_discovery(at_startup, false,
+                    at_startup && game_active && discovery_watch ? scan_origin::background : scan_origin::regular);
+}
+
+void DesktopService::begin_discovery(const bool at_startup, const bool additions_only, const scan_origin origin,
+                                     const discovery_groups groups) {
     if (is_discovering() || !is_ready() || profile_busy() || restart_pending)
         return;
-    const bool registry = settings.value("sources/registry", true).toBool();
-    const bool start_menu = settings.value("sources/start_menu", true).toBool();
-    if (!registry && !start_menu && !at_startup) {
+    auto sources = enabled_sources().restricted(groups);
+    if (additions_only)
+        sources.folders.clear();
+    if (!sources.groups() && !at_startup) {
         notify(QCoreApplication::translate("Fora.Deck", "Select discovery sources in the library settings."));
         return;
     }
     if (!begin_catalog_preview("discover", at_startup))
         return;
+    current_scan = origin;
+    scan_sources = sources;
+    scan_auto_remove = automatic_removals(settings);
+    scan_cleanup = settings.value("sources/remove_unavailable_without_icons", true).toBool();
     discovery_cancelled->additions_only = additions_only;
+    discovery_cancelled->background = origin == scan_origin::background || origin == scan_origin::baseline;
+    discovery_cancelled->separate_launches = !additions_only && discovery_watch;
+    discovery_cancelled->checked = sources.groups();
     scan_progress = {-1, 0, 0, QCoreApplication::translate("Fora.Deck", "Preparing the application list…")};
     emit discovery_changed();
     // Updates from both worker threads reach the UI only when the percentage or stage changes.
@@ -1682,6 +1989,26 @@ void DesktopService::begin_discovery(const bool at_startup, const bool additions
     connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher] {
         try {
             auto result = watcher->result();
+            incomplete_sources = result.incomplete_sources;
+            if (discovery_watch && !discovery_cancelled->requested.load() && !discovery_cancelled->additions_only &&
+                (!result.missing_targets.isEmpty() || !incomplete_sources.isEmpty())) {
+                QMetaObject::invokeMethod(
+                    discovery_watch,
+                    [watch = discovery_watch, revision = discovery_inbox.revision(), groups = scan_sources.groups()] {
+                        watch->retry_incomplete(revision, groups);
+                    },
+                    Qt::QueuedConnection);
+            }
+            // Unchecked providers cannot supply evidence of an uninstall.
+            {
+                if (!scan_sources.system)
+                    result.incomplete_sources.unite({discovery_source_kind::windows_registry,
+                                                     discovery_source_kind::windows_apps,
+                                                     discovery_source_kind::xdg_system});
+                if (!scan_sources.user)
+                    result.incomplete_sources.unite(
+                        {discovery_source_kind::start_menu, discovery_source_kind::xdg_user});
+            }
             if (discovery_cancelled->requested.load()) {
                 const auto message = discovery_summary(
                     0, result.issues,
@@ -1694,8 +2021,9 @@ void DesktopService::begin_discovery(const bool at_startup, const bool additions
                 watcher->deleteLater();
                 return;
             }
-            const bool remove_without_icons = !discovery_cancelled->additions_only && !is_scenario_active() &&
-                                              settings.value("sources/remove_unavailable_without_icons", true).toBool();
+            const bool remove_without_icons =
+                current_scan == scan_origin::regular && !discovery_cancelled->additions_only && !is_scenario_active() &&
+                scan_cleanup && settings.value("sources/remove_unavailable_without_icons", true).toBool();
             enqueue(
                 "discover",
                 [inventory = std::move(result), cancelled = discovery_cancelled, remove_without_icons](
@@ -1722,10 +2050,9 @@ void DesktopService::begin_discovery(const bool at_startup, const bool additions
         }
         watcher->deleteLater();
     });
-    watcher->setFuture(
-        QtConcurrent::run(&discovery_pool, [registry, start_menu, cancelled = discovery_cancelled, report_progress] {
-            return Application::discover(registry, start_menu, cancelled->requested, report_progress);
-        }));
+    watcher->setFuture(QtConcurrent::run(&discovery_pool, [sources, cancelled = discovery_cancelled, report_progress] {
+        return Application::discover(sources, cancelled->requested, report_progress);
+    }));
 }
 
 void DesktopService::cancel_discovery() {

@@ -10,6 +10,7 @@
 #include <QtTest>
 #include <stdexcept>
 
+#include "DiscoveryWatch.h"
 #include "Manager.h"
 #include "ProfileBackup.h"
 #include "SqliteHelpers.h"
@@ -98,6 +99,157 @@ private slots:
         for (int length = 1; length < 8; ++length)
             check(header.left(length), "Truncated Steam appinfo cache");
         check(header + body.left(60), "Invalid Steam appinfo entry size");
+    }
+
+    void pending_launcher_blocks_removal_only_for_its_application() {
+        discovery_inventory inventory;
+        app_record program;
+        program.path = "/app/v1/editor.exe";
+        program.discovery_sources = QStringList{"/shortcuts/other.lnk", "/shortcuts/editor.lnk"};
+        inventory.missing_targets.insert("/shortcuts/editor.lnk");
+        QVERIFY(inventory.unsettled(program));
+        program.discovery_sources.clear();
+        QVERIFY(!inventory.unsettled(program));
+        inventory.missing_targets.insert("editor.exe");
+        QVERIFY(inventory.unsettled(program));
+        program.path = "/app/reader.exe";
+        QVERIFY(!inventory.unsettled(program));
+        auto changed = program;
+        changed.arguments = "--other";
+        QVector<app_record> approved{program};
+        QVERIFY(!DiscoveryInbox::revalidate(approved, {{changed}, {}, {}}));
+    }
+    void live_discovery_coalesces_sources_and_waits_for_confirmation() {
+        DiscoveryInbox inbox;
+        const auto revision = inbox.reset();
+        const auto applications = discovery_group::applications;
+        for (int i = 0; i < 10; ++i)
+            inbox.changed(revision, applications);
+        // A manual scan owns the catalog. Changes remain pending until it releases the worker.
+        QVERIFY(!inbox.take_changes(true));
+        QCOMPARE(inbox.take_changes(false), discovery_groups(applications));
+        QVERIFY(!inbox.take_changes(false));
+
+        app_record program;
+        program.name = "Editor";
+        program.path = QDir::current().absoluteFilePath("fixture/editor.exe");
+        auto shortcut = program;
+        shortcut.discovery_source = "Editor.lnk";
+        auto alternate = shortcut;
+        alternate.arguments = "--project personal";
+        auto work = shortcut;
+        work.arguments = "--project work";
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        auto manager = catalog_manager();
+        manager.store = std::make_unique<Database>(directory.filePath("catalog.db"));
+        QSignalSpy previews(&manager, &Manager::inventory_ready);
+        auto control = std::make_shared<discovery_control>();
+        control->separate_launches = true;
+        control->background = true;
+        control->checked = applications;
+        manager.review_inventory({{program, shortcut, alternate, work}, {}, {}}, control);
+        QCOMPARE(previews.size(), 1);
+        const auto offered = previews.takeFirst().at(1).value<QVector<app_record>>();
+        QCOMPARE(offered.size(), 3);
+        inbox.reconcile(applications, {}, offered, {}, true);
+        QCOMPARE(inbox.pending().size(), 3);
+        QVERIFY(inbox.take_notice());
+        inbox.reconcile(applications, {}, offered, {}, true);
+        QVERIFY(!inbox.take_notice());
+        QVERIFY(manager.store->read().applications.isEmpty());
+
+        control->phase.store(discovery_phase::cancelling);
+        QVERIFY_THROWS_EXCEPTION(DiscoveryCancelled,
+                                 manager.apply_catalog_preview(offered, {}, control, import_conflict_policy::skip, {},
+                                                               true, inventory_choices{offered, {}, {}}));
+        QVERIFY(manager.store->read().applications.isEmpty());
+        const auto ignored = DiscoveryInbox::key(alternate);
+        inbox.resolved({ignored});
+        QVERIFY(!inbox.pending().contains(ignored));
+        QVERIFY(inbox.pending().contains(DiscoveryInbox::key(work)));
+        QVERIFY(inbox.pending().contains(DiscoveryInbox::key(program)));
+    }
+
+    void live_discovery_rechecks_changes_and_restores_only_this_profile() {
+        DiscoveryInbox inbox;
+        const auto old_revision = inbox.reset();
+        auto game = steam_card("Game", "42");
+        game.installation_directory = "first/game";
+        auto updated = game;
+        updated.installation_directory = "second/game";
+        QVector<app_record> approved{game};
+        QVERIFY(!DiscoveryInbox::revalidate(approved, {{updated}, {}, {}}));
+        QVERIFY(!DiscoveryInbox::revalidate(approved, {{}, {}, {discovery_source_kind::steam}}));
+        QVERIFY(DiscoveryInbox::revalidate(approved, {{game}, {}, {}}));
+
+        inbox.reconcile(discovery_group::games, {}, {game}, {}, true);
+        QCOMPARE(inbox.pending_groups(), discovery_groups(discovery_group::games));
+        QVERIFY(!inbox.has_removals());
+        QVERIFY(inbox.take_notice());
+        inbox.reconcile(discovery_group::applications, {}, {}, {}, true);
+        QCOMPARE(inbox.reviewable().size(), 1);
+        inbox.reconcile(discovery_group::games, {discovery_source_kind::steam}, {}, {}, true);
+        QCOMPARE(inbox.pending().size(), 1);
+        QVERIFY(inbox.reviewable().isEmpty());
+        QVERIFY(!inbox.pending_groups());
+        const auto saved = inbox.pending().values();
+        inbox.reset();
+        QVERIFY(inbox.pending().isEmpty());
+        inbox.changed(old_revision, discovery_group::games);
+        QVERIFY(!inbox.take_changes(false));
+        inbox.reset(saved);
+        QVERIFY(inbox.reviewable().isEmpty());
+        inbox.reconcile(discovery_group::games, {}, {game}, {}, true);
+        QCOMPARE(inbox.pending().size(), 1);
+        QCOMPARE(inbox.reviewable().size(), 1);
+        QVERIFY(!inbox.take_notice());
+        inbox.reconcile(discovery_group::games, {}, {}, {}, true);
+        QVERIFY(inbox.pending().isEmpty());
+        inbox.reconcile(discovery_group::games, {}, {updated}, {}, true);
+        QVERIFY(inbox.take_notice());
+        inbox.reconcile(discovery_group::games, {}, {}, {updated}, true);
+        QVERIFY(inbox.has_removals());
+        QVERIFY(inbox.take_notice());
+
+        const discovery_sources enabled{true, false, {"shortcuts"}, true};
+        const auto games = enabled.restricted(discovery_group::games);
+        QVERIFY(games.steam && !games.system && !games.user && games.folders.isEmpty());
+        const auto applications = enabled.restricted(discovery_group::applications);
+        QVERIFY(!applications.steam && applications.system && !applications.user);
+        QCOMPARE(applications.folders, enabled.folders);
+    }
+
+    void partial_discovery_only_presents_confirmed_rows() {
+        DiscoveryInbox inbox;
+        app_record program;
+        program.path = "editor.exe";
+        const auto game = steam_card("Game", "42");
+        const auto all = discovery_group::applications | discovery_group::games;
+        inbox.reset();
+        inbox.set_playing(true);
+        inbox.reconcile(all, {}, {game}, {program}, true);
+        QCOMPARE(inbox.pending().size(), 2);
+        QVERIFY(inbox.has_removals());
+        inbox.reconcile(discovery_group::applications, {discovery_source_kind::start_menu}, {}, {}, true);
+        QCOMPARE(inbox.pending().size(), 2);
+        QCOMPARE(inbox.reviewable().size(), 1);
+        QVERIFY(!inbox.has_removals());
+        QCOMPARE(inbox.pending_groups(), discovery_groups(discovery_group::games));
+        inbox.set_playing(false);
+        QCOMPARE(inbox.take_notice().pending, 1);
+        QVERIFY(!inbox.take_notice());
+        // A notification hidden by partial coverage is not consumed with an unrelated group.
+        inbox.reconcile(discovery_group::applications, {}, {}, {program}, true);
+        QVERIFY(inbox.has_removals());
+        QCOMPARE(inbox.take_notice().pending, 2);
+        inbox.resolved({DiscoveryInbox::key(game)});
+        QCOMPARE(inbox.reviewable().size(), 1);
+        inbox.reconcile(discovery_group::applications, {discovery_source_kind::xdg_user}, {}, {}, true);
+        QVERIFY(inbox.reviewable().isEmpty());
+        QVERIFY(!inbox.take_notice());
+        inbox.reconcile(discovery_group::applications, {}, {}, {}, true);
+        QVERIFY(inbox.pending().isEmpty());
     }
 
     void discovery_offers_one_launch_configuration_per_target() {

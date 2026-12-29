@@ -90,9 +90,9 @@ private slots:
     }
 
     void transfer_rejects_local_capabilities() {
-        for (const auto *key :
-             {"ai/enabled", "AI/openai/credential", "automation/login", "Automation/approval", "content/enabled",
-              "Content/roots", "Archive/reference", "observations/enabled", "organizer/years/key", "storage/volumes"}) {
+        for (const auto *key : {"ai/enabled", "AI/openai/credential", "automation/login", "Automation/approval",
+                                "content/enabled", "Content/roots", "Archive/reference", "observations/enabled",
+                                "organizer/years/key", "storage/volumes", "discovery/folders", "Discovery/deferred"}) {
             const profile_settings::values injected{{key, true}};
             QVERIFY_THROWS_EXCEPTION(std::runtime_error, profile_settings::validate_keys(injected));
         }

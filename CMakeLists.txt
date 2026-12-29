@@ -139,6 +139,8 @@ add_library(foradeck_core STATIC
 
         src/Application.cpp
         src/Application.h
+        src/DiscoveryWatch.cpp
+        src/DiscoveryWatch.h
 
         src/Archive.h src/Archive.cpp src/ArchiveStorage.h src/ArchiveStorage.cpp
         src/ArchiveDrives.cpp src/ArchiveHistory.cpp src/ArchiveBackup.cpp

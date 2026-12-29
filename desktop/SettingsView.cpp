@@ -422,6 +422,9 @@ QWidget *hotkeys(const ui_context &context, QWidget *) {
     return widget;
 }
 
+QListWidget *folder_setting(const ui_context &context, QWidget *widget, const QString &title, const QString &key,
+                            bool allow_files);
+
 QWidget *library_settings(const ui_context &context, QWidget *) {
     auto *service = static_cast<DesktopService *>(context.service);
     auto *widget = page(QCoreApplication::translate("Fora.Deck", "Application sources"));
@@ -437,10 +440,10 @@ QWidget *library_settings(const ui_context &context, QWidget *) {
     checkbox(widget, *context.settings, "sources/start_menu",
              QCoreApplication::translate("Fora.Deck", "Linux user applications"), true);
 #endif
-    layout->addWidget(
-        label(QCoreApplication::translate("Fora.Deck", "Fora.Deck checks for new applications at startup. Manually "
-                                                       "removed entries stay hidden until you reset exclusions."),
-              "caption"));
+    layout->addWidget(label(
+        QCoreApplication::translate("Fora.Deck", "Fora.Deck checks these sources at startup and when they change. "
+                                                 "Review new applications before adding them to your library."),
+        "caption"));
     auto *clear_exclusions = button(QCoreApplication::translate("Fora.Deck", "Reset discovery exclusions"));
     settings_actions(layout, {action_button(context.actions.value("discover")), clear_exclusions});
     QObject::connect(clear_exclusions, &QPushButton::clicked, service, &DesktopService::clear_discovery_exclusions);
@@ -452,6 +455,17 @@ QWidget *library_settings(const ui_context &context, QWidget *) {
     QObject::connect(service, &DesktopService::discovery_changed, clear_exclusions, refresh_exclusions);
     refresh_exclusions();
     widget->layout()->addWidget(context.registry->create("discovery_progress", context, widget));
+    folder_setting(context, widget, QCoreApplication::translate("Fora.Deck", "Additional shortcut folders"),
+                   "discovery/folders", false);
+#ifdef Q_OS_WIN
+    const auto extension = QStringLiteral(".lnk");
+#else
+    const auto extension = QStringLiteral(".desktop");
+#endif
+    layout->addWidget(
+        label(QCoreApplication::translate("Fora.Deck", "Only %1 shortcuts directly inside these folders are checked.")
+                  .arg(extension),
+              "caption"));
     settings_section(layout, QCoreApplication::translate("Fora.Deck", "Library cleanup"));
     checkbox(widget, *context.settings, "sources/confirm_removal",
              QCoreApplication::translate("Fora.Deck", "Ask before removing uninstalled applications from the library"),
@@ -544,6 +558,7 @@ QListWidget *folder_setting(const ui_context &context, QWidget *widget, const QS
     settings_section(static_cast<QVBoxLayout *>(widget->layout()), title);
     auto *paths = new QListWidget;
     paths->setObjectName(key == "files/hidden_recent" ? "recent_exclusions"
+                         : key == "discovery/folders" ? "application_shortcut_folders"
                          : key == "content/roots"     ? "smart_search_roots"
                          : allow_files                ? "file_search_exclusions"
                                                       : "file_search_roots");
@@ -1641,14 +1656,15 @@ QDialog *settings_dialog(const ui_context &context, QWidget *const parent) {
                             continue;
                         }
                     }
-                    if (!entry.isAbsolute() ||
-                        ((key == "files/roots" || key == "content/roots" || key == "files/hidden_recent") &&
-                         entry.exists() && !entry.isDir())) {
+                    if (!entry.isAbsolute() || ((key == "files/roots" || key == "content/roots" ||
+                                                 key == "files/hidden_recent" || key == "discovery/folders") &&
+                                                entry.exists() && !entry.isDir())) {
                         show_error(QCoreApplication::translate("Fora.Deck", "Choose an absolute file or folder path."));
                         return;
                     }
                     const auto canonical = entry.canonicalFilePath();
-                    if ((key == "content/roots" || key == "files/roots") && !canonical.isEmpty() &&
+                    if ((key == "content/roots" || key == "files/roots" || key == "discovery/folders") &&
+                        !canonical.isEmpty() &&
                         FileManager::saved_path_identity(entry.absoluteFilePath()) !=
                             FileManager::saved_path_identity(canonical)) {
                         show_error(

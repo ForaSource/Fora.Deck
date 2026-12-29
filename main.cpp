@@ -216,6 +216,8 @@ int main(int argc, char *argv[]) {
                 QCoreApplication::translate("Fora.Deck", "Cannot write Fora.Deck settings. Choose a writable folder.")
                     .toStdString());
         MainWindow window(service);
+        if (!check_startup)
+            service.start_discovery_watch();
         const auto handle_invocation = [&window, &service](const QJsonObject &request) {
             const auto command = request.value("command").toString();
             if (command == "show" || command == "overlay") {

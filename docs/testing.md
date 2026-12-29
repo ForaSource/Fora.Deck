@@ -25,7 +25,7 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 
 | Test target | Behavior covered |
 | --- | --- |
-| `catalog_test` | JSON import preview, malformed records and limits, metadata transfer, skip/replace conflicts, bulk edits, undo after deletion or conflicting edits, and transactional recovery of moved applications. |
+| `catalog_test` | Discovery event coalescing, pending suggestions, source isolation, launch revalidation, JSON import preview, malformed records and limits, metadata transfer, skip/replace conflicts, bulk edits, undo after deletion or conflicting edits, and transactional recovery of moved applications. |
 | `file_manager_test` | File eligibility, names and masks with tags, exclusions, saved paths, batch skips and rollback, queued saves during shutdown, favorites and metadata, and added dates from an older index. |
 | `search_results_test` | Selection on late answers, combined results, recent items, clipboard formats, previews, PDF locations and video seeking. |
 | `organizer_test`, `document_review_test` | Overview thumbnails and drive cards, recent file filters, live rules, overlapping folders, exclusions, document evidence, competing candidates, periods, corrections and offline copies. |
@@ -37,7 +37,7 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 | `launch_test` | Argument parsing, scenario preflight, workspace launch dispatch and cancellation, history on success or failure, and process monitoring using the test process itself. |
 | `profile_settings_test` | Typed settings in backups, malformed values, retention of the destination's credential marker, and preservation of previous settings during restore. |
 | `library_model_test` and `path_search_test` | Application filters, ranking and sorting, CPU/RAM display, directory browsing with file metadata, bounded results, cancellation, and calculator queries. |
-| `notification_banner_test` | Action activation, replacement and dismissal, and the countdown when the parent window is hidden. |
+| `notification_banner_test` | Action activation, replacement and dismissal, deferring discovery during a game, retained suggestions and the countdown when the parent window is hidden. |
 | `update_checker_test` | Offline release selection, update errors and cancellation. |
 | `plugin_package_test`, `plugin_catalog_test`, `plugin_presentation_test`, `plugin_javascript_test`, and `plugin_runner_test` | Verified package bytes, catalog permissions and confirmations, scoped presentation, the JavaScript examples including Violet Mark in the library, isolation and protocol behavior. |
 | `plugin_native_test` | C++ approval and loading with a shared profile staging fixture, ignoring original UI modules, and rejecting an unsafe temporary directory on Linux. |
@@ -163,6 +163,12 @@ Use a disposable profile or copy. Catalog JSON format 1 contains applications an
    After an update removes the old EXE, reopen the library. Verify that the original card points to the
    installed version, the workspace can use it and capturing its window finds the existing card. Check a
    separate helper in the same package as well. A repeat scan should offer neither a duplicate nor removal.
+6. Under **Settings → Library**, add a temporary shortcut folder. With the window open, copy in two prepared
+   shortcuts to the same launch configuration. Check for one notification, choose **Later** and return through
+   **Library actions → Review application changes**. Change one shortcut's arguments and check both variants.
+   Ignore one, add the other and verify the choice after restart. A shortcut removed before confirmation
+   must never be added from the old preview. Repeat with a selected game running and check for the notification
+   after the game ends.
 
 ## Search and files
 

@@ -6894,8 +6894,80 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
         <translation>Если вы переместили папку, проверьте новые пути к приложениям перед сохранением.</translation>
     </message>
     <message>
-        <source>Fora.Deck checks for new applications at startup. Manually removed entries stay hidden until you reset exclusions.</source>
-        <translation>При запуске Fora.Deck предлагает новые приложения. Удалённые вручную записи скрыты до сброса исключений.</translation>
+        <source>Fora.Deck checks these sources at startup and when they change. Review new applications before adding them to your library.</source>
+        <translation>Fora.Deck проверяет эти источники при запуске и после изменений. Вы сами выбираете, какие приложения добавить в библиотеку.</translation>
+    </message>
+    <message>
+        <source>Additional shortcut folders</source>
+        <translation>Дополнительные папки с ярлыками</translation>
+    </message>
+    <message>
+        <source>Only %1 shortcuts directly inside these folders are checked.</source>
+        <translation>Проверяются только ярлыки %1 в выбранных папках, без вложенных папок.</translation>
+    </message>
+    <message>
+        <source>Application changes: %1</source>
+        <translation>Изменения в приложениях: %1</translation>
+    </message>
+    <message>
+        <source>New applications: %1</source>
+        <translation>Новые приложения: %1</translation>
+    </message>
+    <message>
+        <source>Library entries updated: %1</source>
+        <translation>Обновлено записей в библиотеке: %1</translation>
+    </message>
+    <message>
+        <source>To restore removed entries, choose Undo removal in Library actions.</source>
+        <translation>Чтобы вернуть удалённые записи, выберите «Отменить удаление» в меню библиотеки.</translation>
+    </message>
+    <message>
+        <source>Review changes</source>
+        <translation>Посмотреть изменения</translation>
+    </message>
+    <message>
+        <source>Review application changes (%1)</source>
+        <translation>Изменения в приложениях (%1)</translation>
+    </message>
+    <message>
+        <source>Later keeps this list in the library menu (…). Ignore hides the selected apps from future scans.</source>
+        <translation>«Позже» сохранит список в меню библиотеки (…). «Игнорировать» скроет выбранные приложения при следующих проверках.</translation>
+    </message>
+    <message>
+        <source>Arguments: %1</source>
+        <translation>Параметры запуска: %1</translation>
+    </message>
+    <message>
+        <source>Working directory: %1</source>
+        <translation>Рабочая папка: %1</translation>
+    </message>
+    <message>
+        <source>Ignore selected</source>
+        <translation>Игнорировать выбранные</translation>
+    </message>
+    <message>
+        <source>Saving discovery exclusions…</source>
+        <translation>Сохраняем исключения…</translation>
+    </message>
+    <message>
+        <source>Selected items hidden from future scans.</source>
+        <translation>Выбранные варианты запуска скрыты из дальнейшего поиска приложений.</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>Позже</translation>
+    </message>
+    <message>
+        <source>No changes are available to review.</source>
+        <translation>Список изменений уже пуст.</translation>
+    </message>
+    <message>
+        <source>Checking the selected applications…</source>
+        <translation>Проверяем выбранные приложения…</translation>
+    </message>
+    <message>
+        <source>The applications changed or became unavailable. Review them again.</source>
+        <translation>Приложения изменились или стали недоступны. Проверьте обновлённый список.</translation>
     </message>
     <message>
         <source>Not found in checked files</source>
@@ -8468,6 +8540,10 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
     <message>
         <source>Use this file</source>
         <translation>Использовать файл</translation>
+    </message>
+    <message>
+        <source>Ignore</source>
+        <translation>Игнорировать</translation>
     </message>
 </context>
 <context>

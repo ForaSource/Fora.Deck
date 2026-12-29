@@ -875,16 +875,27 @@ void Manager::review_inventory(const discovery_inventory &inventory,
     QSet<qint64> pending;
     QVector<path_relocation> updates;
 #ifdef Q_OS_WIN
-    if (!cancelled->additions_only && monitor_state == operation_state::ready)
+    if (!cancelled->additions_only && cancelled->checked.testFlag(discovery_group::applications) &&
+        monitor_state == operation_state::ready)
         updates = Application::windows_updates(catalog.applications, inventory.records, pending);
 #endif
     QSet<QString> updated_paths;
     for (const auto &change : std::as_const(updates))
         updated_paths.insert(normalized_path(change.new_path));
+    QHash<QString, QSet<QString>> saved_sources;
     for (const auto &record : std::as_const(catalog.applications)) {
+        const auto target = Application::target_key(record);
         saved_configurations.insert(Application::launch_key(record));
-        offered_targets.insert(Application::target_key(record));
+        offered_targets.insert(target);
+        if (cancelled->separate_launches) {
+            auto &sources = saved_sources[target];
+            if (!record.discovery_source.isEmpty())
+                sources.insert(normalized_path(record.discovery_source));
+            for (const auto &source : record.discovery_sources)
+                sources.insert(normalized_path(source));
+        }
     }
+    QSet<QString> offered_configurations;
     QVector<app_record> records;
     auto issues = inventory.issues;
     for (const auto &record : inventory.records) {
@@ -894,10 +905,20 @@ void Manager::review_inventory(const discovery_inventory &inventory,
         found.insert(configuration);
         if (Application::target_kind(record) == "executable" && updated_paths.contains(normalized_path(record.path)))
             continue;
+        // A reinstalled shortcut can revert the launch arguments customized on its existing card.
+        // A different shortcut to that target can legitimately represent another launch profile.
+        const auto sources = saved_sources.constFind(target);
+        const bool same_source =
+            sources != saved_sources.cend() &&
+            (record.discovery_source.isEmpty() ? record.arguments.isEmpty()
+                                               : sources->contains(normalized_path(record.discovery_source)));
         // Keep exact matches for discovery metadata updates, even when the user has several variants.
-        if (saved_configurations.contains(configuration) || !offered_targets.contains(target)) {
+        if (!offered_configurations.contains(configuration) &&
+            ((cancelled->separate_launches && !same_source) || saved_configurations.contains(configuration) ||
+             !offered_targets.contains(target))) {
             records.append(record);
             offered_targets.insert(target);
+            offered_configurations.insert(configuration);
         } else {
             issues.append({record.discovery_source.isEmpty() ? record.path : record.discovery_source,
                            QCoreApplication::translate(
@@ -911,11 +932,19 @@ void Manager::review_inventory(const discovery_inventory &inventory,
         if (cancelled->additions_only)
             break;
         check_cancel();
+        const auto group =
+            Application::target_kind(record) == "steam" ? discovery_group::games : discovery_group::applications;
+        const bool manual = record.discovery_source.isEmpty() && record.discovery_sources.isEmpty() &&
+                            group == discovery_group::applications && !cancelled->background;
+        if ((!cancelled->checked.testFlag(group) && !manual) || inventory.unsettled(record) ||
+            (group == discovery_group::applications &&
+             inventory.incomplete_sources.contains(discovery_source_kind::programs)))
+            continue;
         if (monitor_state != operation_state::ready || record.running || pending.contains(record.id) ||
             found.contains(Application::launch_key(record)) ||
-            Application::discovery_incomplete_for(record, inventory.incomplete_sources))
+            (!manual && Application::discovery_incomplete_for(record, inventory.incomplete_sources)))
             continue;
-        if (remove_without_icons && cleanup_candidate(record)) {
+        if (remove_without_icons && !cancelled->background && cleanup_candidate(record)) {
             cleanup.append(record);
             continue;
         }
@@ -951,7 +980,8 @@ discovery_changes Manager::prepare_discovery_changes(const inventory_choices &in
     QHash<qint64, QString> registered;
     if (!inventory.updates.isEmpty() || !inventory.confirmed_removals.isEmpty() ||
         !inventory.cleanup_candidates.isEmpty())
-        for (const auto &update : Application::windows_updates(catalog.applications, {}, pending))
+        for (const auto &update :
+             Application::windows_updates(catalog.applications, inventory.verified_sources, pending))
             registered.insert(update.application_id, update.new_path);
 #endif
     for (const auto &change : inventory.updates) {
@@ -1080,10 +1110,12 @@ void Manager::apply_catalog_preview(const QVector<app_record> &applications, QVe
     emit this->discovery_report_ready(discovery_details(message, issues));
     if (count.removed) {
         emit discovery_dismissed({});
-        emit undo_changed(store->can_undo_removal());
+        emit undo_changed(store->can_undo_removal(), cancelled && cancelled->background);
     }
     if (inventory) {
-        if (!quiet || count.added || count.removed || count.updated)
+        if (cancelled && cancelled->background)
+            emit background_discovery_applied(count.updated, count.removed);
+        else if (!quiet || count.added || count.removed || count.updated)
             emit notification(message);
     } else if (!quiet) {
         emit notification(
