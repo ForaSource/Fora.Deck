@@ -552,6 +552,11 @@ private slots:
         QVERIFY(find_files(files, "\"purple words\"").isEmpty());
         QVERIFY(find_files(files, "\"foo bar cpp\"").isEmpty());
         QCOMPARE(find_files(files, "foo_bar.cpp").value(0).name, QString("002.md"));
+        QCOMPARE(FileManager::content_phrase("Foo_Bar.CPP #work"), QString("Foo_Bar.CPP"));
+        QCOMPARE(find_files(files, "Foo_Bar.CPP", 1, file_search_target::documents).value(0).name, QString("002.md"));
+        QVERIFY(find_files(files, "foo_bar.h").isEmpty());
+        QVERIFY(find_files(files, "foo_bar .cpp").isEmpty());
+        QVERIFY(find_files(files, "foo_bar.cpp #work").isEmpty());
         QCOMPARE(find_files(files, "\"C++\"").value(0).name, QString("002.md"));
         QVERIFY(find_files(files, "\"C--\"").isEmpty());
         QCOMPARE(find_files(files, QStringLiteral("вечер .rtf")).value(0).name, QString("011.rtf"));

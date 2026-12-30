@@ -260,7 +260,7 @@ QString extension_token(const QString &token, bool switched = false) {
     return searchable_extension(alternate) ? alternate : QString{};
 }
 
-QString file_query_text(const QString &text, QString &extension) {
+QString file_query_text(const QString &text, QString &extension, QString &content_reference) {
     const auto parts = split_file_query(text);
     auto query_text = parts.first;
     const auto token = query_text.section(' ', -1).toLower();
@@ -278,6 +278,10 @@ QString file_query_text(const QString &text, QString &extension) {
         if (dot > 0)
             extension = extension_token(candidate.mid(dot), switched);
         if (!extension.isEmpty()) {
+            // A name-only suffix in "main.cpp" filters filenames but is part of a reference in document text.
+            // A standalone ".cpp" above still restricts both searches.
+            if (!extensions().contains(extension))
+                content_reference = query_text;
             query_text.chop(candidate.size() - dot);
             break;
         }
@@ -341,6 +345,7 @@ namespace {
 struct file_terms {
     QString text;
     QString extension;
+    QString content_reference;
     std::optional<QRegularExpression> pattern;
     media_kind media = media_kind::any;
     search_query::file_clause clause;
@@ -366,7 +371,7 @@ struct file_terms {
                 }
             }
         }
-        text = pattern ? parts.second : file_query_text(parts.first + ' ' + parts.second, extension);
+        text = pattern ? parts.second : file_query_text(parts.first + ' ' + parts.second, extension, content_reference);
         if (!clause.original_syntax && text.size() >= 2 && text.startsWith('"') && text.endsWith('"'))
             literal = text.mid(1, text.size() - 2).replace("\\\"", "\"");
         query = SearchQuery(text);
@@ -389,10 +394,15 @@ struct file_terms {
     };
     content_query for_content(bool similar = false) const {
         auto [phrase, tags] = split_file_query(text);
+        auto filter = extension;
+        if (!similar && !content_reference.isEmpty()) {
+            phrase = content_reference;
+            filter.clear();
+        }
         const auto hint = similar                                         ? media_kind::photo
                           : media != media_kind::any || clause.has_type() ? media
                                                                           : take_media_hint(phrase);
-        return {std::move(phrase), SearchQuery(tags), hint, clause, extension, pattern};
+        return {std::move(phrase), SearchQuery(tags), hint, clause, std::move(filter), pattern};
     }
 };
 
