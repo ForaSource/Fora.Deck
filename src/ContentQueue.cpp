@@ -6,6 +6,7 @@
 #include "FileManager.h"
 #include "FileWatch.h"
 #include "IndexStorage.h"
+#include "PathHelpers.h"
 #include "SqliteHelpers.h"
 
 namespace content_queue {
@@ -189,7 +190,7 @@ QVector<job> read(const content_scope &area, int offset, int limit, counts *summ
                 if (area.fresh.contains(path) || file_index::excluded_path(area.exclusions, path))
                     continue;
                 const auto device = totals.qtext(1);
-                const auto parent = QFileInfo(path).absolutePath();
+                const auto parent = normalized_path(QFileInfo(path).absolutePath());
                 if (device.isEmpty() || !std::ranges::any_of(area.roots, [&](const auto &root) {
                         return area.volumes.value(root).toString() == device &&
                                file_index::depth_permits(root, parent, area.depths.value(root, -1));
