@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QImageIOHandler>
 #include <QImageReader>
 #include <QLocale>
 #include <QMimeDatabase>
@@ -42,12 +43,13 @@ constexpr int application_icon_side = 256;
 
 struct icon_result {
     QImage image;
+    QSize image_size;
     QString theme_name;
     bool platform_fallback = false;
     bool retry = false;
 };
 
-QImage read_icon_image(const QString &path, bool document) {
+QImage read_icon_image(const QString &path, bool document, QSize *image_size = nullptr) {
     if (document && !QMimeDatabase{}.mimeTypeForFile(path, QMimeDatabase::MatchExtension).name().startsWith("image/"))
         return {};
     QFile file(path);
@@ -57,14 +59,40 @@ QImage read_icon_image(const QString &path, bool document) {
     // Keep Qt's format support, including ICO and SVG. Some plugins scale only after decoding.
     QImageReader reader(&file);
     reader.setAutoTransform(true);
+    int best = 0;
+    if (reader.format() == "ico") {
+        // Frame zero is often a 16 px toolbar icon. Compare directory entries before decoding a single frame.
+        const int count = qMin(reader.imageCount(), 256);
+        int best_side = 0;
+        for (int frame = 0; frame < count && reader.jumpToImage(frame); ++frame) {
+            const auto candidate = reader.size();
+            const int side = qMin(candidate.width(), candidate.height());
+            if (side > best_side || (side == best_side && reader.imageFormat() == QImage::Format_ARGB32)) {
+                best = frame;
+                best_side = side;
+            }
+        }
+        if (best_side > 0 && !reader.jumpToImage(best))
+            return {};
+    }
     const int side = document ? thumbnail_side : application_icon_side;
     const QSize target(side, side);
-    const auto size = reader.size();
+    auto size = reader.size();
     if (size.isEmpty() || qint64(size.width()) * size.height() > (document ? 40000000 : 16 * 1024 * 1024))
         return {};
     if (size.width() > target.width() || size.height() > target.height())
         reader.setScaledSize(size.scaled(target, Qt::KeepAspectRatio).expandedTo({1, 1}));
+    const auto transpose = image_size && reader.transformation().testFlag(QImageIOHandler::TransformationRotate90);
     auto image = reader.read();
+    // A corrupt high-resolution frame must not hide an otherwise usable ICO.
+    if (image.isNull() && best != 0 && reader.jumpToImage(0)) {
+        reader.setScaledSize({});
+        size = reader.size();
+        if (!size.isEmpty() && size.width() <= 256 && size.height() <= 256)
+            image = reader.read();
+    }
+    if (image_size && !image.isNull())
+        *image_size = transpose ? size.transposed() : size;
     if (image.width() > target.width() || image.height() > target.height())
         image = image.scaled(target, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     return image;
@@ -77,7 +105,7 @@ icon_result read_icon(const QString &path, bool image_file, bool document) {
         return result;
     }
     if (document) {
-        result.image = read_icon_image(path, true);
+        result.image = read_icon_image(path, true, &result.image_size);
         if (!result.image.isNull())
             return result;
     } else if (!QFileInfo(path).isFile())
@@ -156,13 +184,16 @@ QIcon LibraryModel::application_icon(const app_record &record, const QString &ke
     return fallback_icon(kind);
 }
 
-QIcon LibraryModel::file_icon(const QString &path, const qint64 modified, const qint64 size,
-                              const qint64 revision) const {
+QIcon LibraryModel::file_icon(const QString &path, const qint64 modified, const qint64 size, const qint64 revision,
+                              QSize *image_size) const {
     const auto normalized = normalized_path(path);
     // File metadata is collected by the query worker, never by the paint/data path.
     const auto key = "document:" + QString::number(normalized.size()) + ':' + normalized + ':' +
                      QString::number(modified) + ':' + QString::number(size) + ':' + QString::number(revision);
-    if (const auto *icon = icons.object(key))
+    const auto *icon = icons.object(key);
+    if (image_size)
+        *image_size = icon ? icon->image_size : QSize{};
+    if (icon)
         return icon->icon.isNull() ? fallback_icon("file") : icon->icon;
     app_record record;
     record.path = path;
@@ -184,15 +215,16 @@ void LibraryModel::invalidate_icon_failure(const QString &key) {
         invalidated_icons.insert(key);
 }
 
-void LibraryModel::store_icon(const QString &key, const QImage &image, const bool retry) {
+void LibraryModel::store_icon(const QString &key, const QImage &image, const QSize image_size, const bool retry) {
     pending_icons.remove(key);
     if (!invalidated_icons.remove(key)) {
         // Charge at least one 128x128 slot, preserving the old 256-entry ceiling even for failed reads.
         const auto cost = std::max<qsizetype>(
             {thumbnail_side * thumbnail_side * 4, image.sizeInBytes(), qsizetype(image.width()) * image.height() * 4});
-        icons.insert(
-            key, new cached_icon{image.isNull() ? QIcon{} : QIcon(QPixmap::fromImage(image)), retry || image.isNull()},
-            cost);
+        icons.insert(key,
+                     new cached_icon{image.isNull() ? QIcon{} : QIcon(QPixmap::fromImage(image)), image_size,
+                                     retry || image.isNull()},
+                     cost);
     }
     const bool document = key.startsWith("document:");
     if (waiting_application_icons) {
@@ -241,7 +273,7 @@ void LibraryModel::request_icon(const app_record &record, const QString &key) co
 #else
         Q_UNUSED(path)
 #endif
-        self->store_icon(key, result.image, result.retry);
+        self->store_icon(key, result.image, result.image_size, result.retry);
         watcher->deleteLater();
     });
     watcher->setFuture(QtConcurrent::run(&self->icon_pool, read_icon, path, image_file, document_file));

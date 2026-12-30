@@ -32,6 +32,46 @@
 Проверь, что после появления второй выдачи файлы из первой не возвращаются, даже если первый запрос
 завершился позже. Если исправление затрагивает основное окно и быстрый поиск, проверь оба.
 
+### All CTest в Windows
+
+1. Чтобы повторить `All CTest` без интерфейса CLion, используй тот же профиль, каталог сборки
+   и окружение. Проверь `BUILD_TESTING=ON` в `CMakeCache.txt`. Для MinGW ставь каталог компилятора
+   в `Path` перед `bin` выбранного Qt, чтобы загрузить совместимые DLL.
+2. Для первого прогона собери все цели и вызови CTest без фильтров. Пример из корня проекта
+   для [MinGW](docs/building.md#windows) с профилем Debug и корнем Qt в `CMAKE_PREFIX_PATH`.
+
+   ```powershell
+   $build_dir = 'cmake-build-debug'
+   $cache = @{}
+   foreach ($line in Get-Content -LiteralPath "$build_dir/CMakeCache.txt") {
+       if ($line -match '^(\w+):\w+=(.*)$') { $cache[$Matches[1]] = $Matches[2] }
+   }
+   $compiler_bin = Split-Path -Parent $cache.CMAKE_CXX_COMPILER
+   $env:Path = "$compiler_bin;$($cache.CMAKE_PREFIX_PATH)/bin;$env:Path"
+   $config = $cache.CMAKE_BUILD_TYPE
+   & $cache.CMAKE_COMMAND --build $build_dir --config $config
+   if ($LASTEXITCODE -ne 0) { throw "Сборка завершилась с ошибкой" }
+   & $cache.CMAKE_CTEST_COMMAND --test-dir $build_dir -C $config --extra-verbose --no-tests=error
+   ```
+
+3. Проверь код завершения и сводку CTest по [критерию успеха](AGENTS.md#проверка-результата).
+   Укажи профиль и число пройденных тестов из общего числа. При сбое назови тест или этап,
+   на котором остановилась проверка.
+4. Если упали один или два теста, возьми их точные имена из сводки и повтори только их
+   в том же профиле. Пример для двух тестов ниже. Для одного оставь в массиве одно имя.
+   Если упало больше двух тестов, после исправления повтори шаг 2.
+
+   ```powershell
+   $failed = @('file_manager_test', 'content_search_test')
+   $pattern = '^(' + (($failed | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')$'
+   & $cache.CMAKE_COMMAND --build $build_dir --config $config --target $failed
+   if ($LASTEXITCODE -ne 0) { throw "Сборка завершилась с ошибкой" }
+   & $cache.CMAKE_CTEST_COMMAND --test-dir $build_dir -C $config -R $pattern --extra-verbose --no-tests=error
+   ```
+
+   Сверь имена и количество запущенных тестов с массивом `$failed`. Проверь код завершения
+   и статус каждого теста. Для общей сводки замени прежние результаты этих тестов новыми.
+
 ## 3. Сверь результат с запросом
 
 - Сопоставь каждый пункт запроса и последующих уточнений с фактическим результатом проверки.

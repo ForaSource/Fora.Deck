@@ -9,6 +9,7 @@
 #include <QFrame>
 #include <QHeaderView>
 #include <QHelpEvent>
+#include <QHoverEvent>
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QLabel>
@@ -46,10 +47,13 @@
 
 #include "appearance.h"
 #include "Database.h"
+#include "desktop_fixture.h"
 #include "DesktopService.h"
 #include "MainWindow.h"
 #include "plugin_background.h"
 #include "PluginPresentation.h"
+#include "SearchOverlay.h"
+#include "SearchResults.h"
 
 class PluginPresentationTest final : public QObject {
     Q_OBJECT
@@ -94,6 +98,7 @@ private slots:
     void invalid_controls_preserve_panel();
     void custom_palette_roles_and_corners();
     void theme_overrides_only_the_registered_region();
+    void quick_search_keeps_glass_under_themed_controls_and_hover();
     void panel_reflow_and_transient_state_data();
     void panel_reflow_and_transient_state();
     void wallpaper_is_bounded_and_scoped_data();
@@ -639,6 +644,118 @@ void PluginPresentationTest::theme_overrides_only_the_registered_region() {
     theme.remove("regions");
     QVERIFY(publish().contains("result"));
     QCOMPARE(details.palette().color(QPalette::WindowText), QColor("#161616"));
+}
+
+void PluginPresentationTest::quick_search_keeps_glass_under_themed_controls_and_hover() {
+    QTemporaryDir profile;
+    QVERIFY(profile.isValid());
+    auto environment = fixture_environment();
+    QColor backdrop("#783f38");
+    environment.search_backdrop = [&](QWidget *, const QRect &) {
+        QImage grid(16, 8, QImage::Format_RGB32);
+        grid.fill(backdrop);
+        return grid;
+    };
+    DesktopService service(nullptr, profile.path(), profile.filePath("library.sqlite"), nullptr,
+                           std::move(environment));
+    service.settings.setValue("appearance/animations", false);
+    service.settings.setValue("appearance/theme", "dark");
+    const auto palette = qApp->palette();
+    const auto style = qApp->styleSheet();
+    const auto font = qApp->font();
+    const auto animations = qApp->property("foradeck_disable_animations");
+    const auto restore = qScopeGuard([&] {
+        qApp->setStyleSheet(style);
+        qApp->setPalette(palette);
+        qApp->setFont(font);
+        qApp->setProperty("foradeck_disable_animations", animations);
+    });
+    appearance::apply(service.settings);
+    QTRY_VERIFY(service.is_ready());
+    app_record a;
+    a.id = 1;
+    a.name = "Editor";
+    a.available = a.favorite = true;
+    auto b = a;
+    b.id = 2;
+    b.name = "Notes";
+    service.model.replace({a, b});
+    PluginPresentation presentation(&service);
+    SearchOverlay overlay(service);
+    overlay.setAttribute(Qt::WA_DontShowOnScreen);
+    overlay.show_search();
+    auto *contents = overlay.findChild<QWidget *>("overlay_contents");
+    auto *input = overlay.findChild<QLineEdit *>("overlay_search_input");
+    auto *results = overlay.findChild<SearchResults *>();
+    QVERIFY(contents && input && results);
+    QCOMPARE(results->result_count(), 2);
+    const auto original = input->palette().color(QPalette::Text);
+    const QJsonObject popup{{"background", "#ffffff"},
+                            {"surface", "#eeeeee"},
+                            {"text", "#161616"},
+                            {"accent", "#333366"},
+                            {"accentText", "#ffffff"}};
+    const QJsonObject region{{"background", "#15111d"},
+                             {"surface", "#231a2e"},
+                             {"text", "#f3ecfa"},
+                             {"accent", "#bc94eb"},
+                             {"accentText", "#251535"}};
+    QJsonObject theme{{"surfaces", QJsonObject{{"popups", QJsonObject{{"palette", popup}}}}}};
+    const auto publish = [&] { return presentation.publish("example", "ui.themes.publish", {{"theme", theme}}); };
+    QVERIFY(publish().contains("result"));
+    presentation.choose_theme("example");
+    QTRY_COMPARE(input->palette().color(QPalette::Text), QColor("#161616"));
+    QCOMPARE(PluginPresentation::widget_palette(*contents), popup);
+    capture_widget(&overlay, "quick-search-popup.png");
+    theme.insert("regions", QJsonObject{{"quick_search", QJsonObject{{"palette", region}}}});
+    QVERIFY(publish().contains("result"));
+    QTRY_COMPARE(input->palette().color(QPalette::Text), QColor("#f3ecfa"));
+    QCOMPARE(PluginPresentation::widget_palette(*contents), region);
+    QCOMPARE(PluginPresentation::widget_palette(*results), region);
+
+    // Let Qt finish the theme layout before mapping viewport points into the window.
+    QCoreApplication::processEvents();
+    auto *viewport = results->viewport();
+    const auto row = results->visualRect(results->model()->index(1, 0));
+    const QPoint point(row.center().x(), row.top() + row.height() / 3);
+    QVERIFY(viewport->rect().contains(point));
+    const auto hover = [&](int index) {
+        const auto pos = results->visualRect(results->model()->index(index, 0)).center();
+        QHoverEvent move(QEvent::HoverMove, pos, viewport->mapToGlobal(pos), QPoint(-1, -1));
+        QCoreApplication::sendEvent(viewport, &move);
+        // Flush the graphics effect's pending update before sampling the composited widget.
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::UpdateRequest);
+        return overlay.grab().toImage();
+    };
+    const auto dpr = overlay.devicePixelRatioF();
+    const auto body = viewport->mapTo(&overlay, point) * dpr;
+    const auto edge = viewport->mapTo(&overlay, QPoint(point.x(), row.top())) * dpr;
+    const auto themed = hover(0);
+    capture_widget(&overlay, "quick-search-region.png");
+    const auto warm = hover(1);
+    capture_widget(&overlay, "quick-search-region-hover.png");
+    QVERIFY(warm.pixelColor(body) != themed.pixelColor(body));
+    QCOMPARE(warm.pixelColor(edge), themed.pixelColor(edge));
+    overlay.hide();
+    backdrop = QColor("#253452");
+    overlay.show_search();
+    QCoreApplication::processEvents();
+    const auto cool = hover(1);
+    for (const auto &sample : {input->mapTo(&overlay, input->rect().center()) * dpr, body}) {
+        QVERIFY(warm.pixelColor(sample).red() > cool.pixelColor(sample).red());
+        QVERIFY(warm.pixelColor(sample).blue() < cool.pixelColor(sample).blue());
+    }
+
+    presentation.remove("example");
+    QTRY_COMPARE(input->palette().color(QPalette::Text), original);
+    QVERIFY(PluginPresentation::widget_palette(*contents).isEmpty());
+    QVERIFY(PluginPresentation::widget_palette(*results).isEmpty());
+    QCoreApplication::processEvents();
+    const auto plain = hover(0);
+    const auto highlighted = hover(1);
+    capture_widget(&overlay, "quick-search-restored-hover.png");
+    QVERIFY(highlighted.pixelColor(body) != plain.pixelColor(body));
+    QCOMPARE(highlighted.pixelColor(edge), plain.pixelColor(edge));
 }
 
 void PluginPresentationTest::panel_reflow_and_transient_state_data() {

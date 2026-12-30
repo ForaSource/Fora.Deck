@@ -215,7 +215,12 @@ int main(int argc, char *argv[]) {
             metadata_service::enable_client();
 #endif
         // Portable mode and startup checks use their own directory without replacing the child process environment.
-        DesktopService service(nullptr, profile, database_path);
+        desktop_environment environment;
+#ifdef Q_OS_WIN
+        if (!check_startup)
+            environment.search_backdrop = desktop_platform::search_backdrop;
+#endif
+        DesktopService service(nullptr, profile, database_path, nullptr, std::move(environment));
         if (!service.settings.isWritable())
             throw std::runtime_error(
                 QCoreApplication::translate("Fora.Deck", "Cannot write Fora.Deck settings. Choose a writable folder.")

@@ -299,8 +299,17 @@ QString theme_style(const QJsonObject &theme, const QString &id, const QString &
             style += QStringLiteral("QFrame%1#library_workspace { background-color: %2; }\n"
                                     "QSplitter%1#library_splitter { background-color: %3; }\n")
                          .arg(scope, surface, background);
-        if (region == "shell" || region == "navigation" || region == "settings" || region == "editors" ||
-            region == "main_window" || region == "popups" || theme.contains("regionBackground"))
+        if (region == "quick_search") {
+            // This local stylesheet takes precedence over SearchOverlay's transparent window rules.
+            // Let the overlay paint the glass and its delegate paint the entire row, including hover.
+            style += QStringLiteral("QWidget%1, QLineEdit%2#overlay_search_input, QTreeView%2#search_results, "
+                                    "QToolButton%2#quick_options:!hover:!pressed { background-color: transparent; }\n"
+                                    "QTreeView%2#search_results::item, QTreeView%2#search_results::item:hover, "
+                                    "QTreeView%2#search_results::item:selected "
+                                    "{ background: transparent; border: none; padding: 0; }\n")
+                         .arg(root, scope);
+        } else if (region == "shell" || region == "navigation" || region == "settings" || region == "editors" ||
+                   region == "main_window" || region == "popups" || theme.contains("regionBackground"))
             style += QStringLiteral("QWidget%1 { background-color: %2; }\n").arg(root, background);
         if (region == "host_palette")
             style += QStringLiteral("QDialog%1 { background-color: %2; }\n").arg(root, background);
@@ -914,15 +923,21 @@ void PluginPresentation::apply_palette(QWidget *widget) {
     refresh_theme(widget);
 }
 
-QPalette PluginPresentation::popup_palette(const QPalette &fallback) const {
-    const auto theme = state->themes.value(state->chosen_theme);
-    const auto colors = surface_style(theme, "popups").value("palette").toObject();
+QPalette PluginPresentation::popup_palette(const QPalette &fallback, const QWidget *owner) const {
+    // Registered controls already have the effective palette, including any region override.
+    const auto colors =
+        owner ? widget_palette(*owner)
+              : surface_style(state->themes.value(state->chosen_theme), "popups").value("palette").toObject();
     if (colors.isEmpty())
         return fallback;
     auto palette = fallback;
-    palette.setColor(QPalette::Base, QColor(colors.value("background").toString()));
-    if (theme.value("surfaces").toObject().contains("popups"))
-        palette.setColor(QPalette::Mid, QColor(colors.value("text").toString()));
+    const QColor base(colors.value("background").toString());
+    const QColor text(colors.value("text").toString());
+    const QColor outline(colors.value("outline").toString());
+    palette.setColor(QPalette::Base, base);
+    palette.setColor(QPalette::Text, text);
+    palette.setColor(QPalette::Link, QColor(colors.value("accent").toString()));
+    palette.setColor(QPalette::Mid, outline.isValid() ? outline : mix_color(base, text, 0.30));
     return palette;
 }
 

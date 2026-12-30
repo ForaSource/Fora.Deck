@@ -20,21 +20,22 @@ enter `*.png today` to see today's PNGs with indexed text. Use **By name** or **
 find a new file before recognition finishes. A source-only filter uses the existing index and
 does not start a model.
 
-In quick search, **All** shows up to two matching applications above the file results. You can launch
-an application immediately, while filenames and content matches are still arriving. Use
-**Applications** for the full application ranking or **Files** for an explicit source. A calculation,
-a directory path and an `@` workspace query still use their own result lists.
+With file search enabled, quick search starts in **All** each time. Favorites come first.
+Recent items can fill the remaining visible rows. **Search options → Clear recent** hides
+recent items in this profile and keeps your favorites, files, index and launch counts.
+[Folders hidden from recent files](file-search.md#open-recent-files) stay searchable when you type.
 
-With a [smart folder](organizer.md) open, quick search can look across connected locations.
-Changing its source or switching to **Applications** leaves the smart folder in place.
-Press **Esc** to return to the same selection and filters. The next quick search starts with
-the previous library settings. Choose **Open Fora.Deck** to leave the smart folder and run
-the quick query in the library. Changes you confirm in **Connect a folder** apply to both windows,
-so disconnecting a location removes its matches from the open folder as well.
+As you type, up to two matching applications appear above the files. Scroll past the files
+for more matching applications. You can launch an application while the file search is still
+running. A calculation, a directory path and an `@` workspace query use their own result lists.
 
-With an empty quick search, **All** includes the most recently used available application and recent
-files. **Files** shows just the files. Hidden recent folders stay searchable when you type a query.
-**Clear recent** clears the list in this profile. It leaves files, the index and launch counts intact.
+Open **Search options → Search scope and filters** to show the source controls. Choose
+**Applications** for apps alone or **Files** to select a file source. This choice lasts until you
+close quick search. Press **Esc** to return to the same library selection and filters, even with
+a [smart folder](organizer.md) open. **Search options → Open Fora.Deck** takes the query to the
+library instead. In **All**, selecting an application or a file determines which workspace opens.
+Changes you confirm in **Connect a folder** apply to both windows, so disconnecting a location
+removes its matches from the open folder as well.
 
 ## Check the result
 
@@ -50,9 +51,8 @@ When you search for several words, the preview prefers the full phrase if it app
 If the words occur separately, the preview highlights individual matches. Put the phrase in
 quotation marks to require it.
 
-On small screens at large text sizes, quick search shortens **Preview**, **Copy excerpt** and
-**Add to attachments** to **F3**, **Text** and **Attach** or shows their icons. Hover for the full
-action name. If a notification replaces the source controls, dismiss it to bring them back.
+In quick search, right-click a file or press **Tab** in the search field for actions such as
+**Preview**, **Copy excerpt** and **Add to attachments**. A name-only match offers **Show in folder**.
 
 * For a screenshot, **Copy excerpt** in the list copies the matching lines when they fit in the
   short excerpt. Open the preview to select nearby text as well.

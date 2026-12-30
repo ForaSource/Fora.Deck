@@ -4474,12 +4474,18 @@ private slots:
         QTRY_VERIFY(!desktop.window->findChild<QDialog *>("ai_dialog"));
         QVERIFY(!service.settings.value("ai/enabled").toBool());
         desktop.window->show_overlay();
-        QToolButton *monitor = nullptr;
+        QToolButton *options = nullptr;
         for (auto *widget : QApplication::topLevelWidgets())
             if (widget->objectName() == "search_overlay" && widget->isVisible())
-                monitor = widget->findChild<QToolButton *>("overlay_monitor");
-        QVERIFY(monitor);
-        QTest::keyClick(monitor, Qt::Key_Space);
+                options = widget->findChild<QToolButton *>("quick_options");
+        QVERIFY(options && options->isVisible() && options->menu());
+        auto *menu = options->menu();
+        auto *monitor = menu->findChild<QAction *>("overlay_monitor");
+        QVERIFY(monitor && menu->actions().contains(monitor));
+        menu->popup(options->mapToGlobal(options->rect().bottomLeft()));
+        QTRY_VERIFY(menu->isVisible());
+        menu->setActiveAction(monitor);
+        QTest::keyClick(menu, Qt::Key_Return);
         QTRY_COMPARE(service.section(), "system_monitor");
         auto *page_content = desktop.window->findChild<QWidget *>("system_monitor");
         QVERIFY(page_content && !page_content->isWindow() && page_content->isVisible());
@@ -4786,6 +4792,8 @@ private slots:
         auto *quick_input = overlay->findChild<QLineEdit *>("overlay_search_input");
         auto *quick_mode = overlay->findChild<QComboBox *>("file_search_target");
         QVERIFY(quick && quick_input && quick_mode);
+        QVERIFY(quick->mixed_search());
+        quick->set_quick_target(file_search_target::content);
         QCOMPARE(quick_mode->currentData().toString(), "content");
         if (!example.isEmpty()) {
             quick_input->setText(QStringLiteral("самолет фото"));
@@ -5028,7 +5036,7 @@ private slots:
         input->setText("Motion suite");
         QTRY_COMPARE(results->model()->rowCount(), 11);
         QCOMPARE(results->property("preferred_height").toInt(),
-                 10 * appearance::scaled(desktop.service->settings, 60) + 4);
+                 10 * appearance::scaled(desktop.service->settings, 64) + 4);
         QTRY_VERIFY_WITH_TIMEOUT(overlay->geometry().bottom() <= available.bottom(), 1000);
         for (int i = 0; i < 10; ++i)
             QTest::keyClick(input, Qt::Key_Down);

@@ -190,7 +190,7 @@ class FileManager : public QObject {
     void search_names(const search_query::file_expression &expression, quint64 request, QObject *receiver,
                       file_search_callback completed, std::shared_ptr<std::atomic<quint64>> field_generation,
                       const QHash<QString, usage_record> &usage, const QStringList &tags, bool favorites_only,
-                      int limit, int sort_mode, const file_collection &collection, bool recent,
+                      int limit, int sort_mode, const file_collection &collection, file_search_target target,
                       std::optional<QString> exact_name = {});
     file_search_mode mode = file_search_mode::off;
     QString scope;

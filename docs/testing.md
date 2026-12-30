@@ -27,7 +27,7 @@ Use `-DBUILD_TESTING=OFF` for an application-only build. Tests and Qt Test are n
 | --- | --- |
 | `catalog_test` | Discovery event coalescing, pending suggestions, source isolation, launch revalidation, JSON import preview, malformed records and limits, metadata transfer, skip/replace conflicts, bulk edits, undo after deletion or conflicting edits, and transactional recovery of moved applications. |
 | `file_manager_test` | File eligibility, names and masks with tags, exclusions, saved paths, batch skips and rollback, queued saves during shutdown, favorites and metadata, and added dates from an older index. |
-| `search_results_test` | Selection on late answers, combined results, recent items, clipboard formats, previews, PDF locations and video seeking. |
+| `search_results_test` | Selection on late answers, combined results, quick search options, favorites and recent items, clipboard formats, previews, PDF locations and video seeking. |
 | `organizer_test`, `document_review_test` | Overview thumbnails and drive cards, recent file filters, live rules, overlapping folders, exclusions, document evidence, competing candidates, periods, corrections and offline copies. |
 | `attachments_test` | Temporary PNG lifetime, stale selections, destination conflicts, duplicate names, cancellation and ZIP contents where supported. |
 | `archive_test`, `archive_view_test`, `photo_albums_test` | Exact comparisons, hard links, existing albums, date conflicts, offline and incomplete copies, restore and path recovery. |
@@ -273,15 +273,21 @@ Use a disposable profile and a small folder of documents, images, unsupported ex
 1. Check names, aliases, tag combinations, exclusions, initials, typo suggestions, and English/Russian layout correction in both search surfaces.
    Compare match categories and positions before checking favorites and usage ordering. Clear the query and sidebar filters when checking the full catalog.
 2. Enable Basic file search, add an additional recursive folder and file/folder exclusions, save, and refresh the index. Check plain names, extension filters, `*.pdf` and `report-??.txt` masks;
-   excluded files must stay absent. In Files mode an empty query should show eligible indexed files.
+   excluded files must stay absent. In the library's Files workspace, an empty query should show eligible indexed files.
 3. Switch file search Off during scanning, then back to Basic or Full. Off must stop indexing; enabled modes must resume it. Change the query and folder scope while work is pending;
    old results must not overwrite the new query or scope. Check Basic depth limits and recursive standard/additional folders.
-   Confirm Full is marked not recommended. The Applications / Files choice must appear in both search surfaces for any enabled mode.
+   Confirm Full is marked not recommended. Check the Applications / Files switch in the library and
+   **Search options → Search scope and filters** in quick search for each enabled mode.
    With Selected folders only, check that an unrelated sibling stays outside the index. Simply visiting
    Smart search must not authorize reading document contents.
-   Change it with a query and a pending file request: Applications shows only applications, Files shows only files, and both windows stay synchronized.
-   With an empty quick search, check recent items, hidden locations and clearing. In All, verify that
-   delayed file results keep the current application selected. In the main window, check indexed results and favorites. Check list/cards views, the result count,
+   Switch sources during a pending quick search. Check that the library keeps its selection and
+   filters on **Esc**, including in a smart folder. Reopen quick search and verify **All** is active
+   with the scope controls collapsed. Test **Search options → Open Fora.Deck** with both an app and
+   a file selected. Verify that the query and corresponding result type reach the library.
+   Check that favorites precede recent items, **Clear recent** keeps favorites and hidden locations stay
+   out of the empty search. In **All**, verify that late files preserve the selected application and that
+   additional matching applications remain reachable below the files.
+   In the main window, check indexed results and favorites. Check list/cards views, the result count,
    sorting, tag editing, `#tag`/`-#tag` with names, extensions and masks, sidebar tags and the **Favorites only** star without leaving file mode.
    Restart a disposable profile and verify file tags/favorites persist independently of My files. Check both switch directions,
    rapid reversal, resizing, disabled animations and a pending search; file actions must never target the selected application.
@@ -304,6 +310,19 @@ Use a disposable profile and a small folder of documents, images, unsupported ex
 4. Save a result to **My files → Saved**, restart, and check persistence. Removing it from Saved must keep the disk file.
    Open files to check usage ordering, then clear usage history. Restore a full profile backup and confirm saved paths and history return.
 5. Check keyboard result actions, calculator copying, and direct folder browsing separately from indexed search.
+   Check that **Alt+1** through **Alt+0** stay visible beside the first ten results without pressing
+   a key. Check **Tab**, right-click, **F3** and returning from a file preview. Try 3 and 10
+   visible rows on a narrow screen at increased text scale. Inspect both themes against light, dark and
+   busy backgrounds. Check [blur and the opaque fallback](design.md#material-and-responsive-design-goals)
+   for readable titles, secondary text and selection during resizing and with animations disabled.
+   On Windows, compare the colors after reopening over a different background. Confirm that there is
+   no rectangular fill beyond the rounded corners, and turn off the effect in Appearance. Check
+   application icon edges at 100%, 150% and 200% display scaling with a multi-size ICO.
+   Hover over a file while an application is selected, then select that file with the keyboard.
+   Check for a single rounded highlight without a second outline. With each
+   [example theme](plugins.md#visual-customization), check the search field, text matches and number
+   shortcuts against the glass. Disable the theme and verify that the original colors return.
+   Inspect the upper-left and lower-right gradients for bands or flicker on a plain background.
    Exit while scanning and restart; verify shutdown and subsequent indexing without using the normal profile as a fixture.
 
 ## Folder comparisons and recovery

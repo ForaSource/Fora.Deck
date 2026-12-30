@@ -51,6 +51,7 @@ constexpr int x11_success = Success;
 #include <QIcon>
 #include <QLocale>
 #include <QMimeDatabase>
+#include <QPainterPath>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
@@ -62,6 +63,7 @@ constexpr int x11_success = Success;
 #include <QStyle>
 #include <QtGui/qguiapplication_platform.h>
 #include <QTimer>
+#include <QTransform>
 #include <QUrl>
 #include <QUuid>
 #include <QWidget>
@@ -464,6 +466,57 @@ bool desktop_platform::translucent_windows_supported() {
         const bool supported = selection && XGetSelectionOwner(display, selection) != 0;
         return errors.succeeded() && supported;
     }
+#endif
+    return false;
+}
+
+bool desktop_platform::set_search_blur(QWidget *window, const QRect &area, int radius, bool enabled) {
+#if defined(FORADECK_HAVE_X11) && QT_CONFIG(xcb)
+    if (!window || !window->internalWinId() || QGuiApplication::platformName() != "xcb")
+        return false;
+    const auto *native = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
+    if (!native)
+        return false;
+    auto *display = native->display();
+    const auto id = static_cast<Window>(window->internalWinId());
+    const std::lock_guard lock(x11_mutex);
+    X11ErrorScope errors(display);
+    const auto blur = XInternAtom(display, "_KDE_NET_WM_BLUR_BEHIND_REGION", True);
+    if (!blur)
+        return false;
+
+    // The atom may outlive the effect. KWin advertises an active blur effect on the root window.
+    const auto panel = area.intersected(window->rect());
+    const auto advertised = [&] {
+        int count = 0;
+        auto *atoms = XListProperties(display, DefaultRootWindow(display), &count);
+        if (!atoms)
+            return false;
+        const auto free_atoms = qScopeGuard([&] { XFree(atoms); });
+        return std::find(atoms, atoms + count, blur) != atoms + count;
+    };
+    if (enabled && !panel.isEmpty() && advertised()) {
+        QPainterPath shape;
+        shape.addRoundedRect(panel, radius, radius);
+        const auto scale = window->devicePixelRatioF();
+        const QRegion region(shape.toFillPolygon(QTransform::fromScale(scale, scale)).toPolygon());
+        // Xlib expects 32-bit property values in native long slots, even on LP64.
+        QVector<unsigned long> rects;
+        for (const auto &rect : region)
+            rects << rect.x() << rect.y() << rect.width() << rect.height();
+        if (!rects.isEmpty()) {
+            XChangeProperty(display, id, blur, XA_CARDINAL, 32, PropModeReplace,
+                            reinterpret_cast<const unsigned char *>(rects.constData()), static_cast<int>(rects.size()));
+            if (errors.succeeded())
+                return true;
+        }
+    }
+    XDeleteProperty(display, id, blur);
+#else
+    Q_UNUSED(window)
+    Q_UNUSED(area)
+    Q_UNUSED(radius)
+    Q_UNUSED(enabled)
 #endif
     return false;
 }

@@ -22,7 +22,9 @@ See [Copy or drag](search-results.md#copy-or-drag) for paths, quotes, timestamps
 ## Collect several files
 
 Choose **Add to attachments** on each result. The set stays available as you change queries.
-Open **Attachments** in the Files workspace, quick search or **My files → Smart folders** to review names, sizes and paths.
+In quick search, press **Tab** for the selected file's actions. To review names, sizes and paths,
+open **Search options → Attachments** in quick search or **Attachments** in the Files workspace
+or **My files → Smart folders**.
 You can also start from **Add → Prepare attachments…** and choose files directly with **Add files…**.
 This does not add their parent folders to search. A set holds up to 256 files during the current session.
 

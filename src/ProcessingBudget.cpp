@@ -215,19 +215,22 @@ bool ready(const std::function<bool()> &cancelled) {
         return !stopped();
     auto &budget = *scope->runtime;
     const auto work = scope->working.elapsed();
-    if (work < 8 && budget.foreground_until.load() <= monotonic_ms())
+    // A stream of queries may defer the next batch, but must not keep extending this wait.
+    const auto foreground = budget.foreground_until.load();
+    if (work < 8 && foreground <= monotonic_ms())
         return !stopped();
     const auto duty = std::clamp(budget.duty.load(), 1, 100);
     const auto delay = std::min<qint64>(scope->kind == activity::names ? 4 : 8000, work * (100 - duty) / duty);
-    const auto deadline = monotonic_ms() + delay;
+    auto deadline = monotonic_ms() + delay;
+    if (scope->kind == activity::contents)
+        deadline = std::max(deadline, foreground);
     while (!stopped()) {
         const auto now = monotonic_ms();
-        const auto yield = scope->kind == activity::contents ? budget.foreground_until.load() : 0;
-        if (now >= std::max(deadline, yield)) {
+        if (now >= deadline) {
             scope->working.restart();
             return true;
         }
-        QThread::msleep(static_cast<unsigned long>(std::min<qint64>(25, std::max(deadline, yield) - now)));
+        QThread::msleep(static_cast<unsigned long>(std::min<qint64>(25, deadline - now)));
     }
     return false;
 }

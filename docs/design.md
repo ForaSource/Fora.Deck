@@ -38,8 +38,8 @@ The secondary line preserves the file extension, parent folder and any location 
 **F3** opens a preview and returns focus to the same search.
 Favorites and sidebar tags apply to the selected result type. An empty file query shows ranked indexed files. File metadata remains separate from
 application metadata and from the saved-file collection.
-When indexing is on, both windows offer **Applications** and **Files**. Quick search also offers
-**All** to show immediate application matches followed by file results. With no query it shows recent items.
+With indexing enabled, the library offers **Applications** and **Files**. Quick search starts
+in **All** and exposes those two choices under **Search options → Search scope and filters**.
 The selected segment moves over 160 ms while keyboard focus has a separate outline.
 A clean profile offers a one-folder setup with separate opt-ins for recognizing screenshots and reading documents.
 Changing result type fades between snapshots with a small directional slide over 220 ms. Rapid reversals capture
@@ -72,13 +72,13 @@ Dialog captions match their content surface; the main caption matches the shell.
 Native window buttons and window-management behavior are retained. Native frames are refreshed when
 windows open, native handles change or the palette changes.
 
-The compact launcher has a search field, a button to open the full library and
-the results relevant to the query on an opaque theme-colored surface. Its height follows its contents and the
-available screen space. Settings selects 3–10 visible results (default: 5); additional matching applications
-remain accessible by scrolling or keyboard navigation. Compact rows omit paths and show right-aligned
-Alt+1–Alt+9 / Alt+0 hints for the first ten actionable results. File/path and calculator results
-use the shared search presentation. In application mode, an empty query can show favorite or previously
-launched applications; file mode prompts for a filename. Opening the library carries the query into the full window.
+The [compact launcher](usage.md#quick-search-and-keyboard-shortcuts) opens with a single
+search field, a three-dot menu and the results. With no query, favorites appear first.
+Rows use a second line for relevant details such as an application's running state, a file's
+size and parent folder, image dimensions when available or a workspace's contents.
+Hovering reveals the full path. The first ten results show their **Alt** shortcuts on the right.
+**Tab** opens actions for the selected application or file. The panel height follows the
+configured row count and available space. More matches remain reachable by scrolling.
 
 Settings, editors, workspaces, menus and onboarding share the library's
 typography, icons and control styles. Tabs pair accent text with a tinted background
@@ -180,11 +180,24 @@ and icons remain sharp while the surrounding surface changes.
 
 ## Material and responsive design goals
 
-Glass is subordinate to readability. A smoky neutral tint, subtle edge and soft
-shadow may give depth where the platform supports them. Text and icons must not
-blur or refract. An opaque surface must remain a complete, usable presentation.
-The result varies with the window system and compositor; the design does not
-promise identical native blur on Windows, X11 and Wayland.
+Quick search clips its tinted surface and edge highlights to its rounded outline. Only
+the shadow extends into the transparent margins. Text and icons stay sharp. The setting
+in [Appearance](usage.md#quick-search-and-keyboard-shortcuts) controls the effect.
+The launcher blends the background in 16 bits per channel and uses a fixed dither pattern
+when reducing it to 8 bits. The pattern stays still while typing. A translucent hover tint
+keeps the background visible and leaves the keyboard selection unchanged.
+
+The [theme](plugins.md#visual-customization) can override the popup palette for
+`regions.quick_search`. This palette controls the glass tint, highlights and results.
+Menus and tooltips keep their own surface settings.
+
+On Windows the launcher samples the area behind the panel once, just before opening.
+Windows scales the colors directly into a grid of at most 40 × 40 cells. The launcher
+averages these colors again and interpolates them inside the panel. Repainting, typing
+and resizing reuse the same colors. The grid stays in memory until the launcher closes.
+Remote sessions, high contrast, reduced transparency or a failed read use the opaque
+theme background. On X11 the launcher requests native blur if KWin advertises it.
+Wayland and desktops without a supported effect use the opaque background.
 
 Use a compact spacing rhythm, generally based on four and eight logical pixels.
 Additional window width should primarily benefit content rather than inflate

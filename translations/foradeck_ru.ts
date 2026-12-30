@@ -4326,6 +4326,14 @@ Applications: %1</source>
         <translation>Открыть Fora.Deck</translation>
     </message>
     <message>
+        <source>Search options</source>
+        <translation>Параметры поиска</translation>
+    </message>
+    <message>
+        <source>Search scope and filters</source>
+        <translation>Область поиска и фильтры</translation>
+    </message>
+    <message>
         <source>Launch</source>
         <translation>Запустить</translation>
     </message>
@@ -7218,6 +7226,18 @@ Qt: %4
         <translation>Использовать системный фон окна Windows 11</translation>
     </message>
     <message>
+        <source>Use a glass background in quick search</source>
+        <translation>Стеклянный фон быстрого поиска</translation>
+    </message>
+    <message>
+        <source>Samples a small grid of colors behind quick search when it opens. The grid stays in memory until you close it.</source>
+        <translation>При открытии поиска берётся небольшая сетка цветов под окном. Она хранится только в памяти до закрытия поиска.</translation>
+    </message>
+    <message>
+        <source>Requires desktop blur support.</source>
+        <translation>Требуется поддержка размытия в рабочем окружении.</translation>
+    </message>
+    <message>
         <source>If Wayland blocks global shortcuts, bind foradeck and foradeck --overlay in your system settings.</source>
         <translation>Если Wayland блокирует сочетания, назначьте их в настройках системы для команд foradeck и foradeck --overlay.</translation>
     </message>
@@ -9423,6 +9443,30 @@ Fora.Deck — MIT · Inter — OFL 1.1</translation>
 </context>
 <context>
     <name>Workspaces</name>
+    <message>
+        <source>1 application</source>
+        <translation>1 приложение</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n applications</source>
+        <translation>
+            <numerusform>%n приложение</numerusform>
+            <numerusform>%n приложения</numerusform>
+            <numerusform>%n приложений</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>1 file</source>
+        <translation>1 файл</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n files</source>
+        <translation>
+            <numerusform>%n файл</numerusform>
+            <numerusform>%n файла</numerusform>
+            <numerusform>%n файлов</numerusform>
+        </translation>
+    </message>
     <message>
         <source>Choose an icon and color</source>
         <translation>Выбрать значок и цвет</translation>

@@ -66,7 +66,13 @@ class FileWatch final : public QObject {
     QHash<QString, QStringList> roots;
     QStringList exclusions;
     file_index::connection database{nullptr, sqlite3_close};
+#ifdef Q_OS_WIN
+    class RootWatch;
+    QHash<QString, RootWatch *> subscriptions;
+    void watch_root(const QString &root);
+#else
     std::unique_ptr<QFileSystemWatcher> watcher;
+#endif
     QTimer *debounce;
     QTimer *reconcile;
     QTimer *root_check;
@@ -102,6 +108,7 @@ class FileWatch final : public QObject {
     QElapsedTimer clock;
     QHash<QString, pending_write> pending;
     void observe(const file_index::entry &item, bool indexed);
+    void file_changed(const QString &path);
     bool limited = false;
     void report_coverage();
     bool cancelled() const;

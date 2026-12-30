@@ -4,7 +4,18 @@
 #include <QSet>
 #include <QString>
 
-enum class file_search_target { names, everywhere, content, photos, video, documents, ocr, speech, recent };
+enum class file_search_target {
+    names,
+    everywhere,
+    content,
+    photos,
+    video,
+    documents,
+    ocr,
+    speech,
+    recent,
+    quick_start
+};
 
 // An extra restriction over an already authorized search. A saved rule never grants access to a folder.
 struct file_collection {

@@ -85,8 +85,8 @@ void change_collection(Manager &manager, qint64 id, auto change) {
 DesktopService::DesktopService(QObject *const parent, const QString &profile_path, const QString &database_path,
                                std::unique_ptr<WorkspaceCoordinator> coordinator, desktop_environment environment)
     : QObject(parent), worker(new Manager(database_path, request_sequence, environment.process_sampler)),
-      launch_application(std::move(environment.launcher)), file_handler(environment.file_handler), model(this),
-      filter(this),
+      launch_application(std::move(environment.launcher)), file_handler(environment.file_handler),
+      search_backdrop(std::move(environment.search_backdrop)), model(this), filter(this),
       settings(
           (profile_path.isEmpty() ? QFileInfo(path_text(Database::get_database_path())).absolutePath() : profile_path) +
               "/settings.ini",

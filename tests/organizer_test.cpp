@@ -381,6 +381,7 @@ private slots:
         }
         rows->setCurrentItem(rows->topLevelItem(2));
         QVERIFY(evidence->text().contains("Report  final.txt"));
+        QVERIFY(rows->topLevelItem(2)->child(0)->toolTip(0).contains("Report  final.txt"));
         auto generation = std::make_shared<std::atomic<quint64>>(1);
         QVector<file_match> exact;
         QObject receiver;

@@ -169,6 +169,20 @@ private slots:
         QVERIFY(budget->children().isEmpty());
     }
 
+    void repeated_searches_do_not_starve_content_indexing() {
+        using namespace processing_budget;
+        auto budget = std::make_shared<Runtime>();
+        Scope indexing(budget);
+        budget->prioritize_search();
+        int checks = 0;
+        // Simulate fresh queries during every wait interval. Bound the old failure instead of hanging the suite.
+        QVERIFY(ready([&] {
+            budget->prioritize_search();
+            return ++checks >= 64;
+        }));
+        QVERIFY(!ready([] { return true; }));
+    }
+
     void arrivals_and_manual_priority_are_coalesced_independently() {
         content_queue::Requests requests;
         for (int i = 0; i < 10; ++i) {

@@ -9,6 +9,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFutureWatcher>
+#include <QHoverEvent>
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
@@ -105,6 +106,15 @@ void capture(QWidget *widget, const QString &name) {
     const auto directory = qEnvironmentVariable("FORADECK_TEST_CAPTURES");
     if (!directory.isEmpty())
         QVERIFY(widget->grab().save(QDir(directory).filePath(name)));
+}
+
+QAction *quick_option(SearchOverlay *overlay, const QString &name) {
+    auto *button = overlay->findChild<QToolButton *>("quick_options");
+    if (button && button->menu())
+        for (auto *action : button->menu()->actions())
+            if (action->objectName() == name)
+                return action;
+    return nullptr;
 }
 }
 
@@ -299,6 +309,8 @@ private slots:
         auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
         auto *connect = overlay->findChild<QPushButton *>("setup_empty_search");
         QVERIFY(quick && query && connect);
+        QVERIFY(quick->mixed_search());
+        quick->set_quick_target(file_search_target::ocr);
         query->setText(input->text());
         QTRY_COMPARE(quick->model()->index(0, 0).data().toString(), hint);
         for (const auto &filter : QStringList{"today", "*.txt"}) {
@@ -494,7 +506,7 @@ private slots:
         auto *list = overlay->findChild<SearchResults *>();
         auto *notice = overlay->findChild<NotificationBanner *>();
         QVERIFY(query && list && notice);
-        service.set_file_target(file_search_target::documents);
+        list->set_quick_target(file_search_target::documents);
         query->setText("Orchid");
         QTRY_COMPARE(list->result_count(), 11);
         for (int i = 0; i < 10; ++i)
@@ -558,7 +570,10 @@ private slots:
         QCOMPARE(list->selected_file_entry().path, chosen.path);
         QTRY_VERIFY(row_visible());
         notice->dismiss();
-        QTRY_VERIFY(overlay->findChild<QWidget *>("quick_sources")->isVisible());
+        QTRY_VERIFY(!notice->isVisible());
+        QVERIFY(!overlay->findChild<QWidget *>("quick_sources")->isVisible());
+        QVERIFY(overlay->findChild<QToolButton *>("quick_options")->isVisible());
+        QTRY_VERIFY(row_visible());
     }
 
     void global_empty_state_reports_disabled_search_with_ocr_still_selected() {
@@ -595,6 +610,7 @@ private slots:
         auto *quick = overlay->findChild<SearchResults *>();
         auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
         QVERIFY(quick && query);
+        quick->set_quick_target(file_search_target::ocr);
         for (auto *field : {input, query})
             field->setText("LNK2019 #work");
         for (auto *view : {list, quick})
@@ -686,10 +702,12 @@ private slots:
         auto *overlay = fixture.show_overlay();
         QVERIFY(overlay);
         auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
-        auto *open = overlay->findChild<QToolButton *>("open_library");
-        QVERIFY(query && open);
+        auto *open = quick_option(overlay, "open_library");
+        auto *quick = overlay->findChild<SearchResults *>();
+        QVERIFY(query && open && quick);
         query->setText("report");
-        open->click();
+        QTRY_COMPARE(normalized_path(quick->selected_file_entry().path), normalized_path(report));
+        open->trigger();
         QCOMPARE(input->text(), "report");
         QCOMPARE(toggle->text(), choose);
         QTRY_COMPARE(service.selected_file(), FileManager::saved_path_identity(report));
@@ -697,6 +715,147 @@ private slots:
         toggle->trigger();
         QCOMPARE(input->text(), "report");
         QVERIFY(save->isEnabled());
+    }
+
+    void quick_search_samples_the_backdrop_once_before_showing() {
+        int samples = 0;
+        bool sampled_while_visible = false;
+        QWidget *sampled_window = nullptr;
+        QRect sampled_area;
+        auto environment = fixture_environment();
+        environment.search_backdrop = [&](QWidget *window, const QRect &area) {
+            ++samples;
+            sampled_window = window;
+            sampled_area = area;
+            sampled_while_visible |= window && window->isVisible();
+            QImage grid(16, 8, QImage::Format_ARGB32_Premultiplied);
+            grid.fill(samples == 1 ? Qt::red : Qt::blue);
+            return grid;
+        };
+        SearchFixture fixture(100, std::move(environment));
+        auto &service = *fixture.service;
+        QTRY_VERIFY(service.is_ready());
+        service.settings.setValue("appearance/search_glass", true);
+        emit service.appearance_changed();
+        QCOMPARE(samples, 0);
+        auto *overlay = fixture.show_overlay();
+        QVERIFY(overlay && sampled_window == overlay && !sampled_area.isEmpty());
+        QVERIFY(overlay->rect().contains(sampled_area));
+        QCOMPARE(samples, 1);
+        QVERIFY(!sampled_while_visible);
+
+        // Render just the panel so the caret, icons and text cannot affect the sampled color.
+        const auto panel = [overlay] {
+            QImage image(overlay->size() * overlay->devicePixelRatioF(), QImage::Format_ARGB32_Premultiplied);
+            image.setDevicePixelRatio(overlay->devicePixelRatioF());
+            image.fill(Qt::transparent);
+            overlay->render(&image, {}, {}, QWidget::RenderFlags{});
+            return image;
+        };
+        const auto first = panel();
+        QCOMPARE(first.pixelColor(0, 0).alpha(), 0);
+        QVERIFY(first.pixelColor(9, 9).alpha() < 128);
+        // Subtle gradients should retain intermediate levels without producing any temporal noise.
+        QCOMPARE(panel(), first);
+        const auto check_ramp = [&](int y, int left, int right) {
+            int changes = 0;
+            for (int x = left + 1; x < right; ++x) {
+                const auto a = first.pixelColor(x - 1, y);
+                const auto b = first.pixelColor(x, y);
+                if (a != b)
+                    ++changes;
+                QVERIFY(qAbs(a.red() - b.red()) <= 3 && qAbs(a.green() - b.green()) <= 3 &&
+                        qAbs(a.blue() - b.blue()) <= 3);
+            }
+            QVERIFY(changes > (right - left) / 3);
+        };
+        const auto margin = qRound(28 * first.devicePixelRatio());
+        check_ramp(margin, first.width() / 8, first.width() * 3 / 8);
+        check_ramp(first.height() - margin - 1, first.width() * 5 / 8, first.width() * 7 / 8);
+        auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
+        QVERIFY(query);
+        query->setText("1 + 1");
+        overlay->resize(overlay->width() - 24, overlay->height());
+        QCoreApplication::processEvents();
+        query->clear();
+        overlay->show_search();
+        QCOMPARE(samples, 1);
+        QTest::keyClick(query, Qt::Key_Escape);
+        QTRY_VERIFY(!overlay->isVisible());
+        QCOMPARE(samples, 1);
+        const auto hidden = panel();
+        QCOMPARE(hidden.pixelColor(hidden.rect().center()), QApplication::palette().color(QPalette::Base));
+
+        QCOMPARE(fixture.show_overlay(), overlay);
+        QCOMPARE(samples, 2);
+        QVERIFY(!sampled_while_visible);
+        const auto second = panel();
+        const auto warm = first.pixelColor(first.rect().center());
+        const auto cool = second.pixelColor(second.rect().center());
+        QVERIFY(warm.red() > cool.red() && warm.blue() < cool.blue());
+        overlay->hide();
+        service.settings.setValue("appearance/search_glass", false);
+        emit service.appearance_changed();
+        QCOMPARE(fixture.show_overlay(), overlay);
+        const auto opaque = panel();
+        QCOMPARE(samples, 2);
+        QCOMPARE(opaque.pixelColor(opaque.rect().center()), QApplication::palette().color(QPalette::Base));
+        QCOMPARE(opaque.pixelColor(0, 0).alpha(), 0);
+    }
+
+    void quick_search_keeps_scope_in_the_options_menu() {
+        SearchFixture fixture;
+        auto &service = *fixture.service;
+        QTRY_VERIFY(service.is_ready());
+        fixture.configure();
+        service.set_file_target(file_search_target::photos);
+        app_record program;
+        program.id = 1;
+        program.name = "Favorite";
+        program.path = QCoreApplication::applicationFilePath();
+        program.favorite = program.running = program.available = true;
+        service.model.replace({program});
+        auto *overlay = fixture.show_overlay();
+        QVERIFY(overlay);
+        auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
+        auto *quick = overlay->findChild<SearchResults *>();
+        auto *sources = overlay->findChild<QWidget *>("quick_sources");
+        auto *options = overlay->findChild<QToolButton *>("quick_options");
+        auto *scope = quick_option(overlay, "quick_scope");
+        QVERIFY(query && quick && sources && options && scope);
+        QVERIFY(options->isVisible() && scope->isCheckable() && !scope->isChecked());
+        QVERIFY(!sources->isVisible() && quick->mixed_search());
+        QVERIFY(query->text().isEmpty());
+        QTRY_COMPARE(quick->currentIndex().data().toString(), program.name);
+        QVERIFY(quick->currentIndex().data(LibraryModel::running_role).toBool());
+        QCOMPARE(quick->currentIndex().data(Qt::AccessibleDescriptionRole), service.model.index(0, 2).data());
+        QTest::keyClick(query, Qt::Key_Tab);
+        auto *actions = quick->findChild<QMenu *>("quick_actions");
+        QVERIFY(actions && actions->isVisible());
+        QTest::keyClick(actions, Qt::Key_Escape);
+        QVERIFY(overlay->isVisible() && !sources->isVisible());
+
+        auto *menu = options->menu();
+        menu->popup(options->mapToGlobal(options->rect().bottomLeft()));
+        QTRY_VERIFY(menu->isVisible());
+        menu->setActiveAction(scope);
+        QTest::keyClick(menu, Qt::Key_Return);
+        QTRY_VERIFY(scope->isChecked() && sources->isVisible());
+        auto *files = sources->findChild<QPushButton *>("search_files");
+        auto *filters = sources->findChild<QPushButton *>("open_file_filters");
+        QVERIFY(files && files->isVisible() && filters && filters->isVisible());
+        files->click();
+        QVERIFY(quick->files_only());
+        QCOMPARE(quick->file_target(), file_search_target::everywhere);
+        QCOMPARE(service.file_target(), file_search_target::photos);
+        quick->set_quick_target(file_search_target::photos);
+        overlay->show_search();
+        QVERIFY(quick->mixed_search() && !scope->isChecked() && !sources->isVisible());
+        QTest::keyClick(query, Qt::Key_Escape);
+        QTRY_VERIFY(!overlay->isVisible());
+        QCOMPARE(fixture.show_overlay(), overlay);
+        QVERIFY(quick->mixed_search() && !sources->isVisible() && !scope->isChecked());
+        QCOMPARE(service.file_target(), file_search_target::photos);
     }
 
     void quick_all_transfers_the_selected_source_to_the_library() {
@@ -714,14 +873,22 @@ private slots:
         auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
         auto *quick = overlay->findChild<SearchResults *>();
         auto *all = overlay->findChild<QPushButton *>("search_all");
-        auto *open = overlay->findChild<QToolButton *>("open_library");
+        auto *open = quick_option(overlay, "open_library");
         QVERIFY(query && quick && all && open);
-        all->click();
+        QVERIFY(all->isChecked() && quick->mixed_search());
         query->setText("needle");
         QTRY_COMPARE(normalized_path(quick->selected_file_entry().path), normalized_path(report));
         QCOMPARE(service.file_target(), file_search_target::ocr);
-        open->click();
+        open->trigger();
         QVERIFY(service.file_search_active());
+        QCOMPARE(service.file_target(), file_search_target::everywhere);
+        QTRY_COMPARE(normalized_path(service.selected_file()), normalized_path(report));
+
+        // Transfer before the debounced file search returns, with no selected result yet.
+        service.set_file_target(file_search_target::photos);
+        QCOMPARE(fixture.show_overlay(), overlay);
+        query->setText("needle.txt");
+        open->trigger();
         QCOMPARE(service.file_target(), file_search_target::everywhere);
         QTRY_COMPARE(normalized_path(service.selected_file()), normalized_path(report));
 
@@ -732,10 +899,10 @@ private slots:
         program.available = true;
         service.model.replace({program});
         QCOMPARE(fixture.show_overlay(), overlay);
-        all->click();
+        QVERIFY(all->isChecked() && quick->mixed_search());
         query->setText("needle");
         QCOMPARE(quick->currentIndex().data().toString(), program.name);
-        open->click();
+        open->trigger();
         QVERIFY(!service.searching_files());
     }
 
@@ -819,21 +986,27 @@ private slots:
         QVERIFY(overlay);
         auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
         auto *quick = overlay->findChild<SearchResults *>();
-        auto *open = overlay->findChild<QToolButton *>("open_library");
+        auto *open = quick_option(overlay, "open_library");
         QVERIFY(query && quick && open && quick->mixed_search());
+        auto *sample = query->findChild<QAction *>("search_by_image");
+        QVERIFY(sample);
+        QCOMPARE(quick_option(overlay, "search_by_image"), sample);
+        QVERIFY(!query->actions().contains(sample));
         query->setText("report");
         quick->find_similar(external, true);
         const auto selected = quick->current_sample();
+        QVERIFY(query->actions().contains(sample));
         QVERIFY(selected.external && selected.path == FileManager::saved_path_identity(external));
         QVERIFY(selected.revision && selected.revision == FileManager::file_revision(external));
         QVERIFY(!service.files->analysis_scope().allows(selected.path));
-        open->click();
+        open->trigger();
         QVERIFY(service.file_search_active());
         auto *input = fixture.window->findChild<QLineEdit *>("search_input");
         auto *list = fixture.window->findChild<SearchResults *>("file_list");
         auto *save = fixture.window->findChild<QPushButton *>("save_search");
         QVERIFY(input && list && save);
         QCOMPARE(list->current_sample(), selected);
+        QVERIFY(!query->actions().contains(sample));
         QVERIFY(!quick->has_sample() && input->text().isEmpty() && !save->isEnabled());
         QVERIFY(!service.files->analysis_scope().allows(selected.path));
         auto *toggle = input->findChild<QAction *>("search_by_image");
@@ -847,7 +1020,7 @@ private slots:
         QVERIFY(list->has_sample());
         QCOMPARE(fixture.show_overlay(), overlay);
         QVERIFY(query->text().isEmpty() && !quick->has_sample());
-        open->click();
+        open->trigger();
         QVERIFY(!list->has_sample() && input->text().isEmpty() && save->isEnabled());
         QTRY_COMPARE(service.selected_file(), FileManager::saved_path_identity(report));
 
@@ -867,7 +1040,7 @@ private slots:
         QCOMPARE(QFileInfo(external).lastModified().toMSecsSinceEpoch(), selected.modified);
         QVERIFY(FileManager::file_revision(external) != selected.revision);
         QSignalSpy messages(&service, &DesktopService::message);
-        open->click();
+        open->trigger();
         QVERIFY(!list->has_sample() && !messages.isEmpty());
         QCOMPARE(input->text(), "report");
         QTRY_COMPARE(service.selected_file(), FileManager::saved_path_identity(report));
@@ -915,9 +1088,13 @@ private slots:
         auto *applications = overlay->findChild<QPushButton *>("search_applications");
         auto *files = overlay->findChild<QPushButton *>("search_files");
         auto *all = overlay->findChild<QPushButton *>("search_all");
-        auto *open = overlay->findChild<QToolButton *>("open_library");
-        QVERIFY(query && quick && source && applications && files && all && open);
-        QCOMPARE(source->currentData().toString(), "names");
+        auto *open = quick_option(overlay, "open_library");
+        auto *scope = quick_option(overlay, "quick_scope");
+        QVERIFY(query && quick && source && applications && files && all && open && scope);
+        QVERIFY(all->isChecked() && quick->mixed_search() && !scope->isChecked());
+        QCOMPARE(source->currentData().toString(), "everywhere");
+        scope->trigger();
+        QVERIFY(applications->isVisible());
         query->setText("order");
         QTRY_COMPARE(quick->result_count(), 4);
         applications->click();
@@ -946,12 +1123,11 @@ private slots:
         QCOMPARE(list->result_count(), 2);
 
         QCOMPARE(fixture.show_overlay(), overlay);
-        QVERIFY(files->isChecked() && query->text().isEmpty());
-        QCOMPARE(source->currentData().toString(), "names");
-        source->setCurrentIndex(source->findData("everywhere"));
+        QVERIFY(all->isChecked() && query->text().isEmpty() && !scope->isChecked());
+        QCOMPARE(source->currentData().toString(), "everywhere");
         query->setText("outside");
         QTRY_COMPARE(quick->result_count(), 1);
-        open->click();
+        open->trigger();
         QTRY_VERIFY(!overlay->isVisible());
         QCOMPARE(service.active_collection(), 0);
         QCOMPARE(service.section(), "library");
@@ -962,9 +1138,10 @@ private slots:
         service.apply_filter(saved);
         QTRY_COMPARE(list->result_count(), 2);
         QCOMPARE(fixture.show_overlay(), overlay);
+        scope->trigger();
         applications->click();
         query->setText("application");
-        open->click();
+        open->trigger();
         QTRY_VERIFY(!overlay->isVisible());
         QVERIFY(!service.searching_files() && !service.active_collection());
         QCOMPARE(input->text(), "application");
@@ -1007,6 +1184,7 @@ private slots:
         auto *source = overlay->findChild<QComboBox *>("file_search_target");
         auto *setup = overlay->findChild<QPushButton *>("setup_empty_search");
         QVERIFY(query && quick && source && setup);
+        quick->set_quick_mode(SearchResults::quick_mode::files);
         source->setCurrentIndex(source->findData("ocr"));
         query->setText("after");
         QTRY_VERIFY(setup->isVisible());
@@ -1155,7 +1333,29 @@ private slots:
         QTRY_COMPARE(quick->result_count(), 3);
         QCOMPARE(quick->currentIndex().data().toString(), record.name);
         QCOMPARE(quick->currentIndex().row(), 0);
+        // Moving over a file must neither repaint the full row nor replace the keyboard target.
+        auto *viewport = quick->viewport();
+        QCoreApplication::processEvents();
+        const auto file_index = quick->model()->index(1, 0);
+        quick->scrollTo(file_index);
+        const auto file_row = quick->visualRect(file_index);
+        const QPoint point(file_row.left() + 16, file_row.center().y());
+        QVERIFY(viewport->rect().contains(point));
+        const auto sample = [&](const QPoint &pos) {
+            QHoverEvent move(QEvent::HoverMove, pos, viewport->mapToGlobal(pos), QPoint(-1, -1));
+            QCoreApplication::sendEvent(viewport, &move);
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::UpdateRequest);
+            const auto frame = overlay->grab().toImage();
+            return frame.pixelColor(viewport->mapTo(overlay, point) * frame.devicePixelRatio());
+        };
+        const auto idle = sample(QPoint(-1, -1));
+        const auto hovered = sample(point);
+        capture(overlay, "quick-search-file-hover.png");
+        QVERIFY(hovered != idle);
+        QCOMPARE(quick->currentIndex().row(), 0);
         QTest::keyClick(query, Qt::Key_Down);
+        const auto selected = sample(point);
+        QCOMPARE(sample(QPoint(-1, -1)), selected);
         const auto chosen = quick->selected_file_entry().path;
         QVERIFY(!chosen.isEmpty());
         const auto count = service.files->analysis_progress().ready;
@@ -1195,6 +1395,24 @@ private slots:
         QTRY_COMPARE(normalized_path(quick->selected_file_entry().path), normalized_path(fixture.root + "/report.txt"));
         QTRY_VERIFY(quick->findChildren<QFutureWatcherBase *>().isEmpty());
         QVERIFY(!stale);
+
+        // A file block must not discard the application matches beyond the two immediate launches.
+        QVector<app_record> programs;
+        for (int id = 1; id <= 3; ++id) {
+            record.id = id;
+            record.name = QString("Lens %1").arg(id);
+            programs.append(record);
+        }
+        service.model.replace(programs);
+        query->setText("Lens");
+        QTRY_COMPARE(quick->result_count(), 6);
+        QCOMPARE(quick->model()->index(0, 0).data().toString(), programs[0].name);
+        QCOMPARE(quick->model()->index(1, 0).data().toString(), programs[1].name);
+        for (int row = 2; row < 5; ++row)
+            QVERIFY(quick->model()->index(row, 0).data().toString().endsWith(".txt"));
+        for (int i = 0; i < 5; ++i)
+            QTest::keyClick(query, Qt::Key_Down);
+        QCOMPARE(quick->currentIndex().data().toString(), programs[2].name);
     }
 
     void combined_search_offers_launch_before_file_work() {
@@ -1604,7 +1822,7 @@ private slots:
         QVERIFY(overlay);
         auto *quick = overlay->findChild<SearchResults *>();
         auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
-        auto *clear = overlay->findChild<QPushButton *>("clear_recent");
+        auto *clear = quick_option(overlay, "clear_recent");
         QVERIFY(quick && query && clear);
         QVERIFY(query->text().isEmpty());
         QTRY_COMPARE(quick->result_count(), 3);
@@ -1620,12 +1838,30 @@ private slots:
             QVERIFY(quick->model()->index(row, 0).data().toString() != "private.txt");
         QTRY_COMPARE(quick->result_count(), 2);
         QVERIFY(clear->isVisible());
-        clear->click();
+        clear->trigger();
         QTRY_COMPARE(quick->result_count(), 0);
         QVERIFY(service.recent_cutoff() > 0);
         QVERIFY(write_file(fixture.root + "/newer.txt", "new addition"));
         QTRY_COMPARE_WITH_TIMEOUT(quick->result_count(), 1, 15000);
         QCOMPARE(quick->currentIndex().data().toString(), QString("newer.txt"));
+
+        // Clearing history must not suppress pinned items. Hidden folders remain excluded.
+        service.files->update_metadata(fixture.root + "/visible.txt", {}, true);
+        service.files->update_metadata(hidden + "/private.txt", {}, true);
+        record.favorite = true;
+        record.launch_count = 0;
+        record.last_launch = 0;
+        service.model.replace({record});
+        overlay->hide();
+        QCOMPARE(fixture.show_overlay(), overlay);
+        QTRY_COMPARE(quick->result_count(), 3);
+        QCOMPARE(quick->model()->index(0, 0).data().toString(), record.name);
+        QCOMPARE(quick->model()->index(1, 0).data().toString(), QString("visible.txt"));
+        QCOMPARE(quick->model()->index(2, 0).data().toString(), QString("newer.txt"));
+        clear->trigger();
+        QTRY_COMPARE(quick->result_count(), 2);
+        QCOMPARE(quick->model()->index(0, 0).data().toString(), record.name);
+        QCOMPARE(quick->model()->index(1, 0).data().toString(), QString("visible.txt"));
     }
 
     void disconnecting_a_name_only_result_withdraws_pending_file_transfers() {
@@ -1820,7 +2056,7 @@ private slots:
         QCOMPARE(normalized_path(attached->urls().first().toLocalFile()), normalized_path(selected.path));
         dialog->reject();
         QTRY_VERIFY(!overlay->findChild<QDialog *>("file_preview_dialog"));
-        auto *set = overlay->findChild<QPushButton *>("open_attachments");
+        auto *set = quick_option(overlay, "open_attachments");
         QVERIFY(set && set->text().contains("1"));
         fixture.service->attachments->clear();
         clipboard->setText("unchanged");

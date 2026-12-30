@@ -279,13 +279,8 @@ private:
     bool filter_issue = false;
     bool source_query = false;
     bool files_enabled = false;
-    std::optional<bool> mixed_override;
-    struct quick_choice {
-        qint64 folder;
-        quick_mode mode;
-        file_search_target target;
-    };
-    std::optional<quick_choice> local_choice;
+    quick_mode quick_scope = quick_mode::all;
+    file_search_target quick_source = file_search_target::everywhere;
     bool mixed = false;
     bool search_active = true;
     int sort_mode = 0;

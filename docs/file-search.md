@@ -47,6 +47,9 @@ Type part of a name, `*.cpp`, `*.h` or `*.zip` in either search box. Use a dot t
 by a source or archive extension. For example, `go` can find `goals.pdf` and `.go` selects Go
 source files. Existing shortcuts such as `PDF` still work.
 
+With document text search enabled, `foo_bar.cpp` can also find a document that mentions
+that filename. A separate `.cpp` or the mask `*.cpp` still restricts results to source files.
+
 Select a source file, folder or archive in the index and press **Enter** to show it in
 the system file manager. **Tab** from the search field opens actions for the name,
 including **Copy path**, favorites and tags. These results do not grant permission to
@@ -86,6 +89,7 @@ is missing, reconnect it before checking again.
 ## Open recent files
 
 Open [quick search](usage.md#quick-search-and-keyboard-shortcuts) with the input empty.
+Favorites appear first. To see just files, choose **Search options → Search scope and filters → Files**.
 Recent files include available files saved, changed or first noticed during live updates
 and files opened through Fora.Deck. The initial scan uses each file's modification time
 so importing a large old folder does not move it all to the front. Files discovered in
@@ -97,7 +101,7 @@ as a search root.
   includes the resolved target of a folder link when available. An explicit search can
   still find the files.
   Use **Excluded folders and files** to leave them out of the index instead.
-- **Clear recent items** hides items up to the time you press the button. A later change or
+- **Clear recent items** hides earlier activity. Favorites remain visible. A later change or
   opening can bring an item back. This keeps the original files, saved links, index and
   usage counters intact.
 
@@ -147,9 +151,10 @@ Recognizing a request needs no model download, account or network connection.
 
 ## Combine file filters
 
-Choose **Files → Filters** in the library or quick search. In quick search the same control
-is available under **All**. Choose a type, extensions, size, date or folder and check the
-query at the bottom before applying it. Remove a condition with **×** or choose **Reset filters**
+In the library, choose **Files → Filters**. In quick search, open
+**Search options → Search scope and filters**, then choose **Filters** under **All** or **Files**.
+Choose a type, extensions, size, date or folder and check the query at the bottom before
+applying it. Remove a condition with **×** or choose **Reset filters**
 to keep just the search text. The button next to the first conditions opens the rest.
 When a suggestion appears, click it or press **Ctrl+Space** to complete only the current word.
 **Tab** still opens result actions.
@@ -220,9 +225,11 @@ Links and Windows reparse points cannot redirect the watch. A move of the select
 can be silent, so Fora.Deck checks the identity of each watched root about every two seconds,
 less often on slow storage. This check reads folder metadata without watching the parent folder.
 
-The operating system can merge events or limit the number of watches. Fora.Deck registers
-up to 4,096 directories and 4,096 individual files, prioritizing arriving files. It also
-checks watched trees without a journal at startup and normally once a minute,
+The operating system can merge events or limit the number of watches. On Windows,
+Fora.Deck watches a folder tree from its root so that open watches on its descendants
+do not block folder moves. On Linux it registers up to 4,096 directories and 4,096
+individual files, prioritizing arriving files. Fora.Deck checks watched trees without
+a journal at startup and normally once a minute,
 backing off to five minutes on slow storage. Use **Refresh file index** to request a full scan. A recent rename, a
 busy disk or a temporarily locked file can delay the result.
 
