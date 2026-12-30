@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <QDialog>
+#include <QFileInfo>
 #include <QFutureWatcher>
 #include <QHeaderView>
 #include <QPlainTextEdit>
@@ -13,12 +14,21 @@
 #include "document_review.h"
 #include "DocumentReview.h"
 #include "NotificationBanner.h"
+#include "PathHelpers.h"
 #include "search_preview.h"
 #include "UiHelpers.h"
 
 namespace {
 using namespace ui_helpers;
 using namespace document_review;
+
+QString checklist_path(const QString &path, const QString &name) {
+    // The Windows index keeps the original filename separately from the case-folded path used for actions.
+    const auto leaf = QFileInfo(path).fileName();
+    if (leaf != name && leaf.compare(name, path_case_sensitivity) == 0)
+        return QDir::toNativeSeparators(path.chopped(leaf.size()) + name);
+    return QDir::toNativeSeparators(path);
+}
 
 class DocumentChecklist final : public QDialog {
     Q_DECLARE_TR_FUNCTIONS(DocumentChecklist)
@@ -117,7 +127,7 @@ class DocumentChecklist final : public QDialog {
         if (entry)
             evidence->setText(
                 (entry->excerpt.isEmpty() ? QString{} : entry->location_label + " · " + entry->excerpt + '\n') +
-                QDir::toNativeSeparators(entry->path));
+                checklist_path(entry->path, entry->title));
         else if (const auto *row = rows->currentItem(); row && row->childCount())
             evidence->setText(
                 tr("Select a file below the request. Check the edition and the recipient before attaching."));
@@ -138,7 +148,7 @@ class DocumentChecklist final : public QDialog {
             const auto &file = choice.file;
             const auto detail = choice.name_match ? tr("Name match") : file.excerpt;
             auto *item = new QTreeWidgetItem(row, {file.name, detail});
-            item->setToolTip(0, QDir::toNativeSeparators(file.path).toHtmlEscaped());
+            item->setToolTip(0, checklist_path(file.path, file.name).toHtmlEscaped());
             item->setToolTip(1, detail.toHtmlEscaped());
         }
         row->setExpanded(answer.choices.size() <= 4);
