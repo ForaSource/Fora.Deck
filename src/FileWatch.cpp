@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <deque>
 #include <limits>
 #include <QCryptographicHash>
@@ -11,6 +13,8 @@
 #include "FileManager.h"
 #ifdef Q_OS_WIN
 #include <windows.h>
+
+#include <QWinEventNotifier>
 #endif
 #include "FileWatch.h"
 #include "PathHelpers.h"
@@ -19,7 +23,9 @@
 
 namespace {
 constexpr int maximum_directories = 4096;
+#ifndef Q_OS_WIN
 constexpr int maximum_files = 4096;
+#endif
 constexpr int root_check_ms = 2000;
 constexpr int reconcile_ms = 60000;
 using file_index::entry;
@@ -97,6 +103,129 @@ QByteArray file_index::journal_binding(const QString &database, const QString &s
                                     QCryptographicHash::Sha256);
 }
 
+#ifdef Q_OS_WIN
+// Windows rejects a directory rename while a descendant has an open handle. Qt watches a file
+// by opening its parent directory, so subscribe recursively only at the approved root instead.
+class FileWatch::RootWatch final : public QObject {
+    FileWatch &owner;
+    const QString root;
+    using handle = std::unique_ptr<void, decltype(&CloseHandle)>;
+    handle directory{nullptr, CloseHandle};
+    handle event{CreateEventW(nullptr, TRUE, FALSE, nullptr), CloseHandle};
+    QWinEventNotifier notifier;
+    OVERLAPPED operation{};
+    alignas(DWORD) std::array<std::byte, 16384> buffer;
+    bool pending = false;
+
+    bool subscribe() {
+        operation = {};
+        operation.hEvent = event.get();
+        ResetEvent(event.get());
+        constexpr DWORD filter = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
+                                 FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE |
+                                 FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_CREATION |
+                                 FILE_NOTIFY_CHANGE_SECURITY;
+        pending = ReadDirectoryChangesW(directory.get(), buffer.data(), static_cast<DWORD>(buffer.size()), TRUE, filter,
+                                        nullptr, &operation, nullptr) != FALSE;
+        return pending;
+    }
+
+    bool consume(DWORD bytes) {
+        constexpr auto header = offsetof(FILE_NOTIFY_INFORMATION, FileName);
+        for (size_t offset = 0; offset + header <= bytes;) {
+            FILE_NOTIFY_INFORMATION entry{};
+            std::memcpy(&entry, buffer.data() + offset, header);
+            const auto length = entry.FileNameLength;
+            if (!length || length % sizeof(wchar_t) || length > bytes - offset - header)
+                return false;
+            const auto *name = reinterpret_cast<const wchar_t *>(buffer.data() + offset + header);
+            const auto path = normalized_path(root + '/' + QString::fromWCharArray(name, length / sizeof(wchar_t)));
+            if (path != root && file_index::contains_path(root, path) &&
+                !file_index::excluded_path(owner.exclusions, path)) {
+                if (entry.Action == FILE_ACTION_MODIFIED)
+                    owner.file_changed(path);
+                else
+                    owner.dirty.insert(normalized_path(QFileInfo(path).absolutePath()));
+            }
+            if (!entry.NextEntryOffset)
+                return true;
+            if (entry.NextEntryOffset < header + length || entry.NextEntryOffset % alignof(DWORD) ||
+                entry.NextEntryOffset > bytes - offset)
+                return false;
+            offset += entry.NextEntryOffset;
+        }
+        return false;
+    }
+
+    void completed() {
+        DWORD bytes = 0;
+        const auto ok = GetOverlappedResult(directory.get(), &operation, &bytes, FALSE);
+        const auto error = ok ? ERROR_SUCCESS : GetLastError();
+        if (error == ERROR_IO_INCOMPLETE)
+            return;
+        pending = false;
+        if (owner.cancelled()) {
+            notifier.setEnabled(false);
+            return;
+        }
+        const bool current = directory_id(root) == owner.directory_ids.value(root);
+        const bool received = current && ok && bytes && bytes <= buffer.size() && consume(bytes);
+        if (!current || (!ok && error != ERROR_NOTIFY_ENUM_DIR) || !subscribe())
+            notifier.setEnabled(false);
+        // A zero length means that Windows discarded an overflowing batch. Reconcile this tree
+        // using the same volume, link, exclusion and stable-write checks as a normal scan.
+        if (!received || !pending) {
+            owner.dirty.insert(root);
+            owner.recursive_updates.insert(root);
+        }
+        if (!owner.dirty.isEmpty() && !owner.debounce->isActive())
+            owner.debounce->start(150);
+    }
+
+public:
+    RootWatch(FileWatch &owner, const QString &root) : QObject(&owner), owner(owner), root(root) {
+        if (!event)
+            return;
+        const auto native = QDir::toNativeSeparators(root).toStdWString();
+        const auto raw = CreateFileW(
+            native.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+            OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OVERLAPPED, nullptr);
+        if (raw == INVALID_HANDLE_VALUE)
+            return;
+        directory.reset(raw);
+        notifier.setHandle(event.get());
+        connect(&notifier, &QWinEventNotifier::activated, this, &RootWatch::completed);
+        notifier.setEnabled(subscribe());
+    }
+
+    bool active() const { return pending; }
+
+    ~RootWatch() override {
+        notifier.setEnabled(false);
+        if (pending) {
+            CancelIoEx(directory.get(), &operation);
+            DWORD ignored = 0;
+            GetOverlappedResult(directory.get(), &operation, &ignored, TRUE);
+        }
+    }
+};
+
+void FileWatch::watch_root(const QString &root) {
+    if (journals.contains(root) || !roots.contains(root))
+        return;
+    for (auto it = roots.cbegin(); it != roots.cend(); ++it)
+        if (it.key() != root && !journals.contains(it.key()) && file_index::contains_path(it.key(), root))
+            return;
+    auto *monitor = subscriptions.value(root);
+    if (!monitor && subscriptions.size() < maximum_directories) {
+        monitor = new RootWatch(*this, root);
+        subscriptions.insert(root, monitor);
+    }
+    if (!monitor || !monitor->active())
+        limited = true;
+}
+#endif
+
 FileWatch::FileWatch(std::shared_ptr<std::atomic<quint64>> current, std::shared_ptr<processing_budget::Runtime> budget)
     : generation(std::move(current)), budget(std::move(budget)), debounce(new QTimer(this)),
       reconcile(new QTimer(this)), root_check(new QTimer(this)), settle(new QTimer(this)),
@@ -125,7 +254,12 @@ void FileWatch::stop() {
     incomplete_journals.clear();
     reconcile->stop();
     root_check->stop();
+#ifdef Q_OS_WIN
+    qDeleteAll(subscriptions);
+    subscriptions.clear();
+#else
     watcher.reset();
+#endif
     database.reset();
     dirty.clear();
     touched.clear();
@@ -153,6 +287,7 @@ void FileWatch::start(const quint64 revision, const QString &path, const QString
     binding = file_index::journal_binding(path, key);
     roots = std::move(sources);
     exclusions = excluded;
+#ifndef Q_OS_WIN
     watcher = std::make_unique<QFileSystemWatcher>();
     connect(watcher.get(), &QFileSystemWatcher::directoryChanged, this, [this](const QString &directory) {
         if (cancelled())
@@ -161,21 +296,24 @@ void FileWatch::start(const quint64 revision, const QString &path, const QString
         if (!debounce->isActive())
             debounce->start(150);
     });
-    connect(watcher.get(), &QFileSystemWatcher::fileChanged, this, [this](const QString &path) {
-        if (cancelled())
-            return;
-        const auto key = normalized_path(path);
-        auto candidate = pending.find(key);
-        if (candidate != pending.end())
-            candidate->due = clock.elapsed() + quiet_interval(key);
-        touched.insert(key);
-        if (!debounce->isActive())
-            debounce->start(150);
-    });
+    connect(watcher.get(), &QFileSystemWatcher::fileChanged, this, &FileWatch::file_changed);
+#endif
     start_journals(journal_roots);
     scan(true);
     if (!cancelled())
         root_check->start(root_check_ms);
+}
+
+void FileWatch::file_changed(const QString &path) {
+    if (cancelled())
+        return;
+    const auto key = normalized_path(path);
+    auto candidate = pending.find(key);
+    if (candidate != pending.end())
+        candidate->due = clock.elapsed() + quiet_interval(key);
+    touched.insert(key);
+    if (!debounce->isActive())
+        debounce->start(150);
 }
 
 void FileWatch::check_roots() {
@@ -186,8 +324,22 @@ void FileWatch::check_roots() {
     for (auto root = roots.cbegin(); root != roots.cend(); ++root) {
         if (cancelled())
             return;
-        if (directory_ids.value(root.key()) != directory_id(root.key()))
+        if (directory_ids.value(root.key()) != directory_id(root.key())) {
             dirty.insert(root.key());
+            continue;
+        }
+#ifdef Q_OS_WIN
+        // Back off after a failed subscription. Rescan across the gap only once notifications resume.
+        if (const auto *watch = subscriptions.value(root.key());
+            watch && !watch->active() && !approved_volume(root.key()).isEmpty()) {
+            delete subscriptions.take(root.key());
+            watch_root(root.key());
+            if (const auto *resumed = subscriptions.value(root.key()); resumed && resumed->active()) {
+                dirty.insert(root.key());
+                recursive_updates.insert(root.key());
+            }
+        }
+#endif
     }
     if (!dirty.isEmpty() && !debounce->isActive())
         debounce->start(150);
@@ -276,7 +428,7 @@ void FileWatch::report_coverage() {
 }
 
 void FileWatch::scan(bool full) {
-    if (cancelled() || !watcher)
+    if (cancelled() || !database)
         return;
     QElapsedTimer duration;
     duration.start();
@@ -284,16 +436,21 @@ void FileWatch::scan(bool full) {
     if (full)
         limited = false;
     QSet<QString> visited;
+#ifdef Q_OS_WIN
+    const auto directories = directory_ids.keys();
+    // The recursive notification identifies each written path directly.
+    const auto monitored = touched;
+#else
     const auto directories = watcher->directories();
     const auto watched_files = watcher->files();
-    QSet<QString> watched(directories.cbegin(), directories.cend());
     QSet<QString> monitored(watched_files.cbegin(), watched_files.cend());
+#endif
+    QSet<QString> watched(directories.cbegin(), directories.cend());
     QHash<QString, QStringList> unavailable;
     bool refresh_results = false;
     bool folders_changed = false;
-    // On Linux a directory watch follows the inode across a rename, but Qt
-    // can keep reporting the former name. Retire that subtree before adding
-    // the same objects at their new names.
+    // Native watches can follow the old directory across a rename. Retire that subtree
+    // before subscribing at its replacement's path.
     const auto retire = [&](const QString &directory) {
         QStringList stale;
         for (auto it = directory_ids.begin(); it != directory_ids.end();) {
@@ -307,6 +464,10 @@ void FileWatch::scan(bool full) {
                 visited.remove(it.key());
             it = directory_ids.erase(it);
         }
+#ifdef Q_OS_WIN
+        for (const auto &path : std::as_const(stale))
+            delete subscriptions.take(path);
+#else
         const auto under = [&](const QString &path) {
             if (!file_index::contains_path(directory, path))
                 return false;
@@ -316,12 +477,34 @@ void FileWatch::scan(bool full) {
         monitored.removeIf(under);
         if (!stale.isEmpty())
             watcher->removePaths(stale);
+#endif
     };
     try {
         if (full)
             touched.clear();
         else if (!touched.isEmpty())
             collect_writes(monitored);
+        // A journal rename or an overflowing notification buffer covers the entire subtree.
+        // Coalesce after collect_writes so a shallow child cannot be visited before its parent.
+        if (!recursive_updates.isEmpty()) {
+            QSet<QString> redundant;
+            for (const auto &path : std::as_const(dirty)) {
+                auto parent = path;
+                while (parent.size() > 3) {
+                    const auto slash = parent.lastIndexOf('/');
+                    if (slash < 2)
+                        break;
+                    parent.truncate(slash == 2 ? 3 : slash);
+                    if (recursive_updates.contains(parent)) {
+                        redundant.insert(path);
+                        break;
+                    }
+                }
+            }
+            dirty.subtract(redundant);
+            recursive_updates.subtract(redundant);
+            shallow_updates.subtract(recursive_updates);
+        }
         auto folders = full ? roots.keys() : dirty.values();
         if (full) {
             folders.removeIf([this](const auto &root) { return journals.contains(root); });
@@ -369,9 +552,16 @@ void FileWatch::scan(bool full) {
             const auto id = directory_id(directory);
             if (directory_ids.contains(directory) && directory_ids.value(directory) != id)
                 retire(directory);
+#ifdef Q_OS_WIN
+            watch_root(directory);
+            if (!shallow_updates.contains(directory) &&
+                (roots.contains(directory) || watched.size() < maximum_directories))
+                watched.insert(directory);
+#else
             if (!shallow_updates.contains(directory) && !watched.contains(directory) &&
                 watched.size() < maximum_directories && watcher->addPath(directory))
                 watched.insert(directory);
+#endif
             if (!watched.contains(directory) && !shallow_updates.contains(directory))
                 limited = true;
             if (watched.contains(directory) || roots.contains(directory))
@@ -399,8 +589,10 @@ void FileWatch::scan(bool full) {
             std::filesystem::directory_iterator entries(filesystem_path(directory), error);
             const std::filesystem::directory_iterator last;
             const bool empty = entries == last;
+#ifndef Q_OS_WIN
             QStringList add;
             QStringList changed;
+#endif
             for (; !error && entries != last && !cancelled(); entries.increment(error)) {
                 const QFileInfo file(path_text(entries->path()));
                 const auto path = normalized_path(file.absoluteFilePath());
@@ -409,7 +601,7 @@ void FileWatch::scan(bool full) {
                     continue;
                 if (file_index::traversable_directory(file)) {
                     // A directory can be moved away and a replacement installed at
-                    // the very same path before Qt delivers the parent notification.
+                    // the very same path before the parent notification arrives.
                     if (permits_directory(path) && (recursive || (!shallow_updates.contains(directory) &&
                                                                   (full || !watched.contains(path) ||
                                                                    directory_ids.value(path) != directory_id(path))))) {
@@ -437,12 +629,14 @@ void FileWatch::scan(bool full) {
                 if (fresh || (full && quiet_interval(path) > settle_ms &&
                               ((age >= 0 && age < file_index::recording_settle_ms) || file_index::being_written(path))))
                     observe(item, previous.size >= 0);
+#ifndef Q_OS_WIN
                 if (!shallow_updates.contains(directory) && !monitored.contains(path)) {
                     if (fresh && changed.size() < maximum_files)
                         changed.append(path);
                     else if (monitored.size() + add.size() < maximum_files)
                         add.append(path);
                 }
+#endif
             }
             if (cancelled())
                 return;
@@ -482,6 +676,7 @@ void FileWatch::scan(bool full) {
                 retire(child);
                 unavailable.insert(child, volume);
             }
+#ifndef Q_OS_WIN
             // Keep rewrites of newly arrived files observable even in a folder
             // with more existing files than our per-file watch budget.
             const auto overflow = monitored.size() + changed.size() - maximum_files;
@@ -501,6 +696,7 @@ void FileWatch::scan(bool full) {
                     if (!missed.contains(path))
                         monitored.insert(path);
             }
+#endif
             for (const auto &item : std::as_const(known))
                 if (item.size >= 0 || absent(item.path))
                     unavailable.insert(item.path, volume);
@@ -544,8 +740,10 @@ void FileWatch::scan(bool full) {
     }
     if (!pending.isEmpty() && !settle->isActive())
         settle->start(settle_ms);
+#ifndef Q_OS_WIN
     if (monitored.size() >= maximum_files)
         limited = true;
+#endif
     report_coverage();
     // Qt can coalesce events, lose a watch on replacement, or exhaust the OS
     // budget. Also compare non-watched files, with backoff on a slow disk.

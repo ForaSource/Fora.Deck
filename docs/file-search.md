@@ -47,6 +47,9 @@ Type part of a name, `*.cpp`, `*.h` or `*.zip` in either search box. Use a dot t
 by a source or archive extension. For example, `go` can find `goals.pdf` and `.go` selects Go
 source files. Existing shortcuts such as `PDF` still work.
 
+With document text search enabled, `foo_bar.cpp` can also find a document that mentions
+that filename. A separate `.cpp` or the mask `*.cpp` still restricts results to source files.
+
 Select a source file, folder or archive in the index and press **Enter** to show it in
 the system file manager. **Tab** from the search field opens actions for the name,
 including **Copy path**, favorites and tags. These results do not grant permission to
@@ -222,9 +225,11 @@ Links and Windows reparse points cannot redirect the watch. A move of the select
 can be silent, so Fora.Deck checks the identity of each watched root about every two seconds,
 less often on slow storage. This check reads folder metadata without watching the parent folder.
 
-The operating system can merge events or limit the number of watches. Fora.Deck registers
-up to 4,096 directories and 4,096 individual files, prioritizing arriving files. It also
-checks watched trees without a journal at startup and normally once a minute,
+The operating system can merge events or limit the number of watches. On Windows,
+Fora.Deck watches a folder tree from its root so that open watches on its descendants
+do not block folder moves. On Linux it registers up to 4,096 directories and 4,096
+individual files, prioritizing arriving files. Fora.Deck checks watched trees without
+a journal at startup and normally once a minute,
 backing off to five minutes on slow storage. Use **Refresh file index** to request a full scan. A recent rename, a
 busy disk or a temporarily locked file can delay the result.
 

@@ -129,7 +129,7 @@ void FileWatch::commit_journals() {
 }
 
 void FileWatch::poll_journals() {
-    if (cancelled() || !watcher || journals.isEmpty())
+    if (cancelled() || !database || journals.isEmpty())
         return;
     const processing_budget::Scope workload(budget, processing_budget::activity::names);
     QElapsedTimer elapsed;
@@ -166,27 +166,6 @@ void FileWatch::poll_journals() {
     }
     if (cancelled())
         return;
-    // A rename and a write below it may be reported in either order. Process
-    // the subtree once, even if an existing child also has a watch notification.
-    if (!recursive_updates.isEmpty()) {
-        QSet<QString> redundant;
-        for (const auto &path : std::as_const(dirty)) {
-            auto parent = path;
-            while (parent.size() > 3) {
-                const auto slash = parent.lastIndexOf('/');
-                if (slash < 2)
-                    break;
-                parent.truncate(slash == 2 ? 3 : slash);
-                if (recursive_updates.contains(parent)) {
-                    redundant.insert(path);
-                    break;
-                }
-            }
-        }
-        dirty.subtract(redundant);
-        recursive_updates.subtract(redundant);
-    }
-    shallow_updates.subtract(recursive_updates);
     if (!dirty.isEmpty() && !journal_error)
         scan(false);
     shallow_updates.clear();
