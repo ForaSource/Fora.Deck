@@ -1,3 +1,4 @@
+#include <cmath>
 #include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
@@ -51,6 +52,7 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
     addAction(dismiss);
     connect(dismiss, &QAction::triggered, this, &QWidget::hide);
     contents->setObjectName("overlay_contents");
+    contents->setProperty("plugin_painted_control", true);
     contents->setGraphicsEffect(opacity);
     auto *layout = new QVBoxLayout(contents);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -137,7 +139,12 @@ SearchOverlay::SearchOverlay(DesktopService &service, QWidget *const parent)
                                     {"mode", mode},
                                     {"results", layout->itemAt(layout->indexOf(results))},
                                     {"shortcuts", layout->itemAt(layout->indexOf(actions))}});
-        connect(presentation, &PluginPresentation::changed, this, [this] { update_height(); }, Qt::QueuedConnection);
+        connect(presentation, &PluginPresentation::changed, this, [this] {
+            glass_texture = {};
+            refresh_icons();
+            update();
+        });
+        connect(presentation, &PluginPresentation::changed, this, &SearchOverlay::update_height, Qt::QueuedConnection);
     }
     refresh_appearance();
     hide();
@@ -197,12 +204,11 @@ void SearchOverlay::setup_options(QWidget *sources) {
         const auto hint = restricted ? scope->text() + " · " + label : options->accessibleName();
         options->setToolTip(hint);
         options->setAccessibleDescription(hint);
-        options->setIcon(appearance::icon(restricted ? "filter" : "more"));
+        options->setProperty("restricted", restricted);
+        refresh_icons();
     };
     connect(scope, &QAction::toggled, this, refresh_scope);
     connect(results, &SearchResults::mode_changed, this, refresh_scope);
-    connect(&service, &DesktopService::appearance_changed, this, refresh_scope);
-    connect(&service, &DesktopService::theme_images_changed, this, refresh_scope);
     refresh_scope();
 
     attachments->setObjectName("open_attachments");
@@ -226,12 +232,26 @@ void SearchOverlay::setup_options(QWidget *sources) {
     refresh();
 }
 
+void SearchOverlay::refresh_icons() {
+    const auto palette = PluginPresentation::widget_palette(*contents);
+    QColor color(palette.value("mutedText").toString());
+    if (!color.isValid())
+        color = QColor(palette.value("text").toString());
+    // Explicit theme icons still take precedence over a popup's fallback text color.
+    if (const auto *presentation = service.findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
+        if (presentation->image_theme().value("icons").toObject().contains("color"))
+            color = QColor{};
+    input->findChild<QAction *>("overlay_search_icon")->setIcon(appearance::icon("search", color));
+    options->setIcon(appearance::icon(options->property("restricted").toBool() ? "filter" : "more", color));
+}
+
 void SearchOverlay::refresh_appearance() {
+    glass_texture = {};
     if (!service.settings.value("appearance/search_glass", true).toBool())
         backdrop = {};
     setWindowIcon(QGuiApplication::windowIcon());
     notice->refresh_appearance();
-    input->findChild<QAction *>("overlay_search_icon")->setIcon(appearance::icon("search"));
+    refresh_icons();
     const auto available = screen()->availableGeometry();
     const bool compact = available.height() < appearance::scaled(service.settings, 400);
     inset = 8 + appearance::scaled(service.settings, compact ? 6 : 12);
@@ -252,6 +272,8 @@ void SearchOverlay::refresh_appearance() {
                        "min-height: %1px; max-height: %1px; font-size: %3px; }"
                        "QToolButton#quick_options::menu-indicator { image: none; width: 0; }"
                        "QAbstractItemView#search_results { background: transparent; border: none; }"
+                       "QTreeView#search_results::item, QTreeView#search_results::item:hover, "
+                       "QTreeView#search_results::item:selected { background: transparent; border: none; padding: 0; }"
                        "QToolButton { border: 2px solid transparent; border-radius: 8px; background: transparent; }"
                        "QToolButton[keyboard_focus=\"true\"]:focus { border-color: %2; }"
                        "QToolButton:hover { background: rgba(135,140,150,35); }")
@@ -367,6 +389,103 @@ void SearchOverlay::update_surface() {
     update();
 }
 
+namespace {
+// Reduce premultiplied 16-bit channels together. A fixed Bayer pattern varies the rounding threshold
+// by less than one output level, preserving neutral colors without shimmer between frames.
+QRgb dithered_pixel(QRgba64 color, int x, int y) {
+    constexpr int bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+    const int threshold = bayer[y & 3][x & 3] * 16 + 8;
+    return qRgba((color.red() + threshold) / 257, (color.green() + threshold) / 257, (color.blue() + threshold) / 257,
+                 (color.alpha() + threshold) / 257);
+}
+
+// The original tiny grid is kept for theme changes; neither repaints nor resizing sample the screen.
+QImage toned_grid(QImage grid, bool dark) {
+    for (int y = 0; y < grid.height(); ++y) {
+        for (int x = 0; x < grid.width(); ++x) {
+            const auto color = grid.pixelColor(x, y);
+            const auto light = qGray(color.rgb());
+            if (dark && light > 100)
+                grid.setPixelColor(x, y, color.darker(light));
+            else if (!dark && light < 100) {
+                const int lift = 100 - light;
+                grid.setPixelColor(x, y,
+                                   QColor(qMin(255, color.red() + lift), qMin(255, color.green() + lift),
+                                          qMin(255, color.blue() + lift)));
+            }
+        }
+    }
+    return grid;
+}
+
+QImage glass_background(const QSize &size, const QImage &backdrop, const QPalette &colors, QColor reflection,
+                        qreal radius, qreal bevel) {
+    QImage field(size, QImage::Format_RGBA64_Premultiplied);
+    QImage texture(size, QImage::Format_ARGB32_Premultiplied);
+    if (field.isNull() || texture.isNull())
+        return {};
+    field.fill(Qt::transparent);
+    auto base = colors.color(QPalette::Base);
+    const bool deep = base.lightness() < 128;
+    const QRectF face(field.rect());
+    {
+        QPainter paint(&field);
+        if (!backdrop.isNull()) {
+            paint.setRenderHint(QPainter::SmoothPixmapTransform);
+            paint.drawImage(face, toned_grid(backdrop, deep));
+        }
+        base.setAlpha(deep ? (backdrop.isNull() ? 195 : 150) : 185);
+        paint.fillRect(face, base);
+
+        const auto glow = [&](QPointF center, QColor light, qreal span, int intensity) {
+            QRadialGradient halo(center, span * face.width());
+            light.setAlpha(intensity);
+            halo.setColorAt(0, light);
+            light.setAlpha(0);
+            halo.setColorAt(1, light);
+            paint.fillRect(face, halo);
+        };
+        const auto accent = colors.color(QPalette::Link);
+        glow(face.topLeft(), accent, 0.53, deep ? 40 : 28);
+        glow(face.bottomLeft(), accent, 0.32, deep ? 42 : 25);
+        glow(face.bottomRight(), reflection, 0.52, deep ? 40 : 26);
+        QLinearGradient sheen(face.topLeft(), face.bottomRight());
+        sheen.setColorAt(0, QColor(255, 255, 255, 36));
+        sheen.setColorAt(0.35, QColor(255, 255, 255, 0));
+        sheen.setColorAt(0.76, QColor(0, 0, 0, 12));
+        reflection.setAlpha(20);
+        sheen.setColorAt(1, reflection);
+        paint.fillRect(face, sheen);
+    }
+
+    // Only the six logical pixels inside the rounded rim bend the image. Offset and slope
+    // both reach zero where the bevel meets the flat center.
+    const int width = size.width();
+    const int height = size.height();
+    for (int y = 0; y < height; ++y) {
+        const auto *source = reinterpret_cast<const QRgba64 *>(field.constScanLine(y));
+        auto *dest = reinterpret_cast<QRgb *>(texture.scanLine(y));
+        const auto dy = qMin(y, height - 1 - y) + 0.5;
+        for (int x = 0; x < width; ++x) {
+            const auto dx = qMin(x, width - 1 - x) + 0.5;
+            auto edge = qMin(dx, dy);
+            if (dx < radius && dy < radius)
+                edge = radius - std::hypot(radius - dx, radius - dy);
+            auto color = source[x];
+            if (edge < bevel) {
+                const auto t = 1 - qMax(0.0, edge) / bevel;
+                const auto displacement = 0.075 * t * t;
+                const auto sx = qRound(x + (width - 1 - 2 * x) * displacement);
+                const auto sy = qRound(y + (height - 1 - 2 * y) * displacement);
+                color = reinterpret_cast<const QRgba64 *>(field.constScanLine(sy))[sx];
+            }
+            dest[x] = dithered_pixel(color, x, y);
+        }
+    }
+    return texture;
+}
+}
+
 void SearchOverlay::paintEvent(QPaintEvent *) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
@@ -393,69 +512,40 @@ void SearchOverlay::paintEvent(QPaintEvent *) {
 
     auto colors = QApplication::palette();
     if (const auto *presentation = service.findChild<PluginPresentation *>(QString{}, Qt::FindDirectChildrenOnly))
-        colors = presentation->popup_palette(colors);
+        colors = presentation->popup_palette(colors, contents);
     const auto border_color = colors.color(QPalette::Mid);
     auto base = colors.color(QPalette::Base);
+    const bool deep = base.lightness() < 128;
+    const auto accent = colors.color(QPalette::Link);
+    const bool themed = !PluginPresentation::widget_palette(*contents).isEmpty();
+    const auto reflection = themed ? accent.lighter(125) : QColor(92, 161, 240);
     const bool glass = blurred || !backdrop.isNull();
     painter.save();
     painter.setClipPath(panel);
-    if (!backdrop.isNull()) {
-        painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.drawImage(surface, backdrop);
-        // Bend the background toward the rim without distorting any foreground content.
-        // Each successively thinner band pulls more color from inside the same blurred grid.
-        const QRectF sample(backdrop.rect());
-        for (const qreal band : {6.0, 4.0, 2.0}) {
-            const auto displacement = (8 - band) * 0.018;
-            const auto dx = sample.width() * displacement;
-            const auto dy = sample.height() * displacement;
-            QPainterPath edge = panel;
-            edge.addRoundedRect(surface.adjusted(band, band, -band, -band), radius - band, radius - band);
-            painter.save();
-            painter.setClipPath(edge, Qt::IntersectClip);
-            painter.drawImage(surface, backdrop, sample.adjusted(dx, dy, -dx, -dy));
-            painter.restore();
-        }
-    }
     if (glass) {
-        // The tint keeps secondary labels legible against light and dark surroundings.
-        const bool deep = base.lightness() < 128;
-        base.setAlpha(deep ? (blurred ? 195 : 150) : 185);
-        painter.fillRect(surface, base);
-
-        // Reflect the theme accent in one bevel and cool ambient light in the opposite one.
-        auto accent = colors.color(QPalette::Link);
-        const auto palette = PluginPresentation::widget_palette(*contents);
-        const QColor custom(palette.value("accent").toString());
-        if (custom.isValid())
-            accent = custom;
-        const auto glow = [&](QPointF center, QColor light, qreal span, int intensity) {
-            QRadialGradient halo(center, span);
-            light.setAlpha(intensity);
-            halo.setColorAt(0, light);
-            light.setAlpha(0);
-            halo.setColorAt(1, light);
-            painter.fillRect(surface, halo);
-        };
-        const auto span = surface.width();
-        glow(surface.topLeft(), accent, span * 0.48, deep ? 46 : 32);
-        glow(surface.bottomLeft(), accent, span * 0.27, deep ? 49 : 29);
-        glow(surface.bottomRight(), QColor(92, 161, 240), span * 0.47, deep ? 45 : 28);
-
-        QLinearGradient sheen(surface.topLeft(), surface.bottomRight());
-        sheen.setColorAt(0, QColor(255, 255, 255, 42));
-        sheen.setColorAt(0.35, QColor(255, 255, 255, 0));
-        sheen.setColorAt(0.76, QColor(0, 0, 0, 12));
-        sheen.setColorAt(1, QColor(205, 232, 255, 25));
-        painter.fillRect(surface, sheen);
+        // Cache at the final size. A reveal or a height transition only stretches the texture.
+        const auto target_height = height_animation->state() == QAbstractAnimation::Running
+                                       ? height_animation->endValue().toReal()
+                                       : surface.height();
+        const auto scale = qMin(devicePixelRatioF(), 2048.0 / qMax(surface.width(), target_height));
+        const QSize pixels(qMax(1, qRound(surface.width() * scale)), qMax(1, qRound(target_height * scale)));
+        if (glass_texture.size() != pixels)
+            glass_texture = glass_background(pixels, backdrop, colors, reflection, radius * scale, 6 * scale);
+    }
+    if (glass && !glass_texture.isNull()) {
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.drawImage(surface, glass_texture);
         QLinearGradient rim(surface.topLeft(), surface.bottomRight());
-        accent.setAlpha(160);
+        auto warm = accent;
+        auto cool = reflection.lighter(155);
+        warm.setAlpha(160);
+        cool.setAlpha(226);
         rim.setColorAt(0, QColor(255, 255, 255, 245));
-        rim.setColorAt(0.12, accent);
+        rim.setColorAt(0.12, warm);
         rim.setColorAt(0.29, QColor(255, 255, 255, 55));
-        rim.setColorAt(0.62, QColor(224, 237, 255, 146));
+        rim.setColorAt(0.62, QColor(240, 244, 255, 146));
         rim.setColorAt(0.82, QColor(255, 255, 255, 26));
-        rim.setColorAt(1, QColor(187, 223, 255, 240));
+        rim.setColorAt(1, cool);
         painter.setBrush(Qt::NoBrush);
         painter.setPen(QPen(QBrush(rim), 2.8));
         painter.drawPath(panel);
@@ -473,7 +563,8 @@ void SearchOverlay::paintEvent(QPaintEvent *) {
         if (glass)
             separator.setAlpha(34);
         painter.setPen(separator);
-        const auto separator_y = input->mapTo(this, QPoint(0, header_height + 2)).y();
+        const int offset = results->y() < input->y() ? -2 : header_height + 2;
+        const auto separator_y = input->mapTo(this, QPoint(0, offset)).y();
         painter.drawLine(QPointF(surface.left() + 1, separator_y), QPointF(surface.right() - 1, separator_y));
     }
     painter.restore();
@@ -534,25 +625,11 @@ void SearchOverlay::show_search() {
         const auto area = rect().adjusted(edge, edge, -edge, -edge);
         const auto grid = service.search_backdrop(this, area);
         if (!grid.isNull()) {
-            // A second averaging pass removes sharp transitions before smooth interpolation at paint time.
-            backdrop = grid.scaled(qMax(1, grid.width() / 2), qMax(1, grid.height() / 2), Qt::IgnoreAspectRatio,
+            // Average once in high precision before interpolating the coarse colors across the panel.
+            backdrop = grid.convertToFormat(QImage::Format_RGBA64_Premultiplied)
+                           .scaled(qMax(1, grid.width() / 2), qMax(1, grid.height() / 2), Qt::IgnoreAspectRatio,
                                    Qt::SmoothTransformation);
-            // Limit the luminance behind small secondary text without flattening saturated colors.
-            const bool dark = appearance::is_dark(service.settings);
-            for (int y = 0; y < backdrop.height(); ++y) {
-                for (int x = 0; x < backdrop.width(); ++x) {
-                    auto color = backdrop.pixelColor(x, y);
-                    const auto light = qGray(color.rgb());
-                    if (dark && light > 100)
-                        color = color.darker(light);
-                    else if (!dark && light < 100) {
-                        const int lift = 100 - light;
-                        color.setRgb(qMin(255, color.red() + lift), qMin(255, color.green() + lift),
-                                     qMin(255, color.blue() + lift));
-                    }
-                    backdrop.setPixelColor(x, y, color);
-                }
-            }
+            glass_texture = {};
         }
     }
     progress = desktop_platform::animations_enabled() ? 0 : 1;
@@ -616,6 +693,7 @@ bool SearchOverlay::eventFilter(QObject *const object, QEvent *const event) {
 
 void SearchOverlay::hideEvent(QHideEvent *const event) {
     backdrop = {};
+    glass_texture = {};
     clear_blur();
     results->set_search_active(false);
     reveal->stop();

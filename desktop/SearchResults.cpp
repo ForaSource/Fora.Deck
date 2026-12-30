@@ -30,6 +30,7 @@
 #include "LibraryViews.h"
 #include "PathHelpers.h"
 #include "PlatformIntegration.h"
+#include "PluginApi.h"
 #include "PluginPresentation.h"
 #include "search_preview.h"
 #include "SearchQuery.h"
@@ -335,6 +336,14 @@ bool search_results::paint_match(QPainter &painter, const QModelIndex &index, co
 
 namespace {
 constexpr int quick_row_height = 64;
+using foradeck::plugin_api::contrast;
+
+QColor row_surface(const QColor &base, const QColor &fill) {
+    const auto mix = [alpha = fill.alpha()](int background, int foreground) {
+        return (background * (255 - alpha) + foreground * alpha + 127) / 255;
+    };
+    return {mix(base.red(), fill.red()), mix(base.green(), fill.green()), mix(base.blue(), fill.blue())};
+}
 
 QString quick_file_detail(const search_entry &entry, const QSize &image_size, const QVector<search_entry> &entries) {
     if (!entry.available)
@@ -389,32 +398,58 @@ public:
         const auto radius = appearance::scaled(service.settings, compact ? 11 : 8);
         const auto theme = option.widget ? PluginPresentation::widget_palette(*option.widget) : QJsonObject{};
         const bool selected = option.state & QStyle::State_Selected;
+        const bool hovered = option.state & QStyle::State_MouseOver;
         const QColor themed_text(theme.value(selected ? "accentText" : "text").toString());
         const QColor accent(theme.value("accent").toString());
-        if (selected) {
-            auto selection_palette = option.palette;
-            if (themed_text.isValid()) {
-                const QColor marker(theme.value("selectionMarker").toString());
-                selection_palette.setColor(QPalette::Link, marker.isValid() ? marker : themed_text);
-            }
-            if (compact) {
+        const QColor marker(theme.value("selectionMarker").toString());
+        const auto stripe = marker.isValid()        ? marker
+                            : themed_text.isValid() ? themed_text
+                                                    : option.palette.color(QPalette::Link);
+        auto title_color = themed_text.isValid() ? themed_text
+                                                 : option.palette.color(entry.type == search_entry::kind::message
+                                                                            ? QPalette::PlaceholderText
+                                                                            : QPalette::Text);
+        const QColor muted(theme.value("mutedText").toString());
+        auto secondary = compact && !selected && muted.isValid() ? muted
+                         : themed_text.isValid()                 ? themed_text
+                                                                 : option.palette.color(QPalette::PlaceholderText);
+        QColor surface;
+        if (compact) {
+            surface = accent.isValid() ? QColor(theme.value("background").toString())
+                                       : QApplication::palette().color(QPalette::Base);
+            if (selected || (hovered && (option.state & QStyle::State_Enabled))) {
                 auto fill = accent;
-                if (!fill.isValid()) {
-                    fill = selection_palette.color(QPalette::Link);
-                    fill.setAlpha(option.palette.color(QPalette::Window).lightness() < 128 ? 42 : 28);
+                if (!selected) {
+                    fill = title_color;
+                    fill.setAlpha(18);
+                } else if (!fill.isValid()) {
+                    fill = option.palette.color(QPalette::Link);
+                    fill.setAlpha(surface.lightness() < 128 ? 42 : 28);
                 }
                 QPainterPath shape;
                 shape.addRoundedRect(area, radius, radius);
                 painter->fillPath(shape, fill);
-                painter->save();
-                painter->setClipPath(shape, Qt::IntersectClip);
-                painter->fillRect(QRect(area.topLeft(), QSize(appearance::scaled(service.settings, 4), area.height())),
-                                  selection_palette.link());
-                painter->restore();
-            } else
-                appearance::paint_selection(*painter, area, selection_palette, radius,
-                                            option.state & QStyle::State_HasFocus);
-        } else if (option.state & QStyle::State_MouseOver) {
+                if (selected) {
+                    painter->save();
+                    painter->setClipPath(shape, Qt::IntersectClip);
+                    painter->fillRect(
+                        QRect(area.topLeft(), QSize(appearance::scaled(service.settings, 4), area.height())), stripe);
+                    painter->restore();
+                }
+                // Plugin contrast is checked against the plain surface, not the hover tint.
+                surface = row_surface(surface, fill);
+                if (contrast(title_color, surface) < 4.5)
+                    title_color = contrast(Qt::white, surface) > contrast(Qt::black, surface) ? Qt::white : Qt::black;
+                if (contrast(secondary, surface) < 4.5)
+                    secondary = title_color;
+            }
+        } else if (selected) {
+            auto selection_palette = option.palette;
+            if (themed_text.isValid())
+                selection_palette.setColor(QPalette::Link, stripe);
+            appearance::paint_selection(*painter, area, selection_palette, radius,
+                                        option.state & QStyle::State_HasFocus);
+        } else if (hovered) {
             painter->setBrush(option.palette.alternateBase());
             painter->setPen(Qt::NoPen);
             painter->drawRoundedRect(area, radius, radius);
@@ -428,17 +463,22 @@ public:
             : entry.type == search_entry::kind::calculation ? "calculator"
             : entry.type == search_entry::kind::workspace   ? "workspaces"
                                                             : "file";
+        const bool active_icon = compact && selected && accent.isValid();
         auto icon = selected && entry.reveal_only()
-                        ? search_results::decoration(
-                              index, true, themed_text.isValid() ? themed_text : option.palette.color(QPalette::Text))
-                        : appearance::icon(icon_name, option.palette.color(QPalette::PlaceholderText));
+                        ? search_results::decoration(index, true, title_color)
+                        : appearance::icon(
+                              icon_name, compact ? secondary : option.palette.color(QPalette::PlaceholderText),
+                              active_icon ? appearance::icon_state::item_selected : appearance::icon_state::normal);
         QSize image_size;
         if (entry.type == search_entry::kind::workspace && option.widget) {
             const auto style = library_icon_style::workspace(service.settings, entry.workspace_id);
             const auto color = selected && themed_text.isValid() ? themed_text
                                : accent.isValid()                ? accent
                                                                  : option.palette.color(QPalette::Link);
-            icon = compact && style.hue < 0 ? appearance::icon(style.symbol, color) : style.icon(*option.widget);
+            if (active_icon)
+                icon = appearance::icon(style.symbol, title_color, appearance::icon_state::item_selected);
+            else
+                icon = compact && style.hue < 0 ? appearance::icon(style.symbol, color) : style.icon(*option.widget);
         } else if (entry.type == search_entry::kind::application) {
             // Reuse the model's asynchronous icon cache; painting never touches the disk.
             const auto row = service.model.row_for_id(entry.application_id);
@@ -460,10 +500,6 @@ public:
             title_font.setWeight(QFont::DemiBold);
         }
         painter->setFont(title_font);
-        const auto title_color = themed_text.isValid() ? themed_text
-                                                       : option.palette.color(entry.type == search_entry::kind::message
-                                                                                  ? QPalette::PlaceholderText
-                                                                                  : QPalette::Text);
         painter->setPen(title_color);
         auto text_rect = area.adjusted(icon_size + 2 * gap, 0, -gap, 0);
         if (compact && index.row() < 10 && entry.type != search_entry::kind::message) {
@@ -478,25 +514,34 @@ public:
             const QRect shortcut_rect(text_rect.right() - width + 1, text_rect.center().y() - height / 2, width,
                                       height);
             const auto badge_palette = QApplication::palette();
-            painter->setPen(Qt::NoPen);
-            // Use the surrounding popup color so the shortcut still has a visible chip on an unselected row.
-            const QColor badge_surface(theme.value(selected ? "surface" : "background").toString());
-            const QColor badge_text(theme.value("text").toString());
-            painter->setBrush(badge_surface.isValid() ? QBrush(badge_surface) : badge_palette.button());
+            const auto badge_surface =
+                accent.isValid() ? QColor(theme.value("surface").toString()) : badge_palette.color(QPalette::Button);
+            const auto badge_text = accent.isValid() ? QColor(theme.value("text").toString())
+                                                     : badge_palette.color(QPalette::PlaceholderText);
+            // A plugin can legitimately give background and surface the same color.
+            QColor outline(theme.value("outline").toString());
+            if (!outline.isValid()) {
+                outline = badge_text;
+                outline.setAlpha(72);
+            }
+            painter->setPen(contrast(badge_surface, surface) < 1.5 ? QPen(outline) : QPen(Qt::NoPen));
+            painter->setBrush(badge_surface);
             painter->drawRoundedRect(shortcut_rect, 5, 5);
             painter->setFont(shortcut_font);
-            painter->setPen(badge_text.isValid() ? badge_text : badge_palette.color(QPalette::PlaceholderText));
+            painter->setPen(badge_text);
             painter->drawText(shortcut_rect, Qt::AlignCenter, shortcut);
             text_rect.setRight(shortcut_rect.left() - appearance::scaled(service.settings, 16));
             painter->setFont(title_font);
             painter->setPen(title_color);
         }
-        const QColor muted(theme.value("mutedText").toString());
-        const auto secondary = compact && !selected && muted.isValid() ? muted
-                               : themed_text.isValid()                 ? themed_text
-                                                       : option.palette.color(QPalette::PlaceholderText);
+        auto match_palette = option.palette;
+        if (compact && !entry.highlights.isEmpty()) {
+            // A selected row can have the same color as Link. Retain the bold underline with readable ink.
+            const auto ink = accent.isValid() ? accent : option.palette.color(QPalette::Link);
+            match_palette.setColor(QPalette::Link, contrast(ink, surface) >= 4.5 ? ink : title_color);
+        }
         if ((!compact || (entry.available && !entry.reveal_only())) &&
-            search_results::paint_match(*painter, index, text_rect, option.palette, secondary)) {
+            search_results::paint_match(*painter, index, text_rect, match_palette, secondary)) {
             painter->restore();
             return;
         }
@@ -520,8 +565,8 @@ public:
             if (compact && index.data(LibraryModel::running_role).toBool()) {
                 const int dot = appearance::scaled(service.settings, 9);
                 painter->setPen(Qt::NoPen);
-                painter->setBrush(
-                    QColor(option.palette.color(QPalette::Window).lightness() < 128 ? "#7CCDA6" : "#237A55"));
+                const QColor green(surface.lightness() < 128 ? "#7CCDA6" : "#237A55");
+                painter->setBrush(contrast(green, surface) >= 3.0 ? green : secondary);
                 painter->drawEllipse(
                     QRect(path_rect.left(), path_rect.top() + (painter->fontMetrics().height() - dot) / 2, dot, dot));
                 path_rect.adjust(appearance::scaled(service.settings, 15), 0, 0, 0);
@@ -538,7 +583,6 @@ public:
         painter->restore();
     }
 };
-
 }
 
 SearchResults::SearchResults(DesktopService &service, QLineEdit &input, const bool compact, QWidget *const parent,

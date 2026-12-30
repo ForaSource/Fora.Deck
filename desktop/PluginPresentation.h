@@ -55,7 +55,7 @@ public:
     void choose_region(const QString &region, const QString &plugin);
     void set_main_window(QWidget *window);
     void apply_palette(QWidget *widget);
-    QPalette popup_palette(const QPalette &fallback) const;
+    QPalette popup_palette(const QPalette &fallback, const QWidget *owner = nullptr) const;
     QColor favorite_color() const;
     QJsonObject image_theme() const;
     bool accepts_background(const QString &plugin) const;

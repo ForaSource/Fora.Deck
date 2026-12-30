@@ -9,6 +9,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFutureWatcher>
+#include <QHoverEvent>
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
@@ -745,7 +746,8 @@ private slots:
 
         // Render just the panel so the caret, icons and text cannot affect the sampled color.
         const auto panel = [overlay] {
-            QImage image(overlay->size(), QImage::Format_ARGB32_Premultiplied);
+            QImage image(overlay->size() * overlay->devicePixelRatioF(), QImage::Format_ARGB32_Premultiplied);
+            image.setDevicePixelRatio(overlay->devicePixelRatioF());
             image.fill(Qt::transparent);
             overlay->render(&image, {}, {}, QWidget::RenderFlags{});
             return image;
@@ -753,6 +755,23 @@ private slots:
         const auto first = panel();
         QCOMPARE(first.pixelColor(0, 0).alpha(), 0);
         QVERIFY(first.pixelColor(9, 9).alpha() < 128);
+        // Subtle gradients should retain intermediate levels without producing any temporal noise.
+        QCOMPARE(panel(), first);
+        const auto check_ramp = [&](int y, int left, int right) {
+            int changes = 0;
+            for (int x = left + 1; x < right; ++x) {
+                const auto a = first.pixelColor(x - 1, y);
+                const auto b = first.pixelColor(x, y);
+                if (a != b)
+                    ++changes;
+                QVERIFY(qAbs(a.red() - b.red()) <= 3 && qAbs(a.green() - b.green()) <= 3 &&
+                        qAbs(a.blue() - b.blue()) <= 3);
+            }
+            QVERIFY(changes > (right - left) / 3);
+        };
+        const auto margin = qRound(28 * first.devicePixelRatio());
+        check_ramp(margin, first.width() / 8, first.width() * 3 / 8);
+        check_ramp(first.height() - margin - 1, first.width() * 5 / 8, first.width() * 7 / 8);
         auto *query = overlay->findChild<QLineEdit *>("overlay_search_input");
         QVERIFY(query);
         query->setText("1 + 1");
@@ -1314,7 +1333,29 @@ private slots:
         QTRY_COMPARE(quick->result_count(), 3);
         QCOMPARE(quick->currentIndex().data().toString(), record.name);
         QCOMPARE(quick->currentIndex().row(), 0);
+        // Moving over a file must neither repaint the full row nor replace the keyboard target.
+        auto *viewport = quick->viewport();
+        QCoreApplication::processEvents();
+        const auto file_index = quick->model()->index(1, 0);
+        quick->scrollTo(file_index);
+        const auto file_row = quick->visualRect(file_index);
+        const QPoint point(file_row.left() + 16, file_row.center().y());
+        QVERIFY(viewport->rect().contains(point));
+        const auto sample = [&](const QPoint &pos) {
+            QHoverEvent move(QEvent::HoverMove, pos, viewport->mapToGlobal(pos), QPoint(-1, -1));
+            QCoreApplication::sendEvent(viewport, &move);
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::UpdateRequest);
+            const auto frame = overlay->grab().toImage();
+            return frame.pixelColor(viewport->mapTo(overlay, point) * frame.devicePixelRatio());
+        };
+        const auto idle = sample(QPoint(-1, -1));
+        const auto hovered = sample(point);
+        capture(overlay, "quick-search-file-hover.png");
+        QVERIFY(hovered != idle);
+        QCOMPARE(quick->currentIndex().row(), 0);
         QTest::keyClick(query, Qt::Key_Down);
+        const auto selected = sample(point);
+        QCOMPARE(sample(QPoint(-1, -1)), selected);
         const auto chosen = quick->selected_file_entry().path;
         QVERIFY(!chosen.isEmpty());
         const auto count = service.files->analysis_progress().ready;

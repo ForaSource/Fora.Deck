@@ -33,6 +33,7 @@ class SearchOverlay : public QWidget {
     bool dismiss_on_deactivate = false;
     bool translucent_surface = true;
     QImage backdrop;
+    QImage glass_texture;
     bool blurred = false;
 #ifdef Q_OS_LINUX
     QRect blur_area;
@@ -50,6 +51,7 @@ class SearchOverlay : public QWidget {
     void update_surface();
     void update_height();
     void setup_options(QWidget *sources);
+    void refresh_icons();
     void refresh_appearance();
     void position_on_screen();
     void focus_search();

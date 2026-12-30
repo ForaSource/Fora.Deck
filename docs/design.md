@@ -183,6 +183,13 @@ and icons remain sharp while the surrounding surface changes.
 Quick search clips its tinted surface and edge highlights to its rounded outline. Only
 the shadow extends into the transparent margins. Text and icons stay sharp. The setting
 in [Appearance](usage.md#quick-search-and-keyboard-shortcuts) controls the effect.
+The launcher blends the background in 16 bits per channel and uses a fixed dither pattern
+when reducing it to 8 bits. The pattern stays still while typing. A translucent hover tint
+keeps the background visible and leaves the keyboard selection unchanged.
+
+The [theme](plugins.md#visual-customization) can override the popup palette for
+`regions.quick_search`. This palette controls the glass tint, highlights and results.
+Menus and tooltips keep their own surface settings.
 
 On Windows the launcher samples the area behind the panel once, just before opening.
 Windows scales the colors directly into a grid of at most 40 × 40 cells. The launcher

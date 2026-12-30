@@ -318,6 +318,11 @@ Use a disposable profile and a small folder of documents, images, unsupported ex
    On Windows, compare the colors after reopening over a different background. Confirm that there is
    no rectangular fill beyond the rounded corners, and turn off the effect in Appearance. Check
    application icon edges at 100%, 150% and 200% display scaling with a multi-size ICO.
+   Hover over a file while an application is selected, then select that file with the keyboard.
+   Check for a single rounded highlight without a second outline. With each
+   [example theme](plugins.md#visual-customization), check the search field, text matches and number
+   shortcuts against the glass. Disable the theme and verify that the original colors return.
+   Inspect the upper-left and lower-right gradients for bands or flicker on a plain background.
    Exit while scanning and restart; verify shutdown and subsequent indexing without using the normal profile as a fixture.
 
 ## Folder comparisons and recovery
