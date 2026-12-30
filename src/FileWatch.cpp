@@ -116,6 +116,7 @@ class FileWatch::RootWatch final : public QObject {
     OVERLAPPED operation{};
     alignas(DWORD) std::array<std::byte, 16384> buffer;
     bool pending = false;
+    qint64 scan_deadline = 0;
 
     bool subscribe() {
         operation = {};
@@ -168,6 +169,11 @@ class FileWatch::RootWatch final : public QObject {
             notifier.setEnabled(false);
             return;
         }
+        // A save-by-replacement produces several name changes. Opening the destination to read
+        // its revision between saves can block the next rename, even with FILE_SHARE_DELETE.
+        // Wait for a quiet interval, but keep a busy tree from postponing other updates indefinitely.
+        if (!owner.debounce->isActive())
+            scan_deadline = owner.clock.elapsed() + 2 * settle_ms;
         const bool current = directory_id(root) == owner.directory_ids.value(root);
         const bool received = current && ok && bytes && bytes <= buffer.size() && consume(bytes);
         if (!current || (!ok && error != ERROR_NOTIFY_ENUM_DIR) || !subscribe())
@@ -178,8 +184,11 @@ class FileWatch::RootWatch final : public QObject {
             owner.dirty.insert(root);
             owner.recursive_updates.insert(root);
         }
-        if (!owner.dirty.isEmpty() && !owner.debounce->isActive())
-            owner.debounce->start(150);
+        if (!owner.dirty.isEmpty()) {
+            const auto remaining = scan_deadline - owner.clock.elapsed();
+            if (remaining > 0 || !owner.debounce->isActive())
+                owner.debounce->start(static_cast<int>(std::clamp<qint64>(remaining, 0, 150)));
+        }
     }
 
 public:
